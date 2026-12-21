@@ -497,9 +497,23 @@ public class Oracle {
       Files.writeString(dir.resolve("features.txt"), OUT.toString());
    }
 
+   /** Только эталон структур (`ORACLE_ONLY=structures`). */
+   static void structuresOnly(Path dir) throws IOException {
+      StructureOracle.placements((head, values) -> {
+         List<Long> list = new ArrayList<>();
+         for (long v : values) list.add(v);
+         emit(head, list);
+      });
+      Files.writeString(dir.resolve("structures.txt"), OUT.toString());
+   }
+
    public static void main(String[] args) throws IOException {
       Path dir = Path.of(args[0]);
       Files.createDirectories(dir);
+      if ("structures".equals(System.getenv("ORACLE_ONLY"))) {
+         structuresOnly(dir);
+         return;
+      }
       if ("features".equals(System.getenv("ORACLE_ONLY"))) {
          if (args.length > 1) BlockFlagsDump.dump(Path.of(args[1], "block_flags.txt"));
          featuresOnly(dir);

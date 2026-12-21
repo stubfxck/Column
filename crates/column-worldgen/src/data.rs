@@ -32,6 +32,10 @@ impl DataDir {
         }
     }
 
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// Ванильные данные из `reference/vanilla-data` рядом с репозиторием, если они есть.
     pub fn vanilla() -> Option<Self> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference/vanilla-data");
@@ -77,12 +81,26 @@ impl DataDir {
     pub fn block_tag_ordered(&self, id: &str) -> Result<Vec<String>> {
         let mut out = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
-        self.collect_tag(id.trim_start_matches('#'), &mut out, &mut seen)?;
+        self.collect_tag(&["block"], id.trim_start_matches('#'), &mut out, &mut seen)?;
+        Ok(out)
+    }
+
+    /// Биомы тега `tags/worldgen/biome/<id>.json` (вложенные теги раскрываются).
+    pub fn biome_tag(&self, id: &str) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        self.collect_tag(
+            &["worldgen", "biome"],
+            id.trim_start_matches('#'),
+            &mut out,
+            &mut seen,
+        )?;
         Ok(out)
     }
 
     fn collect_tag(
         &self,
+        dir: &[&str],
         id: &str,
         out: &mut Vec<String>,
         seen: &mut std::collections::BTreeSet<String>,
@@ -92,13 +110,11 @@ impl DataDir {
             return Ok(());
         }
         let (ns, path) = split_id(&id);
-        let file = self
-            .root
-            .join("data")
-            .join(ns)
-            .join("tags")
-            .join("block")
-            .join(format!("{path}.json"));
+        let mut file = self.root.join("data").join(ns).join("tags");
+        for part in dir {
+            file = file.join(part);
+        }
+        let file = file.join(format!("{path}.json"));
         let text =
             std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
         let json: Value =
@@ -117,7 +133,7 @@ impl DataDir {
                 _ => return Err("неизвестная запись тега".into()),
             };
             if let Some(nested) = entry.strip_prefix('#') {
-                self.collect_tag(nested, out, seen)?;
+                self.collect_tag(dir, nested, out, seen)?;
             } else {
                 let entry = full_id(entry);
                 if !out.contains(&entry) {

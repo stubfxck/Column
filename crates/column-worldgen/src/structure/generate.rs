@@ -7,15 +7,17 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::bbox::{BoundingBox, Dir};
-use super::piece::{Piece, PiecesBuilder, TemplateExtra};
+use super::piece::{Piece, PiecesBuilder, PortalProperties, TemplateExtra, VerticalPlacement};
 use super::placement::{StructureSet, biome_set};
 use crate::biome_source::{ClimateSampler, MultiNoiseBiomes};
 use crate::climate::Searcher;
 use crate::data::{DataDir, Result};
+use crate::features::climate::{Climate, ClimateNoise};
 use crate::features::level::{BlockData, Heightmap};
 use crate::features::template::{Mirror, Rotation, Template};
 use crate::noise_chunk::{NoiseChunk, WorldNoise};
 use crate::random::{LegacyRandom, Random, WorldgenRandom};
+use crate::simplex::PerlinSimplexNoise;
 
 /// Генератор мира с точки зрения структур: высоты колонок и биомы источника.
 pub struct Generator<'a> {
@@ -30,6 +32,9 @@ pub struct Generator<'a> {
     data: &'a DataDir,
     blocks: &'a BlockData,
     templates: RefCell<HashMap<String, Arc<Template>>>,
+    climate_noise: ClimateNoise,
+    biome_info: PerlinSimplexNoise,
+    climates: RefCell<HashMap<String, Climate>>,
 }
 
 impl<'a> Generator<'a> {
@@ -53,6 +58,9 @@ impl<'a> Generator<'a> {
             data,
             blocks,
             templates: RefCell::new(HashMap::new()),
+            climate_noise: ClimateNoise::new(),
+            biome_info: PerlinSimplexNoise::new(&mut LegacyRandom::new(2345), &[0]),
+            climates: RefCell::new(HashMap::new()),
         }
     }
 
@@ -100,6 +108,30 @@ impl<'a> Generator<'a> {
             _ => panic!("карта высот {map:?} не годится для колонки шума"),
         };
         found.unwrap_or(self.min_y())
+    }
+
+    /// `Biome.coldEnoughToSnow` для биома `id` (полный идентификатор).
+    pub fn cold_enough_to_snow(&self, id: &str, pos: (i32, i32, i32)) -> bool {
+        let mut cache = self.climates.borrow_mut();
+        if !cache.contains_key(id) {
+            let json = self
+                .data
+                .worldgen("biome", id)
+                .unwrap_or_else(|e| panic!("биом {id}: {e}"));
+            let climate = Climate::parse(&json).unwrap_or_else(|e| panic!("биом {id}: {e}"));
+            cache.insert(id.to_string(), climate);
+        }
+        cache[id].cold_enough_to_snow(&self.climate_noise, &self.biome_info, pos, self.sea_level())
+    }
+
+    /// `ChunkGenerator.getBaseColumn`: состояния шумового столбца с `min_y`.
+    pub fn base_column(&self, x: i32, z: i32) -> Vec<crate::noise_chunk::BlockId> {
+        NoiseChunk::base_column(self.world, x, z)
+    }
+
+    /// Идентификаторы воздуха, воды и лавы.
+    pub fn fluid_ids(&self) -> (u16, u16, u16) {
+        (self.air, self.water, self.lava)
     }
 
     /// `ChunkGenerator.getFirstOccupiedHeight`.
@@ -178,6 +210,49 @@ pub struct Stub {
     pub build: Box<dyn FnOnce(&mut GenContext, &mut PiecesBuilder)>,
 }
 
+/// `RuinedPortalStructure.Setup`.
+#[derive(Debug, Clone)]
+pub struct PortalSetup {
+    pub placement: VerticalPlacement,
+    pub air_pocket_probability: f32,
+    pub mossiness: f32,
+    pub overgrown: bool,
+    pub vines: bool,
+    pub can_be_cold: bool,
+    pub replace_with_blackstone: bool,
+    pub weight: f32,
+}
+
+impl PortalSetup {
+    fn parse(v: &Value) -> Result<Self> {
+        let f = |k: &str| {
+            v.get(k)
+                .and_then(Value::as_f64)
+                .map(|x| x as f32)
+                .ok_or(format!("setup.{k}"))
+        };
+        let b = |k: &str| {
+            v.get(k)
+                .and_then(Value::as_bool)
+                .ok_or(format!("setup.{k}"))
+        };
+        Ok(Self {
+            placement: v
+                .get("placement")
+                .and_then(Value::as_str)
+                .and_then(VerticalPlacement::parse)
+                .ok_or("setup.placement")?,
+            air_pocket_probability: f("air_pocket_probability")?,
+            mossiness: f("mossiness")?,
+            overgrown: b("overgrown")?,
+            vines: b("vines")?,
+            can_be_cold: b("can_be_cold")?,
+            replace_with_blackstone: b("replace_with_blackstone")?,
+            weight: f("weight")?,
+        })
+    }
+}
+
 /// Вид структуры (тип из `structure_type`).
 #[derive(Debug, Clone)]
 pub enum Kind {
@@ -186,6 +261,9 @@ pub enum Kind {
     JungleTemple,
     SwampHut,
     Igloo,
+    RuinedPortal {
+        setups: Vec<PortalSetup>,
+    },
     Shipwreck {
         beached: bool,
     },
@@ -216,6 +294,24 @@ impl Structure {
             "minecraft:jungle_temple" => Kind::JungleTemple,
             "minecraft:swamp_hut" => Kind::SwampHut,
             "minecraft:igloo" => Kind::Igloo,
+            "minecraft:ruined_portal" => {
+                let setups = json
+                    .get("setups")
+                    .and_then(Value::as_array)
+                    .ok_or("setups")?
+                    .iter()
+                    .map(PortalSetup::parse)
+                    .collect::<Result<Vec<_>>>()?;
+                if setups
+                    .iter()
+                    .any(|s| s.placement == VerticalPlacement::InNether)
+                {
+                    // Нужен генератор Нижнего мира.
+                    Kind::Unsupported("minecraft:ruined_portal (in_nether)".to_string())
+                } else {
+                    Kind::RuinedPortal { setups }
+                }
+            }
             "minecraft:shipwreck" => Kind::Shipwreck {
                 beached: json["is_beached"].as_bool().ok_or("is_beached")?,
             },
@@ -298,6 +394,7 @@ impl Structure {
                     }),
                 })
             }
+            Kind::RuinedPortal { setups } => find_ruined_portal(ctx, setups),
             Kind::Shipwreck { beached } => {
                 let beached = *beached;
                 let map = if beached {
@@ -461,6 +558,180 @@ impl Structures {
         }
         None
     }
+}
+
+/// `RuinedPortalStructure.findGenerationPoint`.
+fn find_ruined_portal(ctx: &mut GenContext, setups: &[PortalSetup]) -> Option<Stub> {
+    const PORTALS: [&str; 10] = [
+        "portal_1",
+        "portal_2",
+        "portal_3",
+        "portal_4",
+        "portal_5",
+        "portal_6",
+        "portal_7",
+        "portal_8",
+        "portal_9",
+        "portal_10",
+    ];
+    const GIANT: [&str; 3] = ["giant_portal_1", "giant_portal_2", "giant_portal_3"];
+    let chosen = if setups.len() > 1 {
+        let total: f32 = setups.iter().map(|s| s.weight).sum();
+        let mut pick = ctx.random.next_float();
+        let mut chosen = None;
+        for s in setups {
+            pick -= s.weight / total;
+            if pick < 0.0 {
+                chosen = Some(s);
+                break;
+            }
+        }
+        chosen.expect("ruined_portal: сумма весов")
+    } else {
+        &setups[0]
+    };
+    let setup = chosen.clone();
+    let sample = |random: &mut WorldgenRandom<LegacyRandom>, limit: f32| {
+        if limit == 0.0 {
+            false
+        } else if limit == 1.0 {
+            true
+        } else {
+            random.next_float() < limit
+        }
+    };
+    let air_pocket = sample(&mut ctx.random, setup.air_pocket_probability);
+    let name = if ctx.random.next_float() < 0.05 {
+        GIANT[ctx.random.next_int_bounded(GIANT.len() as i32) as usize]
+    } else {
+        PORTALS[ctx.random.next_int_bounded(PORTALS.len() as i32) as usize]
+    };
+    let id = format!("minecraft:ruined_portal/{name}");
+    let template = ctx.generator.template(&id);
+    let rotation = Rotation::random(&mut ctx.random);
+    let mirror = if ctx.random.next_float() < 0.5 {
+        Mirror::None
+    } else {
+        Mirror::FrontBack
+    };
+    let size = template.size();
+    let pivot = (size.0 / 2, 0, size.2 / 2);
+    let base = (ctx.chunk_x * 16, 0, ctx.chunk_z * 16);
+    let b = template.bounding_box_with(base, rotation, pivot, mirror);
+    let bb = BoundingBox::new(b.min.0, b.min.1, b.min.2, b.max.0, b.max.1, b.max.2);
+    let center = bb.center();
+    let map = if setup.placement == VerticalPlacement::OnOceanFloor {
+        Heightmap::OceanFloorWg
+    } else {
+        Heightmap::WorldSurfaceWg
+    };
+    let surface_y = ctx.generator.base_height(center.0, center.2, map) - 1;
+    let projected_y = find_suitable_y(
+        ctx,
+        setup.placement,
+        air_pocket,
+        surface_y,
+        bb.y_span(),
+        &bb,
+        map,
+    );
+    let origin = (base.0, projected_y, base.2);
+    Some(Stub {
+        position: origin,
+        build: Box::new(move |ctx, builder| {
+            let biome = ctx
+                .generator
+                .noise_biome(origin.0 >> 2, origin.1 >> 2, origin.2 >> 2);
+            let cold = setup.can_be_cold && ctx.generator.cold_enough_to_snow(biome, origin);
+            let properties = PortalProperties {
+                cold,
+                mossiness: setup.mossiness,
+                air_pocket,
+                overgrown: setup.overgrown,
+                vines: setup.vines,
+                replace_with_blackstone: setup.replace_with_blackstone,
+            };
+            builder.add(Piece::template(
+                "rupo",
+                0,
+                &template,
+                &id,
+                origin,
+                rotation,
+                mirror,
+                pivot,
+                TemplateExtra::RuinedPortal {
+                    placement: setup.placement,
+                    properties,
+                },
+            ));
+        }),
+    })
+}
+
+/// `RuinedPortalStructure.findSuitableY` (без Нижнего мира).
+fn find_suitable_y(
+    ctx: &mut GenContext,
+    placement: VerticalPlacement,
+    _air_pocket: bool,
+    surface_y: i32,
+    y_span: i32,
+    bb: &BoundingBox,
+    map: Heightmap,
+) -> i32 {
+    let min_y = ctx.generator.min_y() + 15;
+    let within = |random: &mut WorldgenRandom<LegacyRandom>, min_preferred: i32, max: i32| {
+        if min_preferred < max {
+            next_int_between(random, min_preferred, max)
+        } else {
+            max
+        }
+    };
+    let new_y = match placement {
+        VerticalPlacement::InMountain => within(&mut ctx.random, 70, surface_y - y_span),
+        VerticalPlacement::Underground => within(&mut ctx.random, min_y, surface_y - y_span),
+        VerticalPlacement::PartlyBuried => {
+            surface_y - y_span + next_int_between(&mut ctx.random, 2, 8)
+        }
+        VerticalPlacement::InNether => unreachable!("ruined_portal в Нижнем мире не поддержан"),
+        _ => surface_y,
+    };
+    let corners = [
+        (bb.min_x, bb.min_z),
+        (bb.max_x, bb.min_z),
+        (bb.min_x, bb.max_z),
+        (bb.max_x, bb.max_z),
+    ];
+    let columns: Vec<Vec<u16>> = corners
+        .iter()
+        .map(|&(x, z)| ctx.generator.base_column(x, z))
+        .collect();
+    let (air, water, lava) = ctx.generator.fluid_ids();
+    let opaque = |state: u16| match map {
+        Heightmap::OceanFloorWg => state != air && state != water && state != lava,
+        _ => state != air,
+    };
+    let base_y = ctx.generator.min_y();
+    let mut projected_y = new_y;
+    while projected_y > min_y {
+        let mut solid = 0;
+        for column in &columns {
+            let idx = projected_y - base_y;
+            let state = if idx >= 0 && (idx as usize) < column.len() {
+                column[idx as usize]
+            } else {
+                air
+            };
+            if opaque(state) {
+                solid += 1;
+                if solid == 3 {
+                    return projected_y;
+                }
+            }
+        }
+        projected_y -= 1;
+    }
+    projected_y
 }
 
 /// `Util.getRandom(array, random)`.

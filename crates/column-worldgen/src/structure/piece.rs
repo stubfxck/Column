@@ -49,6 +49,46 @@ pub enum TemplateExtra {
         cold: bool,
         large: bool,
     },
+    RuinedPortal {
+        placement: VerticalPlacement,
+        properties: PortalProperties,
+    },
+}
+
+/// `RuinedPortalPiece.VerticalPlacement`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VerticalPlacement {
+    OnLandSurface,
+    PartlyBuried,
+    OnOceanFloor,
+    InMountain,
+    Underground,
+    InNether,
+}
+
+impl VerticalPlacement {
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "on_land_surface" => Self::OnLandSurface,
+            "partly_buried" => Self::PartlyBuried,
+            "on_ocean_floor" => Self::OnOceanFloor,
+            "in_mountain" => Self::InMountain,
+            "underground" => Self::Underground,
+            "in_nether" => Self::InNether,
+            _ => return None,
+        })
+    }
+}
+
+/// `RuinedPortalPiece.Properties`.
+#[derive(Debug, Clone, Copy)]
+pub struct PortalProperties {
+    pub cold: bool,
+    pub mossiness: f32,
+    pub air_pocket: bool,
+    pub overgrown: bool,
+    pub vines: bool,
+    pub replace_with_blackstone: bool,
 }
 
 impl Piece {

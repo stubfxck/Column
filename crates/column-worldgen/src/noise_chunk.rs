@@ -1254,20 +1254,20 @@ impl<'a> NoiseChunk<'a> {
 }
 
 impl<'a> NoiseChunk<'a> {
-    /// `NoiseBasedChunkGenerator.iterateNoiseColumn` с проверкой `tester`: высота первого сверху
-    /// блока, для которого `tester` истинно (`y + 1`); `None`, если такого нет.
-    pub fn column_height(
+    /// `NoiseBasedChunkGenerator.iterateNoiseColumn`: обходит столбец сверху вниз,
+    /// `visit(y, состояние)` возвращает `true`, чтобы остановиться.
+    fn iterate_column(
         world: &'a WorldNoise,
         block_x: i32,
         block_z: i32,
-        tester: &dyn Fn(BlockId) -> bool,
-    ) -> Option<i32> {
+        mut visit: impl FnMut(i32, BlockId) -> bool,
+    ) {
         let s = &world.settings;
         let (cw, ch) = (s.cell_width(), s.cell_height());
         let cell_min_y = s.min_y.div_euclid(ch);
         let cell_count_y = s.height.div_euclid(ch);
         if cell_count_y <= 0 {
-            return None;
+            return;
         }
         let first_x = block_x.div_euclid(cw) * cw;
         let first_z = block_z.div_euclid(cw) * cw;
@@ -1277,7 +1277,7 @@ impl<'a> NoiseChunk<'a> {
         chunk.initialize_for_first_cell_x();
         chunk.advance_cell_x(0);
         let default_block = world.states.default_block;
-        for cell_y in (0..cell_count_y).rev() {
+        'cells: for cell_y in (0..cell_count_y).rev() {
             chunk.select_cell_yz(cell_y, 0);
             for y_in_cell in (0..ch).rev() {
                 let pos_y = (cell_min_y + cell_y) * ch + y_in_cell;
@@ -1285,14 +1285,42 @@ impl<'a> NoiseChunk<'a> {
                 chunk.update_for_x(block_x, factor_x);
                 chunk.update_for_z(block_z, factor_z);
                 let state = chunk.interpolated_state().unwrap_or(default_block);
-                if tester(state) {
-                    chunk.stop_interpolation();
-                    return Some(pos_y + 1);
+                if visit(pos_y, state) {
+                    break 'cells;
                 }
             }
         }
         chunk.stop_interpolation();
-        None
+    }
+
+    /// Высота первого сверху блока, для которого `tester` истинно (`y + 1`); `None`, если нет.
+    pub fn column_height(
+        world: &'a WorldNoise,
+        block_x: i32,
+        block_z: i32,
+        tester: &dyn Fn(BlockId) -> bool,
+    ) -> Option<i32> {
+        let mut found = None;
+        Self::iterate_column(world, block_x, block_z, |y, state| {
+            if tester(state) {
+                found = Some(y + 1);
+                true
+            } else {
+                false
+            }
+        });
+        found
+    }
+
+    /// `getBaseColumn`: состояния столбца снизу вверх, начиная с `min_y` (`NoiseColumn`).
+    pub fn base_column(world: &'a WorldNoise, block_x: i32, block_z: i32) -> Vec<BlockId> {
+        let mut out = vec![world.states.air; world.settings.height.max(0) as usize];
+        let min_y = world.settings.min_y;
+        Self::iterate_column(world, block_x, block_z, |y, state| {
+            out[(y - min_y) as usize] = state;
+            false
+        });
+        out
     }
 }
 

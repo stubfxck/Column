@@ -1,7 +1,7 @@
 //! Сверка размещения структур с настоящим кодом ванили (`tools/oracle/StructureOracle`).
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use column_worldgen::biome_source::{ClimateSampler, MultiNoiseBiomes};
 use column_worldgen::climate::Searcher;
@@ -379,10 +379,24 @@ fn forced_starts_match_vanilla() {
         }
     }
     eprintln!("проверено позиций: {checked}");
+    // По три примера на каждую структуру: общий список легко забивается одной структурой.
+    let mut per_id: BTreeMap<String, (usize, Vec<String>)> = BTreeMap::new();
+    for line in &bad {
+        let id = line.split('"').nth(1).unwrap_or("?").to_string();
+        let entry = per_id.entry(id).or_default();
+        entry.0 += 1;
+        if entry.1.len() < 3 {
+            entry.1.push(line.clone());
+        }
+    }
+    let report: Vec<String> = per_id
+        .iter()
+        .map(|(id, (n, ex))| format!("{id}: {n}\n  {}", ex.join("\n  ")))
+        .collect();
     assert!(
         bad.is_empty(),
         "расхождения ({}):\n{}",
         bad.len(),
-        bad[..bad.len().min(20)].join("\n")
+        report.join("\n")
     );
 }

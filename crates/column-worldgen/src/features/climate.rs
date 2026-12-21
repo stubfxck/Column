@@ -37,6 +37,19 @@ impl Climate {
     }
 }
 
+impl Climate {
+    /// `Biome.coldEnoughToSnow`.
+    pub fn cold_enough_to_snow(
+        &self,
+        noise: &ClimateNoise,
+        biome_info: &PerlinSimplexNoise,
+        pos: (i32, i32, i32),
+        sea: i32,
+    ) -> bool {
+        temperature(noise, biome_info, self, pos, sea) < 0.15f32
+    }
+}
+
 /// Шумы температуры (`TEMPERATURE_NOISE`, `FROZEN_TEMPERATURE_NOISE`).
 pub struct ClimateNoise {
     temperature: PerlinSimplexNoise,
@@ -59,21 +72,19 @@ impl Default for ClimateNoise {
 }
 
 /// `Biome.getHeightAdjustedTemperature` (кэш ванили лишь запоминает результат).
-fn temperature(shared: &PlaceShared, c: &Climate, (x, y, z): (i32, i32, i32), sea: i32) -> f32 {
+fn temperature(
+    noise: &ClimateNoise,
+    biome_info: &PerlinSimplexNoise,
+    c: &Climate,
+    (x, y, z): (i32, i32, i32),
+    sea: i32,
+) -> f32 {
     let mut t = c.temperature;
     if c.frozen {
-        let large = shared
-            .climate_noise
-            .frozen
-            .value(x as f64 * 0.05, z as f64 * 0.05, false)
-            * 7.0;
-        let edge = shared
-            .biome_info
-            .value(x as f64 * 0.2, z as f64 * 0.2, false);
+        let large = noise.frozen.value(x as f64 * 0.05, z as f64 * 0.05, false) * 7.0;
+        let edge = biome_info.value(x as f64 * 0.2, z as f64 * 0.2, false);
         if large + edge < 0.3 {
-            let small = shared
-                .biome_info
-                .value(x as f64 * 0.09, z as f64 * 0.09, false);
+            let small = biome_info.value(x as f64 * 0.09, z as f64 * 0.09, false);
             if small < 0.8 {
                 t = 0.2f32;
             }
@@ -81,7 +92,7 @@ fn temperature(shared: &PlaceShared, c: &Climate, (x, y, z): (i32, i32, i32), se
     }
     let snow_level = sea + 17;
     if y > snow_level {
-        let v = (shared.climate_noise.temperature.value(
+        let v = (noise.temperature.value(
             (x as f32 / 8.0f32) as f64,
             (z as f32 / 8.0f32) as f64,
             false,
@@ -93,7 +104,7 @@ fn temperature(shared: &PlaceShared, c: &Climate, (x, y, z): (i32, i32, i32), se
 }
 
 fn warm_enough_to_rain(shared: &PlaceShared, c: &Climate, pos: (i32, i32, i32), sea: i32) -> bool {
-    temperature(shared, c, pos, sea) >= 0.15f32
+    temperature(&shared.climate_noise, &shared.biome_info, c, pos, sea) >= 0.15f32
 }
 
 /// `Biome.shouldFreeze(level, pos, checkNeighbors)`; свет блоков на стадии FEATURES равен нулю.

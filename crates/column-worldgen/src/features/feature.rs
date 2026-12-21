@@ -6,9 +6,11 @@ use serde_json::Value;
 
 use super::FRandom;
 use super::ice::{BlueIce, Iceberg, Spike, UnderwaterMagma};
+use super::lake::Lake;
 use super::level::FeatureLevel;
 use super::loader::Loader;
 use super::misc::{Bamboo, BlockBlob, DesertWell, FreezeTopLayer, HugeMushroom, Vines};
+use super::monster_room::MonsterRoom;
 use super::multiface::MultifaceGrowth;
 use super::ore::{OreConfig, place_ore, place_scattered_ore};
 use super::placement::{PlaceShared, PlacedFeature};
@@ -37,6 +39,8 @@ pub enum ConfiguredFeature {
     DesertWell(DesertWell),
     Bamboo(Bamboo),
     HugeMushroom(HugeMushroom),
+    Lake(Lake),
+    MonsterRoom(MonsterRoom),
     MultifaceGrowth(MultifaceGrowth),
     BlueIce(BlueIce),
     Spike(Spike),
@@ -90,6 +94,8 @@ impl ConfiguredFeature {
             "minecraft:huge_brown_mushroom" => {
                 Self::HugeMushroom(HugeMushroom::parse(blocks, config, false)?)
             }
+            "minecraft:lake" => Self::Lake(Lake::parse(blocks, config)?),
+            "minecraft:monster_room" => Self::MonsterRoom(MonsterRoom::new(blocks)?),
             "minecraft:multiface_growth" => {
                 Self::MultifaceGrowth(MultifaceGrowth::parse(blocks, config)?)
             }
@@ -169,6 +175,8 @@ impl ConfiguredFeature {
             Self::DesertWell(c) => c.place(level, random, origin),
             Self::Bamboo(c) => c.place(level, random, origin),
             Self::HugeMushroom(c) => c.place(level, random, origin),
+            Self::Lake(c) => c.place(shared, level, random, origin),
+            Self::MonsterRoom(c) => c.place(level, random, origin),
             Self::MultifaceGrowth(c) => c.place(level, random, origin),
             Self::BlueIce(c) => c.place(level, random, origin),
             Self::Spike(c) => c.place(level, random, origin),

@@ -336,6 +336,8 @@ final class FeatureOracle {
             || f instanceof net.minecraft.world.level.levelgen.feature.HugeRedMushroomFeature
             || f instanceof net.minecraft.world.level.levelgen.feature.HugeBrownMushroomFeature
             || f instanceof net.minecraft.world.level.levelgen.feature.VegetationPatchFeature
+            || f instanceof net.minecraft.world.level.levelgen.feature.LakeFeature
+            || f instanceof net.minecraft.world.level.levelgen.feature.MonsterRoomFeature
             || f instanceof net.minecraft.world.level.levelgen.feature.MultifaceGrowthFeature
             || f instanceof net.minecraft.world.level.levelgen.feature.BlueIceFeature
             || f instanceof net.minecraft.world.level.levelgen.feature.SpikeFeature

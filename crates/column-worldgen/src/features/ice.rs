@@ -121,6 +121,7 @@ impl Spike {
         }
     }
 
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn place(&self, level: &mut FeatureLevel, random: &mut FRandom, origin: Pos) -> bool {
         let (ox, mut oy, oz) = origin;
         while level.is_air(ox, oy, oz) && oy > level.min_y() + 2 {

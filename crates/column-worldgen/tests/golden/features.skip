@@ -1,12 +1,7 @@
 minecraft:amethyst_geode
-minecraft:blue_ice
 minecraft:dripstone_cluster
 minecraft:fossil_lower
 minecraft:fossil_upper
-minecraft:glow_lichen
-minecraft:ice_spike
-minecraft:iceberg_blue
-minecraft:iceberg_packed
 minecraft:lake_lava_surface
 minecraft:lake_lava_underground
 minecraft:large_dripstone
@@ -16,9 +11,7 @@ minecraft:pointed_dripstone
 minecraft:rooted_azalea_tree
 minecraft:rooted_sulfur_spring
 minecraft:sculk_patch_deep_dark
-minecraft:sculk_vein
 minecraft:sulfur_pool
 minecraft:sulfur_spike
 minecraft:sulfur_spike_cluster
-minecraft:underwater_magma
 minecraft:warm_ocean_vegetation

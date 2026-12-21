@@ -5,9 +5,11 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::FRandom;
+use super::ice::{BlueIce, Iceberg, Spike, UnderwaterMagma};
 use super::level::FeatureLevel;
 use super::loader::Loader;
 use super::misc::{Bamboo, BlockBlob, DesertWell, FreezeTopLayer, HugeMushroom, Vines};
+use super::multiface::MultifaceGrowth;
 use super::ore::{OreConfig, place_ore, place_scattered_ore};
 use super::placement::{PlaceShared, PlacedFeature};
 use super::simple::{BlockColumn, Disk, Kelp, SeaPickle, Seagrass, SimpleBlock, Spring};
@@ -35,6 +37,11 @@ pub enum ConfiguredFeature {
     DesertWell(DesertWell),
     Bamboo(Bamboo),
     HugeMushroom(HugeMushroom),
+    MultifaceGrowth(MultifaceGrowth),
+    BlueIce(BlueIce),
+    Spike(Spike),
+    Iceberg(Box<Iceberg>),
+    UnderwaterMagma(UnderwaterMagma),
     VegetationPatch(Box<VegetationPatch>),
     Tree(Box<TreeConfig>),
     FallenTree(Box<FallenTree>),
@@ -82,6 +89,15 @@ impl ConfiguredFeature {
             }
             "minecraft:huge_brown_mushroom" => {
                 Self::HugeMushroom(HugeMushroom::parse(blocks, config, false)?)
+            }
+            "minecraft:multiface_growth" => {
+                Self::MultifaceGrowth(MultifaceGrowth::parse(blocks, config)?)
+            }
+            "minecraft:blue_ice" => Self::BlueIce(BlueIce::new(blocks)?),
+            "minecraft:spike" => Self::Spike(Spike::parse(blocks, config)?),
+            "minecraft:iceberg" => Self::Iceberg(Box::new(Iceberg::parse(blocks, config)?)),
+            "minecraft:underwater_magma" => {
+                Self::UnderwaterMagma(UnderwaterMagma::parse(blocks, config)?)
             }
             "minecraft:vegetation_patch" => {
                 Self::VegetationPatch(Box::new(VegetationPatch::parse(loader, config, false)?))
@@ -153,6 +169,11 @@ impl ConfiguredFeature {
             Self::DesertWell(c) => c.place(level, random, origin),
             Self::Bamboo(c) => c.place(level, random, origin),
             Self::HugeMushroom(c) => c.place(level, random, origin),
+            Self::MultifaceGrowth(c) => c.place(level, random, origin),
+            Self::BlueIce(c) => c.place(level, random, origin),
+            Self::Spike(c) => c.place(level, random, origin),
+            Self::Iceberg(c) => c.place(level, random, origin),
+            Self::UnderwaterMagma(c) => c.place(level, random, origin),
             Self::VegetationPatch(c) => c.place(shared, level, random, origin),
             Self::Tree(c) => c.place(shared, level, random, origin),
             Self::FallenTree(c) => c.place(shared, level, random, origin),

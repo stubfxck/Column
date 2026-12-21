@@ -16,7 +16,8 @@ final class BlockFlagsDump {
     * 12 коллизия — полный блок, 13 блок-сущность, 14 у коллизии непустая верхняя грань; биты 16..19 — свечение;
     * 20..23 — опорная грань север, юг, запад, восток, 24 жидкость полная (`isFull`);
     * 25..30 — полная грань опорной формы или коллизии вниз, вверх, север, юг, запад, восток (`isFaceFull`),
-    * 31 — полная верхняя грань коллизии, 32 и 33 — опорная грань по центру сверху и снизу (`SupportType.CENTER`).
+    * 31 — полная верхняя грань коллизии, 32 и 33 — опорная грань по центру сверху и снизу (`SupportType.CENTER`),
+    * 34..39 — окклюзионная форма грани — полный блок (вниз, вверх, север, юг, запад, восток).
     */
    static void dump(Path file) throws IOException {
       OracleWorld.boot();
@@ -57,6 +58,12 @@ final class BlockFlagsDump {
          f |= (long)state.getLightEmission() << 16;
          if (state.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.UP, SupportType.CENTER)) f |= 1L << 32;
          if (state.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.DOWN, SupportType.CENTER)) f |= 1L << 33;
+         {
+            Direction[] order = {Direction.DOWN, Direction.UP, Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST};
+            for (int i = 0; i < 6; i++) {
+               if (Block.isShapeFullBlock(state.getFaceOcclusionShape(order[i]))) f |= 1L << (34 + i);
+            }
+         }
          sb.append(String.format("%x%n", f));
       }
       Files.createDirectories(file.getParent());

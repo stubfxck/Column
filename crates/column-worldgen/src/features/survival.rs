@@ -84,6 +84,28 @@ pub fn is_supported(data: &BlockData, state: StateId) -> bool {
     rule_of(&data.reg.block_of(state).kind).is_some()
 }
 
+/// Шесть направлений в порядке `Direction.values()`: вниз, вверх, север, юг, запад, восток.
+pub const DIRECTIONS: [(i32, i32, i32); 6] = [
+    (0, -1, 0),
+    (0, 1, 0),
+    (0, 0, -1),
+    (0, 0, 1),
+    (-1, 0, 0),
+    (1, 0, 0),
+];
+
+/// Имя свойства грани многогранного блока.
+pub fn face_name(d: (i32, i32, i32)) -> &'static str {
+    match d {
+        (0, -1, 0) => "down",
+        (0, 1, 0) => "up",
+        (0, 0, -1) => "north",
+        (0, 0, 1) => "south",
+        (-1, 0, 0) => "west",
+        _ => "east",
+    }
+}
+
 /// Индекс направления для таблицы `flag::FACE_FULL`: вниз, вверх, север, юг, запад, восток.
 pub fn face_index(d: (i32, i32, i32)) -> usize {
     match d {

@@ -113,6 +113,22 @@ fn update_shape(
                 data.air
             }
         }
+        // `MangrovePropaguleBlock.updateShape`: висячий росток без опоры сверху исчезает.
+        "minecraft:mangrove_propagule" => {
+            if dir == (0, 1, 0) && !survival::can_survive(level, state, pos.0, pos.1, pos.2) {
+                data.air
+            } else {
+                state
+            }
+        }
+        // `HangingMossBlock.updateShape`: кончик — если снизу не такой же блок.
+        "minecraft:hanging_moss" => {
+            let below = level.get(pos.0, pos.1 - 1, pos.2);
+            let same = data.reg.block_index_of(below) == data.reg.block_index_of(state);
+            data.reg
+                .with_property(state, "tip", if same { "false" } else { "true" })
+                .unwrap_or(state)
+        }
         "minecraft:double_plant" | "minecraft:tall_flower" => {
             let lower = data.reg.property(state, "half") == Some("lower");
             let same_block = data.reg.block_index_of(nstate) == data.reg.block_index_of(state);

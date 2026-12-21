@@ -44,6 +44,20 @@ pub mod flag {
     /// `isFaceSturdy(UP, CENTER)` и `isFaceSturdy(DOWN, CENTER)`.
     pub const STURDY_UP_CENTER: u64 = 1 << 32;
     pub const STURDY_DOWN_CENTER: u64 = 1 << 33;
+    /// Окклюзионная форма грани — полный блок (`isShapeFullBlock(getFaceOcclusionShape(dir))`):
+    /// вниз, вверх, север, юг, запад, восток.
+    /// Опорная (`SupportType.FULL`) грань блока в направлении `d`.
+    pub fn sturdy_face(d: (i32, i32, i32)) -> u64 {
+        match d {
+            (0, 1, 0) => STURDY_UP,
+            (0, -1, 0) => STURDY_DOWN,
+            (0, 0, -1) => STURDY_NORTH,
+            (0, 0, 1) => STURDY_SOUTH,
+            (-1, 0, 0) => STURDY_WEST,
+            _ => STURDY_EAST,
+        }
+    }
+    pub const OCCLUDES: [u64; 6] = [1 << 34, 1 << 35, 1 << 36, 1 << 37, 1 << 38, 1 << 39];
 }
 
 /// Общие данные блоков для фич: реестр, флаги и кэш тегов.

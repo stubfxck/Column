@@ -2,10 +2,12 @@
 
 pub mod climate;
 pub mod feature;
+pub mod ice;
 pub mod jset;
 pub mod level;
 pub mod loader;
 pub mod misc;
+pub mod multiface;
 pub mod ore;
 pub mod placement;
 pub mod predicate;

@@ -401,9 +401,22 @@ pub struct NoiseChunk<'a> {
     filling_cell: bool,
     preliminary: HashMap<(i32, i32), i32>,
     aquifer: Aquifer,
+    /// Подгонка рельефа под структуры; без неё добавка равна нулю.
+    beard: Option<std::sync::Arc<crate::structure::beardifier::Beardifier>>,
 }
 
 impl<'a> NoiseChunk<'a> {
+    /// Подключает `Beardifier` чанка (`NoiseChunk.forChunk` с бородой из структур).
+    pub fn with_beardifier(
+        mut self,
+        beard: std::sync::Arc<crate::structure::beardifier::Beardifier>,
+    ) -> Self {
+        if !beard.is_empty() {
+            self.beard = Some(beard);
+        }
+        self
+    }
+
     pub fn new(world: &'a WorldNoise, chunk_x: i32, chunk_z: i32) -> Self {
         Self::with_origin(
             world,
@@ -447,6 +460,7 @@ impl<'a> NoiseChunk<'a> {
             interpolating: false,
             filling_cell: false,
             preliminary: HashMap::new(),
+            beard: None,
             aquifer: Aquifer {
                 enabled: s.aquifers_enabled,
                 min_grid_x: 0,
@@ -718,8 +732,13 @@ impl<'a> NoiseChunk<'a> {
                 self.in_cell_x = x_in_cell;
                 for z_in_cell in 0..self.cell_width {
                     self.in_cell_z = z_in_cell;
-                    // `add(final_density, beardifier)`, бородач пока пуст (0.0).
-                    let v = self.eval(final_density, self.here()) + 0.0;
+                    // `add(final_density, beardifier)`.
+                    let here = self.here();
+                    let beard = self
+                        .beard
+                        .as_ref()
+                        .map_or(0.0, |b| b.compute(here.x, here.y, here.z));
+                    let v = self.eval(final_density, here) + beard;
                     self.cell_values[index] = v;
                     index += 1;
                 }

@@ -10,6 +10,7 @@ use column_worldgen::features::level::BlockData;
 use column_worldgen::features::providers::Vertical;
 use column_worldgen::noise_chunk::{NoiseChunk, WorldNoise};
 use column_worldgen::pipeline::Pipeline;
+use column_worldgen::structure::world::StructureWorld;
 use column_worldgen::surface::SurfaceWorld;
 
 #[test]
@@ -36,6 +37,7 @@ fn parallel_equals_sequential() {
     let surface =
         SurfaceWorld::new(&data, "minecraft:overworld", &mut world, seed, &biomes).unwrap();
     let carvers = Carvers::new(&data, &mut world, seed, &biomes).unwrap();
+    let structures = StructureWorld::new(&data, &world, &biomes, seed).unwrap();
     let pipeline = Pipeline {
         world: &world,
         surface: &surface,
@@ -46,17 +48,36 @@ fn parallel_equals_sequential() {
         vert,
         seed,
         sea_level: 63,
+        structures: Some((&structures, &data)),
         timing: Default::default(),
     };
+    // Область рядом с постройкой: берём чанк из эталона бороды (деревня или аванпост).
+    let golden = std::fs::read_to_string(format!(
+        "{}/tests/golden/beard.txt",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let (bx, bz) = golden
+        .lines()
+        .filter(|l| l.starts_with("beard 12345 "))
+        .map(|l| {
+            let mut it = l.split_whitespace().skip(2);
+            (
+                it.next().unwrap().parse::<i32>().unwrap(),
+                it.next().unwrap().parse::<i32>().unwrap(),
+            )
+        })
+        .next()
+        .unwrap();
     // Порядок «по строкам» плюс несколько чанков вразнобой: пересечения областей есть и у соседей,
     // и у чанков через один.
     let mut order = Vec::new();
     for z in 0..4 {
         for x in 0..4 {
-            order.push((x, z));
+            order.push((bx + x, bz + z));
         }
     }
-    order.extend([(6, 1), (5, 5), (-2, 2)]);
+    order.extend([(bx + 6, bz + 1), (bx + 5, bz + 5), (bx - 2, bz + 2)]);
     let t = Instant::now();
     let want = pipeline.generate_sequential(&order);
     let sequential = t.elapsed();
@@ -113,6 +134,7 @@ fn scaling() {
         vert,
         seed,
         sea_level: 63,
+        structures: None,
         timing: Default::default(),
     };
 
@@ -216,6 +238,7 @@ fn stage_profile() {
         vert,
         seed,
         sea_level: 63,
+        structures: None,
         timing: Default::default(),
     };
 

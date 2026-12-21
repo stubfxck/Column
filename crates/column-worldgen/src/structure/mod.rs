@@ -1,6 +1,7 @@
 //! Структуры: размещение (`structure_set`), старты и части.
 
 pub mod bbox;
+pub mod beardifier;
 pub mod generate;
 pub mod jigsaw;
 pub mod mansion;
@@ -8,3 +9,4 @@ pub mod mineshaft;
 pub mod piece;
 pub mod placement;
 pub mod stronghold;
+pub mod world;

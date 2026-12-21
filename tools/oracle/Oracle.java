@@ -311,9 +311,10 @@ public class Oracle {
    static class OracleChunk extends net.minecraft.world.level.levelgen.NoiseChunk {
       OracleChunk(int cellCountXZ, RandomState rs, int minX, int minZ,
                   net.minecraft.world.level.levelgen.NoiseSettings ns, NoiseGeneratorSettings settings,
-                  net.minecraft.world.level.levelgen.Aquifer.FluidPicker picker) {
+                  net.minecraft.world.level.levelgen.Aquifer.FluidPicker picker,
+                  net.minecraft.world.level.levelgen.Beardifier beard) {
          super(cellCountXZ, rs, minX, minZ, ns,
-               net.minecraft.world.level.levelgen.Beardifier.EMPTY, settings, picker,
+               beard, settings, picker,
                net.minecraft.world.level.levelgen.blending.Blender.empty());
       }
 
@@ -354,10 +355,14 @@ public class Oracle {
 
    /** Заполняет чанк блоками стадии noise ровно как `doFill`: индекс `((y - minY) << 8) | (z << 4) | x`. */
    static Filled fillChunk(RandomState rs, NoiseGeneratorSettings settings, net.minecraft.world.level.levelgen.Aquifer.FluidPicker picker, int chunkX, int chunkZ) {
+      return fillChunk(rs, settings, picker, chunkX, chunkZ, net.minecraft.world.level.levelgen.Beardifier.EMPTY);
+   }
+
+   static Filled fillChunk(RandomState rs, NoiseGeneratorSettings settings, net.minecraft.world.level.levelgen.Aquifer.FluidPicker picker, int chunkX, int chunkZ, net.minecraft.world.level.levelgen.Beardifier beard) {
       net.minecraft.world.level.levelgen.NoiseSettings ns = settings.noiseSettings();
       int minX = chunkX * 16;
       int minZ = chunkZ * 16;
-      OracleChunk nc = new OracleChunk(16 / ns.getCellWidth(), rs, minX, minZ, ns, settings, picker);
+      OracleChunk nc = new OracleChunk(16 / ns.getCellWidth(), rs, minX, minZ, ns, settings, picker, beard);
       int cellW = ns.getCellWidth();
       int cellH = ns.getCellHeight();
       int cellMinY = Mth.floorDiv(ns.minY(), cellH);
@@ -528,6 +533,19 @@ public class Oracle {
       Files.createDirectories(dir);
       if ("structures".equals(System.getenv("ORACLE_ONLY"))) {
          structuresOnly(dir);
+         return;
+      }
+      if ("beard".equals(System.getenv("ORACLE_ONLY"))) {
+         try {
+            StructureOracle.beard((head, values) -> {
+               List<Long> list = new ArrayList<>();
+               for (long v : values) list.add(v);
+               emit(head, list);
+            });
+         } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+         }
+         Files.writeString(dir.resolve("beard.txt"), OUT.toString());
          return;
       }
       if ("features".equals(System.getenv("ORACLE_ONLY"))) {

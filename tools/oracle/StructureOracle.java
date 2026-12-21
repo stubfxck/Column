@@ -157,6 +157,85 @@ final class StructureOracle {
       }
    }
 
+   /** Менеджер структур над готовым списком стартов: ссылки считаются как `createReferences`. */
+   static class ListedStructures extends net.minecraft.world.level.StructureManager {
+      final java.util.List<net.minecraft.world.level.levelgen.structure.StructureStart> all;
+      ListedStructures(java.util.List<net.minecraft.world.level.levelgen.structure.StructureStart> all, long seed) {
+         super(null, new net.minecraft.world.level.levelgen.WorldOptions(seed, true, false), null);
+         this.all = all;
+      }
+
+      @Override
+      public java.util.List<net.minecraft.world.level.levelgen.structure.StructureStart> startsForStructure(ChunkPos pos,
+            java.util.function.Predicate<net.minecraft.world.level.levelgen.structure.Structure> matcher) {
+         var out = new ArrayList<net.minecraft.world.level.levelgen.structure.StructureStart>();
+         for (var start : all) {
+            if (start.isValid() && matcher.test(start.getStructure())
+               && start.getBoundingBox().intersects(pos.getMinBlockX(), pos.getMinBlockZ(), pos.getMinBlockX() + 15, pos.getMinBlockZ() + 15)) out.add(start);
+         }
+         return out;
+      }
+   }
+
+   /** Стадия noise с настоящей бородой: чанки вокруг стартов с подгонкой рельефа. */
+   static void beard(BiConsumer<String, long[]> emit) throws ReflectiveOperationException {
+      OracleWorld.boot();
+      var f = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+      f.setAccessible(true);
+      var unsafe = (sun.misc.Unsafe) f.get(null);
+      var templates = (net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager) FeatureOracle.structureManager(unsafe);
+      int radius = Integer.parseInt(System.getenv().getOrDefault("BEARD_RADIUS", "40"));
+      int perStructure = Integer.parseInt(System.getenv().getOrDefault("BEARD_PER", "2"));
+      emit.accept("radius", new long[]{radius});
+      for (long seed : new long[]{0L, 12345L, -987654321L}) {
+         var s = setup(seed);
+         var factory = net.minecraft.world.level.chunk.PalettedContainerFactory.create(s.reg());
+         var height = net.minecraft.world.level.LevelHeightAccessor.create(-64, 384);
+         var manager = new net.minecraft.world.level.StructureManager(null, new net.minecraft.world.level.levelgen.WorldOptions(seed, true, false), null);
+         var all = new ArrayList<net.minecraft.world.level.levelgen.structure.StructureStart>();
+         for (int cx = -radius; cx <= radius; cx++) {
+            for (int cz = -radius; cz <= radius; cz++) {
+               boolean any = false;
+               for (var set : s.state().possibleStructureSets()) {
+                  if (set.value().placement().isStructureChunk(s.state(), cx, cz)) { any = true; break; }
+               }
+               if (!any) continue;
+               var chunk = new net.minecraft.world.level.chunk.ProtoChunk(new ChunkPos(cx, cz), net.minecraft.world.level.chunk.UpgradeData.EMPTY, height, factory, null);
+               s.generator().createStructures(s.reg(), s.state(), manager, chunk, templates, net.minecraft.world.level.Level.OVERWORLD);
+               all.addAll(chunk.getAllStarts().values());
+            }
+         }
+         var listed = new ListedStructures(all, seed);
+         var settings = s.reg().lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
+         var ns = settings.noiseSettings();
+         var lava = net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState();
+         int seaLevel = settings.seaLevel();
+         var lavaStatus = new net.minecraft.world.level.levelgen.Aquifer.FluidStatus(-54, lava);
+         var seaStatus = new net.minecraft.world.level.levelgen.Aquifer.FluidStatus(seaLevel, settings.defaultFluid());
+         net.minecraft.world.level.levelgen.Aquifer.FluidPicker picker = (x, y, z) -> y < Math.min(-54, seaLevel) ? lavaStatus : seaStatus;
+         var reg = s.reg().lookupOrThrow(Registries.STRUCTURE);
+         var taken = new java.util.TreeMap<String, Integer>();
+         var chunks = new java.util.TreeSet<Long>();
+         for (var start : all) {
+            if (!start.isValid() || start.getStructure().terrainAdaptation() == net.minecraft.world.level.levelgen.structure.TerrainAdjustment.NONE) continue;
+            String id = reg.getKey(start.getStructure()).toString();
+            if (taken.merge(id, 1, Integer::sum) > perStructure) continue;
+            var bb = start.getBoundingBox();
+            int x0 = Math.max(bb.minX() >> 4, (bb.minX() >> 4) + (((bb.maxX() >> 4) - (bb.minX() >> 4)) / 2) - 3) - 1;
+            int z0 = Math.max(bb.minZ() >> 4, (bb.minZ() >> 4) + (((bb.maxZ() >> 4) - (bb.minZ() >> 4)) / 2) - 3) - 1;
+            for (int x = x0; x <= x0 + 7; x++) for (int z = z0; z <= z0 + 7; z++) chunks.add(ChunkPos.pack(x, z));
+         }
+         for (var e : taken.entrySet()) emit.accept("cover " + seed + " " + e.getKey(), new long[]{Math.min(e.getValue(), perStructure)});
+         for (long key : chunks) {
+            var pos = ChunkPos.unpack(key);
+            var beard = net.minecraft.world.level.levelgen.Beardifier.forStructuresInChunk(listed, pos);
+            if (beard == net.minecraft.world.level.levelgen.Beardifier.EMPTY) continue;
+            var filled = Oracle.fillChunk(s.rs(), settings, picker, pos.x(), pos.z(), beard);
+            emit.accept("beard " + seed + " " + pos.x() + " " + pos.z(), Oracle.hashSections(filled.states(), ns.minY(), ns.height()).stream().mapToLong(Long::longValue).toArray());
+         }
+      }
+   }
+
    /** Прямой `Structure.generate` для каждой структуры на сетке чанков (без размещения): покрывает биомы и рельеф. */
    static void forcedStarts(Setup s, long seed, net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager templates,
          int radius, int step, BiConsumer<String, long[]> emit) {

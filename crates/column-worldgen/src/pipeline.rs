@@ -15,10 +15,13 @@ use std::time::Instant;
 
 use crate::biome_source::MultiNoiseBiomes;
 use crate::carver::Carvers;
+use crate::data::DataDir;
 use crate::features::Decorator;
 use crate::features::level::{BlockData, ChunkData, FeatureLevel};
 use crate::features::providers::Vertical;
 use crate::noise_chunk::{NoiseChunk, WorldNoise};
+use crate::structure::generate::Generator;
+use crate::structure::world::StructureWorld;
 use crate::surface::SurfaceWorld;
 
 /// Суммарное время стадий по всем потокам, наносекунды.
@@ -39,6 +42,8 @@ pub struct Pipeline<'a> {
     pub vert: Vertical,
     pub seed: i64,
     pub sea_level: i32,
+    /// Структуры мира и данные для их генерации; без них борода пуста.
+    pub structures: Option<(&'a StructureWorld, &'a DataDir)>,
     pub timing: Timing,
 }
 
@@ -63,9 +68,24 @@ struct State {
 impl<'a> Pipeline<'a> {
     /// Чанк после шума, поверхности и карверов — всё, что нужно до FEATURES.
     pub fn pre_features(&self, x: i32, z: i32) -> ChunkData {
+        let generator = self.generator();
+        self.pre_features_with(generator.as_ref(), x, z)
+    }
+
+    /// Генератор структур для одного потока (его кэши не разделяются между потоками).
+    pub fn generator(&self) -> Option<Generator<'a>> {
+        self.structures
+            .map(|(_, data)| Generator::new(self.world, self.biomes, self.seed, data, self.blocks))
+    }
+
+    pub fn pre_features_with(&self, generator: Option<&Generator>, x: i32, z: i32) -> ChunkData {
         let started = Instant::now();
         let mut blocks = vec![0u16; 384 * 256];
-        NoiseChunk::new(self.world, x, z).fill(x, z, &mut blocks);
+        let mut noise = NoiseChunk::new(self.world, x, z);
+        if let (Some((world, _)), Some(generator)) = (self.structures, generator) {
+            noise = noise.with_beardifier(world.beardifier(generator, x, z));
+        }
+        noise.fill(x, z, &mut blocks);
         self.surface
             .build_surface(self.world, self.biomes, x, z, &mut blocks);
         self.carvers
@@ -101,13 +121,14 @@ impl<'a> Pipeline<'a> {
     /// Последовательная эталонная реализация: чанки охвата строятся по порядку, затем декорация.
     pub fn generate_sequential(&self, order: &[(i32, i32)]) -> HashMap<(i32, i32), ChunkData> {
         let mut chunks: HashMap<(i32, i32), ChunkData> = HashMap::new();
+        let generator = self.generator();
         for &(cx, cz) in order {
             for dz in -1..=1 {
                 for dx in -1..=1 {
                     let key = (cx + dx, cz + dz);
-                    chunks
-                        .entry(key)
-                        .or_insert_with(|| self.pre_features(key.0, key.1));
+                    chunks.entry(key).or_insert_with(|| {
+                        self.pre_features_with(generator.as_ref(), key.0, key.1)
+                    });
                 }
             }
             let keys = footprint(cx, cz);
@@ -159,6 +180,7 @@ impl<'a> Pipeline<'a> {
         state: &Mutex<State>,
         cv: &Condvar,
     ) {
+        let generator = self.generator();
         enum Task {
             Pre((i32, i32)),
             Decorate(usize, Vec<ChunkData>),
@@ -189,7 +211,7 @@ impl<'a> Pipeline<'a> {
             };
             match task {
                 Task::Pre((x, z)) => {
-                    let chunk = self.pre_features(x, z);
+                    let chunk = self.pre_features_with(generator.as_ref(), x, z);
                     let mut st = state.lock().unwrap();
                     st.chunks.insert((x, z), chunk);
                     st.pre.insert((x, z), Status::Done);

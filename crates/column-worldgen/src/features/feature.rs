@@ -10,6 +10,7 @@ use super::loader::Loader;
 use super::ore::{OreConfig, place_ore, place_scattered_ore};
 use super::placement::{PlaceShared, PlacedFeature};
 use super::simple::{BlockColumn, Disk, Kelp, SeaPickle, Seagrass, SimpleBlock, Spring};
+use super::tree::{FallenTree, TreeConfig};
 use crate::data::Result;
 use crate::random::Random;
 
@@ -24,6 +25,8 @@ pub enum ConfiguredFeature {
     Seagrass(Seagrass),
     Kelp(Kelp),
     SeaPickle(SeaPickle),
+    Tree(Box<TreeConfig>),
+    FallenTree(Box<FallenTree>),
     RandomSelector {
         features: Vec<(Arc<PlacedFeature>, f32)>,
         default: Arc<PlacedFeature>,
@@ -58,6 +61,10 @@ impl ConfiguredFeature {
             "minecraft:seagrass" => Self::Seagrass(Seagrass::parse(config)?),
             "minecraft:kelp" => Self::Kelp(Kelp::new(blocks)?),
             "minecraft:sea_pickle" => Self::SeaPickle(SeaPickle::parse(blocks, config)?),
+            "minecraft:tree" => Self::Tree(Box::new(TreeConfig::parse(loader, config)?)),
+            "minecraft:fallen_tree" => {
+                Self::FallenTree(Box::new(FallenTree::parse(loader, config)?))
+            }
             "minecraft:random_selector" => {
                 let mut features = Vec::new();
                 for f in config
@@ -112,6 +119,8 @@ impl ConfiguredFeature {
             Self::Seagrass(c) => c.place(level, random, origin),
             Self::Kelp(c) => c.place(level, random, origin),
             Self::SeaPickle(c) => c.place(level, random, origin),
+            Self::Tree(c) => c.place(level, random, origin),
+            Self::FallenTree(c) => c.place(level, random, origin),
             Self::RandomSelector { features, default } => {
                 for (f, chance) in features {
                     if random.next_float() < *chance {

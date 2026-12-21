@@ -93,11 +93,26 @@ fn features_match_vanilla() {
             }
         }
         let before = hashes(&block_data, &chunks[4].blocks, &mut names);
+        let before_blocks = chunks[4].blocks.clone();
         let lookup = surface.biome_lookup(world, &biomes);
         let mut level = FeatureLevel::new(&block_data, vert, seed, 63, (cx, cz), chunks, lookup);
         decorator.decorate(&mut level);
         let chunks = level.into_chunks();
         let after = hashes(&block_data, &chunks[4].blocks, &mut names);
+        if std::env::var("DUMP").is_ok_and(|d| d == format!("{seed}:{cx}:{cz}")) {
+            let mut out = String::new();
+            for (i, (b, a)) in before_blocks.iter().zip(&chunks[4].blocks).enumerate() {
+                if b != a {
+                    let y = (i >> 8) as i32 + vert.min_y;
+                    let (x, z) = (cx * 16 + (i & 15) as i32, cz * 16 + ((i >> 4) & 15) as i32);
+                    out.push_str(&format!(
+                        "{x} {y} {z} {}\n",
+                        block_data.reg.format_state(*a)
+                    ));
+                }
+            }
+            std::fs::write(std::env::var("DUMP_OUT").unwrap(), out).unwrap();
+        }
         if after != before {
             changed += 1;
         }
@@ -146,4 +161,133 @@ fn check_skip_list(decorator: &Decorator) -> bool {
         "список пропускаемых фич устарел: UPDATE_SKIP=1 и пересъёмка эталона оракулом"
     );
     false
+}
+
+/// Принудительная посадка каждого настроенного дерева (`tree`, `fallen_tree`) в центре чанка:
+/// покрывает виды, которые обычная декорация в выборке не встретила.
+#[test]
+fn forced_trees_match_vanilla() {
+    use column_worldgen::features::level::Heightmap;
+    let Some(data) = DataDir::vanilla() else {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    };
+    let path = format!("{}/tests/golden/features.txt", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(path).unwrap();
+    let biomes = MultiNoiseBiomes::overworld();
+    let block_data = BlockData::load(&data).unwrap();
+    let vert = Vertical {
+        min_y: -64,
+        height: 384,
+    };
+    let decorator = Decorator::new(&data, &block_data, vert, &[]).unwrap();
+    let mut names = vec![0i64; block_data.reg.state_count()];
+    type Terrain = ((i32, i32), Vec<Vec<u16>>);
+    let mut cache: Option<Terrain> = None;
+    let mut current: Option<(i64, WorldNoise, SurfaceWorld, Carvers)> = None;
+    let mut bad = Vec::new();
+    let mut count = 0;
+    let mut placed = 0;
+    for line in text.lines().filter(|l| l.starts_with("tree ")) {
+        let (head, vals) = line.split_once(" :").unwrap();
+        let mut it = head.split_whitespace().skip(1);
+        let seed: i64 = it.next().unwrap().parse().unwrap();
+        let cx: i32 = it.next().unwrap().parse().unwrap();
+        let cz: i32 = it.next().unwrap().parse().unwrap();
+        let salt: i32 = it.next().unwrap().parse().unwrap();
+        let id = it.next().unwrap();
+        let want: Vec<i64> = vals
+            .split_whitespace()
+            .map(|v| v.parse().unwrap())
+            .collect();
+        if current.as_ref().map(|c| c.0) != Some(seed) {
+            let mut world = WorldNoise::new(&data, "minecraft:overworld", seed).unwrap();
+            let surface =
+                SurfaceWorld::new(&data, "minecraft:overworld", &mut world, seed, &biomes).unwrap();
+            let carvers = Carvers::new(&data, &mut world, seed, &biomes).unwrap();
+            current = Some((seed, world, surface, carvers));
+            cache = None;
+        }
+        let (_, world, surface, carvers) = current.as_ref().unwrap();
+        if cache.as_ref().map(|c| c.0) != Some((cx, cz)) {
+            let mut all = Vec::new();
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    let (x, z) = (cx + dx, cz + dz);
+                    let mut blocks = vec![0u16; 384 * 256];
+                    NoiseChunk::new(world, x, z).fill(x, z, &mut blocks);
+                    surface.build_surface(world, &biomes, x, z, &mut blocks);
+                    carvers.carve_chunk(world, surface, &biomes, x, z, &mut blocks);
+                    all.push(blocks);
+                }
+            }
+            cache = Some(((cx, cz), all));
+        }
+        let chunks: Vec<ChunkData> = cache
+            .as_ref()
+            .unwrap()
+            .1
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let (dx, dz) = (i as i32 % 3 - 1, i as i32 / 3 - 1);
+                ChunkData::new(cx + dx, cz + dz, b.clone(), &block_data, vert.min_y)
+            })
+            .collect();
+        let lookup = surface.biome_lookup(world, &biomes);
+        let mut level = FeatureLevel::new(&block_data, vert, seed, 63, (cx, cz), chunks, lookup);
+        let (x, z) = (cx * 16 + 8, cz * 16 + 8);
+        let y = level.height(Heightmap::OceanFloor, x, z);
+        let ok =
+            match decorator.place_configured(&data, &block_data, &mut level, id, salt, (x, y, z)) {
+                Ok(ok) => ok,
+                Err(e) => {
+                    eprintln!("пропущено {id}: {e}");
+                    continue;
+                }
+            };
+        if ok {
+            placed += 1;
+        }
+        if std::env::var("DUMPT").is_ok_and(|d| d == format!("{seed}:{cx}:{cz}:{id}")) {
+            let before = cache.as_ref().unwrap().1.clone();
+            let chunks = level.into_chunks();
+            let mut out = String::new();
+            for (ci, c) in chunks.iter().enumerate() {
+                let (dx, dz) = (ci as i32 % 3 - 1, ci as i32 / 3 - 1);
+                for (i, (b, a)) in before[ci].iter().zip(&c.blocks).enumerate() {
+                    if b != a {
+                        let y = (i >> 8) as i32 + vert.min_y;
+                        let (bx, bz) = (
+                            (cx + dx) * 16 + (i & 15) as i32,
+                            (cz + dz) * 16 + ((i >> 4) & 15) as i32,
+                        );
+                        out.push_str(&format!(
+                            "{bx} {y} {bz} {}\n",
+                            block_data.reg.format_state(*a)
+                        ));
+                    }
+                }
+            }
+            std::fs::write(std::env::var("DUMP_OUT").unwrap(), out).unwrap();
+            continue;
+        }
+        let chunks = level.into_chunks();
+        let got: Vec<i64> = chunks
+            .iter()
+            .map(|c| {
+                hashes(&block_data, &c.blocks, &mut names)
+                    .iter()
+                    .fold(0i64, |a, h| a.wrapping_add(*h))
+            })
+            .collect();
+        if got != want {
+            let diff: Vec<usize> = (0..want.len()).filter(|&i| got[i] != want[i]).collect();
+            bad.push(format!("{id} seed {seed} chunk ({cx},{cz}): {diff:?}"));
+        }
+        count += 1;
+    }
+    assert!(count >= 100, "мало строк: {count}");
+    assert!(placed * 2 > count, "поставлено лишь {placed} из {count}");
+    assert!(bad.is_empty(), "расхождения:\n{}", bad.join("\n"));
 }

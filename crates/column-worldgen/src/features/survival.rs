@@ -23,6 +23,7 @@ enum Rule {
     Cactus,
     LilyPad,
     Mushroom,
+    Propagule,
 }
 
 fn rule_of(kind: &str) -> Option<Rule> {
@@ -49,6 +50,7 @@ fn rule_of(kind: &str) -> Option<Rule> {
         "minecraft:cactus" => Rule::Cactus,
         "minecraft:lily_pad" => Rule::LilyPad,
         "minecraft:mushroom" => Rule::Mushroom,
+        "minecraft:mangrove_propagule" => Rule::Propagule,
         _ => return None,
     })
 }
@@ -143,6 +145,18 @@ pub fn can_survive(level: &mut FeatureLevel, state: StateId, x: i32, y: i32, z: 
                 "minecraft:overrides_mushroom_light_requirement",
                 below_state,
             ) || level.data.has(below_state, flag::SOLID_RENDER)
+        }
+        Rule::Propagule => {
+            if level.data.reg.property(state, "hanging") == Some("true") {
+                let above = level.get(x, y + 1, z);
+                tag_has(
+                    level,
+                    "minecraft:supports_hanging_mangrove_propagule",
+                    above,
+                )
+            } else {
+                tag_has(level, "minecraft:supports_mangrove_propagule", below_state)
+            }
         }
         Rule::Cactus => {
             for (dx, dz) in [(0, -1), (0, 1), (-1, 0), (1, 0)] {

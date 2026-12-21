@@ -1,6 +1,7 @@
 //! Стадия FEATURES: декорация мира (руды, растения, деревья…) поверх сгенерированных чанков.
 
 pub mod feature;
+pub mod jset;
 pub mod level;
 pub mod loader;
 pub mod ore;
@@ -11,6 +12,7 @@ pub mod simple;
 pub mod sorter;
 pub mod state_provider;
 pub mod survival;
+pub mod tree;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -131,6 +133,26 @@ impl Decorator {
     /// Размещённые фичи, которые пока пропускаются, и причина.
     pub fn unsupported(&self) -> &BTreeMap<String, String> {
         &self.unsupported
+    }
+
+    /// Принудительно ставит настроенную фичу в `origin` (для сверки отдельных типов фич с ванилью):
+    /// зерно — `setFeatureSeed(setDecorationSeed(seed, x, z), salt, 0)`.
+    pub fn place_configured(
+        &self,
+        data: &DataDir,
+        blocks: &BlockData,
+        level: &mut FeatureLevel,
+        id: &str,
+        salt: i32,
+        origin: (i32, i32, i32),
+    ) -> Result<bool> {
+        let loader = Loader::new(data, blocks, self.vert);
+        let feature = loader.configured(&Value::String(id.to_string()))?;
+        let (cx, cz) = level.center();
+        let mut random = FRandom::new(XoroshiroRandom::new(0));
+        let decoration_seed = random.set_decoration_seed(level.seed, cx * 16, cz * 16);
+        random.set_feature_seed(decoration_seed, salt, 0);
+        Ok(feature.place(&self.shared, level, &mut random, origin))
     }
 
     /// `ChunkGenerator.applyBiomeDecoration` для центрального чанка области.

@@ -14,7 +14,8 @@ final class BlockFlagsDump {
     * Биты: 0 воздух, 1 блокирует движение, 2 есть жидкость, 3 solid, 4 заменяемый, 5 окклюзия,
     * 6 вода, 7 лава, 8 источник, 9 прочная грань сверху, 10 прочная грань снизу, 11 solidRender,
     * 12 коллизия — полный блок, 13 блок-сущность, 14 у коллизии непустая верхняя грань; биты 16..19 — свечение;
-    * 20..23 — опорная грань север, юг, запад, восток, 24 жидкость полная (`isFull`).
+    * 20..23 — опорная грань север, юг, запад, восток, 24 жидкость полная (`isFull`);
+    * 25..30 — полная грань опорной формы или коллизии вниз, вверх, север, юг, запад, восток (`isFaceFull`).
     */
    static void dump(Path file) throws IOException {
       OracleWorld.boot();
@@ -43,6 +44,14 @@ final class BlockFlagsDump {
          if (state.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.WEST, SupportType.FULL)) f |= 1 << 22;
          if (state.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.EAST, SupportType.FULL)) f |= 1 << 23;
          if (!fluid.isEmpty() && fluid.isFull()) f |= 1 << 24;
+         {
+            var support = state.getBlockSupportShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+            var collision = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+            Direction[] order = {Direction.DOWN, Direction.UP, Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST};
+            for (int i = 0; i < 6; i++) {
+               if (Block.isFaceFull(support, order[i]) || Block.isFaceFull(collision, order[i])) f |= 1 << (25 + i);
+            }
+         }
          f |= state.getLightEmission() << 16;
          sb.append(String.format("%x%n", f));
       }

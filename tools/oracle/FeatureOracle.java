@@ -23,6 +23,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
 import net.minecraft.world.level.levelgen.RandomSupport;
+import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
 import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 
 /** Настоящая стадия features (`ChunkGenerator.applyBiomeDecoration` без структур) на области 3×3 чанков. */
@@ -121,7 +122,19 @@ final class FeatureOracle {
             case "setBlock": {
                BlockPos p = (BlockPos)a[0];
                if (!withinWriteZone(SectionPos.blockToSectionCoord(p.getX()), SectionPos.blockToSectionCoord(p.getZ()))) return false;
-               chunk(SectionPos.blockToSectionCoord(p.getX()), SectionPos.blockToSectionCoord(p.getZ())).setBlockState(p, (BlockState)a[1], (Integer)a[2]);
+               var target = chunk(SectionPos.blockToSectionCoord(p.getX()), SectionPos.blockToSectionCoord(p.getZ()));
+               var old = target.setBlockState(p, (BlockState)a[1], (Integer)a[2]);
+               // Как `WorldGenRegion.setBlock` для прото-чанка: заготовка DUMMY вместо настоящей блок-сущности.
+               if (((BlockState)a[1]).hasBlockEntity()) {
+                  var nbt = new net.minecraft.nbt.CompoundTag();
+                  nbt.putInt("x", p.getX());
+                  nbt.putInt("y", p.getY());
+                  nbt.putInt("z", p.getZ());
+                  nbt.putString("id", "DUMMY");
+                  target.setBlockEntityNbt(nbt);
+               } else if (old != null && old.hasBlockEntity()) {
+                  target.removeBlockEntity(p);
+               }
                return true;
             }
             case "getHeight":
@@ -150,11 +163,39 @@ final class FeatureOracle {
             case "getBlockTicks":
                return new net.minecraft.world.ticks.WorldGenTickAccess<net.minecraft.world.level.block.Block>(
                   p -> chunk(SectionPos.blockToSectionCoord(p.getX()), SectionPos.blockToSectionCoord(p.getZ())).getBlockTicks());
+            case "isStateAtPosition": {
+               BlockPos p = (BlockPos)a[0];
+               @SuppressWarnings("unchecked")
+               var pred = (java.util.function.Predicate<BlockState>)a[1];
+               return pred.test(chunk(SectionPos.blockToSectionCoord(p.getX()), SectionPos.blockToSectionCoord(p.getZ())).getBlockState(p));
+            }
+            case "isFluidAtPosition": {
+               BlockPos p = (BlockPos)a[0];
+               @SuppressWarnings("unchecked")
+               var pred = (java.util.function.Predicate<net.minecraft.world.level.material.FluidState>)a[1];
+               return pred.test(chunk(SectionPos.blockToSectionCoord(p.getX()), SectionPos.blockToSectionCoord(p.getZ())).getFluidState(p));
+            }
             case "getRawBrightness":
                // Свет чанка в стадии FEATURES ещё не посчитан: яркость везде 0.
                return 0;
-            case "getBlockEntity":
+            case "getBlockEntity": {
+               if (a.length != 1) break;
+               // `WorldGenRegion.getBlockEntity`: блок-сущность создаётся из заготовки DUMMY.
+               BlockPos p = (BlockPos)a[0];
+               var chunk = chunk(SectionPos.blockToSectionCoord(p.getX()), SectionPos.blockToSectionCoord(p.getZ()));
+               var existing = chunk.getBlockEntity(p);
+               if (existing != null) return existing;
+               var tag = chunk.getBlockEntityNbt(p);
+               var state = chunk.getBlockState(p);
+               if (tag != null && "DUMMY".equals(tag.getStringOr("id", "")) && state.hasBlockEntity()) {
+                  var created = ((net.minecraft.world.level.block.EntityBlock)state.getBlock()).newBlockEntity(p, state);
+                  if (created != null) {
+                     chunk.setBlockEntity(created);
+                     return created;
+                  }
+               }
                return null;
+            }
             case "setCurrentlyGenerating":
                return null;
             case "isClientSide":
@@ -229,6 +270,92 @@ final class FeatureOracle {
       }
    }
 
+   /** Принудительная посадка каждого дерева (`tree`, `fallen_tree`) в центре чанка; свежая область на каждое дерево. */
+   static void forcedTrees(OracleWorld w, int cx, int cz, Map<Long, BlockState[]> base, java.util.function.BiConsumer<String, long[]> emit) {
+      var ids = new java.util.TreeMap<String, ConfiguredFeature<?, ?>>();
+      w.lookup.lookupOrThrow(net.minecraft.core.registries.Registries.CONFIGURED_FEATURE).listElements().forEach(h -> {
+         var f = h.value().feature();
+         if (f instanceof net.minecraft.world.level.levelgen.feature.TreeFeature || f instanceof net.minecraft.world.level.levelgen.feature.FallenTreeFeature) {
+            ids.put(h.key().identifier().toString(), h.value());
+         }
+      });
+      int salt = 0;
+      for (var e : ids.entrySet()) {
+          var region = new Region(w, cx, cz);
+         for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+               region.chunks.put(Region.key(cx + dx, cz + dz), w.restore(cx + dx, cz + dz, base.get(Region.key(cx + dx, cz + dz))));
+            }
+         }
+         Heightmap.primeHeightmaps(region.chunk(cx, cz), java.util.EnumSet.of(Heightmap.Types.MOTION_BLOCKING, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Heightmap.Types.OCEAN_FLOOR, Heightmap.Types.WORLD_SURFACE));
+         var level = region.level();
+         WorldgenRandom random = new WorldgenRandom(new XoroshiroRandomSource(0L));
+         long decorationSeed = random.setDecorationSeed(w.seed, cx * 16, cz * 16);
+         random.setFeatureSeed(decorationSeed, salt, 0);
+         int x = cx * 16 + 8;
+         int z = cz * 16 + 8;
+         int y = level.getHeight(Heightmap.Types.OCEAN_FLOOR, x, z);
+         try {
+            e.getValue().place(level, w.generator, random, new BlockPos(x, y, z));
+         } catch (UnsupportedOperationException ex) {
+            salt++;
+            continue; // пока не умеем в оракуле (пустынный мох требует реестров)
+         }
+         if ((w.seed + ":" + cx + ":" + cz + ":" + e.getKey()).equals(System.getenv("DUMPT"))) {
+            var sb = new StringBuilder();
+            for (int dz = -1; dz <= 1; dz++) {
+               for (int dx = -1; dx <= 1; dx++) {
+                  var chunk = region.chunk(cx + dx, cz + dz);
+                  var before = base.get(Region.key(cx + dx, cz + dz));
+                  for (int yy = 0; yy < w.ns.height(); yy++) {
+                     for (int zz = 0; zz < 16; zz++) {
+                        for (int xx = 0; xx < 16; xx++) {
+                           var pos = new BlockPos((cx + dx) * 16 + xx, w.ns.minY() + yy, (cz + dz) * 16 + zz);
+                           var now = chunk.getBlockState(pos);
+                           if (now != before[(yy << 8) | (zz << 4) | xx]) sb.append(pos.getX()).append(' ').append(pos.getY()).append(' ').append(pos.getZ()).append(' ').append(fullName(now)).append('\n');
+                        }
+                     }
+                  }
+               }
+            }
+            try { java.nio.file.Files.writeString(Path.of(System.getenv("DUMP_OUT")), sb.toString()); } catch (java.io.IOException ex) { throw new RuntimeException(ex); }
+         }
+         long[] hashes = new long[9];
+         int n = 0;
+         for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+               long sum = 0;
+               for (long h : hashSectionsFull(region.chunk(cx + dx, cz + dz), w.ns.minY(), w.ns.height())) sum += h;
+               hashes[n++] = sum;
+            }
+         }
+         emit.accept("tree " + w.seed + " " + cx + " " + cz + " " + salt + " " + e.getKey(), hashes);
+         salt++;
+      }
+   }
+
+   /**
+    * Поставляемый JSON отличается от реестра, собранного из кода: у вишнёвой кроны кодек пишет в
+    * `corner_hole_chance` значение `wide_bottom_layer_hole_chance` (ошибка `forGetter` в Mojang), и настоящий
+    * сервер, читающий JSON, видит 0.25 вместо 0.5 из кода. Приводим реестр оракула к поставляемым данным.
+    */
+   static void matchShippedData(OracleWorld w) {
+      w.lookup.lookupOrThrow(net.minecraft.core.registries.Registries.CONFIGURED_FEATURE).listElements().forEach(h -> {
+         if (h.value().config() instanceof net.minecraft.world.level.levelgen.feature.configurations.TreeConfiguration cfg
+            && cfg.foliagePlacer instanceof net.minecraft.world.level.levelgen.feature.foliageplacers.CherryFoliagePlacer cherry) {
+            try {
+               var wide = cherry.getClass().getDeclaredField("wideBottomLayerHoleChance");
+               var corner = cherry.getClass().getDeclaredField("cornerHoleChance");
+               wide.setAccessible(true);
+               corner.setAccessible(true);
+               corner.setFloat(cherry, wide.getFloat(cherry));
+            } catch (ReflectiveOperationException ex) {
+               throw new IllegalStateException(ex);
+            }
+         }
+      });
+   }
+
    static void features(Path skipFile, java.util.function.BiConsumer<String, long[]> emit) throws java.io.IOException {
       Set<String> skip = new java.util.HashSet<>(java.nio.file.Files.readAllLines(skipFile));
       skip.remove("");
@@ -241,7 +368,9 @@ final class FeatureOracle {
       };
       for (int si = 0; si < seeds.length; si++) {
          var w = new OracleWorld(seeds[si]);
+         matchShippedData(w);
          var centers = w.pickChunks(targets[si], new int[][]{{0, 0}, {-3, 7}});
+         int fell = 0;
          for (long key : centers) {
             int cx = (int)(key >> 32);
             int cz = (int)key;
@@ -261,6 +390,21 @@ final class FeatureOracle {
                // Центральная карта высот «финальных» типов считается заранее, как в `generateFeatures`.
                Heightmap.primeHeightmaps(region.chunk(cx, cz), java.util.EnumSet.of(Heightmap.Types.MOTION_BLOCKING, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Heightmap.Types.OCEAN_FLOOR, Heightmap.Types.WORLD_SURFACE));
                decorate(w, region, skip);
+               if ((seeds[si] + ":" + cx + ":" + cz).equals(System.getenv("DUMP"))) {
+                  var sb = new StringBuilder();
+                  var chunk = region.chunk(cx, cz);
+                  var before = base.get(Region.key(cx, cz));
+                  var min = w.ns.minY();
+                  for (int y = 0; y < w.ns.height(); y++) {
+                     for (int z = 0; z < 16; z++) {
+                        for (int x = 0; x < 16; x++) {
+                           var now = chunk.getBlockState(new BlockPos(cx * 16 + x, min + y, cz * 16 + z));
+                           if (now != before[(y << 8) | (z << 4) | x]) sb.append(cx * 16 + x).append(' ').append(min + y).append(' ').append(cz * 16 + z).append(' ').append(fullName(now)).append('\n');
+                        }
+                     }
+                  }
+                  java.nio.file.Files.writeString(Path.of(System.getenv("DUMP_OUT")), sb.toString());
+               }
                long[] hashes = new long[9 + 24];
                int n = 0;
                for (int dz = -1; dz <= 1; dz++) {
@@ -273,6 +417,10 @@ final class FeatureOracle {
                   }
                }
                emit.accept("features all " + seeds[si] + " " + cx + " " + cz, hashes);
+            }
+            if (fell < 4) {
+               fell++;
+               forcedTrees(w, cx, cz, base, emit);
             }
          }
       }

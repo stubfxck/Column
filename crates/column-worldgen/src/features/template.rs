@@ -775,6 +775,17 @@ pub enum Processor {
         delegate: Box<Processor>,
         limit: i32,
     },
+    /// `BlockAgeProcessor`: каменные кирпичи стареют (трещины, мох, плиты).
+    BlockAge {
+        mossiness: f32,
+        stairs: Arc<Vec<bool>>,
+        slabs: Arc<Vec<bool>>,
+        walls: Arc<Vec<bool>>,
+    },
+    /// `LavaSubmergedBlockProcessor`: неполные блоки в лаве заменяются лавой.
+    LavaSubmerged,
+    /// `BlackstoneReplaceProcessor`.
+    BlackstoneReplace,
 }
 
 /// Данные одного вызова процессора: положение шаблона, опорная точка и точка в шаблоне.
@@ -867,6 +878,76 @@ impl Processor {
     /// `JigsawReplacementProcessor`.
     pub fn jigsaw_replacement() -> Self {
         Self::JigsawReplacement
+    }
+
+    /// Процессоры `RuinedPortalPiece.makeSettings` (без игнорирования блоков).
+    pub fn ruined_portal(
+        data: &BlockData,
+        on_ocean_floor: bool,
+        cold: bool,
+        mossiness: f32,
+        blackstone: bool,
+    ) -> Result<Vec<Self>> {
+        let state = |name: &str| {
+            data.reg
+                .default_state(name)
+                .ok_or_else(|| format!("нет блока {name}"))
+        };
+        let block = |name: &str| {
+            data.reg
+                .block_index(name)
+                .ok_or_else(|| format!("нет блока {name}"))
+        };
+        let rule = |input: RuleTest, output: StateId| Rule {
+            input,
+            location: RuleTest::AlwaysTrue,
+            position: PosTest::AlwaysTrue,
+            output,
+            append_loot: None,
+        };
+        let mut rules = vec![
+            rule(
+                RuleTest::RandomBlockMatch(block("minecraft:gold_block")?, 0.3),
+                state("minecraft:air")?,
+            ),
+            if on_ocean_floor {
+                rule(
+                    RuleTest::BlockMatch(block("minecraft:lava")?),
+                    state("minecraft:magma_block")?,
+                )
+            } else if cold {
+                rule(
+                    RuleTest::BlockMatch(block("minecraft:lava")?),
+                    state("minecraft:netherrack")?,
+                )
+            } else {
+                rule(
+                    RuleTest::RandomBlockMatch(block("minecraft:lava")?, 0.2),
+                    state("minecraft:magma_block")?,
+                )
+            },
+        ];
+        if !cold {
+            rules.push(rule(
+                RuleTest::RandomBlockMatch(block("minecraft:netherrack")?, 0.07),
+                state("minecraft:magma_block")?,
+            ));
+        }
+        let mut list = vec![
+            Self::Rule(rules),
+            Self::BlockAge {
+                mossiness,
+                stairs: data.tag("minecraft:stairs")?,
+                slabs: data.tag("minecraft:slabs")?,
+                walls: data.tag("minecraft:walls")?,
+            },
+            Self::Protected(data.tag("minecraft:features_cannot_replace")?),
+            Self::LavaSubmerged,
+        ];
+        if blackstone {
+            list.push(Self::BlackstoneReplace);
+        }
+        Ok(list)
     }
 
     /// `BlockRotProcessor(integrity)` для всех блоков.
@@ -1061,6 +1142,107 @@ impl Processor {
                     nbt: None,
                 })
             }
+            Self::BlockAge {
+                mossiness,
+                stairs,
+                slabs,
+                walls,
+            } => {
+                let data = level.data;
+                let mut random = LegacyRandom::new(get_seed(info.pos.0, info.pos.1, info.pos.2));
+                let name = data.reg.name(info.state);
+                let s = info.state as usize;
+                let new_state = if matches!(
+                    name,
+                    "minecraft:stone_bricks"
+                        | "minecraft:stone"
+                        | "minecraft:chiseled_stone_bricks"
+                ) {
+                    age_full_stone(data, &mut random, *mossiness)
+                } else if stairs[s] {
+                    age_stairs(data, info.state, &mut random, *mossiness)
+                } else if slabs[s] {
+                    (random.next_float() < *mossiness).then(|| {
+                        with_properties_of(data, "minecraft:mossy_stone_brick_slab", info.state)
+                    })
+                } else if walls[s] {
+                    (random.next_float() < *mossiness).then(|| {
+                        with_properties_of(data, "minecraft:mossy_stone_brick_wall", info.state)
+                    })
+                } else if name == "minecraft:obsidian" {
+                    (random.next_float() < 0.15)
+                        .then(|| data.reg.default_state("minecraft:crying_obsidian").unwrap())
+                } else {
+                    None
+                };
+                if let Some(state) = new_state {
+                    info.state = state;
+                }
+                Some(info)
+            }
+            Self::LavaSubmerged => {
+                let data = level.data;
+                let here = level.get(info.pos.0, info.pos.1, info.pos.2);
+                if data.reg.name(here) == "minecraft:lava"
+                    && !data.has(info.state, flag::FULL_COLLISION)
+                {
+                    info.state = data.reg.default_state("minecraft:lava").unwrap();
+                }
+                Some(info)
+            }
+            Self::BlackstoneReplace => {
+                let data = level.data;
+                let target = match data.reg.name(info.state) {
+                    "minecraft:cobblestone" | "minecraft:mossy_cobblestone" => "blackstone",
+                    "minecraft:stone" | "minecraft:smooth_stone_slab" | "minecraft:stone_slab" => {
+                        if data.reg.name(info.state).ends_with("slab") {
+                            "polished_blackstone_slab"
+                        } else {
+                            "polished_blackstone"
+                        }
+                    }
+                    "minecraft:stone_bricks" | "minecraft:mossy_stone_bricks" => {
+                        "polished_blackstone_bricks"
+                    }
+                    "minecraft:cobblestone_stairs" | "minecraft:mossy_cobblestone_stairs" => {
+                        "blackstone_stairs"
+                    }
+                    "minecraft:stone_stairs" => "polished_blackstone_stairs",
+                    "minecraft:stone_brick_stairs" | "minecraft:mossy_stone_brick_stairs" => {
+                        "polished_blackstone_brick_stairs"
+                    }
+                    "minecraft:cobblestone_slab" | "minecraft:mossy_cobblestone_slab" => {
+                        "blackstone_slab"
+                    }
+                    "minecraft:stone_brick_slab" | "minecraft:mossy_stone_brick_slab" => {
+                        "polished_blackstone_brick_slab"
+                    }
+                    "minecraft:stone_brick_wall" | "minecraft:mossy_stone_brick_wall" => {
+                        "polished_blackstone_brick_wall"
+                    }
+                    "minecraft:cobblestone_wall" | "minecraft:mossy_cobblestone_wall" => {
+                        "blackstone_wall"
+                    }
+                    "minecraft:chiseled_stone_bricks" => "chiseled_polished_blackstone",
+                    "minecraft:cracked_stone_bricks" => "cracked_polished_blackstone_bricks",
+                    "minecraft:iron_bars" => "iron_chain",
+                    _ => return Some(info),
+                };
+                let mut new_state = data
+                    .reg
+                    .default_state(&format!("minecraft:{target}"))
+                    .unwrap_or_else(|| panic!("нет блока {target}"));
+                for prop in ["facing", "half", "type"] {
+                    if let Some(v) = data.reg.property(info.state, prop) {
+                        new_state = data
+                            .reg
+                            .with_property(new_state, prop, v)
+                            .unwrap_or(new_state);
+                    }
+                }
+                info.state = new_state;
+                Some(info)
+            }
             Self::Gravity { heightmap, offset } => {
                 let height = level.height(*heightmap, info.pos.0, info.pos.2) + offset;
                 info.pos = (info.pos.0, height + ctx.template_pos.1, info.pos.2);
@@ -1068,6 +1250,85 @@ impl Processor {
             }
         }
     }
+}
+
+/// `Block.withPropertiesOf(state)`: значения общих свойств копируются в состояние по умолчанию.
+fn with_properties_of(data: &BlockData, target: &str, from: StateId) -> StateId {
+    let mut out = data
+        .reg
+        .default_state(target)
+        .unwrap_or_else(|| panic!("нет блока {target}"));
+    for p in &data.reg.block_of(from).properties {
+        if let Some(v) = data.reg.property(from, &p.name) {
+            out = data.reg.with_property(out, &p.name, v).unwrap_or(out);
+        }
+    }
+    out
+}
+
+/// `BlockAgeProcessor.getRandomFacingStairs`: случайные сторона и половина.
+fn random_facing_stairs(data: &BlockData, random: &mut LegacyRandom, name: &str) -> StateId {
+    const FACING: [&str; 4] = ["north", "east", "south", "west"];
+    let facing = FACING[random.next_int_bounded(4) as usize];
+    let half = ["top", "bottom"][random.next_int_bounded(2) as usize];
+    let mut s = data.reg.default_state(name).unwrap();
+    s = data.reg.with_property(s, "facing", facing).unwrap_or(s);
+    data.reg.with_property(s, "half", half).unwrap_or(s)
+}
+
+/// `BlockAgeProcessor.maybeReplaceFullStoneBlock`.
+fn age_full_stone(data: &BlockData, random: &mut LegacyRandom, mossiness: f32) -> Option<StateId> {
+    if random.next_float() >= 0.5 {
+        return None;
+    }
+    let plain = [
+        data.reg
+            .default_state("minecraft:cracked_stone_bricks")
+            .unwrap(),
+        random_facing_stairs(data, random, "minecraft:stone_brick_stairs"),
+    ];
+    let mossy = [
+        data.reg
+            .default_state("minecraft:mossy_stone_bricks")
+            .unwrap(),
+        random_facing_stairs(data, random, "minecraft:mossy_stone_brick_stairs"),
+    ];
+    let list = if random.next_float() < mossiness {
+        mossy
+    } else {
+        plain
+    };
+    Some(list[random.next_int_bounded(2) as usize])
+}
+
+/// `BlockAgeProcessor.maybeReplaceStairs`.
+fn age_stairs(
+    data: &BlockData,
+    state: StateId,
+    random: &mut LegacyRandom,
+    mossiness: f32,
+) -> Option<StateId> {
+    if random.next_float() >= 0.5 {
+        return None;
+    }
+    let plain = [
+        data.reg.default_state("minecraft:stone_slab").unwrap(),
+        data.reg
+            .default_state("minecraft:stone_brick_slab")
+            .unwrap(),
+    ];
+    let mossy = [
+        with_properties_of(data, "minecraft:mossy_stone_brick_stairs", state),
+        data.reg
+            .default_state("minecraft:mossy_stone_brick_slab")
+            .unwrap(),
+    ];
+    let list = if random.next_float() < mossiness {
+        mossy
+    } else {
+        plain
+    };
+    Some(list[random.next_int_bounded(2) as usize])
 }
 
 /// Список процессоров: идентификатор из `processor_list` или вложенный объект.

@@ -76,6 +76,7 @@ fn post_process(
         "tedp" => super::scattered::desert_pyramid(piece, level, random, chunk_bb),
         "tejp" => super::scattered::jungle_temple(piece, level, random, chunk_bb),
         "tesh" => super::scattered::swamp_hut(piece, level, random, chunk_bb),
+        "rupo" => ruined_portal(piece, env, level, random, chunk_bb, reference),
         "jigsaw" => jigsaw(piece, env, level, random, chunk_bb, reference),
         // Остальные части ещё не портированы: пока они ничего не строят.
         _ => {}
@@ -766,6 +767,241 @@ fn place_element(
                 None => liquid_apply,
             };
             template.place_with(level, position, reference, &settings, random, 18)
+        }
+    }
+}
+
+/// `RuinedPortalPiece.postProcess`.
+fn ruined_portal(
+    piece: &mut Piece,
+    env: &PlaceEnv,
+    level: &mut FeatureLevel,
+    random: &mut FRandom,
+    chunk_bb: &BoundingBox,
+    reference: Pos,
+) {
+    use super::piece::{TemplateExtra, VerticalPlacement};
+    let PieceData::Template {
+        id,
+        position,
+        rotation,
+        mirror,
+        pivot,
+        extra:
+            TemplateExtra::RuinedPortal {
+                placement,
+                properties,
+            },
+    } = piece.data.clone()
+    else {
+        unreachable!()
+    };
+    let template = env.generator.template(&id);
+    let blocks = env.blocks;
+    let mut processors = vec![
+        if properties.air_pocket {
+            Processor::block_ignore(blocks, &["minecraft:structure_block"])
+        } else {
+            Processor::block_ignore(blocks, &["minecraft:structure_block", "minecraft:air"])
+        }
+        .expect("в данных нет блока-структуры"),
+    ];
+    processors.extend(
+        Processor::ruined_portal(
+            blocks,
+            placement == VerticalPlacement::OnOceanFloor,
+            properties.cold,
+            properties.mossiness,
+            properties.replace_with_blackstone,
+        )
+        .expect("процессоры портала"),
+    );
+    let mut settings = PlaceSettings::new(rotation);
+    settings.mirror = mirror;
+    settings.pivot = pivot;
+    settings.processors = &processors;
+    let template_bb = bounding_box_of(&template, position, &settings);
+    let center = template_bb.center();
+    if !chunk_bb.is_inside(center.0, center.1, center.2) {
+        return;
+    }
+    // `chunkBB.encapsulate(boundingBox)`: запись разрешена по всей постройке.
+    let mut area = *chunk_bb;
+    area.encapsulate(&template_bb);
+    settings.bounding_box = Some(bounds_of(&area));
+    place_template(
+        piece,
+        env,
+        level,
+        random,
+        &area,
+        reference,
+        &settings,
+        |_, _, _, _| {},
+    );
+    let bb = piece.bbox;
+    spread_netherrack(level, random, &bb, placement, &properties, blocks);
+    // `addNetherrackDripColumnsBelowPortal`.
+    for x in bb.min_x + 1..bb.max_x {
+        for z in bb.min_z + 1..bb.max_z {
+            if is_block(level, level.get(x, bb.min_y, z), "minecraft:netherrack") {
+                drip_column(level, random, (x, bb.min_y - 1, z), &properties);
+            }
+        }
+    }
+    if properties.vines || properties.overgrown {
+        for z in bb.min_z..=bb.max_z {
+            for y in bb.min_y..=bb.max_y {
+                for x in bb.min_x..=bb.max_x {
+                    if properties.vines {
+                        maybe_add_vines(level, random, (x, y, z));
+                    }
+                    if properties.overgrown {
+                        maybe_add_leaves_above(level, random, (x, y, z));
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn place_netherrack_or_magma(
+    level: &mut FeatureLevel,
+    random: &mut FRandom,
+    pos: Pos,
+    properties: &super::piece::PortalProperties,
+) {
+    let name = if !properties.cold && random.next_float() < 0.07 {
+        "minecraft:magma_block"
+    } else {
+        "minecraft:netherrack"
+    };
+    let state = level.data.reg.default_state(name).expect("блок");
+    set_block(level, pos, state, 3);
+}
+
+fn drip_column(
+    level: &mut FeatureLevel,
+    random: &mut FRandom,
+    pos: Pos,
+    properties: &super::piece::PortalProperties,
+) {
+    let mut cur = pos;
+    place_netherrack_or_magma(level, random, cur, properties);
+    let mut cap = 8;
+    while cap > 0 && random.next_float() < 0.5 {
+        cur.1 -= 1;
+        cap -= 1;
+        place_netherrack_or_magma(level, random, cur, properties);
+    }
+}
+
+fn maybe_add_leaves_above(level: &mut FeatureLevel, random: &mut FRandom, pos: Pos) {
+    if random.next_float() < 0.5
+        && is_block(
+            level,
+            level.get(pos.0, pos.1, pos.2),
+            "minecraft:netherrack",
+        )
+        && level.is_air(pos.0, pos.1 + 1, pos.2)
+    {
+        let leaves = level
+            .data
+            .state("minecraft:jungle_leaves[persistent=true]")
+            .expect("листва");
+        set_block(level, (pos.0, pos.1 + 1, pos.2), leaves, 3);
+    }
+}
+
+fn maybe_add_vines(level: &mut FeatureLevel, random: &mut FRandom, pos: Pos) {
+    use crate::features::level::flag;
+    let state = level.get(pos.0, pos.1, pos.2);
+    if level.data.is_air_state(state) || is_block(level, state, "minecraft:vine") {
+        return;
+    }
+    const HORIZONTAL: [(&str, Pos, &str); 4] = [
+        ("north", (0, 0, -1), "south"),
+        ("east", (1, 0, 0), "west"),
+        ("south", (0, 0, 1), "north"),
+        ("west", (-1, 0, 0), "east"),
+    ];
+    let (_, step, opposite) = HORIZONTAL[random.next_int_bounded(4) as usize];
+    let neighbour = (pos.0 + step.0, pos.1 + step.1, pos.2 + step.2);
+    if level.is_air(neighbour.0, neighbour.1, neighbour.2)
+        && level.data.has(
+            state,
+            flag::FACE_FULL[crate::features::survival::face_index(step)],
+        )
+    {
+        let vine = level
+            .data
+            .state(&format!("minecraft:vine[{opposite}=true]"))
+            .expect("лоза");
+        set_block(level, neighbour, vine, 3);
+    }
+}
+
+/// `RuinedPortalPiece.spreadNetherrack`.
+fn spread_netherrack(
+    level: &mut FeatureLevel,
+    random: &mut FRandom,
+    bb: &BoundingBox,
+    placement: super::piece::VerticalPlacement,
+    properties: &super::piece::PortalProperties,
+    blocks: &BlockData,
+) {
+    use super::piece::VerticalPlacement;
+    const PROBABILITY: [f32; 14] = [
+        1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.9, 0.9, 0.8, 0.7, 0.6, 0.4, 0.2,
+    ];
+    let follow_ground = matches!(
+        placement,
+        VerticalPlacement::OnLandSurface | VerticalPlacement::OnOceanFloor
+    );
+    let center = bb.center();
+    let max_distance = PROBABILITY.len() as i32;
+    let average_width = (bb.x_span() + bb.z_span()) / 2;
+    let adjustment = random.next_int_bounded((8 - average_width / 2).max(1));
+    let cannot_replace = blocks
+        .tag("minecraft:features_cannot_replace")
+        .expect("тег features_cannot_replace");
+    let map = if placement == VerticalPlacement::OnOceanFloor {
+        Heightmap::OceanFloorWg
+    } else {
+        Heightmap::WorldSurfaceWg
+    };
+    for x in center.0 - max_distance..=center.0 + max_distance {
+        for z in center.2 - max_distance..=center.2 + max_distance {
+            let distance = (x - center.0).abs() + (z - center.2).abs();
+            let adjusted = (distance + adjustment).max(0);
+            if adjusted >= max_distance {
+                continue;
+            }
+            if random.next_double() >= PROBABILITY[adjusted as usize] as f64 {
+                continue;
+            }
+            let surface_y = level.height(map, x, z) - 1;
+            let y = if follow_ground {
+                surface_y
+            } else {
+                bb.min_y.min(surface_y)
+            };
+            if (y - bb.min_y).abs() > 3 {
+                continue;
+            }
+            let state = level.get(x, y, z);
+            let replaceable = !is_block(level, state, "minecraft:air")
+                && !is_block(level, state, "minecraft:obsidian")
+                && !cannot_replace[state as usize]
+                && (placement == VerticalPlacement::InNether
+                    || !is_block(level, state, "minecraft:lava"));
+            if replaceable {
+                place_netherrack_or_magma(level, random, (x, y, z), properties);
+                if properties.overgrown {
+                    maybe_add_leaves_above(level, random, (x, y, z));
+                }
+                drip_column(level, random, (x, y - 1, z), properties);
+            }
         }
     }
 }

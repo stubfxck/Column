@@ -345,6 +345,9 @@ pub enum Kind {
         large_probability: f32,
         cluster_probability: f32,
     },
+    /// Структура только Нижнего мира (портал в Нижнем мире): в Верхнем мире биом не подходит,
+    /// старт не возникает, а общий набор структур остаётся пригодным.
+    NetherOnly,
     /// Тип, который ещё не портирован.
     Unsupported(String),
 }
@@ -390,7 +393,7 @@ impl Structure {
                     .any(|s| s.placement == VerticalPlacement::InNether)
                 {
                     // Нужен генератор Нижнего мира.
-                    Kind::Unsupported("minecraft:ruined_portal (in_nether)".to_string())
+                    Kind::NetherOnly
                 } else {
                     Kind::RuinedPortal { setups }
                 }
@@ -550,6 +553,7 @@ impl Structure {
                     }),
                 })
             }
+            Kind::NetherOnly => None,
             Kind::Unsupported(t) => panic!("структура типа {t} не портирована"),
         }
     }

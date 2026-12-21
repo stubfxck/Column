@@ -1,4 +1,5 @@
 import java.io.IOException;
+import java.nio.file.Path;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -27,10 +28,6 @@ import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 /** Настоящая стадия features (`ChunkGenerator.applyBiomeDecoration` без структур) на области 3×3 чанков. */
 final class FeatureOracle {
    /** Наборы типов фич, которые уже реализованы в Rust; для каждого набора пишется свой эталон. */
-   static final List<List<String>> SETS = List.of(
-      List.of("minecraft:ore", "minecraft:scattered_ore")
-   );
-
    private static final Map<BlockState, Long> NAME_CACHE = new IdentityHashMap<>();
 
    static long stateHash(BlockState s) {
@@ -144,6 +141,18 @@ final class FeatureOracle {
                return random;
             case "getBiomeManager":
                return w.manager;
+            case "nextSubTickCount":
+            case "getGameTime":
+               return 0L;
+            case "getFluidTicks":
+               return new net.minecraft.world.ticks.WorldGenTickAccess<net.minecraft.world.level.material.Fluid>(
+                  p -> chunk(SectionPos.blockToSectionCoord(p.getX()), SectionPos.blockToSectionCoord(p.getZ())).getFluidTicks());
+            case "getBlockTicks":
+               return new net.minecraft.world.ticks.WorldGenTickAccess<net.minecraft.world.level.block.Block>(
+                  p -> chunk(SectionPos.blockToSectionCoord(p.getX()), SectionPos.blockToSectionCoord(p.getZ())).getBlockTicks());
+            case "getRawBrightness":
+               // Свет чанка в стадии FEATURES ещё не посчитан: яркость везде 0.
+               return 0;
             case "getBlockEntity":
                return null;
             case "setCurrentlyGenerating":
@@ -164,17 +173,18 @@ final class FeatureOracle {
       }
    }
 
-   static String typeOf(PlacedFeature pf) {
-      return BuiltInRegistries.FEATURE.getKey(pf.feature().value().feature()).toString();
-   }
-
-   static boolean allowed(PlacedFeature pf, Set<String> set) {
-      return pf.getFeatures().allMatch(h -> set.contains(BuiltInRegistries.FEATURE.getKey(h.value().feature()).toString()));
+   /** Размещённые фичи по идентификатору (для пропуска ещё не портированных). */
+   static java.util.Map<PlacedFeature, String> idsOf(OracleWorld w) {
+      var ids = new IdentityHashMap<PlacedFeature, String>();
+      w.lookup.lookupOrThrow(net.minecraft.core.registries.Registries.PLACED_FEATURE).listElements()
+         .forEach(h -> ids.put(h.value(), h.key().identifier().toString()));
+      return ids;
    }
 
    /** Декорирует центральный чанк по правилам `applyBiomeDecoration`, пропуская фичи вне набора. */
-   static void decorate(OracleWorld w, Region region, Set<String> set) {
+   static void decorate(OracleWorld w, Region region, Set<String> skip) {
       var generator = w.generator;
+      var ids = idsOf(w);
       var biomes = new LinkedHashSet<Holder<Biome>>();
       for (var pair : w.overworld.values()) biomes.add(w.biomeKeys.getOrThrow(pair.getSecond()));
       List<FeatureSorter.StepFeatureData> featureList = FeatureSorter.buildFeaturesPerStep(List.copyOf(biomes), b -> b.value().getGenerationSettings().features(), true);
@@ -213,13 +223,16 @@ final class FeatureOracle {
          for (int index : possibleThisStep) {
             PlacedFeature feature = stepData.features().get(index);
             random.setFeatureSeed(decorationSeed, index, step);
-            if (!allowed(feature, set)) continue;
+            if (skip.contains(ids.get(feature))) continue;
             feature.placeWithBiomeCheck(level, generator, random, origin);
          }
       }
    }
 
-   static void features(java.util.function.BiConsumer<String, long[]> emit) {
+   static void features(Path skipFile, java.util.function.BiConsumer<String, long[]> emit) throws java.io.IOException {
+      Set<String> skip = new java.util.HashSet<>(java.nio.file.Files.readAllLines(skipFile));
+      skip.remove("");
+      if (System.getenv("SKIP_EXTRA") != null) skip.addAll(java.util.List.of(System.getenv("SKIP_EXTRA").split(",")));
       long[] seeds = {0L, 12345L, -987654321L};
       String[][] targets = {
          {"plains", "forest", "desert", "swamp", "taiga", "snowy_plains", "badlands", "river", "ocean", "meadow"},
@@ -234,7 +247,7 @@ final class FeatureOracle {
             int cz = (int)key;
             Region region = null;
             Map<Long, BlockState[]> base = new HashMap<>();
-            for (var set : SETS) {
+            {
                // Свежие чанки на каждый набор: декорирование изменяет их.
                region = new Region(w, cx, cz);
                for (int dx = -1; dx <= 1; dx++) {
@@ -247,7 +260,7 @@ final class FeatureOracle {
                }
                // Центральная карта высот «финальных» типов считается заранее, как в `generateFeatures`.
                Heightmap.primeHeightmaps(region.chunk(cx, cz), java.util.EnumSet.of(Heightmap.Types.MOTION_BLOCKING, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Heightmap.Types.OCEAN_FLOOR, Heightmap.Types.WORLD_SURFACE));
-               decorate(w, region, new LinkedHashSet<>(set));
+               decorate(w, region, skip);
                long[] hashes = new long[9 + 24];
                int n = 0;
                for (int dz = -1; dz <= 1; dz++) {
@@ -259,7 +272,7 @@ final class FeatureOracle {
                      if (dx == 0 && dz == 0) System.arraycopy(sections, 0, hashes, 9, 24);
                   }
                }
-               emit.accept("features " + String.join(",", set) + " " + seeds[si] + " " + cx + " " + cz, hashes);
+               emit.accept("features all " + seeds[si] + " " + cx + " " + cz, hashes);
             }
          }
       }

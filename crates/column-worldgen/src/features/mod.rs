@@ -2,13 +2,17 @@
 
 pub mod feature;
 pub mod level;
+pub mod loader;
 pub mod ore;
 pub mod placement;
 pub mod predicate;
 pub mod providers;
+pub mod simple;
 pub mod sorter;
+pub mod state_provider;
+pub mod survival;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -16,9 +20,9 @@ use serde_json::Value;
 use crate::data::{DataDir, Result, full_id};
 use crate::random::{LegacyRandom, WorldgenRandom, XoroshiroRandom};
 use crate::simplex::PerlinSimplexNoise;
-use feature::ConfiguredFeature;
 use level::{BlockData, FeatureLevel};
-use placement::{Modifier, ParseCtx, PlaceShared, PlacedFeature};
+use loader::Loader;
+use placement::{PlaceShared, PlacedFeature};
 use providers::Vertical;
 
 /// Генератор для декорирования, общий для всех областей.
@@ -27,61 +31,23 @@ pub type FRandom = WorldgenRandom<XoroshiroRandom>;
 /// Размещённые фичи по шагам в ванильном порядке и данные биомов.
 pub struct Decorator {
     shared: PlaceShared,
-    /// `steps[шаг][индекс]`; `None` — фича отключена (тип вне разрешённого набора).
-    steps: Vec<Vec<Option<PlacedFeature>>>,
+    /// `steps[шаг][индекс]`; `None` — фича не поддержана и пропускается.
+    steps: Vec<Vec<Option<Arc<PlacedFeature>>>>,
     /// Для биома (полный id): по шагам — индексы фич внутри шага.
     biome_steps: HashMap<String, Vec<Vec<usize>>>,
     vert: Vertical,
-}
-
-fn placed_feature(
-    data: &DataDir,
-    ctx: &ParseCtx,
-    enabled: &BTreeSet<String>,
-    id: &str,
-) -> Result<Option<PlacedFeature>> {
-    let json = data.worldgen("placed_feature", id)?;
-    let feature = json.get("feature").ok_or("placed_feature без feature")?;
-    let configured: Value = match feature {
-        Value::String(name) => data.worldgen("configured_feature", name)?,
-        inline => inline.clone(),
-    };
-    let kind = full_id(
-        configured
-            .get("type")
-            .and_then(Value::as_str)
-            .ok_or("configured_feature без type")?,
-    );
-    if !enabled.contains(&kind) {
-        return Ok(None);
-    }
-    let config = configured.get("config").ok_or("нет config")?;
-    let modifiers = json
-        .get("placement")
-        .and_then(Value::as_array)
-        .ok_or("нет placement")?
-        .iter()
-        .map(|m| Modifier::parse(ctx, m))
-        .collect::<Result<Vec<_>>>()
-        .map_err(|e| format!("{id}: {e}"))?;
-    Ok(Some(PlacedFeature {
-        id: id.to_string(),
-        feature: Arc::new(
-            ConfiguredFeature::parse(ctx, &kind, config).map_err(|e| format!("{id}: {e}"))?,
-        ),
-        modifiers,
-    }))
+    unsupported: BTreeMap<String, String>,
 }
 
 impl Decorator {
-    /// `biomes` — биомы в порядке первого появления в списке параметров источника биомов;
-    /// `enabled` — типы фич, которые нужно размещать (остальные пропускаются).
+    /// `biomes` — биомы в порядке первого появления в списке параметров источника биомов.
+    /// Фичи, которые не удалось разобрать (нет реализации), пропускаются целиком; их список
+    /// доступен через [`Decorator::unsupported`].
     pub fn new(
         data: &DataDir,
         blocks: &BlockData,
         vert: Vertical,
         biomes: &[&str],
-        enabled: &BTreeSet<String>,
     ) -> Result<Self> {
         let mut sources: Vec<Vec<Vec<String>>> = Vec::new();
         let mut biome_features = HashMap::new();
@@ -111,7 +77,8 @@ impl Decorator {
             sources.push(steps);
         }
         let order = sorter::build_features_per_step(&sources)?;
-        let ctx = ParseCtx { data: blocks, vert };
+        let loader = Loader::new(data, blocks, vert);
+        let mut unsupported = BTreeMap::new();
         let mut steps = Vec::new();
         let mut step_index: Vec<HashMap<&str, usize>> = Vec::new();
         for step in &order {
@@ -119,7 +86,13 @@ impl Decorator {
             let mut index = HashMap::new();
             for (i, id) in step.iter().enumerate() {
                 index.insert(id.as_str(), i);
-                list.push(placed_feature(data, &ctx, enabled, id)?);
+                match loader.placed_by_id(id) {
+                    Ok(f) => list.push(Some(f)),
+                    Err(e) => {
+                        unsupported.insert(id.clone(), e);
+                        list.push(None);
+                    }
+                }
             }
             steps.push(list);
             step_index.push(index);
@@ -141,7 +114,23 @@ impl Decorator {
             steps,
             biome_steps,
             vert,
+            unsupported,
         })
+    }
+
+    pub fn disable(&mut self, id: &str) {
+        for step in &mut self.steps {
+            for f in step.iter_mut() {
+                if f.as_ref().is_some_and(|p| p.id == id) {
+                    *f = None;
+                }
+            }
+        }
+    }
+
+    /// Размещённые фичи, которые пока пропускаются, и причина.
+    pub fn unsupported(&self) -> &BTreeMap<String, String> {
+        &self.unsupported
     }
 
     /// `ChunkGenerator.applyBiomeDecoration` для центрального чанка области.

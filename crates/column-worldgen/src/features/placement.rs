@@ -11,17 +11,12 @@ use serde_json::Value;
 use super::FRandom;
 use super::feature::ConfiguredFeature;
 use super::level::{BlockData, FeatureLevel, Heightmap, flag};
+use super::loader::Loader;
 use super::predicate::BlockPredicate;
-use super::providers::{HeightProvider, IntProvider, Vertical};
+use super::providers::{HeightProvider, IntProvider};
 use crate::data::{Result, full_id};
 use crate::random::Random;
 use crate::simplex::PerlinSimplexNoise;
-
-/// Общий контекст разбора конфигураций.
-pub struct ParseCtx<'a> {
-    pub data: &'a BlockData,
-    pub vert: Vertical,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -68,7 +63,7 @@ pub enum Modifier {
 }
 
 impl Modifier {
-    pub fn parse(ctx: &ParseCtx, v: &Value) -> Result<Self> {
+    pub fn parse(ctx: &Loader, v: &Value) -> Result<Self> {
         let t = v
             .get("type")
             .and_then(Value::as_str)
@@ -100,7 +95,7 @@ impl Modifier {
             "biome" => Self::Biome,
             "rarity_filter" => Self::RarityFilter(int("chance")?),
             "block_predicate_filter" => Self::BlockPredicateFilter(BlockPredicate::parse(
-                ctx.data,
+                ctx.blocks,
                 v.get("predicate").ok_or("нет predicate")?,
             )?),
             "random_offset" => Self::RandomOffset {
@@ -114,11 +109,11 @@ impl Modifier {
                     other => return Err(format!("направление {other:?} не поддержано")),
                 },
                 target: BlockPredicate::parse(
-                    ctx.data,
+                    ctx.blocks,
                     v.get("target_condition").ok_or("нет target_condition")?,
                 )?,
                 allowed: match v.get("allowed_search_condition") {
-                    Some(a) => BlockPredicate::parse(ctx.data, a)?,
+                    Some(a) => BlockPredicate::parse(ctx.blocks, a)?,
                     None => BlockPredicate::True,
                 },
                 max_steps: int("max_steps")?,
@@ -165,6 +160,12 @@ pub struct PlaceShared {
     pub biome_features: HashMap<String, HashSet<String>>,
 }
 
+impl std::fmt::Debug for PlacedFeature {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "PlacedFeature({})", self.id)
+    }
+}
+
 pub struct PlacedFeature {
     pub id: String,
     pub feature: Arc<ConfiguredFeature>,
@@ -172,7 +173,7 @@ pub struct PlacedFeature {
 }
 
 impl PlacedFeature {
-    /// `placeWithBiomeCheck`.
+    /// `placeWithBiomeCheck`: фильтр `biome` сверяет биом с этой (верхней) фичей.
     pub fn place_with_biome_check(
         &self,
         shared: &PlaceShared,
@@ -181,21 +182,44 @@ impl PlacedFeature {
         origin: (i32, i32, i32),
     ) -> bool {
         let mut placed = false;
-        self.run(0, shared, level, random, origin, &mut placed);
+        self.run(
+            0,
+            shared,
+            Some(&self.id),
+            level,
+            random,
+            origin,
+            &mut placed,
+        );
         placed
     }
 
+    /// `place`: вложенная фича без верхней (фильтр `biome` тут запрещён).
+    pub fn place(
+        &self,
+        shared: &PlaceShared,
+        level: &mut FeatureLevel,
+        random: &mut FRandom,
+        origin: (i32, i32, i32),
+    ) -> bool {
+        let mut placed = false;
+        self.run(0, shared, None, level, random, origin, &mut placed);
+        placed
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn run(
         &self,
         idx: usize,
         shared: &PlaceShared,
+        top: Option<&str>,
         level: &mut FeatureLevel,
         random: &mut FRandom,
         pos: (i32, i32, i32),
         placed: &mut bool,
     ) {
         let Some(m) = self.modifiers.get(idx) else {
-            if self.feature.place(level, random, pos) {
+            if self.feature.place(shared, level, random, pos) {
                 *placed = true;
             }
             return;
@@ -205,22 +229,22 @@ impl PlacedFeature {
             Modifier::Count(p) => {
                 let n = p.sample(random);
                 for _ in 0..n {
-                    self.run(idx + 1, shared, level, random, pos, placed);
+                    self.run(idx + 1, shared, top, level, random, pos, placed);
                 }
             }
             Modifier::InSquare => {
                 let nx = random.next_int_bounded(16) + x;
                 let nz = random.next_int_bounded(16) + z;
-                self.run(idx + 1, shared, level, random, (nx, y, nz), placed);
+                self.run(idx + 1, shared, top, level, random, (nx, y, nz), placed);
             }
             Modifier::HeightRange(h) => {
                 let ny = h.sample(random);
-                self.run(idx + 1, shared, level, random, (x, ny, z), placed);
+                self.run(idx + 1, shared, top, level, random, (x, ny, z), placed);
             }
             Modifier::Heightmap(map) => {
                 let h = level.height(*map, x, z);
                 if h > level.min_y() {
-                    self.run(idx + 1, shared, level, random, (x, h, z), placed);
+                    self.run(idx + 1, shared, top, level, random, (x, h, z), placed);
                 }
             }
             Modifier::Biome => {
@@ -228,26 +252,26 @@ impl PlacedFeature {
                 if shared
                     .biome_features
                     .get(full_id(biome).as_str())
-                    .is_some_and(|f| f.contains(&self.id))
+                    .is_some_and(|f| f.contains(top.expect("фильтр biome вне верхней фичи")))
                 {
-                    self.run(idx + 1, shared, level, random, pos, placed);
+                    self.run(idx + 1, shared, top, level, random, pos, placed);
                 }
             }
             Modifier::RarityFilter(chance) => {
                 if random.next_float() < 1.0 / *chance as f32 {
-                    self.run(idx + 1, shared, level, random, pos, placed);
+                    self.run(idx + 1, shared, top, level, random, pos, placed);
                 }
             }
             Modifier::BlockPredicateFilter(p) => {
                 if p.test(level, x, y, z) {
-                    self.run(idx + 1, shared, level, random, pos, placed);
+                    self.run(idx + 1, shared, top, level, random, pos, placed);
                 }
             }
             Modifier::RandomOffset { xz, y: ys } => {
                 let nx = x + xz.sample(random);
                 let ny = y + ys.sample(random);
                 let nz = z + xz.sample(random);
-                self.run(idx + 1, shared, level, random, (nx, ny, nz), placed);
+                self.run(idx + 1, shared, top, level, random, (nx, ny, nz), placed);
             }
             Modifier::EnvironmentScan {
                 direction,
@@ -262,7 +286,7 @@ impl PlacedFeature {
                 }
                 for _ in 0..*max_steps {
                     if target.test(level, x, cy, z) {
-                        self.run(idx + 1, shared, level, random, (x, cy, z), placed);
+                        self.run(idx + 1, shared, top, level, random, (x, cy, z), placed);
                         return;
                     }
                     cy += dy;
@@ -274,7 +298,7 @@ impl PlacedFeature {
                     }
                 }
                 if target.test(level, x, cy, z) {
-                    self.run(idx + 1, shared, level, random, (x, cy, z), placed);
+                    self.run(idx + 1, shared, top, level, random, (x, cy, z), placed);
                 }
             }
             Modifier::CountOnEveryLayer(count) => {
@@ -300,7 +324,7 @@ impl PlacedFeature {
                     }
                 }
                 for p in positions {
-                    self.run(idx + 1, shared, level, random, p, placed);
+                    self.run(idx + 1, shared, top, level, random, p, placed);
                 }
             }
             Modifier::NoiseBasedCount {
@@ -313,7 +337,7 @@ impl PlacedFeature {
                     .value(x as f64 / factor, z as f64 / factor, false);
                 let n = ((noise + offset) * *ratio as f64).ceil() as i32;
                 for _ in 0..n.max(0) {
-                    self.run(idx + 1, shared, level, random, pos, placed);
+                    self.run(idx + 1, shared, top, level, random, pos, placed);
                 }
             }
             Modifier::NoiseThresholdCount {
@@ -326,20 +350,20 @@ impl PlacedFeature {
                     .value(x as f64 / 200.0, z as f64 / 200.0, false);
                 let n = if noise < *threshold { *below } else { *above };
                 for _ in 0..n.max(0) {
-                    self.run(idx + 1, shared, level, random, pos, placed);
+                    self.run(idx + 1, shared, top, level, random, pos, placed);
                 }
             }
             Modifier::SurfaceRelativeThreshold { map, min, max } => {
                 let surface = level.height(*map, x, z) as i64;
                 if surface + *min as i64 <= y as i64 && y as i64 <= surface + *max as i64 {
-                    self.run(idx + 1, shared, level, random, pos, placed);
+                    self.run(idx + 1, shared, top, level, random, pos, placed);
                 }
             }
             Modifier::SurfaceWaterDepth(max) => {
                 let floor = level.height(Heightmap::OceanFloor, x, z);
                 let surface = level.height(Heightmap::WorldSurface, x, z);
                 if surface - floor <= *max {
-                    self.run(idx + 1, shared, level, random, pos, placed);
+                    self.run(idx + 1, shared, top, level, random, pos, placed);
                 }
             }
         }

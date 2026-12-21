@@ -106,6 +106,8 @@ pub enum BlockPredicate {
     Replaceable(Offset),
     InsideWorldBounds(Offset),
     HasSturdyFace(Offset, Face),
+    /// `BlockState.canSurvive` для состояния в точке со смещением.
+    WouldSurvive(Offset, StateId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,6 +162,16 @@ impl BlockPredicate {
             "solid" => Self::Solid(parse_offset(v)?),
             "replaceable" => Self::Replaceable(parse_offset(v)?),
             "inside_world_bounds" => Self::InsideWorldBounds(parse_offset(v)?),
+            "would_survive" => {
+                let state = data.state_json(v.get("state").ok_or("would_survive: нет state")?)?;
+                if !super::survival::is_supported(data, state) {
+                    return Err(format!(
+                        "would_survive: canSurvive не разобран для {}",
+                        data.reg.block_of(state).kind
+                    ));
+                }
+                Self::WouldSurvive(parse_offset(v)?, state)
+            }
             "has_sturdy_face" => {
                 let face = match v.get("direction").and_then(Value::as_str) {
                     Some("up") => Face::Up,
@@ -192,6 +204,9 @@ impl BlockPredicate {
                 level.data.has(s, flag::REPLACEABLE)
             }
             Self::InsideWorldBounds(o) => !level.is_outside_build_height(y + o[1]),
+            Self::WouldSurvive(o, state) => {
+                super::survival::can_survive(level, *state, x + o[0], y + o[1], z + o[2])
+            }
             Self::HasSturdyFace(o, face) => {
                 let s = level.get(x + o[0], y + o[1], z + o[2]);
                 level.data.has(

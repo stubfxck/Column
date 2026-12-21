@@ -1,0 +1,162 @@
+//! `BlockState.canSurvive` для блоков, которые ставят фичи.
+//!
+//! Блок поддержан, если его класс (`kind` из отчёта) разобран здесь; для остальных
+//! размещённые фичи отключаются при разборе, а не врут молча.
+
+use super::level::{BlockData, FeatureLevel, flag};
+use crate::blocks::StateId;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rule {
+    /// `Block.canSurvive` по умолчанию: всегда.
+    Always,
+    /// `VegetationBlock`: снизу блок из тега `supports_vegetation`.
+    Vegetation,
+    DryVegetation,
+    Azalea,
+    DoublePlant,
+    Seagrass,
+    TallSeagrass,
+    Kelp,
+    SeaPickle,
+    SugarCane,
+    Cactus,
+    LilyPad,
+    Mushroom,
+}
+
+fn rule_of(kind: &str) -> Option<Rule> {
+    Some(match kind {
+        "minecraft:block" | "minecraft:pumpkin" | "minecraft:liquid" => Rule::Always,
+        "minecraft:flower"
+        | "minecraft:tall_grass"
+        | "minecraft:bush"
+        | "minecraft:sapling"
+        | "minecraft:sweet_berry_bush"
+        | "minecraft:firefly_bush"
+        | "minecraft:eyeblossom"
+        | "minecraft:flower_bed" => Rule::Vegetation,
+        "minecraft:dry_vegetation" | "minecraft:short_dry_grass" | "minecraft:tall_dry_grass" => {
+            Rule::DryVegetation
+        }
+        "minecraft:azalea" => Rule::Azalea,
+        "minecraft:double_plant" | "minecraft:tall_flower" => Rule::DoublePlant,
+        "minecraft:seagrass" => Rule::Seagrass,
+        "minecraft:tall_seagrass" => Rule::TallSeagrass,
+        "minecraft:kelp" | "minecraft:kelp_plant" => Rule::Kelp,
+        "minecraft:sea_pickle" => Rule::SeaPickle,
+        "minecraft:sugar_cane" => Rule::SugarCane,
+        "minecraft:cactus" => Rule::Cactus,
+        "minecraft:lily_pad" => Rule::LilyPad,
+        "minecraft:mushroom" => Rule::Mushroom,
+        _ => return None,
+    })
+}
+
+/// Разобрано ли поведение `canSurvive` для состояния.
+pub fn is_supported(data: &BlockData, state: StateId) -> bool {
+    rule_of(&data.reg.block_of(state).kind).is_some()
+}
+
+fn tag_has(level: &FeatureLevel, tag: &str, state: StateId) -> bool {
+    level.data.tag(tag).expect("тег блоков")[state as usize]
+}
+
+fn same_block(level: &FeatureLevel, a: StateId, b: StateId) -> bool {
+    level.data.reg.block_index_of(a) == level.data.reg.block_index_of(b)
+}
+
+fn is_lower_half(level: &FeatureLevel, state: StateId) -> bool {
+    level.data.reg.property(state, "half") == Some("lower")
+}
+
+fn seagrass_may_place_on(level: &FeatureLevel, below: StateId) -> bool {
+    level.data.has(below, flag::STURDY_UP)
+        && !tag_has(level, "minecraft:cannot_support_seagrass", below)
+}
+
+pub fn can_survive(level: &mut FeatureLevel, state: StateId, x: i32, y: i32, z: i32) -> bool {
+    let kind = &level.data.reg.block_of(state).kind;
+    let rule = rule_of(kind).unwrap_or_else(|| panic!("canSurvive не разобран для {kind}"));
+    let below_state = level.get(x, y - 1, z);
+    match rule {
+        Rule::Always => true,
+        Rule::Vegetation => tag_has(level, "minecraft:supports_vegetation", below_state),
+        Rule::DryVegetation => tag_has(level, "minecraft:supports_dry_vegetation", below_state),
+        Rule::Azalea => tag_has(level, "minecraft:supports_azalea", below_state),
+        Rule::DoublePlant => {
+            if is_lower_half(level, state) {
+                tag_has(level, "minecraft:supports_vegetation", below_state)
+            } else {
+                same_block(level, below_state, state) && is_lower_half(level, below_state)
+            }
+        }
+        Rule::Seagrass => seagrass_may_place_on(level, below_state),
+        Rule::TallSeagrass => {
+            if !is_lower_half(level, state) {
+                same_block(level, below_state, state) && is_lower_half(level, below_state)
+            } else {
+                let here = level.get(x, y, z);
+                seagrass_may_place_on(level, below_state)
+                    && level.data.has(here, flag::WATER)
+                    && level.data.has(here, flag::FLUID_FULL)
+            }
+        }
+        Rule::Kelp => {
+            let reg = &level.data.reg;
+            let kelp = reg.block_index("minecraft:kelp").unwrap();
+            let plant = reg.block_index("minecraft:kelp_plant").unwrap();
+            let b = reg.block_index_of(below_state);
+            if tag_has(level, "minecraft:cannot_support_kelp", below_state) {
+                return false;
+            }
+            b == kelp || b == plant || level.data.has(below_state, flag::STURDY_UP)
+        }
+        Rule::SeaPickle => {
+            level.data.has(below_state, flag::COLLISION_UP)
+                || level.data.has(below_state, flag::STURDY_UP)
+        }
+        Rule::SugarCane => {
+            if same_block(level, below_state, state) {
+                return true;
+            }
+            if !tag_has(level, "minecraft:supports_sugar_cane", below_state) {
+                return false;
+            }
+            [(0, 1), (0, -1), (-1, 0), (1, 0)].iter().any(|&(dx, dz)| {
+                let n = level.get(x + dx, y - 1, z + dz);
+                level.data.has(n, flag::WATER)
+                    || tag_has(level, "minecraft:supports_sugar_cane_adjacently", n)
+            })
+        }
+        Rule::LilyPad => {
+            let here = level.get(x, y, z);
+            (level.data.has(below_state, flag::WATER)
+                || tag_has(level, "minecraft:supports_lily_pad", below_state))
+                && !level.data.has(here, flag::FLUID)
+        }
+        // Освещённость в стадии FEATURES считается нулевой: свет чанка ещё не посчитан,
+        // поэтому остаётся условие на опору (`mayPlaceOn` — solidRender).
+        Rule::Mushroom => {
+            tag_has(
+                level,
+                "minecraft:overrides_mushroom_light_requirement",
+                below_state,
+            ) || level.data.has(below_state, flag::SOLID_RENDER)
+        }
+        Rule::Cactus => {
+            for (dx, dz) in [(0, -1), (0, 1), (-1, 0), (1, 0)] {
+                let n = level.get(x + dx, y, z + dz);
+                if level.data.has(n, flag::SOLID) || level.data.has(n, flag::LAVA) {
+                    return false;
+                }
+            }
+            let above = level.get(x, y + 1, z);
+            let above_kind = &level.data.reg.block_of(above).kind;
+            (same_block(level, below_state, state)
+                || tag_has(level, "minecraft:supports_cactus", below_state))
+                && above_kind != "minecraft:liquid"
+                && above_kind != "minecraft:bubble_column"
+        }
+    }
+}

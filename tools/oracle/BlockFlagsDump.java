@@ -13,7 +13,8 @@ final class BlockFlagsDump {
    /**
     * Биты: 0 воздух, 1 блокирует движение, 2 есть жидкость, 3 solid, 4 заменяемый, 5 окклюзия,
     * 6 вода, 7 лава, 8 источник, 9 прочная грань сверху, 10 прочная грань снизу, 11 solidRender,
-    * 12 коллизия — полный блок, 13 блок-сущность; биты 16..19 — свечение.
+    * 12 коллизия — полный блок, 13 блок-сущность, 14 у коллизии непустая верхняя грань; биты 16..19 — свечение;
+    * 20..23 — опорная грань север, юг, запад, восток, 24 жидкость полная (`isFull`).
     */
    static void dump(Path file) throws IOException {
       OracleWorld.boot();
@@ -36,6 +37,12 @@ final class BlockFlagsDump {
          if (state.isSolidRender()) f |= 1 << 11;
          if (state.isCollisionShapeFullBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) f |= 1 << 12;
          if (state.hasBlockEntity()) f |= 1 << 13;
+         if (!state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).getFaceShape(Direction.UP).isEmpty()) f |= 1 << 14;
+         if (state.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.NORTH, SupportType.FULL)) f |= 1 << 20;
+         if (state.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.SOUTH, SupportType.FULL)) f |= 1 << 21;
+         if (state.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.WEST, SupportType.FULL)) f |= 1 << 22;
+         if (state.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.EAST, SupportType.FULL)) f |= 1 << 23;
+         if (!fluid.isEmpty() && fluid.isFull()) f |= 1 << 24;
          f |= state.getLightEmission() << 16;
          sb.append(String.format("%x%n", f));
       }

@@ -2,8 +2,6 @@
 //! Для каждой строки золотого файла генерируются 3×3 чанка (шум → поверхность → карверы),
 //! центральный декорируется, затем сравниваются хеши по полным состояниям блоков.
 
-use std::collections::BTreeSet;
-
 use column_worldgen::biome_source::MultiNoiseBiomes;
 use column_worldgen::carver::Carvers;
 use column_worldgen::data::DataDir;
@@ -42,11 +40,28 @@ fn features_match_vanilla() {
         min_y: -64,
         height: 384,
     };
+    let mut order: Vec<&str> = Vec::new();
+    for (_, b) in biomes.list().values() {
+        if !order.contains(b) {
+            order.push(b);
+        }
+    }
+    let mut decorator = Decorator::new(&data, &block_data, vert, &order).unwrap();
+    if check_skip_list(&decorator) {
+        return;
+    }
+    // Отладка: `SKIP_EXTRA=id1,id2` отключает фичи и здесь, и в оракуле (тот же переменной окружения) —
+    // так расхождение сужается до одной фичи.
+    if let Ok(extra) = std::env::var("SKIP_EXTRA") {
+        for id in extra.split(',') {
+            decorator.disable(id);
+        }
+    }
     let mut names = vec![0i64; block_data.reg.state_count()];
     let mut bad = Vec::new();
     let mut count = 0;
     let mut changed = 0;
-    let mut current: Option<(i64, String, WorldNoise, SurfaceWorld, Carvers, Decorator)> = None;
+    let mut current: Option<(i64, String, WorldNoise, SurfaceWorld, Carvers)> = None;
     for line in text.lines().filter(|l| l.starts_with("features ")) {
         let (head, vals) = line.split_once(" :").unwrap();
         let mut it = head.split_whitespace().skip(1);
@@ -63,17 +78,9 @@ fn features_match_vanilla() {
             let surface =
                 SurfaceWorld::new(&data, "minecraft:overworld", &mut world, seed, &biomes).unwrap();
             let carvers = Carvers::new(&data, &mut world, seed, &biomes).unwrap();
-            let mut order: Vec<&str> = Vec::new();
-            for (_, b) in biomes.list().values() {
-                if !order.contains(b) {
-                    order.push(b);
-                }
-            }
-            let enabled: BTreeSet<String> = set.split(',').map(String::from).collect();
-            let decorator = Decorator::new(&data, &block_data, vert, &order, &enabled).unwrap();
-            current = Some((seed, set.clone(), world, surface, carvers, decorator));
+            current = Some((seed, set.clone(), world, surface, carvers));
         }
-        let (_, _, world, surface, carvers, decorator) = current.as_ref().unwrap();
+        let (_, _, world, surface, carvers) = current.as_ref().unwrap();
         let mut chunks = Vec::new();
         for dz in -1..=1 {
             for dx in -1..=1 {
@@ -115,4 +122,28 @@ fn features_match_vanilla() {
         "декорация тронула лишь {changed} из {count}"
     );
     assert!(bad.is_empty(), "расхождения:\n{}", bad.join("\n"));
+}
+
+/// Список пропускаемых фич (`tests/golden/features.skip`) читает и оракул: ванильная сторона
+/// пропускает те же фичи. При `UPDATE_SKIP=1` файл переписывается по текущей реализации.
+fn check_skip_list(decorator: &Decorator) -> bool {
+    let path = format!("{}/tests/golden/features.skip", env!("CARGO_MANIFEST_DIR"));
+    let current: String = decorator
+        .unsupported()
+        .keys()
+        .map(|k| format!("{k}\n"))
+        .collect();
+    if std::env::var("UPDATE_SKIP").is_ok() {
+        for (k, e) in decorator.unsupported() {
+            eprintln!("{k}: {e}");
+        }
+        std::fs::write(&path, &current).unwrap();
+        return true;
+    }
+    let saved = std::fs::read_to_string(&path).unwrap_or_default();
+    assert_eq!(
+        saved, current,
+        "список пропускаемых фич устарел: UPDATE_SKIP=1 и пересъёмка эталона оракулом"
+    );
+    false
 }

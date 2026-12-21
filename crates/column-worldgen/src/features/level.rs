@@ -30,6 +30,12 @@ pub mod flag {
     pub const SOLID_RENDER: u32 = 1 << 11;
     pub const FULL_COLLISION: u32 = 1 << 12;
     pub const BLOCK_ENTITY: u32 = 1 << 13;
+    pub const COLLISION_UP: u32 = 1 << 14;
+    pub const STURDY_NORTH: u32 = 1 << 20;
+    pub const STURDY_SOUTH: u32 = 1 << 21;
+    pub const STURDY_WEST: u32 = 1 << 22;
+    pub const STURDY_EAST: u32 = 1 << 23;
+    pub const FLUID_FULL: u32 = 1 << 24;
 }
 
 /// Общие данные блоков для фич: реестр, флаги и кэш тегов.
@@ -168,16 +174,20 @@ pub struct ChunkData {
     /// Индекс `((y - min_y) << 8) | (z << 4) | x`.
     pub blocks: Vec<StateId>,
     heights: [[i16; 256]; 6],
+    /// Позиции для постобработки по секциям (`markPosForPostProcessing`).
+    pub post_process: Vec<Vec<u16>>,
 }
 
 impl ChunkData {
     /// Чанк после карверов: карты `*_WG` вычисляются сейчас и больше не меняются.
     pub fn new(x: i32, z: i32, blocks: Vec<StateId>, data: &BlockData, min_y: i32) -> Self {
+        let blocks_len = blocks.len();
         let mut c = Self {
             x,
             z,
             blocks,
             heights: [[UNKNOWN; 256]; 6],
+            post_process: vec![Vec::new(); blocks_len >> 12],
         };
         for col in 0..256 {
             c.heights[0][col] = c.scan(Heightmap::WorldSurfaceWg, col, data, min_y);
@@ -214,6 +224,11 @@ impl BlockData {
     #[inline]
     pub fn is_leaves(&self, state: StateId) -> bool {
         self.leaves[state as usize]
+    }
+
+    /// Индекс блока воды.
+    pub fn water_block(&self) -> u32 {
+        self.water_block
     }
 }
 
@@ -373,5 +388,30 @@ impl FeatureLevel<'_> {
     /// Биом квартовой ячейки без зума: именно его хранит чанк.
     pub fn noise_biome(&mut self, qx: i32, qy: i32, qz: i32) -> &'static str {
         self.biomes.noise_biome(qx, qy, qz)
+    }
+}
+
+impl FeatureLevel<'_> {
+    /// `ProtoChunk.markPosForPostProcessing`.
+    pub fn mark_for_post_processing(&mut self, x: i32, y: i32, z: i32) {
+        if self.is_outside_build_height(y) {
+            return;
+        }
+        let section = ((y - self.vert.min_y) >> 4) as usize;
+        let idx = self.chunk_index(x >> 4, z >> 4);
+        let packed = ((x & 15) | ((y & 15) << 4) | ((z & 15) << 8)) as u16;
+        self.chunks[idx].post_process[section].push(packed);
+    }
+
+    /// `Feature.markAboveForPostProcessing`: два блока над позицией, пока они не воздух.
+    pub fn mark_above_for_post_processing(&mut self, x: i32, y: i32, z: i32) {
+        let mut py = y;
+        for _ in 0..2 {
+            py += 1;
+            if self.is_air(x, py, z) {
+                return;
+            }
+            self.mark_for_post_processing(x, py, z);
+        }
     }
 }

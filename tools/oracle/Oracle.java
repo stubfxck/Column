@@ -487,9 +487,24 @@ public class Oracle {
       }
    }
 
+   /** Быстрый путь для разработки фич: только флаги блоков и эталон features.txt (`ORACLE_ONLY=features`). */
+   static void featuresOnly(Path dir) throws IOException {
+      FeatureOracle.features(dir.resolve("features.skip"), (head, values) -> {
+         List<Long> list = new ArrayList<>();
+         for (long v : values) list.add(v);
+         emit(head, list);
+      });
+      Files.writeString(dir.resolve("features.txt"), OUT.toString());
+   }
+
    public static void main(String[] args) throws IOException {
       Path dir = Path.of(args[0]);
       Files.createDirectories(dir);
+      if ("features".equals(System.getenv("ORACLE_ONLY"))) {
+         if (args.length > 1) BlockFlagsDump.dump(Path.of(args[1], "block_flags.txt"));
+         featuresOnly(dir);
+         return;
+      }
       randoms();
       Files.writeString(dir.resolve("random.txt"), OUT.toString());
       OUT.setLength(0);
@@ -514,7 +529,7 @@ public class Oracle {
       Files.writeString(dir.resolve("states.txt"), OUT.toString());
       OUT.setLength(0);
       if (args.length > 1) BlockFlagsDump.dump(Path.of(args[1], "block_flags.txt"));
-      FeatureOracle.features((head, values) -> {
+      FeatureOracle.features(dir.resolve("features.skip"), (head, values) -> {
          List<Long> list = new ArrayList<>();
          for (long v : values) list.add(v);
          emit(head, list);

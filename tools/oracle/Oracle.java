@@ -1,0 +1,225 @@
+import it.unimi.dsi.fastutil.doubles.DoubleArrayList;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.levelgen.LegacyRandomSource;
+import net.minecraft.world.level.levelgen.PositionalRandomFactory;
+import net.minecraft.world.level.levelgen.RandomSupport;
+import net.minecraft.world.level.levelgen.WorldgenRandom;
+import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
+import net.minecraft.world.level.levelgen.synth.ImprovedNoise;
+import net.minecraft.world.level.levelgen.synth.NormalNoise;
+import net.minecraft.world.level.levelgen.synth.PerlinNoise;
+
+/**
+ * Оракул: печатает эталонные значения из настоящего ванильного кода.
+ * Формат: строки "тег аргументы : v v v ...", все числа десятичные i64
+ * (double и float передаются битами). Использование: Oracle <папка вывода>.
+ */
+public class Oracle {
+   static final long[] SEEDS = {0L, 1L, -1L, 42L, 12345678901234567L, Long.MIN_VALUE, Long.MAX_VALUE, 25214903917L};
+   static final int[] BOUNDS = {1, 2, 3, 5, 10, 16, 100, 255, 256, 1000, 65536, 1 << 30, Integer.MAX_VALUE};
+
+   static final StringBuilder OUT = new StringBuilder();
+
+   static void emit(String head, List<Long> values) {
+      OUT.append(head).append(" :");
+      for (long v : values) {
+         OUT.append(' ').append(v);
+      }
+
+      OUT.append('\n');
+   }
+
+   static long bits(double d) {
+      return Double.doubleToRawLongBits(d);
+   }
+
+   static long bits(float f) {
+      return Float.floatToRawIntBits(f) & 0xFFFFFFFFL;
+   }
+
+   static void script(RandomSource r, long seed, List<Long> out) {
+      for (int i = 0; i < 8; i++) out.add((long)r.nextInt());
+      for (int b : BOUNDS) for (int i = 0; i < 4; i++) out.add((long)r.nextInt(b));
+      for (int i = 0; i < 4; i++) out.add(r.nextLong());
+      for (int i = 0; i < 8; i++) out.add(r.nextBoolean() ? 1L : 0L);
+      for (int i = 0; i < 6; i++) out.add(bits(r.nextFloat()));
+      for (int i = 0; i < 6; i++) out.add(bits(r.nextDouble()));
+      for (int i = 0; i < 6; i++) out.add(bits(r.nextGaussian()));
+      for (int i = 0; i < 3; i++) out.add((long)r.nextIntBetweenInclusive(-5, 17));
+      for (int i = 0; i < 3; i++) out.add((long)r.nextInt(3, 9));
+      out.add(bits(r.triangle(1.5, 2.5)));
+      out.add(bits(r.triangle(1.5F, 2.5F)));
+      r.consumeCount(5);
+      out.add(r.nextLong());
+      RandomSource f = r.fork();
+      for (int i = 0; i < 4; i++) out.add(f.nextLong());
+      PositionalRandomFactory pf = r.forkPositional();
+      out.add(pf.at(1, 2, 3).nextLong());
+      out.add(pf.at(-5, 64, 100000).nextLong());
+      out.add(pf.at(Integer.MAX_VALUE, Integer.MIN_VALUE, -1).nextLong());
+      out.add(pf.fromHashOf("minecraft:test").nextLong());
+      out.add(pf.fromHashOf("octave_-7").nextLong());
+      out.add(pf.fromHashOf("é漢😀").nextLong());
+      out.add(pf.fromSeed(42L).nextLong());
+      r.setSeed(seed + 1);
+      for (int i = 0; i < 4; i++) out.add(r.nextLong());
+   }
+
+   static void randoms() {
+      for (long seed : SEEDS) {
+         List<Long> v = new ArrayList<>();
+         script(new LegacyRandomSource(seed), seed, v);
+         emit("legacy " + seed, v);
+         v = new ArrayList<>();
+         script(new XoroshiroRandomSource(seed), seed, v);
+         emit("xoro " + seed, v);
+         v = new ArrayList<>();
+         script(new WorldgenRandom(new LegacyRandomSource(seed)), seed, v);
+         emit("wgl " + seed, v);
+         v = new ArrayList<>();
+         script(new WorldgenRandom(new XoroshiroRandomSource(seed)), seed, v);
+         emit("wgx " + seed, v);
+      }
+
+      int[][] chunks = {{0, 0}, {1, -1}, {-17, 23}, {1875, -1234567}, {Integer.MIN_VALUE, Integer.MAX_VALUE}};
+      for (long seed : SEEDS) {
+         for (int variant = 0; variant < 2; variant++) {
+            List<Long> v = new ArrayList<>();
+            for (int[] c : chunks) {
+               WorldgenRandom w = new WorldgenRandom(variant == 0 ? new LegacyRandomSource(0L) : new XoroshiroRandomSource(0L));
+               v.add(w.setDecorationSeed(seed, c[0], c[1]));
+               v.add(w.nextLong());
+               w.setFeatureSeed(seed, 17, 3);
+               v.add(w.nextLong());
+               w.setLargeFeatureSeed(seed, c[0], c[1]);
+               v.add(w.nextLong());
+               w.setLargeFeatureWithSalt(seed, c[0], c[1], 10387312);
+               v.add(w.nextLong());
+               v.add((long)w.nextInt(1000));
+               v.add((long)w.nextInt(16));
+               v.add(bits(w.nextDouble()));
+               v.add(RandomSupport.seedFromHashOf("x" + c[0]).seedLo());
+               v.add(WorldgenRandom.seedSlimeChunk(c[0], c[1], seed, 987234911L).nextLong());
+            }
+
+            emit("worldgen" + variant + " " + seed, v);
+         }
+      }
+
+      List<Long> v = new ArrayList<>();
+      int[] coords = {0, 1, -1, 7, -7, 1000, -1000, 3129871, 116129781, Integer.MAX_VALUE, Integer.MIN_VALUE};
+      for (int x : coords) for (int y : coords) for (int z : new int[]{0, -3, 99999, Integer.MIN_VALUE}) v.add(Mth.getSeed(x, y, z));
+      emit("getseed", v);
+      v = new ArrayList<>();
+      for (String s : new String[]{"", "a", "minecraft:continentalness", "octave_-9", "é漢😀", "The quick brown fox"}) {
+         RandomSupport.Seed128bit h = RandomSupport.seedFromHashOf(s);
+         v.add(h.seedLo());
+         v.add(h.seedHi());
+      }
+
+      for (long seed : SEEDS) {
+         RandomSupport.Seed128bit u = RandomSupport.upgradeSeedTo128bit(seed);
+         v.add(u.seedLo());
+         v.add(u.seedHi());
+      }
+
+      emit("hashes", v);
+      lnStress();
+   }
+
+   /** Значения Math.log (интринсик HotSpot) на 4000 входах из Xoroshiro. */
+   static void lnStress() {
+      RandomSource r = new XoroshiroRandomSource(777L);
+      List<Long> v = new ArrayList<>();
+      for (int i = 0; i < 4000; i++) {
+         double x = i % 4 == 0 ? r.nextDouble() * 1e-3 : r.nextDouble();
+         v.add(x == 0.0 ? 0L : bits(Math.log(x)));
+      }
+
+      emit("lnsamples", v);
+   }
+
+   static double[][] points() {
+      Random gen = new Random(20260621L);
+      List<double[]> p = new ArrayList<>();
+      p.add(new double[]{0, 0, 0});
+      p.add(new double[]{0.5, 0.5, 0.5});
+      p.add(new double[]{-0.5, -0.5, -0.5});
+      p.add(new double[]{1e6 + 0.3, 64.7, -2e6 - 0.9});
+      p.add(new double[]{33554432.0 + 1.5, -33554432.0 * 3 - 0.25, 33554432.0 / 2});
+      p.add(new double[]{-2.9999999e7, 319.99, 2.9999999e7});
+      for (int i = 0; i < 60; i++) p.add(new double[]{(gen.nextDouble() - 0.5) * 2000, (gen.nextDouble() - 0.5) * 400, (gen.nextDouble() - 0.5) * 2000});
+      for (int i = 0; i < 20; i++) p.add(new double[]{(gen.nextDouble() - 0.5) * 6e7, (gen.nextDouble() - 0.5) * 400, (gen.nextDouble() - 0.5) * 6e7});
+      return p.toArray(new double[0][]);
+   }
+
+   static void noises() {
+      double[][] pts = points();
+      List<Long> pl = new ArrayList<>();
+      for (double[] p : pts) {
+         pl.add(bits(p[0]));
+         pl.add(bits(p[1]));
+         pl.add(bits(p[2]));
+      }
+
+      emit("points", pl);
+      long[] seeds = {0L, 1L, 42L, -7046029254386353131L, 12345678901234567L};
+      for (long seed : seeds) {
+         for (int kind = 0; kind < 2; kind++) {
+            RandomSource r = kind == 0 ? new XoroshiroRandomSource(seed) : new LegacyRandomSource(seed);
+            ImprovedNoise n = new ImprovedNoise(r);
+            List<Long> v = new ArrayList<>();
+            v.add(bits(n.xo));
+            v.add(bits(n.yo));
+            v.add(bits(n.zo));
+            for (double[] p : pts) v.add(bits(n.noise(p[0], p[1], p[2])));
+            for (double[] p : pts) v.add(bits(n.noise(p[0], p[1], p[2], 0.125, 0.05)));
+            emit("improved" + kind + " " + seed, v);
+         }
+      }
+
+      Object[][] params = {
+         {-9, new double[]{1, 1, 2, 2, 2, 1, 1, 1, 1}},
+         {-9, new double[]{1, 1, 0, 1, 1}},
+         {-10, new double[]{1.5, 0, 1, 0, 0, 0}},
+         {0, new double[]{1}},
+         {-3, new double[]{1, 1}},
+         {-7, new double[]{1, 0, 0, 1}},
+         {-8, new double[]{0.5, 1.25, 0, 3, 1, 0.75, 0, 0.125}},
+      };
+      for (long seed : seeds) {
+         for (Object[] pr : params) {
+            int first = (Integer)pr[0];
+            double[] amps = (double[])pr[1];
+            StringBuilder head = new StringBuilder(" " + seed + " " + first);
+            for (double a : amps) head.append(' ').append(bits(a));
+            NormalNoise nn = NormalNoise.create(new XoroshiroRandomSource(seed), first, amps);
+            List<Long> v = new ArrayList<>();
+            v.add(bits(nn.maxValue()));
+            for (double[] p : pts) v.add(bits(nn.getValue(p[0], p[1], p[2])));
+            emit("normal" + head, v);
+            PerlinNoise pn = PerlinNoise.create(new XoroshiroRandomSource(seed), first, new DoubleArrayList(amps));
+            v = new ArrayList<>();
+            for (double[] p : pts) v.add(bits(pn.getValue(p[0], p[1], p[2])));
+            emit("perlin" + head, v);
+         }
+      }
+   }
+
+   public static void main(String[] args) throws IOException {
+      Path dir = Path.of(args[0]);
+      Files.createDirectories(dir);
+      randoms();
+      Files.writeString(dir.resolve("random.txt"), OUT.toString());
+      OUT.setLength(0);
+      noises();
+      Files.writeString(dir.resolve("noise.txt"), OUT.toString());
+   }
+}

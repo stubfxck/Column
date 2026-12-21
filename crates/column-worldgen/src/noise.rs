@@ -1,0 +1,315 @@
+//! Шумы ImprovedNoise, PerlinNoise, NormalNoise (`specs/noise.md`).
+
+use crate::random::{PositionalRandom, Random};
+
+const GRADIENT: [[i32; 3]; 16] = [
+    [1, 1, 0],
+    [-1, 1, 0],
+    [1, -1, 0],
+    [-1, -1, 0],
+    [1, 0, 1],
+    [-1, 0, 1],
+    [1, 0, -1],
+    [-1, 0, -1],
+    [0, 1, 1],
+    [0, -1, 1],
+    [0, 1, -1],
+    [0, -1, -1],
+    [1, 1, 0],
+    [0, -1, 1],
+    [-1, 1, 0],
+    [0, -1, -1],
+];
+
+/// Число `1.0E-7F` из ванили: float, расширенный до double.
+const SHIFT_UP_EPSILON: f64 = 1.0E-7_f32 as f64;
+
+#[inline]
+fn floor_i32(v: f64) -> i32 {
+    v.floor() as i32
+}
+
+#[inline]
+fn lerp(a: f64, p0: f64, p1: f64) -> f64 {
+    p0 + a * (p1 - p0)
+}
+
+#[inline]
+fn lerp2(a1: f64, a2: f64, x00: f64, x10: f64, x01: f64, x11: f64) -> f64 {
+    lerp(a2, lerp(a1, x00, x10), lerp(a1, x01, x11))
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn lerp3(
+    a1: f64,
+    a2: f64,
+    a3: f64,
+    x000: f64,
+    x100: f64,
+    x010: f64,
+    x110: f64,
+    x001: f64,
+    x101: f64,
+    x011: f64,
+    x111: f64,
+) -> f64 {
+    lerp(
+        a3,
+        lerp2(a1, a2, x000, x100, x010, x110),
+        lerp2(a1, a2, x001, x101, x011, x111),
+    )
+}
+
+#[inline]
+fn smoothstep(x: f64) -> f64 {
+    x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
+}
+
+#[inline]
+fn grad_dot(hash: i32, x: f64, y: f64, z: f64) -> f64 {
+    let g = &GRADIENT[(hash & 15) as usize];
+    g[0] as f64 * x + g[1] as f64 * y + g[2] as f64 * z
+}
+
+/// Один октавный слой шума Перлина.
+#[derive(Clone)]
+pub struct ImprovedNoise {
+    p: [u8; 256],
+    pub xo: f64,
+    pub yo: f64,
+    pub zo: f64,
+}
+
+impl ImprovedNoise {
+    pub fn new<R: Random>(random: &mut R) -> Self {
+        let xo = random.next_double() * 256.0;
+        let yo = random.next_double() * 256.0;
+        let zo = random.next_double() * 256.0;
+        let mut p = [0u8; 256];
+        for (i, v) in p.iter_mut().enumerate() {
+            *v = i as u8;
+        }
+        for i in 0..256usize {
+            let offset = random.next_int_bounded(256 - i as i32) as usize;
+            p.swap(i, i + offset);
+        }
+        Self { p, xo, yo, zo }
+    }
+
+    #[inline]
+    fn perm(&self, x: i32) -> i32 {
+        self.p[(x & 0xFF) as usize] as i32
+    }
+
+    #[inline]
+    pub fn noise(&self, x: f64, y: f64, z: f64) -> f64 {
+        self.noise_scaled(x, y, z, 0.0, 0.0)
+    }
+
+    /// Вариант с `yScale`/`yFudge` (устаревший, нужен для BlendedNoise).
+    pub fn noise_scaled(&self, x: f64, y: f64, z: f64, y_scale: f64, y_fudge: f64) -> f64 {
+        let x = x + self.xo;
+        let y = y + self.yo;
+        let z = z + self.zo;
+        let xf = floor_i32(x);
+        let yf = floor_i32(y);
+        let zf = floor_i32(z);
+        let xr = x - xf as f64;
+        let yr = y - yf as f64;
+        let zr = z - zf as f64;
+        let yr_fudge = if y_scale != 0.0 {
+            let limit = if y_fudge >= 0.0 && y_fudge < yr {
+                y_fudge
+            } else {
+                yr
+            };
+            floor_i32(limit / y_scale + SHIFT_UP_EPSILON) as f64 * y_scale
+        } else {
+            0.0
+        };
+        self.sample_and_lerp(xf, yf, zf, xr, yr - yr_fudge, zr, yr)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sample_and_lerp(
+        &self,
+        x: i32,
+        y: i32,
+        z: i32,
+        xr: f64,
+        yr: f64,
+        zr: f64,
+        yr_original: f64,
+    ) -> f64 {
+        let x0 = self.perm(x);
+        let x1 = self.perm(x.wrapping_add(1));
+        let xy00 = self.perm(x0.wrapping_add(y));
+        let xy01 = self.perm(x0.wrapping_add(y).wrapping_add(1));
+        let xy10 = self.perm(x1.wrapping_add(y));
+        let xy11 = self.perm(x1.wrapping_add(y).wrapping_add(1));
+        let d000 = grad_dot(self.perm(xy00.wrapping_add(z)), xr, yr, zr);
+        let d100 = grad_dot(self.perm(xy10.wrapping_add(z)), xr - 1.0, yr, zr);
+        let d010 = grad_dot(self.perm(xy01.wrapping_add(z)), xr, yr - 1.0, zr);
+        let d110 = grad_dot(self.perm(xy11.wrapping_add(z)), xr - 1.0, yr - 1.0, zr);
+        let d001 = grad_dot(
+            self.perm(xy00.wrapping_add(z).wrapping_add(1)),
+            xr,
+            yr,
+            zr - 1.0,
+        );
+        let d101 = grad_dot(
+            self.perm(xy10.wrapping_add(z).wrapping_add(1)),
+            xr - 1.0,
+            yr,
+            zr - 1.0,
+        );
+        let d011 = grad_dot(
+            self.perm(xy01.wrapping_add(z).wrapping_add(1)),
+            xr,
+            yr - 1.0,
+            zr - 1.0,
+        );
+        let d111 = grad_dot(
+            self.perm(xy11.wrapping_add(z).wrapping_add(1)),
+            xr - 1.0,
+            yr - 1.0,
+            zr - 1.0,
+        );
+        let xa = smoothstep(xr);
+        let ya = smoothstep(yr_original);
+        let za = smoothstep(zr);
+        lerp3(xa, ya, za, d000, d100, d010, d110, d001, d101, d011, d111)
+    }
+}
+
+/// Приведение координаты к диапазону, где double не теряет точность.
+#[inline]
+pub fn wrap(x: f64) -> f64 {
+    x - ((x / 33_554_432.0 + 0.5).floor() as i64) as f64 * 33_554_432.0
+}
+
+/// Сумма октав.
+#[derive(Clone)]
+pub struct PerlinNoise {
+    levels: Vec<Option<ImprovedNoise>>,
+    amplitudes: Vec<f64>,
+    lowest_freq_input_factor: f64,
+    lowest_freq_value_factor: f64,
+    max_value: f64,
+}
+
+impl PerlinNoise {
+    /// Создание по «новой» схеме: слои из позиционной фабрики по хэшу `octave_N`.
+    pub fn create<R: Random>(random: &mut R, first_octave: i32, amplitudes: &[f64]) -> Self {
+        let n = amplitudes.len();
+        let positional = random.fork_positional();
+        let mut levels = Vec::with_capacity(n);
+        for (i, &amp) in amplitudes.iter().enumerate() {
+            if amp != 0.0 {
+                let octave = first_octave + i as i32;
+                let mut r = positional.named(&format!("octave_{octave}"));
+                levels.push(Some(ImprovedNoise::new(&mut r)));
+            } else {
+                levels.push(None);
+            }
+        }
+        let lowest_freq_input_factor = 2f64.powi(first_octave);
+        let lowest_freq_value_factor = 2f64.powi(n as i32 - 1) / (2f64.powi(n as i32) - 1.0);
+        let mut me = Self {
+            levels,
+            amplitudes: amplitudes.to_vec(),
+            lowest_freq_input_factor,
+            lowest_freq_value_factor,
+            max_value: 0.0,
+        };
+        me.max_value = me.edge_value(2.0);
+        me
+    }
+
+    pub fn max_value(&self) -> f64 {
+        self.max_value
+    }
+
+    fn edge_value(&self, noise_value: f64) -> f64 {
+        let mut value = 0.0;
+        let mut value_factor = self.lowest_freq_value_factor;
+        for (level, &amp) in self.levels.iter().zip(&self.amplitudes) {
+            if level.is_some() {
+                value += amp * noise_value * value_factor;
+            }
+            value_factor /= 2.0;
+        }
+        value
+    }
+
+    pub fn get_value(&self, x: f64, y: f64, z: f64) -> f64 {
+        let mut value = 0.0;
+        let mut factor = self.lowest_freq_input_factor;
+        let mut value_factor = self.lowest_freq_value_factor;
+        for (level, &amp) in self.levels.iter().zip(&self.amplitudes) {
+            if let Some(noise) = level {
+                let v = noise.noise_scaled(
+                    wrap(x * factor),
+                    wrap(y * factor),
+                    wrap(z * factor),
+                    0.0 * factor,
+                    0.0 * factor,
+                );
+                value += amp * v * value_factor;
+            }
+            factor *= 2.0;
+            value_factor /= 2.0;
+        }
+        value
+    }
+}
+
+/// Два Perlin-шума с разными частотами: основа density functions.
+#[derive(Clone)]
+pub struct NormalNoise {
+    value_factor: f64,
+    first: PerlinNoise,
+    second: PerlinNoise,
+    max_value: f64,
+}
+
+const INPUT_FACTOR: f64 = 1.0181268882175227;
+
+impl NormalNoise {
+    pub fn create<R: Random>(random: &mut R, first_octave: i32, amplitudes: &[f64]) -> Self {
+        let first = PerlinNoise::create(random, first_octave, amplitudes);
+        let second = PerlinNoise::create(random, first_octave, amplitudes);
+        let nonzero = || {
+            amplitudes
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| **a != 0.0)
+                .map(|(i, _)| i)
+        };
+        let min_octave = nonzero()
+            .min()
+            .expect("нужна хотя бы одна ненулевая амплитуда");
+        let max_octave = nonzero().max().unwrap();
+        let span = (max_octave - min_octave) as i32;
+        let value_factor = 0.16666666666666666 / (0.1 * (1.0 + 1.0 / (span + 1) as f64));
+        let max_value = (first.max_value() + second.max_value()) * value_factor;
+        Self {
+            value_factor,
+            first,
+            second,
+            max_value,
+        }
+    }
+
+    pub fn max_value(&self) -> f64 {
+        self.max_value
+    }
+
+    pub fn get_value(&self, x: f64, y: f64, z: f64) -> f64 {
+        let x2 = x * INPUT_FACTOR;
+        let y2 = y * INPUT_FACTOR;
+        let z2 = z * INPUT_FACTOR;
+        (self.first.get_value(x, y, z) + self.second.get_value(x2, y2, z2)) * self.value_factor
+    }
+}

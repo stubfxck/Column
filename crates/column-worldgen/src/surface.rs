@@ -479,7 +479,7 @@ impl SurfaceWorld {
         blocks: &mut [BlockId],
     ) {
         let sampler = ClimateSampler::new(&world.graph, &world.noises, world.router);
-        let lookup = BiomeLookup::new(sampler, biomes, self.seed, self.min_y, self.height);
+        let lookup = BiomeLookup::new(sampler, biomes, &world.biome_store, self.seed);
         let mut run = Run::new(self, world, lookup, chunk_x, chunk_z, blocks);
         run.build();
     }
@@ -1034,13 +1034,13 @@ impl<'a> Run<'a> {
 
 impl SurfaceWorld {
     /// Источник биомов с зумом для мира (общий для поверхности и карверов).
-    pub(crate) fn biome_lookup<'a>(
+    pub fn biome_lookup<'a>(
         &self,
         world: &'a WorldNoise,
         biomes: &'a MultiNoiseBiomes,
     ) -> BiomeLookup<'a> {
         let sampler = ClimateSampler::new(&world.graph, &world.noises, world.router);
-        BiomeLookup::new(sampler, biomes, self.seed, self.min_y, self.height)
+        BiomeLookup::new(sampler, biomes, &world.biome_store, self.seed)
     }
 }
 

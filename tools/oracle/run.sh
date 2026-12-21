@@ -19,6 +19,6 @@ EOF
 
 CP="$(find "$WORK/META-INF" -name '*.jar' | tr '\n' ':')"
 mkdir -p "$WORK/out"
-javac -cp "$CP" -d "$WORK/out" "$ROOT/tools/oracle/Oracle.java"
-(cd "$WORK" && java -cp "$WORK/out:$CP" Oracle "$ROOT/crates/column-worldgen/tests/golden")
+javac -cp "$CP" -d "$WORK/out" "$ROOT"/tools/oracle/*.java
+(cd "$WORK" && java -cp "$WORK/out:$CP" Oracle "$ROOT/crates/column-worldgen/tests/golden" "$ROOT/reference/vanilla-data/derived")
 echo "Эталон записан в crates/column-worldgen/tests/golden"

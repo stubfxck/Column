@@ -449,43 +449,10 @@ public class Oracle {
 
    /** Поверхность настоящим `SurfaceSystem` на настоящем `ProtoChunk`. */
    static void surface() {
-      SharedConstants.tryDetectVersion();
-      Bootstrap.bootStrap();
-      // Теги блоков (например, `overworld_carver_replaceables`) без этого пусты, и карверы ничего не режут.
-      try (var resources = new net.minecraft.server.packs.resources.MultiPackResourceManager(net.minecraft.server.packs.PackType.SERVER_DATA,
-            List.of(net.minecraft.server.packs.repository.ServerPacksSource.createVanillaPackSource()))) {
-         var builtin = net.minecraft.core.RegistryAccess.fromRegistryOfRegistries(net.minecraft.core.registries.BuiltInRegistries.REGISTRY);
-         net.minecraft.tags.TagLoader.loadTagsForExistingRegistries(resources, builtin).forEach(net.minecraft.core.Registry.PendingTags::apply);
-      }
-      HolderLookup.Provider lookup = VanillaRegistries.createLookup();
-      var settingsHolder = lookup.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD);
-      NoiseGeneratorSettings settings = settingsHolder.value();
-      HolderGetter<NormalNoise.NoiseParameters> noises = lookup.lookupOrThrow(Registries.NOISE);
-      net.minecraft.world.level.levelgen.NoiseSettings ns = settings.noiseSettings();
-      var biomeKeys = lookup.lookupOrThrow(Registries.BIOME);
-      var biomeRegistry = new net.minecraft.core.MappedRegistry<net.minecraft.world.level.biome.Biome>(Registries.BIOME, com.mojang.serialization.Lifecycle.stable());
-      biomeKeys.listElements().forEach(h -> biomeRegistry.register(h.key(), h.value(), net.minecraft.core.RegistrationInfo.BUILT_IN));
-      biomeRegistry.freeze();
-      var access = new net.minecraft.core.RegistryAccess.ImmutableRegistryAccess(List.of(biomeRegistry));
-      var factory = net.minecraft.world.level.chunk.PalettedContainerFactory.create(access);
-      var generator = new net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator(
-         new net.minecraft.world.level.biome.FixedBiomeSource(biomeRegistry.getOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS)), settingsHolder);
-      var heightAccessor = net.minecraft.world.level.LevelHeightAccessor.create(ns.minY(), ns.height());
-      var context = new net.minecraft.world.level.levelgen.WorldGenerationContext(generator, heightAccessor);
-
-      int seaLevel = settings.seaLevel();
-      var lavaStatus = new net.minecraft.world.level.levelgen.Aquifer.FluidStatus(-54, net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState());
-      var seaStatus = new net.minecraft.world.level.levelgen.Aquifer.FluidStatus(seaLevel, settings.defaultFluid());
-      net.minecraft.world.level.levelgen.Aquifer.FluidPicker picker = (x, y, z) -> y < Math.min(-54, seaLevel) ? lavaStatus : seaStatus;
-      var overworld = net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList.knownPresets()
-         .get(net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD);
-
       for (long seed : new long[]{0L, 12345L, -987654321L}) {
-         RandomState rs = RandomState.create(settings, noises, seed);
-         var sampler = rs.sampler();
-         net.minecraft.world.level.biome.BiomeManager.NoiseBiomeSource source = (qx, qy, qz) ->
-            (net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome>)biomeKeys.getOrThrow(overworld.findValue(sampler.sample(qx, Mth.clamp(qy, ns.minY() >> 2, (ns.minY() >> 2) + (ns.height() >> 2) - 1), qz)));
-         var manager = new net.minecraft.world.level.biome.BiomeManager(source, net.minecraft.world.level.biome.BiomeManager.obfuscateSeed(seed));
+         var w = new OracleWorld(seed);
+         var sampler = w.sampler;
+         var overworld = w.overworld;
 
          // Подбор чанков: по одному на каждый целевой биом, плюс несколько произвольных.
          String[] targets = {"eroded_badlands", "badlands", "wooded_badlands", "frozen_ocean", "deep_frozen_ocean", "ice_spikes", "mushroom_fields",
@@ -513,49 +480,9 @@ public class Oracle {
          for (long key : picked) {
             int cx = (int)(key >> 32);
             int cz = (int)key;
-            var filled = fillChunk(rs, settings, picker, cx, cz);
-            var chunk = new net.minecraft.world.level.chunk.ProtoChunk(new net.minecraft.world.level.ChunkPos(cx, cz),
-               net.minecraft.world.level.chunk.UpgradeData.EMPTY, heightAccessor, factory, null);
-            chunk.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.SURFACE);
-            net.minecraft.core.BlockPos.MutableBlockPos pos = new net.minecraft.core.BlockPos.MutableBlockPos();
-            for (int i = 0; i < filled.states().length; i++) {
-               var st = filled.states()[i];
-               if (st.isAir()) continue;
-               chunk.setBlockState(pos.set(cx * 16 + (i & 15), ns.minY() + (i >> 8), cz * 16 + ((i >> 4) & 15)), st, 0);
-            }
-            rs.surfaceSystem().buildSurface(rs, manager, settings.useLegacyRandomSource(), context, chunk, filled.chunk(), settings.surfaceRule(), null);
-            var after = new net.minecraft.world.level.block.state.BlockState[filled.states().length];
-            for (int i = 0; i < after.length; i++) {
-               after[i] = chunk.getBlockState(pos.set(cx * 16 + (i & 15), ns.minY() + (i >> 8), cz * 16 + ((i >> 4) & 15)));
-            }
-            emit("surface " + seed + " " + cx + " " + cz, hashSections(after, ns.minY(), ns.height()));
-
-            // Карверы: тот же цикл, что в `NoiseBasedChunkGenerator.applyCarvers`.
-            chunk.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.CARVERS);
-            var carveContext = new net.minecraft.world.level.levelgen.carver.CarvingContext(generator, access, heightAccessor, filled.chunk(), rs, settings.surfaceRule());
-            var carveMask = chunk.getOrCreateCarvingMask();
-            var carveRandom = new WorldgenRandom(new LegacyRandomSource(RandomSupport.generateUniqueSeed()));
-            for (int ddx = -8; ddx <= 8; ddx++) {
-               for (int ddz = -8; ddz <= 8; ddz++) {
-                  int srcX = cx + ddx;
-                  int srcZ = cz + ddz;
-                  var sourceKey = overworld.findValue(sampler.sample((srcX * 16) >> 2, 0, (srcZ * 16) >> 2));
-                  var sourceBiome = biomeKeys.getOrThrow(sourceKey);
-                  int carverIndex = 0;
-                  for (var carverHolder : sourceBiome.value().getGenerationSettings().getCarvers()) {
-                     var carver = carverHolder.value();
-                     carveRandom.setLargeFeatureSeed(seed + carverIndex, srcX, srcZ);
-                     if (carver.isStartChunk(carveRandom)) {
-                        carver.carve(carveContext, chunk, manager::getBiome, carveRandom, filled.chunk().aquifer(), new net.minecraft.world.level.ChunkPos(srcX, srcZ), carveMask);
-                     }
-                     carverIndex++;
-                  }
-               }
-            }
-            for (int i = 0; i < after.length; i++) {
-               after[i] = chunk.getBlockState(pos.set(cx * 16 + (i & 15), ns.minY() + (i >> 8), cz * 16 + ((i >> 4) & 15)));
-            }
-            emit("carved " + seed + " " + cx + " " + cz, hashSections(after, ns.minY(), ns.height()));
+            var gen = w.generate(cx, cz);
+            emit("surface " + seed + " " + cx + " " + cz, hashSections(gen.afterSurface(), w.ns.minY(), w.ns.height()));
+            emit("carved " + seed + " " + cx + " " + cz, hashSections(gen.afterCarvers(), w.ns.minY(), w.ns.height()));
          }
       }
    }
@@ -585,5 +512,13 @@ public class Oracle {
       Files.writeString(dir.resolve("sin.txt"), OUT.toString());
       blockStates();
       Files.writeString(dir.resolve("states.txt"), OUT.toString());
+      OUT.setLength(0);
+      if (args.length > 1) BlockFlagsDump.dump(Path.of(args[1], "block_flags.txt"));
+      FeatureOracle.features((head, values) -> {
+         List<Long> list = new ArrayList<>();
+         for (long v : values) list.add(v);
+         emit(head, list);
+      });
+      Files.writeString(dir.resolve("features.txt"), OUT.toString());
    }
 }

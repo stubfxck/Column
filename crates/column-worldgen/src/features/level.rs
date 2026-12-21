@@ -1,0 +1,377 @@
+//! Область генерации фич: чанки вокруг центрального и доступ к блокам, высотам и биомам.
+//!
+//! Повторяет поведение `WorldGenRegion` на стадии FEATURES: запись разрешена в радиусе одного
+//! чанка от центра, карты высот `*_WG` замораживаются после карверов, «живые» карты
+//! (`OCEAN_FLOOR`, `WORLD_SURFACE`, `MOTION_BLOCKING*`) всегда соответствуют текущим блокам.
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
+
+use serde_json::Value;
+
+use super::providers::Vertical;
+use crate::biome_source::BiomeLookup;
+use crate::blocks::{BlockRegistry, StateId};
+use crate::data::{DataDir, Result};
+
+/// Флаги состояния блока из `derived/block_flags.txt` (считаются кодом ванили).
+pub mod flag {
+    pub const AIR: u32 = 1;
+    pub const BLOCKS_MOTION: u32 = 1 << 1;
+    pub const FLUID: u32 = 1 << 2;
+    pub const SOLID: u32 = 1 << 3;
+    pub const REPLACEABLE: u32 = 1 << 4;
+    pub const CAN_OCCLUDE: u32 = 1 << 5;
+    pub const WATER: u32 = 1 << 6;
+    pub const LAVA: u32 = 1 << 7;
+    pub const SOURCE: u32 = 1 << 8;
+    pub const STURDY_UP: u32 = 1 << 9;
+    pub const STURDY_DOWN: u32 = 1 << 10;
+    pub const SOLID_RENDER: u32 = 1 << 11;
+    pub const FULL_COLLISION: u32 = 1 << 12;
+    pub const BLOCK_ENTITY: u32 = 1 << 13;
+}
+
+/// Общие данные блоков для фич: реестр, флаги и кэш тегов.
+pub struct BlockData {
+    pub reg: Arc<BlockRegistry>,
+    flags: Vec<u32>,
+    data: DataDir,
+    tags: Mutex<HashMap<String, Arc<Vec<bool>>>>,
+    leaves: Vec<bool>,
+    water_block: u32,
+    lava_block: u32,
+    pub air: StateId,
+    pub bedrock: StateId,
+}
+
+impl BlockData {
+    pub fn load(data: &DataDir) -> Result<Self> {
+        let reg = BlockRegistry::vanilla(data)?;
+        let text = data.derived("block_flags")?;
+        let flags: Vec<u32> = text
+            .lines()
+            .map(|l| u32::from_str_radix(l.trim(), 16).map_err(|e| e.to_string()))
+            .collect::<Result<_>>()?;
+        if flags.len() != reg.state_count() {
+            return Err(format!(
+                "block_flags: {} строк, состояний {}",
+                flags.len(),
+                reg.state_count()
+            ));
+        }
+        let leaves = (0..reg.state_count())
+            .map(|s| reg.block_of(s as StateId).kind.ends_with("leaves"))
+            .collect();
+        Ok(Self {
+            water_block: reg.block_index("minecraft:water").ok_or("нет water")?,
+            lava_block: reg.block_index("minecraft:lava").ok_or("нет lava")?,
+            bedrock: reg
+                .default_state("minecraft:bedrock")
+                .ok_or("нет bedrock")?,
+            leaves,
+            air: reg.default_state("minecraft:air").ok_or("нет air")?,
+            reg,
+            flags,
+            data: data.clone(),
+            tags: Mutex::new(HashMap::new()),
+        })
+    }
+
+    #[inline]
+    pub fn has(&self, state: StateId, mask: u32) -> bool {
+        self.flags[state as usize] & mask != 0
+    }
+
+    #[inline]
+    pub fn flags(&self, state: StateId) -> u32 {
+        self.flags[state as usize]
+    }
+
+    pub fn light_emission(&self, state: StateId) -> u32 {
+        self.flags[state as usize] >> 16 & 15
+    }
+
+    /// Таблица принадлежности состояний тегу блоков (`#ns:имя` или `ns:имя`).
+    pub fn tag(&self, name: &str) -> Result<Arc<Vec<bool>>> {
+        let name = name.trim_start_matches('#').to_string();
+        if let Some(t) = self.tags.lock().unwrap().get(&name) {
+            return Ok(t.clone());
+        }
+        let blocks = self.data.block_tag(&name)?;
+        let set: BTreeSet<u32> = blocks
+            .iter()
+            .filter_map(|b| self.reg.block_index(b))
+            .collect();
+        let table: Vec<bool> = (0..self.reg.state_count())
+            .map(|s| set.contains(&self.reg.block_index_of(s as StateId)))
+            .collect();
+        let table = Arc::new(table);
+        self.tags.lock().unwrap().insert(name, table.clone());
+        Ok(table)
+    }
+
+    pub fn state(&self, text: &str) -> Result<StateId> {
+        self.reg.parse_state(text)
+    }
+
+    pub fn state_json(&self, v: &Value) -> Result<StateId> {
+        self.reg.state_from_json(v)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Heightmap {
+    WorldSurfaceWg,
+    WorldSurface,
+    OceanFloorWg,
+    OceanFloor,
+    MotionBlocking,
+    MotionBlockingNoLeaves,
+}
+
+impl Heightmap {
+    pub fn parse(name: &str) -> Result<Self> {
+        Ok(match name {
+            "WORLD_SURFACE_WG" => Self::WorldSurfaceWg,
+            "WORLD_SURFACE" => Self::WorldSurface,
+            "OCEAN_FLOOR_WG" => Self::OceanFloorWg,
+            "OCEAN_FLOOR" => Self::OceanFloor,
+            "MOTION_BLOCKING" => Self::MotionBlocking,
+            "MOTION_BLOCKING_NO_LEAVES" => Self::MotionBlockingNoLeaves,
+            other => return Err(format!("неизвестная карта высот {other}")),
+        })
+    }
+
+    fn index(self) -> usize {
+        match self {
+            Self::WorldSurfaceWg => 0,
+            Self::WorldSurface => 1,
+            Self::OceanFloorWg => 2,
+            Self::OceanFloor => 3,
+            Self::MotionBlocking => 4,
+            Self::MotionBlockingNoLeaves => 5,
+        }
+    }
+
+    fn is_wg(self) -> bool {
+        matches!(self, Self::WorldSurfaceWg | Self::OceanFloorWg)
+    }
+}
+
+const UNKNOWN: i16 = i16::MIN;
+
+/// Чанк области: блоки и карты высот (первое свободное `y` в колонке).
+pub struct ChunkData {
+    pub x: i32,
+    pub z: i32,
+    /// Индекс `((y - min_y) << 8) | (z << 4) | x`.
+    pub blocks: Vec<StateId>,
+    heights: [[i16; 256]; 6],
+}
+
+impl ChunkData {
+    /// Чанк после карверов: карты `*_WG` вычисляются сейчас и больше не меняются.
+    pub fn new(x: i32, z: i32, blocks: Vec<StateId>, data: &BlockData, min_y: i32) -> Self {
+        let mut c = Self {
+            x,
+            z,
+            blocks,
+            heights: [[UNKNOWN; 256]; 6],
+        };
+        for col in 0..256 {
+            c.heights[0][col] = c.scan(Heightmap::WorldSurfaceWg, col, data, min_y);
+            c.heights[2][col] = c.scan(Heightmap::OceanFloorWg, col, data, min_y);
+        }
+        c
+    }
+
+    fn matches(map: Heightmap, state: StateId, data: &BlockData) -> bool {
+        let f = data.flags(state);
+        match map {
+            Heightmap::WorldSurfaceWg | Heightmap::WorldSurface => f & flag::AIR == 0,
+            Heightmap::OceanFloorWg | Heightmap::OceanFloor => f & flag::BLOCKS_MOTION != 0,
+            Heightmap::MotionBlocking => f & (flag::BLOCKS_MOTION | flag::FLUID) != 0,
+            Heightmap::MotionBlockingNoLeaves => {
+                f & (flag::BLOCKS_MOTION | flag::FLUID) != 0 && !data.is_leaves(state)
+            }
+        }
+    }
+
+    fn scan(&self, map: Heightmap, col: usize, data: &BlockData, min_y: i32) -> i16 {
+        let height = self.blocks.len() >> 8;
+        for y in (0..height).rev() {
+            if Self::matches(map, self.blocks[(y << 8) | col], data) {
+                return (min_y + y as i32 + 1) as i16;
+            }
+        }
+        min_y as i16
+    }
+}
+
+impl BlockData {
+    /// Блок-лист (`LeavesBlock` и наследники).
+    #[inline]
+    pub fn is_leaves(&self, state: StateId) -> bool {
+        self.leaves[state as usize]
+    }
+}
+
+/// Область генерации: чанки `centre ± radius`, всё записывается через неё.
+pub struct FeatureLevel<'a> {
+    pub data: &'a BlockData,
+    pub vert: Vertical,
+    pub seed: i64,
+    pub sea_level: i32,
+    center_x: i32,
+    center_z: i32,
+    radius: i32,
+    chunks: Vec<ChunkData>,
+    biomes: BiomeLookup<'a>,
+}
+
+impl<'a> FeatureLevel<'a> {
+    pub fn new(
+        data: &'a BlockData,
+        vert: Vertical,
+        seed: i64,
+        sea_level: i32,
+        center: (i32, i32),
+        chunks: Vec<ChunkData>,
+        biomes: BiomeLookup<'a>,
+    ) -> Self {
+        Self {
+            data,
+            vert,
+            seed,
+            sea_level,
+            center_x: center.0,
+            center_z: center.1,
+            radius: 1,
+            chunks,
+            biomes,
+        }
+    }
+
+    pub fn center(&self) -> (i32, i32) {
+        (self.center_x, self.center_z)
+    }
+
+    pub fn into_chunks(self) -> Vec<ChunkData> {
+        self.chunks
+    }
+
+    pub fn chunks(&self) -> &[ChunkData] {
+        &self.chunks
+    }
+
+    #[inline]
+    fn chunk_index(&self, cx: i32, cz: i32) -> usize {
+        let side = self.radius * 2 + 1;
+        let dx = cx - (self.center_x - self.radius);
+        let dz = cz - (self.center_z - self.radius);
+        assert!(
+            dx >= 0 && dz >= 0 && dx < side && dz < side,
+            "чанк ({cx},{cz}) вне области"
+        );
+        (dz * side + dx) as usize
+    }
+
+    #[inline]
+    pub fn min_y(&self) -> i32 {
+        self.vert.min_y
+    }
+
+    #[inline]
+    pub fn max_y(&self) -> i32 {
+        self.vert.min_y + self.vert.height - 1
+    }
+
+    #[inline]
+    pub fn is_outside_build_height(&self, y: i32) -> bool {
+        y < self.vert.min_y || y >= self.vert.min_y + self.vert.height
+    }
+
+    pub fn can_write(&self, x: i32, z: i32) -> bool {
+        let (cx, cz) = (x >> 4, z >> 4);
+        (cx - self.center_x).abs() <= 1 && (cz - self.center_z).abs() <= 1
+    }
+
+    #[inline]
+    pub fn get(&self, x: i32, y: i32, z: i32) -> StateId {
+        if self.is_outside_build_height(y) {
+            return self.data.air;
+        }
+        let c = &self.chunks[self.chunk_index(x >> 4, z >> 4)];
+        c.blocks
+            [(((y - self.vert.min_y) as usize) << 8) | ((z & 15) << 4) as usize | (x & 15) as usize]
+    }
+
+    /// Запись через чанк: карты высот «живых» типов пересчитаются при обращении.
+    pub fn set(&mut self, x: i32, y: i32, z: i32, state: StateId) -> bool {
+        if !self.can_write(x, z) {
+            return false;
+        }
+        if self.is_outside_build_height(y) {
+            return true;
+        }
+        let min_y = self.vert.min_y;
+        let idx = self.chunk_index(x >> 4, z >> 4);
+        let c = &mut self.chunks[idx];
+        let col = ((z & 15) << 4) | (x & 15);
+        c.blocks[(((y - min_y) as usize) << 8) | col as usize] = state;
+        for m in [1usize, 3, 4, 5] {
+            c.heights[m][col as usize] = UNKNOWN;
+        }
+        true
+    }
+
+    /// Запись прямо в секцию (`LevelChunkSection.setBlockState`): карты высот не обновляются.
+    pub fn set_raw(&mut self, x: i32, y: i32, z: i32, state: StateId) {
+        if self.is_outside_build_height(y) {
+            return;
+        }
+        let min_y = self.vert.min_y;
+        let idx = self.chunk_index(x >> 4, z >> 4);
+        let c = &mut self.chunks[idx];
+        c.blocks[(((y - min_y) as usize) << 8) | (((z & 15) << 4) | (x & 15)) as usize] = state;
+    }
+
+    /// `WorldGenLevel.getHeight`: первое свободное `y` над верхним подходящим блоком.
+    pub fn height(&mut self, map: Heightmap, x: i32, z: i32) -> i32 {
+        let min_y = self.vert.min_y;
+        let data = self.data;
+        let idx = self.chunk_index(x >> 4, z >> 4);
+        let col = (((z & 15) << 4) | (x & 15)) as usize;
+        let c = &mut self.chunks[idx];
+        let m = map.index();
+        if c.heights[m][col] == UNKNOWN {
+            debug_assert!(!map.is_wg());
+            c.heights[m][col] = c.scan(map, col, data, min_y);
+        }
+        c.heights[m][col] as i32
+    }
+
+    pub fn biome(&mut self, x: i32, y: i32, z: i32) -> &'static str {
+        self.biomes.biome_at(x, y, z)
+    }
+
+    pub fn is_air(&self, x: i32, y: i32, z: i32) -> bool {
+        self.data.has(self.get(x, y, z), flag::AIR)
+    }
+}
+
+impl BlockData {
+    /// Блок воды или лавы (а не жидкость внутри другого блока).
+    pub fn is_water_or_lava_block(&self, state: StateId) -> bool {
+        let b = self.reg.block_index_of(state);
+        b == self.water_block || b == self.lava_block
+    }
+}
+
+impl FeatureLevel<'_> {
+    /// Биом квартовой ячейки без зума: именно его хранит чанк.
+    pub fn noise_biome(&mut self, qx: i32, qy: i32, qz: i32) -> &'static str {
+        self.biomes.noise_biome(qx, qy, qz)
+    }
+}

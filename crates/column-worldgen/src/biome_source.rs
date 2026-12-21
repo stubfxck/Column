@@ -143,49 +143,137 @@ pub fn zoom_quart(zoom_seed: i64, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
     )
 }
 
-/// Биомы мира: квартовая сетка из климата и зум до блоков.
-pub struct BiomeLookup<'a> {
-    sampler: ClimateSampler<'a>,
-    biomes: &'a MultiNoiseBiomes,
-    searcher: Searcher,
-    zoom_seed: i64,
+/// Хранилище биомов чанков мира.
+///
+/// Ванильный чанк хранит биом каждой квартовой ячейки: стадия BIOMES заполняет секции снизу
+/// вверх, внутри секции `x`, затем `y`, затем `z`. Поиск по R-дереву помнит прошлый результат
+/// (кандидат), поэтому при равных расстояниях биом зависит от предыдущей ячейки заполнения.
+/// Мы фиксируем это поведение: каждый чанк «заполняется» свежим поиском (как в новом потоке),
+/// но ячейки считаются лениво и точно: результат ячейки равен результату предыдущей, если та
+/// на том же наименьшем расстоянии, иначе первому листу обхода; при единственном лучшем листе
+/// история не нужна вовсе.
+type ChunkSlots = std::collections::HashMap<(i32, i32), std::sync::Arc<std::sync::Mutex<Vec<u16>>>>;
+
+pub struct BiomeStore {
     min_quart: i32,
-    max_quart: i32,
-    cache: std::collections::HashMap<(i32, i32, i32), &'static str>,
+    cells_y: i32,
+    chunks: std::sync::Mutex<ChunkSlots>,
 }
 
-impl<'a> BiomeLookup<'a> {
-    /// `min_y` и `height` — границы по высоте, за ними квартовые координаты зажимаются.
-    pub fn new(
-        sampler: ClimateSampler<'a>,
-        biomes: &'a MultiNoiseBiomes,
-        world_seed: i64,
-        min_y: i32,
-        height: i32,
-    ) -> Self {
-        let min_quart = min_y >> 2;
+impl BiomeStore {
+    pub fn new(min_y: i32, height: i32) -> Self {
         Self {
-            sampler,
-            biomes,
-            searcher: Searcher::new(),
-            zoom_seed: obfuscate_seed(world_seed),
-            min_quart,
-            max_quart: min_quart + (height >> 2) - 1,
-            cache: std::collections::HashMap::new(),
+            min_quart: min_y >> 2,
+            cells_y: height >> 2,
+            chunks: Default::default(),
         }
     }
 
-    /// Биом квартовой ячейки (высота зажимается в границы мира).
-    pub fn noise_biome(&mut self, qx: i32, qy: i32, qz: i32) -> &'static str {
-        let qy = qy.clamp(self.min_quart, self.max_quart);
-        if let Some(b) = self.cache.get(&(qx, qy, qz)) {
-            return b;
+    pub fn min_quart(&self) -> i32 {
+        self.min_quart
+    }
+
+    pub fn max_quart(&self) -> i32 {
+        self.min_quart + self.cells_y - 1
+    }
+
+    /// Порядковый номер ячейки в порядке заполнения чанка.
+    fn order(&self, qx: i32, qy_rel: i32, qz: i32) -> usize {
+        ((qy_rel >> 2) as usize) * 64
+            + ((qx & 3) as usize) * 16
+            + ((qy_rel & 3) as usize) * 4
+            + (qz & 3) as usize
+    }
+
+    fn resolve(
+        &self,
+        memo: &mut [u16],
+        sampler: &ClimateSampler,
+        biomes: &MultiNoiseBiomes,
+        (cx, cz): (i32, i32),
+        order: usize,
+    ) -> usize {
+        if memo[order] != 0 {
+            return memo[order] as usize - 1;
         }
-        let b = self
-            .biomes
-            .biome_at(&self.sampler, &mut self.searcher, qx, qy, qz);
-        self.cache.insert((qx, qy, qz), b);
-        b
+        let section = (order >> 6) as i32;
+        let rest = (order & 63) as i32;
+        let qx = (cx << 2) + (rest >> 4);
+        let qy = self.min_quart + section * 4 + ((rest >> 2) & 3);
+        let qz = (cz << 2) + (rest & 3);
+        let target = sampler.sample(qx, qy, qz);
+        let list = biomes.list();
+        let info = list.tie_info(&target);
+        let leaf = if info.unique || order == 0 {
+            info.first
+        } else {
+            let previous = self.resolve(memo, sampler, biomes, (cx, cz), order - 1);
+            if list.distance_to(previous, &target) == info.distance {
+                previous
+            } else {
+                info.first
+            }
+        };
+        memo[order] = leaf as u16 + 1;
+        leaf
+    }
+
+    /// Биом квартовой ячейки (высота зажимается в границы мира).
+    pub fn noise_biome(
+        &self,
+        sampler: &ClimateSampler,
+        biomes: &MultiNoiseBiomes,
+        qx: i32,
+        qy: i32,
+        qz: i32,
+    ) -> &'static str {
+        let qy = qy.clamp(self.min_quart, self.max_quart());
+        let chunk = (qx >> 2, qz >> 2);
+        let slot = {
+            let mut map = self.chunks.lock().unwrap();
+            map.entry(chunk)
+                .or_insert_with(|| {
+                    std::sync::Arc::new(std::sync::Mutex::new(vec![
+                        0;
+                        (self.cells_y as usize) << 4
+                    ]))
+                })
+                .clone()
+        };
+        let mut memo = slot.lock().unwrap();
+        let order = self.order(qx, qy - self.min_quart, qz);
+        let leaf = self.resolve(&mut memo, sampler, biomes, chunk, order);
+        biomes.list().value(leaf)
+    }
+}
+
+/// Биомы мира: квартовая сетка из хранилища и зум до блоков.
+pub struct BiomeLookup<'a> {
+    sampler: ClimateSampler<'a>,
+    biomes: &'a MultiNoiseBiomes,
+    store: &'a BiomeStore,
+    zoom_seed: i64,
+}
+
+impl<'a> BiomeLookup<'a> {
+    pub fn new(
+        sampler: ClimateSampler<'a>,
+        biomes: &'a MultiNoiseBiomes,
+        store: &'a BiomeStore,
+        world_seed: i64,
+    ) -> Self {
+        Self {
+            sampler,
+            biomes,
+            store,
+            zoom_seed: obfuscate_seed(world_seed),
+        }
+    }
+
+    /// Биом квартовой ячейки, как он хранится в чанке.
+    pub fn noise_biome(&mut self, qx: i32, qy: i32, qz: i32) -> &'static str {
+        self.store
+            .noise_biome(&self.sampler, self.biomes, qx, qy, qz)
     }
 
     /// `BiomeManager.getBiome(pos)`.

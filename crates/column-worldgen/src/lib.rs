@@ -10,6 +10,7 @@ pub mod carver;
 pub mod climate;
 pub mod data;
 pub mod density;
+pub mod features;
 pub mod jmath;
 mod math;
 mod md5;

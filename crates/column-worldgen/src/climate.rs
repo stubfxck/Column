@@ -144,7 +144,7 @@ impl TargetPoint {
 
 const CHILDREN_PER_NODE: usize = 6;
 
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 
 #[derive(Debug)]
 enum Node {
@@ -320,6 +320,30 @@ impl<T> ParameterList<T> {
         &self.values[found.0].1
     }
 
+    /// Поиск без кандидата: первый в порядке обхода лист с наименьшим расстоянием и признак
+    /// единственности такого листа. При единственном листе история запросов не влияет на
+    /// результат; при ничьей результат — кандидат, если он на том же расстоянии, иначе `first`.
+    pub fn tie_info(&self, target: &TargetPoint) -> TieInfo {
+        let t = target.array();
+        let (first, distance) = search(&self.root, &t, None);
+        let mut count = 0;
+        count_at_distance(&self.root, &t, distance, &mut count);
+        TieInfo {
+            first,
+            distance,
+            unique: count == 1,
+        }
+    }
+
+    /// Расстояние от цели до листа с индексом `leaf`.
+    pub fn distance_to(&self, leaf: usize, target: &TargetPoint) -> i64 {
+        leaf_distance(&self.values[leaf].0, &target.array())
+    }
+
+    pub fn value(&self, leaf: usize) -> &T {
+        &self.values[leaf].1
+    }
+
     /// Полный перебор (для проверки): первое значение с наименьшей «пригодностью».
     pub fn find_brute_force(&self, target: &TargetPoint) -> &T {
         let t = target.array();
@@ -368,6 +392,35 @@ fn search(node: &Node, target: &[i64; 7], candidate: Option<(usize, i64)>) -> (u
                 }
             }
             closest.expect("в поддереве нет листьев")
+        }
+    }
+}
+
+/// Результат поиска без кандидата (см. `ParameterList::tie_info`).
+#[derive(Debug, Clone, Copy)]
+pub struct TieInfo {
+    pub first: usize,
+    pub distance: i64,
+    pub unique: bool,
+}
+
+/// Считает листья на расстоянии `distance` (останавливается на втором).
+fn count_at_distance(node: &Node, target: &[i64; 7], distance: i64, count: &mut u32) {
+    if *count >= 2 {
+        return;
+    }
+    match node {
+        Node::Leaf { .. } => {
+            if node.distance(target) == distance {
+                *count += 1;
+            }
+        }
+        Node::SubTree { children, .. } => {
+            for child in children {
+                if child.distance(target) <= distance {
+                    count_at_distance(child, target, distance, count);
+                }
+            }
         }
     }
 }

@@ -257,6 +257,7 @@ impl AnyRandom {
 
 /// Всё, что одинаково для всех чанков одного измерения мира с данным зерном.
 pub struct WorldNoise {
+    pub biome_store: crate::biome_source::BiomeStore,
     pub graph: Graph,
     pub router: Router,
     pub noises: Noises,
@@ -297,6 +298,7 @@ impl WorldNoise {
             &settings.default_fluid,
         );
         Ok(Self {
+            biome_store: crate::biome_source::BiomeStore::new(settings.min_y, settings.height),
             graph,
             router,
             noises,

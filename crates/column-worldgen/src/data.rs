@@ -117,3 +117,11 @@ impl DataDir {
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))
     }
 }
+
+impl DataDir {
+    /// Таблица, выписанная инструментами из кода ванили: `derived/<имя>.txt`.
+    pub fn derived(&self, name: &str) -> Result<String> {
+        let file = self.root.join("derived").join(format!("{name}.txt"));
+        std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))
+    }
+}

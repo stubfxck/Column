@@ -92,7 +92,7 @@ impl RootSystem {
         if f & flag::AIR != 0 {
             return true;
         }
-        above_origin + 1 <= self.allowed_water && f & flag::WATER != 0
+        above_origin < self.allowed_water && f & flag::WATER != 0
     }
 
     /// `spaceForTree`.

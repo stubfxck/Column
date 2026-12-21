@@ -107,3 +107,13 @@ impl DataDir {
         Ok(())
     }
 }
+
+impl DataDir {
+    /// Отчёт генератора данных `reports/<имя>.json`.
+    pub fn report(&self, name: &str) -> Result<Value> {
+        let file = self.root.join("reports").join(format!("{name}.json"));
+        let text =
+            std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))
+    }
+}

@@ -5,10 +5,12 @@ use column_worldgen::random::java_string_hash;
 
 /// Хеш каждой секции 16×16×16 по именам блоков (как `hashSections` в оракуле).
 pub fn section_hashes(world: &WorldNoise, blocks: &[u16]) -> Vec<i64> {
-    let max = blocks.iter().copied().max().unwrap_or(0) as usize;
-    let names: Vec<i64> = (0..=max)
-        .map(|i| java_string_hash(world.states.name_or_empty(i as u16)) as i64)
-        .collect();
+    let mut names = vec![0i64; world.states.len()];
+    for &b in blocks {
+        if names[b as usize] == 0 {
+            names[b as usize] = java_string_hash(world.states.name_or_empty(b)) as i64;
+        }
+    }
     let mut out = vec![0i64; blocks.len() >> 12];
     for (idx, &b) in blocks.iter().enumerate() {
         let term = names[b as usize]

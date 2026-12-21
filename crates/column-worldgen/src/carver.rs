@@ -3,14 +3,14 @@
 //! Порядок вызовов ГСЧ и округления повторяют ваниль: результат зависит от каждого
 //! `nextFloat`, поэтому структура кода намеренно прямолинейная.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use serde_json::Value;
 
 use crate::biome_source::MultiNoiseBiomes;
 use crate::data::{DataDir, Result, full_id};
 use crate::jmath::{floor, mth_cos, mth_sin};
-use crate::noise_chunk::{BlockId, NoiseChunk, WorldNoise};
+use crate::noise_chunk::{BlockId, BlockStates, NoiseChunk, WorldNoise};
 use crate::random::{LegacyRandom, Random, WorldgenRandom};
 use crate::surface::{Run, resolve_anchor};
 
@@ -67,7 +67,8 @@ struct Common {
     lava_level: i32,
     min_y: i32,
     max_y: i32,
-    replaceable: BTreeSet<String>,
+    /// По номеру состояния: можно ли заменить блок.
+    table: Vec<bool>,
 }
 
 struct CaveConfig {
@@ -108,7 +109,13 @@ pub struct Carvers {
     dirt: BlockId,
 }
 
-fn common(data: &DataDir, cfg: &Value, min_y: i32, height: i32) -> Result<Common> {
+fn common(
+    data: &DataDir,
+    states: &BlockStates,
+    cfg: &Value,
+    min_y: i32,
+    height: i32,
+) -> Result<Common> {
     let probability = cfg
         .get("probability")
         .and_then(Value::as_f64)
@@ -140,12 +147,15 @@ fn common(data: &DataDir, cfg: &Value, min_y: i32, height: i32) -> Result<Common
         Some(t) => data.block_tag(t)?,
         None => std::iter::once(full_id(tag)).collect(),
     };
+    let table = (0..states.len())
+        .map(|i| replaceable.contains(states.name(i as BlockId)))
+        .collect();
     Ok(Common {
         probability,
         lava_level,
         min_y: lo,
         max_y: hi,
-        replaceable,
+        table,
     })
 }
 
@@ -187,7 +197,7 @@ impl Carvers {
                 let kind = json.get("type").and_then(Value::as_str).unwrap_or("");
                 let carver = match kind {
                     "minecraft:cave" => Carver::Cave(CaveConfig {
-                        common: common(data, cfg, min_y, height)?,
+                        common: common(data, &world.states, cfg, min_y, height)?,
                         y_scale: FloatProvider::parse(cfg.get("yScale").ok_or("нет yScale")?)?,
                         floor_level: FloatProvider::parse(
                             cfg.get("floor_level").ok_or("нет floor_level")?,
@@ -215,7 +225,7 @@ impl Carvers {
                                 .ok_or_else(|| format!("нет shape.{k}"))
                         };
                         Carver::Canyon(CanyonConfig {
-                            common: common(data, cfg, min_y, height)?,
+                            common: common(data, &world.states, cfg, min_y, height)?,
                             y_scale: FloatProvider::parse(cfg.get("yScale").ok_or("нет yScale")?)?,
                             vertical_rotation: FloatProvider::parse(
                                 cfg.get("vertical_rotation")
@@ -251,6 +261,13 @@ impl Carvers {
         })
     }
 
+    fn replaceable_table<'c>(&self, carver: &'c Carver) -> &'c [bool] {
+        match carver {
+            Carver::Cave(c) => &c.common.table,
+            Carver::Canyon(c) => &c.common.table,
+        }
+    }
+
     /// Применяет все карверы к чанку (после стадии surface).
     pub fn carve_chunk(
         &self,
@@ -266,18 +283,6 @@ impl Carvers {
         let mut aquifer = NoiseChunk::new(world, chunk_x, chunk_z);
         let mut mask = Mask::new(self.gen_depth, self.min_gen_y);
         let mut random = WorldgenRandom::new(LegacyRandom::new(0));
-        let mut replaceable: HashMap<*const Carver, Vec<bool>> = HashMap::new();
-        for (id, c) in &self.carvers {
-            let set = match c {
-                Carver::Cave(c) => &c.common.replaceable,
-                Carver::Canyon(c) => &c.common.replaceable,
-            };
-            let _ = id;
-            let table: Vec<bool> = (0..world.states.len())
-                .map(|i| set.contains(world.states.name(i as BlockId)))
-                .collect();
-            replaceable.insert(c as *const Carver, table);
-        }
         for dx in -8..=8 {
             for dz in -8..=8 {
                 let (sx, sz) = (chunk_x + dx, chunk_z + dz);
@@ -300,7 +305,7 @@ impl Carvers {
                             run: &mut run,
                             aquifer: &mut aquifer,
                             mask: &mut mask,
-                            replaceable: &replaceable[&(carver as *const Carver)],
+                            replaceable: self.replaceable_table(carver),
                             lava_level: match carver {
                                 Carver::Cave(c) => c.common.lava_level,
                                 Carver::Canyon(c) => c.common.lava_level,

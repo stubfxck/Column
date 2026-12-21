@@ -408,6 +408,36 @@ public class Oracle {
       return out;
    }
 
+   /** Номера и записи всех состояний блоков: хеш в порядке глобальных идентификаторов. */
+   static void blockStates() throws IOException {
+      SharedConstants.tryDetectVersion();
+      Bootstrap.bootStrap();
+      long h = 0;
+      int n = 0;
+      for (var state : net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY) {
+         int id = net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY.getId(state);
+         StringBuilder sb = new StringBuilder(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString());
+         var props = new java.util.TreeMap<String, String>();
+         for (var p : state.getProperties()) {
+            props.put(p.getName(), ((net.minecraft.world.level.block.state.properties.Property)p).getName(state.getValue((net.minecraft.world.level.block.state.properties.Property)p)));
+         }
+         if (!props.isEmpty()) {
+            sb.append('[');
+            boolean first = true;
+            for (var e : props.entrySet()) {
+               if (!first) sb.append(',');
+               first = false;
+               sb.append(e.getKey()).append('=').append(e.getValue());
+            }
+            sb.append(']');
+         }
+         h += (long)sb.toString().hashCode() * (id * 2L + 1);
+         n++;
+      }
+      OUT.setLength(0);
+      OUT.append("states ").append(n).append(' ').append(h).append('\n');
+   }
+
    /** Хеш таблицы `Mth.sin` (биты float по индексам). */
    static long sinTableHash() {
       long h = 0;
@@ -553,5 +583,7 @@ public class Oracle {
       OUT.setLength(0);
       OUT.append("sin ").append(sinTableHash()).append('\n');
       Files.writeString(dir.resolve("sin.txt"), OUT.toString());
+      blockStates();
+      Files.writeString(dir.resolve("states.txt"), OUT.toString());
    }
 }

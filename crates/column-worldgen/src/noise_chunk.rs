@@ -4,9 +4,11 @@
 //! способы округления, и служит основой для проверки будущих быстрых вариантов.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde_json::Value;
 
+use crate::blocks::BlockRegistry;
 use crate::data::{DataDir, Result, full_id};
 use crate::density::{Builder, Cx, Env, Graph, MarkerKind, Node, NodeId, Noises, Router};
 use crate::jmath::{clamped_map, floor, lerp};
@@ -17,10 +19,11 @@ use crate::random::{
 
 pub type BlockId = u16;
 
-/// Состояния блоков, нужные стадии noise. Идентификаторы выдаются по порядку, воздух — 0.
+/// Состояния блоков, нужные стадиям генерации. Идентификатор — глобальный номер состояния
+/// ваниля (воздух — 0), имена и свойства берутся из реестра блоков.
 #[derive(Debug, Clone)]
 pub struct BlockStates {
-    names: Vec<String>,
+    reg: Arc<BlockRegistry>,
     pub air: BlockId,
     pub default_block: BlockId,
     pub default_fluid: BlockId,
@@ -35,14 +38,10 @@ pub struct BlockStates {
 }
 
 impl BlockStates {
-    pub fn new(default_block: &str, default_fluid: &str) -> Self {
-        let mut names: Vec<String> = Vec::new();
-        let mut intern = |n: &str| -> BlockId {
-            if let Some(i) = names.iter().position(|x| x == n) {
-                return i as BlockId;
-            }
-            names.push(n.to_string());
-            (names.len() - 1) as BlockId
+    pub fn new(reg: Arc<BlockRegistry>, default_block: &str, default_fluid: &str) -> Self {
+        let intern = |n: &str| -> BlockId {
+            reg.parse_state(n)
+                .unwrap_or_else(|e| panic!("состояние {n}: {e}"))
         };
         let air = intern("minecraft:air");
         let default_block = intern(default_block);
@@ -56,7 +55,7 @@ impl BlockStates {
         let raw_iron_block = intern("minecraft:raw_iron_block");
         let tuff = intern("minecraft:tuff");
         Self {
-            names,
+            reg,
             air,
             default_block,
             default_fluid,
@@ -71,25 +70,36 @@ impl BlockStates {
         }
     }
 
+    /// Реестр блоков и их свойств.
+    pub fn registry(&self) -> &BlockRegistry {
+        &self.reg
+    }
+
+    /// Общий владелец реестра (для долгоживущих структур).
+    pub fn registry_arc(&self) -> Arc<BlockRegistry> {
+        self.reg.clone()
+    }
+
+    /// Число всех состояний блоков.
     pub fn len(&self) -> usize {
-        self.names.len()
+        self.reg.state_count()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.names.is_empty()
+        self.len() == 0
     }
 
+    /// Имя блока состояния (без свойств).
     pub fn name(&self, id: BlockId) -> &str {
-        &self.names[id as usize]
+        self.reg.name(id)
     }
 
-    /// Идентификатор по имени (добавляется, если ещё не было).
-    pub fn intern(&mut self, name: &str) -> BlockId {
-        if let Some(i) = self.names.iter().position(|x| x == name) {
-            return i as BlockId;
-        }
-        self.names.push(name.to_string());
-        (self.names.len() - 1) as BlockId
+    /// Состояние по записи `имя` или `имя[свойство=значение,...]`; неизвестная запись — паника:
+    /// имена приходят из данных ваниля, ошибка там — ошибка данных.
+    pub fn intern(&self, text: &str) -> BlockId {
+        self.reg
+            .parse_state(text)
+            .unwrap_or_else(|e| panic!("состояние {text}: {e}"))
     }
 
     /// Жидкость ли это состояние (вода или лава).
@@ -281,7 +291,11 @@ impl WorldNoise {
                 Factory::Xoroshiro(o.fork_positional()),
             )
         };
-        let states = BlockStates::new(&settings.default_block, &settings.default_fluid);
+        let states = BlockStates::new(
+            BlockRegistry::vanilla(data)?,
+            &settings.default_block,
+            &settings.default_fluid,
+        );
         Ok(Self {
             graph,
             router,
@@ -1341,6 +1355,10 @@ fn from_grid(grid: i32, offset: i32) -> i32 {
 impl BlockStates {
     /// Имя состояния или пустая строка для неизвестного номера (для хэшей в тестах).
     pub fn name_or_empty(&self, id: BlockId) -> &str {
-        self.names.get(id as usize).map_or("", String::as_str)
+        if (id as usize) < self.reg.state_count() {
+            self.reg.name(id)
+        } else {
+            ""
+        }
     }
 }

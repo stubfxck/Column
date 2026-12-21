@@ -122,6 +122,25 @@ impl IntProvider {
         })
     }
 
+    /// `getMinValue` для видов, которым оно нужно.
+    pub fn min_value(&self) -> i32 {
+        match self {
+            Self::Constant(c) => *c,
+            Self::Uniform(min, _) | Self::BiasedToBottom(min, _) => *min,
+            Self::Clamped { min, .. } | Self::ClampedNormal { min, .. } => *min,
+            _ => panic!("min_value не определён"),
+        }
+    }
+
+    pub fn max_value(&self) -> i32 {
+        match self {
+            Self::Constant(c) => *c,
+            Self::Uniform(_, max) | Self::BiasedToBottom(_, max) => *max,
+            Self::Clamped { max, .. } | Self::ClampedNormal { max, .. } => *max,
+            _ => panic!("max_value не определён"),
+        }
+    }
+
     pub fn sample<R: Random>(&self, random: &mut R) -> i32 {
         match self {
             Self::Constant(c) => *c,
@@ -163,6 +182,58 @@ impl IntProvider {
                     }
                 }
                 unreachable!("выбор вне суммы весов")
+            }
+        }
+    }
+}
+
+/// `FloatProvider`: постоянное, равномерное и ограниченное нормальное распределения.
+#[derive(Debug, Clone)]
+pub enum FloatProvider {
+    Constant(f32),
+    Uniform(f32, f32),
+    ClampedNormal {
+        mean: f32,
+        deviation: f32,
+        min: f32,
+        max: f32,
+    },
+}
+
+impl FloatProvider {
+    pub fn parse(v: &Value) -> Result<Self> {
+        if let Some(n) = v.as_f64() {
+            return Ok(Self::Constant(n as f32));
+        }
+        let num = |name: &str| -> Result<f32> {
+            Ok(field(v, name)?.as_f64().ok_or_else(|| name.to_string())? as f32)
+        };
+        Ok(match kind(v)? {
+            "constant" => Self::Constant(num("value")?),
+            "uniform" => Self::Uniform(num("min_inclusive")?, num("max_exclusive")?),
+            "clamped_normal" => Self::ClampedNormal {
+                mean: num("mean")?,
+                deviation: num("deviation")?,
+                min: num("min")?,
+                max: num("max")?,
+            },
+            other => return Err(format!("float provider {other} не поддержан")),
+        })
+    }
+
+    pub fn sample<R: Random>(&self, random: &mut R) -> f32 {
+        match self {
+            Self::Constant(c) => *c,
+            // `Mth.randomBetween`.
+            Self::Uniform(min, max) => random.next_float() * (max - min) + min,
+            Self::ClampedNormal {
+                mean,
+                deviation,
+                min,
+                max,
+            } => {
+                let n = mean + random.next_gaussian() as f32 * deviation;
+                if n < *min { *min } else { n.min(*max) }
             }
         }
     }

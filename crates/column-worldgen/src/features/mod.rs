@@ -16,6 +16,7 @@ pub mod predicate;
 pub mod providers;
 pub mod simple;
 pub mod sorter;
+pub mod speleothem;
 pub mod state_provider;
 pub mod survival;
 pub mod tree;

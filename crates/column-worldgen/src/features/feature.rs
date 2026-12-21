@@ -15,6 +15,7 @@ use super::multiface::MultifaceGrowth;
 use super::ore::{OreConfig, place_ore, place_scattered_ore};
 use super::placement::{PlaceShared, PlacedFeature};
 use super::simple::{BlockColumn, Disk, Kelp, SeaPickle, Seagrass, SimpleBlock, Spring};
+use super::speleothem::{LargeDripstone, Speleothem, SpeleothemCluster};
 use super::tree::{FallenTree, TreeConfig};
 use super::vegetation::VegetationPatch;
 use crate::data::Result;
@@ -39,6 +40,9 @@ pub enum ConfiguredFeature {
     DesertWell(DesertWell),
     Bamboo(Bamboo),
     HugeMushroom(HugeMushroom),
+    Speleothem(Speleothem),
+    SpeleothemCluster(SpeleothemCluster),
+    LargeDripstone(LargeDripstone),
     Lake(Lake),
     MonsterRoom(MonsterRoom),
     MultifaceGrowth(MultifaceGrowth),
@@ -93,6 +97,13 @@ impl ConfiguredFeature {
             }
             "minecraft:huge_brown_mushroom" => {
                 Self::HugeMushroom(HugeMushroom::parse(blocks, config, false)?)
+            }
+            "minecraft:speleothem" => Self::Speleothem(Speleothem::parse(blocks, config)?),
+            "minecraft:speleothem_cluster" => {
+                Self::SpeleothemCluster(SpeleothemCluster::parse(blocks, config)?)
+            }
+            "minecraft:large_dripstone" => {
+                Self::LargeDripstone(LargeDripstone::parse(blocks, config)?)
             }
             "minecraft:lake" => Self::Lake(Lake::parse(blocks, config)?),
             "minecraft:monster_room" => Self::MonsterRoom(MonsterRoom::new(blocks)?),
@@ -175,6 +186,9 @@ impl ConfiguredFeature {
             Self::DesertWell(c) => c.place(level, random, origin),
             Self::Bamboo(c) => c.place(level, random, origin),
             Self::HugeMushroom(c) => c.place(level, random, origin),
+            Self::Speleothem(c) => c.place(level, random, origin),
+            Self::SpeleothemCluster(c) => c.place(level, random, origin),
+            Self::LargeDripstone(c) => c.place(level, random, origin),
             Self::Lake(c) => c.place(shared, level, random, origin),
             Self::MonsterRoom(c) => c.place(level, random, origin),
             Self::MultifaceGrowth(c) => c.place(level, random, origin),

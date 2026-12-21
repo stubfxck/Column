@@ -1,6 +1,5 @@
 minecraft:amethyst_geode
 minecraft:blue_ice
-minecraft:cave_vines
 minecraft:dripstone_cluster
 minecraft:fossil_lower
 minecraft:fossil_upper
@@ -18,15 +17,11 @@ minecraft:monster_room
 minecraft:monster_room_deep
 minecraft:pale_garden_vegetation
 minecraft:pale_moss_patch
-minecraft:patch_cactus_decorated
-minecraft:patch_cactus_desert
-minecraft:patch_leaf_litter
 minecraft:pointed_dripstone
 minecraft:rooted_azalea_tree
 minecraft:rooted_sulfur_spring
 minecraft:sculk_patch_deep_dark
 minecraft:sculk_vein
-minecraft:spore_blossom
 minecraft:sulfur_pool
 minecraft:sulfur_spike
 minecraft:sulfur_spike_cluster

@@ -16,36 +16,39 @@ use crate::data::{DataDir, Result};
 
 /// Флаги состояния блока из `derived/block_flags.txt` (считаются кодом ванили).
 pub mod flag {
-    pub const AIR: u32 = 1;
-    pub const BLOCKS_MOTION: u32 = 1 << 1;
-    pub const FLUID: u32 = 1 << 2;
-    pub const SOLID: u32 = 1 << 3;
-    pub const REPLACEABLE: u32 = 1 << 4;
-    pub const CAN_OCCLUDE: u32 = 1 << 5;
-    pub const WATER: u32 = 1 << 6;
-    pub const LAVA: u32 = 1 << 7;
-    pub const SOURCE: u32 = 1 << 8;
-    pub const STURDY_UP: u32 = 1 << 9;
-    pub const STURDY_DOWN: u32 = 1 << 10;
-    pub const SOLID_RENDER: u32 = 1 << 11;
-    pub const FULL_COLLISION: u32 = 1 << 12;
-    pub const BLOCK_ENTITY: u32 = 1 << 13;
-    pub const COLLISION_UP: u32 = 1 << 14;
-    pub const STURDY_NORTH: u32 = 1 << 20;
-    pub const STURDY_SOUTH: u32 = 1 << 21;
-    pub const STURDY_WEST: u32 = 1 << 22;
-    pub const STURDY_EAST: u32 = 1 << 23;
-    pub const FLUID_FULL: u32 = 1 << 24;
+    pub const AIR: u64 = 1;
+    pub const BLOCKS_MOTION: u64 = 1 << 1;
+    pub const FLUID: u64 = 1 << 2;
+    pub const SOLID: u64 = 1 << 3;
+    pub const REPLACEABLE: u64 = 1 << 4;
+    pub const CAN_OCCLUDE: u64 = 1 << 5;
+    pub const WATER: u64 = 1 << 6;
+    pub const LAVA: u64 = 1 << 7;
+    pub const SOURCE: u64 = 1 << 8;
+    pub const STURDY_UP: u64 = 1 << 9;
+    pub const STURDY_DOWN: u64 = 1 << 10;
+    pub const SOLID_RENDER: u64 = 1 << 11;
+    pub const FULL_COLLISION: u64 = 1 << 12;
+    pub const BLOCK_ENTITY: u64 = 1 << 13;
+    pub const COLLISION_UP: u64 = 1 << 14;
+    pub const STURDY_NORTH: u64 = 1 << 20;
+    pub const STURDY_SOUTH: u64 = 1 << 21;
+    pub const STURDY_WEST: u64 = 1 << 22;
+    pub const STURDY_EAST: u64 = 1 << 23;
+    pub const FLUID_FULL: u64 = 1 << 24;
     /// Коллизия имеет полную верхнюю грань (`isFaceFull(collisionShape, UP)`).
-    pub const COLLISION_FULL_UP: u32 = 1 << 31;
+    pub const COLLISION_FULL_UP: u64 = 1 << 31;
     /// Грань блока полная (опорная форма или коллизия): вниз, вверх, север, юг, запад, восток.
-    pub const FACE_FULL: [u32; 6] = [1 << 25, 1 << 26, 1 << 27, 1 << 28, 1 << 29, 1 << 30];
+    pub const FACE_FULL: [u64; 6] = [1 << 25, 1 << 26, 1 << 27, 1 << 28, 1 << 29, 1 << 30];
+    /// `isFaceSturdy(UP, CENTER)` и `isFaceSturdy(DOWN, CENTER)`.
+    pub const STURDY_UP_CENTER: u64 = 1 << 32;
+    pub const STURDY_DOWN_CENTER: u64 = 1 << 33;
 }
 
 /// Общие данные блоков для фич: реестр, флаги и кэш тегов.
 pub struct BlockData {
     pub reg: Arc<BlockRegistry>,
-    flags: Vec<u32>,
+    flags: Vec<u64>,
     data: DataDir,
     tags: Mutex<HashMap<String, Arc<Vec<bool>>>>,
     leaves: Vec<bool>,
@@ -59,9 +62,9 @@ impl BlockData {
     pub fn load(data: &DataDir) -> Result<Self> {
         let reg = BlockRegistry::vanilla(data)?;
         let text = data.derived("block_flags")?;
-        let flags: Vec<u32> = text
+        let flags: Vec<u64> = text
             .lines()
-            .map(|l| u32::from_str_radix(l.trim(), 16).map_err(|e| e.to_string()))
+            .map(|l| u64::from_str_radix(l.trim(), 16).map_err(|e| e.to_string()))
             .collect::<Result<_>>()?;
         if flags.len() != reg.state_count() {
             return Err(format!(
@@ -89,17 +92,17 @@ impl BlockData {
     }
 
     #[inline]
-    pub fn has(&self, state: StateId, mask: u32) -> bool {
+    pub fn has(&self, state: StateId, mask: u64) -> bool {
         self.flags[state as usize] & mask != 0
     }
 
     #[inline]
-    pub fn flags(&self, state: StateId) -> u32 {
+    pub fn flags(&self, state: StateId) -> u64 {
         self.flags[state as usize]
     }
 
     pub fn light_emission(&self, state: StateId) -> u32 {
-        self.flags[state as usize] >> 16 & 15
+        (self.flags[state as usize] >> 16 & 15) as u32
     }
 
     /// Таблица принадлежности состояний тегу блоков (`#ns:имя` или `ns:имя`).

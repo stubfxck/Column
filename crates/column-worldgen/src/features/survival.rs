@@ -26,6 +26,10 @@ enum Rule {
     Propagule,
     SnowLayer,
     Bamboo,
+    CactusFlower,
+    LeafLitter,
+    SporeBlossom,
+    CaveVines,
 }
 
 fn rule_of(kind: &str) -> Option<Rule> {
@@ -55,6 +59,10 @@ fn rule_of(kind: &str) -> Option<Rule> {
         "minecraft:mangrove_propagule" => Rule::Propagule,
         "minecraft:snow_layer" => Rule::SnowLayer,
         "minecraft:bamboo_stalk" => Rule::Bamboo,
+        "minecraft:cactus_flower" => Rule::CactusFlower,
+        "minecraft:leaf_litter" => Rule::LeafLitter,
+        "minecraft:spore_blossom" => Rule::SporeBlossom,
+        "minecraft:cave_vines" | "minecraft:cave_vines_plant" => Rule::CaveVines,
         _ => return None,
     })
 }
@@ -181,6 +189,30 @@ pub fn can_survive(level: &mut FeatureLevel, state: StateId, x: i32, y: i32, z: 
             }
         }
         Rule::Bamboo => tag_has(level, "minecraft:supports_bamboo", below_state),
+        Rule::CactusFlower => {
+            tag_has(
+                level,
+                "minecraft:support_override_cactus_flower",
+                below_state,
+            ) || level.data.has(below_state, flag::STURDY_UP_CENTER)
+        }
+        Rule::LeafLitter => level.data.has(below_state, flag::STURDY_UP),
+        Rule::SporeBlossom => {
+            let above = level.get(x, y + 1, z);
+            let here = level.get(x, y, z);
+            !tag_has(level, "minecraft:unstable_bottom_center", above)
+                && level.data.has(above, flag::STURDY_DOWN_CENTER)
+                && !level.data.has(here, flag::WATER)
+        }
+        Rule::CaveVines => {
+            // `GrowingPlantBlock.canSurvive` для роста вниз: держится на блоке сверху.
+            let above = level.get(x, y + 1, z);
+            let reg = &level.data.reg;
+            let ab = reg.block_index_of(above);
+            let vines = reg.block_index("minecraft:cave_vines").unwrap();
+            let plant = reg.block_index("minecraft:cave_vines_plant").unwrap();
+            ab == vines || ab == plant || level.data.has(above, flag::STURDY_DOWN)
+        }
         Rule::Propagule => {
             if level.data.reg.property(state, "hanging") == Some("true") {
                 let above = level.get(x, y + 1, z);

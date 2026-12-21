@@ -163,10 +163,11 @@ fn check_skip_list(decorator: &Decorator) -> bool {
     false
 }
 
-/// Принудительная посадка каждого настроенного дерева (`tree`, `fallen_tree`) в центре чанка:
-/// покрывает виды, которые обычная декорация в выборке не встретила.
+/// Принудительная посадка каждой поддержанной настроенной фичи (деревья, лозы, глыбы, колодец, бамбук,
+/// грибы, снег) в пяти точках чанка подряд одним ГСЧ: покрывает то, что обычная декорация в выборке
+/// не встретила.
 #[test]
-fn forced_trees_match_vanilla() {
+fn forced_features_match_vanilla() {
     use column_worldgen::features::level::Heightmap;
     let Some(data) = DataDir::vanilla() else {
         eprintln!("reference/vanilla-data не найден, тест пропущен");
@@ -180,7 +181,13 @@ fn forced_trees_match_vanilla() {
         min_y: -64,
         height: 384,
     };
-    let decorator = Decorator::new(&data, &block_data, vert, &[]).unwrap();
+    let mut order: Vec<&str> = Vec::new();
+    for (_, b) in biomes.list().values() {
+        if !order.contains(b) {
+            order.push(b);
+        }
+    }
+    let decorator = Decorator::new(&data, &block_data, vert, &order).unwrap();
     let mut names = vec![0i64; block_data.reg.state_count()];
     type Terrain = ((i32, i32), Vec<Vec<u16>>);
     let mut cache: Option<Terrain> = None;
@@ -188,7 +195,7 @@ fn forced_trees_match_vanilla() {
     let mut bad = Vec::new();
     let mut count = 0;
     let mut placed = 0;
-    for line in text.lines().filter(|l| l.starts_with("tree ")) {
+    for line in text.lines().filter(|l| l.starts_with("forced ")) {
         let (head, vals) = line.split_once(" :").unwrap();
         let mut it = head.split_whitespace().skip(1);
         let seed: i64 = it.next().unwrap().parse().unwrap();
@@ -236,16 +243,20 @@ fn forced_trees_match_vanilla() {
             .collect();
         let lookup = surface.biome_lookup(world, &biomes);
         let mut level = FeatureLevel::new(&block_data, vert, seed, 63, (cx, cz), chunks, lookup);
-        let (x, z) = (cx * 16 + 8, cz * 16 + 8);
-        let y = level.height(Heightmap::OceanFloor, x, z);
-        let ok =
-            match decorator.place_configured(&data, &block_data, &mut level, id, salt, (x, y, z)) {
-                Ok(ok) => ok,
-                Err(e) => {
-                    eprintln!("пропущено {id}: {e}");
-                    continue;
-                }
-            };
+        let feature = match decorator.configured(&data, &block_data, id) {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("пропущено {id}: {e}");
+                continue;
+            }
+        };
+        let mut random = Decorator::forced_random(seed, cx, cz, salt);
+        let mut ok = false;
+        for (dx, dz) in [(8, 8), (3, 4), (13, 5), (5, 12), (12, 11)] {
+            let (x, z) = (cx * 16 + dx, cz * 16 + dz);
+            let y = level.height(Heightmap::OceanFloor, x, z);
+            ok |= decorator.place_feature(&feature, &mut level, &mut random, (x, y, z));
+        }
         if ok {
             placed += 1;
         }

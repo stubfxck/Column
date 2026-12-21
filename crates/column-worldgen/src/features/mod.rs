@@ -1,9 +1,11 @@
 //! Стадия FEATURES: декорация мира (руды, растения, деревья…) поверх сгенерированных чанков.
 
+pub mod climate;
 pub mod feature;
 pub mod jset;
 pub mod level;
 pub mod loader;
+pub mod misc;
 pub mod ore;
 pub mod placement;
 pub mod predicate;
@@ -53,6 +55,7 @@ impl Decorator {
     ) -> Result<Self> {
         let mut sources: Vec<Vec<Vec<String>>> = Vec::new();
         let mut biome_features = HashMap::new();
+        let mut climates = HashMap::new();
         for b in biomes {
             let json = data.worldgen("biome", b)?;
             let steps: Vec<Vec<String>> = json
@@ -72,6 +75,7 @@ impl Decorator {
                         .collect::<Result<Vec<_>>>()
                 })
                 .collect::<Result<_>>()?;
+            climates.insert(full_id(b), climate::Climate::parse(&json)?);
             biome_features.insert(
                 full_id(b),
                 steps.iter().flatten().cloned().collect::<HashSet<_>>(),
@@ -111,6 +115,8 @@ impl Decorator {
         Ok(Self {
             shared: PlaceShared {
                 biome_info: PerlinSimplexNoise::new(&mut LegacyRandom::new(2345), &[0]),
+                climate_noise: climate::ClimateNoise::new(),
+                climates,
                 biome_features,
             },
             steps,
@@ -135,24 +141,33 @@ impl Decorator {
         &self.unsupported
     }
 
-    /// Принудительно ставит настроенную фичу в `origin` (для сверки отдельных типов фич с ванилью):
-    /// зерно — `setFeatureSeed(setDecorationSeed(seed, x, z), salt, 0)`.
-    pub fn place_configured(
+    /// Настроенная фича по идентификатору (для сверки отдельных типов фич с ванилью).
+    pub fn configured(
         &self,
         data: &DataDir,
         blocks: &BlockData,
-        level: &mut FeatureLevel,
         id: &str,
-        salt: i32,
-        origin: (i32, i32, i32),
-    ) -> Result<bool> {
-        let loader = Loader::new(data, blocks, self.vert);
-        let feature = loader.configured(&Value::String(id.to_string()))?;
-        let (cx, cz) = level.center();
+    ) -> Result<feature::ConfiguredFeature> {
+        Loader::new(data, blocks, self.vert).configured(&Value::String(id.to_string()))
+    }
+
+    /// ГСЧ принудительной посадки: `setFeatureSeed(setDecorationSeed(seed, x, z), salt, 0)`.
+    pub fn forced_random(seed: i64, cx: i32, cz: i32, salt: i32) -> FRandom {
         let mut random = FRandom::new(XoroshiroRandom::new(0));
-        let decoration_seed = random.set_decoration_seed(level.seed, cx * 16, cz * 16);
+        let decoration_seed = random.set_decoration_seed(seed, cx * 16, cz * 16);
         random.set_feature_seed(decoration_seed, salt, 0);
-        Ok(feature.place(&self.shared, level, &mut random, origin))
+        random
+    }
+
+    /// Ставит настроенную фичу в `origin`.
+    pub fn place_feature(
+        &self,
+        feature: &feature::ConfiguredFeature,
+        level: &mut FeatureLevel,
+        random: &mut FRandom,
+        origin: (i32, i32, i32),
+    ) -> bool {
+        feature.place(&self.shared, level, random, origin)
     }
 
     /// `ChunkGenerator.applyBiomeDecoration` для центрального чанка области.

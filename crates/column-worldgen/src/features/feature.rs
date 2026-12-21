@@ -7,6 +7,7 @@ use serde_json::Value;
 use super::FRandom;
 use super::level::FeatureLevel;
 use super::loader::Loader;
+use super::misc::{Bamboo, BlockBlob, DesertWell, FreezeTopLayer, HugeMushroom, Vines};
 use super::ore::{OreConfig, place_ore, place_scattered_ore};
 use super::placement::{PlaceShared, PlacedFeature};
 use super::simple::{BlockColumn, Disk, Kelp, SeaPickle, Seagrass, SimpleBlock, Spring};
@@ -14,6 +15,8 @@ use super::tree::{FallenTree, TreeConfig};
 use crate::data::Result;
 use crate::random::Random;
 
+/// Хранится за `Arc`, размер вариантов не важен.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub enum ConfiguredFeature {
     Ore(OreConfig),
@@ -25,6 +28,12 @@ pub enum ConfiguredFeature {
     Seagrass(Seagrass),
     Kelp(Kelp),
     SeaPickle(SeaPickle),
+    Vines(Vines),
+    BlockBlob(BlockBlob),
+    FreezeTopLayer(FreezeTopLayer),
+    DesertWell(DesertWell),
+    Bamboo(Bamboo),
+    HugeMushroom(HugeMushroom),
     Tree(Box<TreeConfig>),
     FallenTree(Box<FallenTree>),
     RandomSelector {
@@ -61,6 +70,17 @@ impl ConfiguredFeature {
             "minecraft:seagrass" => Self::Seagrass(Seagrass::parse(config)?),
             "minecraft:kelp" => Self::Kelp(Kelp::new(blocks)?),
             "minecraft:sea_pickle" => Self::SeaPickle(SeaPickle::parse(blocks, config)?),
+            "minecraft:vines" => Self::Vines(Vines::new(blocks)?),
+            "minecraft:block_blob" => Self::BlockBlob(BlockBlob::parse(blocks, config)?),
+            "minecraft:freeze_top_layer" => Self::FreezeTopLayer(FreezeTopLayer::new(blocks)?),
+            "minecraft:desert_well" => Self::DesertWell(DesertWell::new(blocks)?),
+            "minecraft:bamboo" => Self::Bamboo(Bamboo::parse(blocks, config)?),
+            "minecraft:huge_red_mushroom" => {
+                Self::HugeMushroom(HugeMushroom::parse(blocks, config, true)?)
+            }
+            "minecraft:huge_brown_mushroom" => {
+                Self::HugeMushroom(HugeMushroom::parse(blocks, config, false)?)
+            }
             "minecraft:tree" => Self::Tree(Box::new(TreeConfig::parse(loader, config)?)),
             "minecraft:fallen_tree" => {
                 Self::FallenTree(Box::new(FallenTree::parse(loader, config)?))
@@ -119,6 +139,12 @@ impl ConfiguredFeature {
             Self::Seagrass(c) => c.place(level, random, origin),
             Self::Kelp(c) => c.place(level, random, origin),
             Self::SeaPickle(c) => c.place(level, random, origin),
+            Self::Vines(c) => c.place(level, origin),
+            Self::BlockBlob(c) => c.place(level, random, origin),
+            Self::FreezeTopLayer(c) => c.place(shared, level, origin),
+            Self::DesertWell(c) => c.place(level, random, origin),
+            Self::Bamboo(c) => c.place(level, random, origin),
+            Self::HugeMushroom(c) => c.place(level, random, origin),
             Self::Tree(c) => c.place(level, random, origin),
             Self::FallenTree(c) => c.place(level, random, origin),
             Self::RandomSelector { features, default } => {

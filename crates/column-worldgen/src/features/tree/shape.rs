@@ -3,7 +3,7 @@
 use super::Bounds;
 use crate::blocks::StateId;
 use crate::features::jset::Pos;
-use crate::features::level::{FeatureLevel, flag};
+use crate::features::level::FeatureLevel;
 use crate::features::survival;
 
 /// Грани формы в порядке `DiscreteVoxelShape.forAllFaces`: (направление к соседу, позиция клетки).
@@ -167,24 +167,6 @@ const HORIZONTAL_FACES: [(&str, (i32, i32, i32)); 4] = [
     ("west", (-1, 0, 0)),
 ];
 
-fn face_index(d: (i32, i32, i32)) -> usize {
-    match d {
-        (0, -1, 0) => 0,
-        (0, 1, 0) => 1,
-        (0, 0, -1) => 2,
-        (0, 0, 1) => 3,
-        (-1, 0, 0) => 4,
-        _ => 5,
-    }
-}
-
-/// `VineBlock.isAcceptableNeighbour`: у соседа в направлении `d` полная противоположная грань.
-fn vine_acceptable(level: &FeatureLevel, p: Pos, d: (i32, i32, i32)) -> bool {
-    let opposite = (-d.0, -d.1, -d.2);
-    let s = level.get(p.0, p.1, p.2);
-    level.data.has(s, flag::FACE_FULL[face_index(opposite)])
-}
-
 fn is_vine_with(level: &FeatureLevel, p: Pos, prop: &str) -> bool {
     let s = level.get(p.0, p.1, p.2);
     level.data.reg.block_of(s).kind == "minecraft:vine"
@@ -193,7 +175,7 @@ fn is_vine_with(level: &FeatureLevel, p: Pos, prop: &str) -> bool {
 
 /// `VineBlock.canSupportAtFace` для горизонтального направления.
 fn vine_can_support(level: &FeatureLevel, pos: Pos, name: &str, d: (i32, i32, i32)) -> bool {
-    vine_acceptable(level, (pos.0 + d.0, pos.1, pos.2 + d.2), d)
+    survival::vine_acceptable(level, (pos.0 + d.0, pos.1, pos.2 + d.2), d)
         || is_vine_with(level, (pos.0, pos.1 + 1, pos.2), name)
 }
 
@@ -201,7 +183,7 @@ fn vine_can_support(level: &FeatureLevel, pos: Pos, name: &str, d: (i32, i32, i3
 fn vine_updated_state(level: &FeatureLevel, mut state: StateId, pos: Pos) -> StateId {
     let reg = &level.data.reg;
     if reg.property(state, "up") == Some("true") {
-        let ok = vine_acceptable(level, (pos.0, pos.1 + 1, pos.2), (0, -1, 0));
+        let ok = survival::vine_acceptable(level, (pos.0, pos.1 + 1, pos.2), (0, -1, 0));
         state = reg
             .with_property(state, "up", if ok { "true" } else { "false" })
             .unwrap_or(state);

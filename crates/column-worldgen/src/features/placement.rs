@@ -156,6 +156,10 @@ impl Modifier {
 pub struct PlaceShared {
     /// `Biome.BIOME_INFO_NOISE`.
     pub biome_info: PerlinSimplexNoise,
+    /// Шумы температуры биомов.
+    pub climate_noise: super::climate::ClimateNoise,
+    /// Климат каждого биома (полный идентификатор).
+    pub climates: HashMap<String, super::climate::Climate>,
     /// Размещённые фичи каждого биома (все шаги): для фильтра `biome`.
     pub biome_features: HashMap<String, HashSet<String>>,
 }

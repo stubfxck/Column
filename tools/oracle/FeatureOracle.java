@@ -175,6 +175,7 @@ final class FeatureOracle {
                var pred = (java.util.function.Predicate<net.minecraft.world.level.material.FluidState>)a[1];
                return pred.test(chunk(SectionPos.blockToSectionCoord(p.getX()), SectionPos.blockToSectionCoord(p.getZ())).getFluidState(p));
             }
+            case "getBrightness":
             case "getRawBrightness":
                // Свет чанка в стадии FEATURES ещё не посчитан: яркость везде 0.
                return 0;
@@ -270,12 +271,23 @@ final class FeatureOracle {
       }
    }
 
-   /** Принудительная посадка каждого дерева (`tree`, `fallen_tree`) в центре чанка; свежая область на каждое дерево. */
-   static void forcedTrees(OracleWorld w, int cx, int cz, Map<Long, BlockState[]> base, java.util.function.BiConsumer<String, long[]> emit) {
+   /**
+    * Принудительная посадка каждой поддержанной настроенной фичи (деревья, лозы, глыбы, колодец, бамбук,
+    * грибы, снег) в пяти точках чанка подряд одним ГСЧ; свежая область на каждую фичу.
+    */
+   static void forced(OracleWorld w, int cx, int cz, Map<Long, BlockState[]> base, java.util.function.BiConsumer<String, long[]> emit) {
       var ids = new java.util.TreeMap<String, ConfiguredFeature<?, ?>>();
       w.lookup.lookupOrThrow(net.minecraft.core.registries.Registries.CONFIGURED_FEATURE).listElements().forEach(h -> {
          var f = h.value().feature();
-         if (f instanceof net.minecraft.world.level.levelgen.feature.TreeFeature || f instanceof net.minecraft.world.level.levelgen.feature.FallenTreeFeature) {
+         if (f instanceof net.minecraft.world.level.levelgen.feature.TreeFeature
+            || f instanceof net.minecraft.world.level.levelgen.feature.FallenTreeFeature
+            || f instanceof net.minecraft.world.level.levelgen.feature.VinesFeature
+            || f instanceof net.minecraft.world.level.levelgen.feature.BlockBlobFeature
+            || f instanceof net.minecraft.world.level.levelgen.feature.DesertWellFeature
+            || f instanceof net.minecraft.world.level.levelgen.feature.BambooFeature
+            || f instanceof net.minecraft.world.level.levelgen.feature.HugeRedMushroomFeature
+            || f instanceof net.minecraft.world.level.levelgen.feature.HugeBrownMushroomFeature
+            || f instanceof net.minecraft.world.level.levelgen.feature.SnowAndFreezeFeature) {
             ids.put(h.key().identifier().toString(), h.value());
          }
       });
@@ -292,11 +304,13 @@ final class FeatureOracle {
          WorldgenRandom random = new WorldgenRandom(new XoroshiroRandomSource(0L));
          long decorationSeed = random.setDecorationSeed(w.seed, cx * 16, cz * 16);
          random.setFeatureSeed(decorationSeed, salt, 0);
-         int x = cx * 16 + 8;
-         int z = cz * 16 + 8;
-         int y = level.getHeight(Heightmap.Types.OCEAN_FLOOR, x, z);
          try {
-            e.getValue().place(level, w.generator, random, new BlockPos(x, y, z));
+            for (int[] off : new int[][]{{8, 8}, {3, 4}, {13, 5}, {5, 12}, {12, 11}}) {
+               int x = cx * 16 + off[0];
+               int z = cz * 16 + off[1];
+               int y = level.getHeight(Heightmap.Types.OCEAN_FLOOR, x, z);
+               e.getValue().place(level, w.generator, random, new BlockPos(x, y, z));
+            }
          } catch (UnsupportedOperationException ex) {
             salt++;
             continue; // пока не умеем в оракуле (пустынный мох требует реестров)
@@ -329,7 +343,7 @@ final class FeatureOracle {
                hashes[n++] = sum;
             }
          }
-         emit.accept("tree " + w.seed + " " + cx + " " + cz + " " + salt + " " + e.getKey(), hashes);
+         emit.accept("forced " + w.seed + " " + cx + " " + cz + " " + salt + " " + e.getKey(), hashes);
          salt++;
       }
    }
@@ -420,7 +434,7 @@ final class FeatureOracle {
             }
             if (fell < 4) {
                fell++;
-               forcedTrees(w, cx, cz, base, emit);
+               forced(w, cx, cz, base, emit);
             }
          }
       }

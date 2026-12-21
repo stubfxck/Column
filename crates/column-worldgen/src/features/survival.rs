@@ -24,6 +24,8 @@ enum Rule {
     LilyPad,
     Mushroom,
     Propagule,
+    SnowLayer,
+    Bamboo,
 }
 
 fn rule_of(kind: &str) -> Option<Rule> {
@@ -51,6 +53,8 @@ fn rule_of(kind: &str) -> Option<Rule> {
         "minecraft:lily_pad" => Rule::LilyPad,
         "minecraft:mushroom" => Rule::Mushroom,
         "minecraft:mangrove_propagule" => Rule::Propagule,
+        "minecraft:snow_layer" => Rule::SnowLayer,
+        "minecraft:bamboo_stalk" => Rule::Bamboo,
         _ => return None,
     })
 }
@@ -58,6 +62,25 @@ fn rule_of(kind: &str) -> Option<Rule> {
 /// Разобрано ли поведение `canSurvive` для состояния.
 pub fn is_supported(data: &BlockData, state: StateId) -> bool {
     rule_of(&data.reg.block_of(state).kind).is_some()
+}
+
+/// Индекс направления для таблицы `flag::FACE_FULL`: вниз, вверх, север, юг, запад, восток.
+pub fn face_index(d: (i32, i32, i32)) -> usize {
+    match d {
+        (0, -1, 0) => 0,
+        (0, 1, 0) => 1,
+        (0, 0, -1) => 2,
+        (0, 0, 1) => 3,
+        (-1, 0, 0) => 4,
+        _ => 5,
+    }
+}
+
+/// `VineBlock.isAcceptableNeighbour`: у соседа в направлении `d` полная противоположная грань.
+pub fn vine_acceptable(level: &FeatureLevel, p: (i32, i32, i32), d: (i32, i32, i32)) -> bool {
+    let opposite = (-d.0, -d.1, -d.2);
+    let s = level.get(p.0, p.1, p.2);
+    level.data.has(s, flag::FACE_FULL[face_index(opposite)])
 }
 
 fn tag_has(level: &FeatureLevel, tag: &str, state: StateId) -> bool {
@@ -146,6 +169,18 @@ pub fn can_survive(level: &mut FeatureLevel, state: StateId, x: i32, y: i32, z: 
                 below_state,
             ) || level.data.has(below_state, flag::SOLID_RENDER)
         }
+        Rule::SnowLayer => {
+            if tag_has(level, "minecraft:cannot_support_snow_layer", below_state) {
+                false
+            } else if tag_has(level, "minecraft:support_override_snow_layer", below_state) {
+                true
+            } else {
+                level.data.has(below_state, flag::COLLISION_FULL_UP)
+                    || same_block(level, below_state, state)
+                        && level.data.reg.property(below_state, "layers") == Some("8")
+            }
+        }
+        Rule::Bamboo => tag_has(level, "minecraft:supports_bamboo", below_state),
         Rule::Propagule => {
             if level.data.reg.property(state, "hanging") == Some("true") {
                 let above = level.get(x, y + 1, z);

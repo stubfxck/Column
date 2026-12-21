@@ -15,6 +15,9 @@ pub mod noise;
 pub mod noise_chunk;
 pub mod overworld_biomes;
 pub mod random;
+mod sha256;
+pub mod simplex;
 pub mod spline;
+pub mod surface;
 
 pub use math::ln;

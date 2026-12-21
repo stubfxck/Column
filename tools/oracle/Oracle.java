@@ -343,45 +343,147 @@ public class Oracle {
          for (int[] cp : chunkPos) {
             int minX = cp[0] * 16;
             int minZ = cp[1] * 16;
-            OracleChunk nc = new OracleChunk(16 / ns.getCellWidth(), rs, minX, minZ, ns, settings, picker);
-            int cellW = ns.getCellWidth();
-            int cellH = ns.getCellHeight();
-            int cellMinY = Mth.floorDiv(ns.minY(), cellH);
-            int cellCountY = Mth.floorDiv(ns.height(), cellH);
-            int sections = ns.height() / 16;
-            long[] hashes = new long[sections];
-            nc.initializeForFirstCellX();
-            for (int cellX = 0; cellX < 16 / cellW; cellX++) {
-               nc.advanceCellX(cellX);
-               for (int cellZ = 0; cellZ < 16 / cellW; cellZ++) {
-                  for (int cellY = cellCountY - 1; cellY >= 0; cellY--) {
-                     nc.selectCellYZ(cellY, cellZ);
-                     for (int yInCell = cellH - 1; yInCell >= 0; yInCell--) {
-                        int posY = (cellMinY + cellY) * cellH + yInCell;
-                        nc.updateForY(posY, (double)yInCell / cellH);
-                        for (int xInCell = 0; xInCell < cellW; xInCell++) {
-                           int posX = minX + cellX * cellW + xInCell;
-                           nc.updateForX(posX, (double)xInCell / cellW);
-                           for (int zInCell = 0; zInCell < cellW; zInCell++) {
-                              int posZ = minZ + cellZ * cellW + zInCell;
-                              nc.updateForZ(posZ, (double)zInCell / cellW);
-                              var state = nc.state();
-                              if (state == null) state = settings.defaultBlock();
-                              int sec = (posY - ns.minY()) >> 4;
-                              int idx = ((posY & 15) << 8) | ((posZ & 15) << 4) | (posX & 15);
-                              String name = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
-                              hashes[sec] += (long)name.hashCode() * (idx * 2L + 1) * 0x9E3779B97F4A7C15L;
-                           }
-                        }
+            var filled = fillChunk(rs, settings, picker, cp[0], cp[1]);
+            emit("chunk " + seed + " " + cp[0] + " " + cp[1], hashSections(filled.states(), ns.minY(), ns.height()));
+
+         }
+      }
+   }
+
+   record Filled(net.minecraft.world.level.block.state.BlockState[] states, OracleChunk chunk) {}
+
+   /** Заполняет чанк блоками стадии noise ровно как `doFill`: индекс `((y - minY) << 8) | (z << 4) | x`. */
+   static Filled fillChunk(RandomState rs, NoiseGeneratorSettings settings, net.minecraft.world.level.levelgen.Aquifer.FluidPicker picker, int chunkX, int chunkZ) {
+      net.minecraft.world.level.levelgen.NoiseSettings ns = settings.noiseSettings();
+      int minX = chunkX * 16;
+      int minZ = chunkZ * 16;
+      OracleChunk nc = new OracleChunk(16 / ns.getCellWidth(), rs, minX, minZ, ns, settings, picker);
+      int cellW = ns.getCellWidth();
+      int cellH = ns.getCellHeight();
+      int cellMinY = Mth.floorDiv(ns.minY(), cellH);
+      int cellCountY = Mth.floorDiv(ns.height(), cellH);
+      var states = new net.minecraft.world.level.block.state.BlockState[ns.height() * 256];
+      var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+      java.util.Arrays.fill(states, air);
+      nc.initializeForFirstCellX();
+      for (int cellX = 0; cellX < 16 / cellW; cellX++) {
+         nc.advanceCellX(cellX);
+         for (int cellZ = 0; cellZ < 16 / cellW; cellZ++) {
+            for (int cellY = cellCountY - 1; cellY >= 0; cellY--) {
+               nc.selectCellYZ(cellY, cellZ);
+               for (int yInCell = cellH - 1; yInCell >= 0; yInCell--) {
+                  int posY = (cellMinY + cellY) * cellH + yInCell;
+                  nc.updateForY(posY, (double)yInCell / cellH);
+                  for (int xInCell = 0; xInCell < cellW; xInCell++) {
+                     int posX = minX + cellX * cellW + xInCell;
+                     nc.updateForX(posX, (double)xInCell / cellW);
+                     for (int zInCell = 0; zInCell < cellW; zInCell++) {
+                        int posZ = minZ + cellZ * cellW + zInCell;
+                        nc.updateForZ(posZ, (double)zInCell / cellW);
+                        var state = nc.state();
+                        if (state == null) state = settings.defaultBlock();
+                        states[((posY - ns.minY()) << 8) | ((posZ & 15) << 4) | (posX & 15)] = state;
                      }
                   }
                }
-               nc.swapSlices();
             }
-            nc.stopInterpolation();
-            List<Long> out = new ArrayList<>();
-            for (long h : hashes) out.add(h);
-            emit("chunk " + seed + " " + cp[0] + " " + cp[1], out);
+         }
+         nc.swapSlices();
+      }
+      nc.stopInterpolation();
+      return new Filled(states, nc);
+   }
+
+   /** Хеш по 16-блочным секциям: сумма `hash(имя) * (индекс * 2 + 1) * K`. */
+   static List<Long> hashSections(net.minecraft.world.level.block.state.BlockState[] states, int minY, int height) {
+      long[] hashes = new long[height / 16];
+      for (int i = 0; i < states.length; i++) {
+         int y = i >> 8;
+         int idx = ((y & 15) << 8) | (i & 255);
+         String name = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(states[i].getBlock()).toString();
+         hashes[y >> 4] += (long)name.hashCode() * (idx * 2L + 1) * 0x9E3779B97F4A7C15L;
+      }
+      List<Long> out = new ArrayList<>();
+      for (long h : hashes) out.add(h);
+      return out;
+   }
+
+   /** Поверхность настоящим `SurfaceSystem` на настоящем `ProtoChunk`. */
+   static void surface() {
+      SharedConstants.tryDetectVersion();
+      Bootstrap.bootStrap();
+      HolderLookup.Provider lookup = VanillaRegistries.createLookup();
+      var settingsHolder = lookup.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD);
+      NoiseGeneratorSettings settings = settingsHolder.value();
+      HolderGetter<NormalNoise.NoiseParameters> noises = lookup.lookupOrThrow(Registries.NOISE);
+      net.minecraft.world.level.levelgen.NoiseSettings ns = settings.noiseSettings();
+      var biomeKeys = lookup.lookupOrThrow(Registries.BIOME);
+      var biomeRegistry = new net.minecraft.core.MappedRegistry<net.minecraft.world.level.biome.Biome>(Registries.BIOME, com.mojang.serialization.Lifecycle.stable());
+      biomeKeys.listElements().forEach(h -> biomeRegistry.register(h.key(), h.value(), net.minecraft.core.RegistrationInfo.BUILT_IN));
+      biomeRegistry.freeze();
+      var access = new net.minecraft.core.RegistryAccess.ImmutableRegistryAccess(List.of(biomeRegistry));
+      var factory = net.minecraft.world.level.chunk.PalettedContainerFactory.create(access);
+      var generator = new net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator(
+         new net.minecraft.world.level.biome.FixedBiomeSource(biomeRegistry.getOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS)), settingsHolder);
+      var heightAccessor = net.minecraft.world.level.LevelHeightAccessor.create(ns.minY(), ns.height());
+      var context = new net.minecraft.world.level.levelgen.WorldGenerationContext(generator, heightAccessor);
+
+      int seaLevel = settings.seaLevel();
+      var lavaStatus = new net.minecraft.world.level.levelgen.Aquifer.FluidStatus(-54, net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState());
+      var seaStatus = new net.minecraft.world.level.levelgen.Aquifer.FluidStatus(seaLevel, settings.defaultFluid());
+      net.minecraft.world.level.levelgen.Aquifer.FluidPicker picker = (x, y, z) -> y < Math.min(-54, seaLevel) ? lavaStatus : seaStatus;
+      var overworld = net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList.knownPresets()
+         .get(net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD);
+
+      for (long seed : new long[]{0L, 12345L, -987654321L}) {
+         RandomState rs = RandomState.create(settings, noises, seed);
+         var sampler = rs.sampler();
+         net.minecraft.world.level.biome.BiomeManager.NoiseBiomeSource source = (qx, qy, qz) ->
+            (net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome>)biomeKeys.getOrThrow(overworld.findValue(sampler.sample(qx, Mth.clamp(qy, ns.minY() >> 2, (ns.minY() >> 2) + (ns.height() >> 2) - 1), qz)));
+         var manager = new net.minecraft.world.level.biome.BiomeManager(source, net.minecraft.world.level.biome.BiomeManager.obfuscateSeed(seed));
+
+         // Подбор чанков: по одному на каждый целевой биом, плюс несколько произвольных.
+         String[] targets = {"eroded_badlands", "badlands", "wooded_badlands", "frozen_ocean", "deep_frozen_ocean", "ice_spikes", "mushroom_fields",
+            "swamp", "mangrove_swamp", "desert", "snowy_plains", "frozen_peaks", "jagged_peaks", "stony_peaks", "windswept_gravelly_hills",
+            "snowy_beach", "beach", "old_growth_pine_taiga", "stony_shore", "snowy_slopes", "grove", "meadow", "cherry_grove", "warm_ocean", "windswept_savanna", "savanna", "plains", "river", "frozen_river"};
+         java.util.LinkedHashSet<Long> picked = new java.util.LinkedHashSet<>();
+         java.util.Map<String, long[]> found = new java.util.LinkedHashMap<>();
+         for (int step = 0; step < 6000 && found.size() < targets.length; step++) {
+            // Спираль квадратов по сетке 96 блоков вокруг начала координат.
+            long sx = ((step * 7919L) % 257) - 128;
+            long sz = ((step * 104729L) % 263) - 131;
+            for (int qy : new int[]{16, 36}) {
+               String b = overworld.findValue(sampler.sample((int)(sx * 24), qy, (int)(sz * 24))).identifier().getPath();
+               for (String t : targets) {
+                  if (t.equals(b) && !found.containsKey(t)) {
+                     found.put(t, new long[]{(sx * 96) >> 4, (sz * 96) >> 4});
+                  }
+               }
+            }
+         }
+         System.err.println("surface seed " + seed + ": найдено " + found.keySet());
+         for (var e : found.entrySet()) picked.add(((long)(int)e.getValue()[0] << 32) | ((long)(int)e.getValue()[1] & 0xFFFFFFFFL));
+         for (int[] extra : new int[][]{{0, 0}, {-1, -1}, {5, -3}, {100, 100}, {-50, 37}}) picked.add(((long)extra[0] << 32) | ((long)extra[1] & 0xFFFFFFFFL));
+
+         for (long key : picked) {
+            int cx = (int)(key >> 32);
+            int cz = (int)key;
+            var filled = fillChunk(rs, settings, picker, cx, cz);
+            var chunk = new net.minecraft.world.level.chunk.ProtoChunk(new net.minecraft.world.level.ChunkPos(cx, cz),
+               net.minecraft.world.level.chunk.UpgradeData.EMPTY, heightAccessor, factory, null);
+            chunk.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.SURFACE);
+            net.minecraft.core.BlockPos.MutableBlockPos pos = new net.minecraft.core.BlockPos.MutableBlockPos();
+            for (int i = 0; i < filled.states().length; i++) {
+               var st = filled.states()[i];
+               if (st.isAir()) continue;
+               chunk.setBlockState(pos.set(cx * 16 + (i & 15), ns.minY() + (i >> 8), cz * 16 + ((i >> 4) & 15)), st, 0);
+            }
+            rs.surfaceSystem().buildSurface(rs, manager, settings.useLegacyRandomSource(), context, chunk, filled.chunk(), settings.surfaceRule(), null);
+            var after = new net.minecraft.world.level.block.state.BlockState[filled.states().length];
+            for (int i = 0; i < after.length; i++) {
+               after[i] = chunk.getBlockState(pos.set(cx * 16 + (i & 15), ns.minY() + (i >> 8), cz * 16 + ((i >> 4) & 15)));
+            }
+            emit("surface " + seed + " " + cx + " " + cz, hashSections(after, ns.minY(), ns.height()));
          }
       }
    }
@@ -403,5 +505,8 @@ public class Oracle {
       OUT.setLength(0);
       biomes();
       Files.writeString(dir.resolve("biomes.txt"), OUT.toString());
+      OUT.setLength(0);
+      surface();
+      Files.writeString(dir.resolve("surface.txt"), OUT.toString());
    }
 }

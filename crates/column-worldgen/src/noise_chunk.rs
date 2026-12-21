@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::data::{DataDir, Result, full_id};
 use crate::density::{Builder, Cx, Env, Graph, MarkerKind, Node, NodeId, Noises, Router};
 use crate::jmath::{clamped_map, floor, lerp};
+use crate::noise::NormalNoise;
 use crate::random::{
     LegacyPositional, LegacyRandom, PositionalRandom, Random, XoroshiroPositional, XoroshiroRandom,
 };
@@ -24,6 +25,7 @@ pub struct BlockStates {
     pub default_block: BlockId,
     pub default_fluid: BlockId,
     pub lava: BlockId,
+    pub water: BlockId,
     copper_ore: BlockId,
     raw_copper_block: BlockId,
     granite: BlockId,
@@ -46,6 +48,7 @@ impl BlockStates {
         let default_block = intern(default_block);
         let default_fluid = intern(default_fluid);
         let lava = intern("minecraft:lava");
+        let water = intern("minecraft:water");
         let copper_ore = intern("minecraft:copper_ore");
         let raw_copper_block = intern("minecraft:raw_copper_block");
         let granite = intern("minecraft:granite");
@@ -58,6 +61,7 @@ impl BlockStates {
             default_block,
             default_fluid,
             lava,
+            water,
             copper_ore,
             raw_copper_block,
             granite,
@@ -69,6 +73,20 @@ impl BlockStates {
 
     pub fn name(&self, id: BlockId) -> &str {
         &self.names[id as usize]
+    }
+
+    /// Идентификатор по имени (добавляется, если ещё не было).
+    pub fn intern(&mut self, name: &str) -> BlockId {
+        if let Some(i) = self.names.iter().position(|x| x == name) {
+            return i as BlockId;
+        }
+        self.names.push(name.to_string());
+        (self.names.len() - 1) as BlockId
+    }
+
+    /// Жидкость ли это состояние (вода или лава).
+    pub fn is_fluid(&self, id: BlockId) -> bool {
+        id == self.water || id == self.lava
     }
 }
 
@@ -132,37 +150,89 @@ impl NoiseSettings {
 }
 
 /// Позиционные фабрики двух семейств ГСЧ.
-enum Factory {
+pub(crate) enum Factory {
     Legacy(LegacyPositional),
     Xoroshiro(XoroshiroPositional),
 }
 
-enum AnyRandom {
+pub(crate) enum AnyRandom {
     Legacy(LegacyRandom),
     Xoroshiro(XoroshiroRandom),
 }
 
+macro_rules! any_random {
+    ($self:ident, $r:ident => $e:expr) => {
+        match $self {
+            AnyRandom::Legacy($r) => $e,
+            AnyRandom::Xoroshiro($r) => $e,
+        }
+    };
+}
+
 impl Factory {
-    fn at(&self, x: i32, y: i32, z: i32) -> AnyRandom {
+    /// Корневая фабрика мира: `Random(seed).forkPositional()` нужного семейства.
+    pub(crate) fn root(seed: i64, legacy: bool) -> Self {
+        if legacy {
+            Factory::Legacy(LegacyRandom::new(seed).fork_positional())
+        } else {
+            Factory::Xoroshiro(XoroshiroRandom::new(seed).fork_positional())
+        }
+    }
+
+    pub(crate) fn at(&self, x: i32, y: i32, z: i32) -> AnyRandom {
         match self {
             Factory::Legacy(f) => AnyRandom::Legacy(f.at(x, y, z)),
             Factory::Xoroshiro(f) => AnyRandom::Xoroshiro(f.at(x, y, z)),
         }
     }
-}
 
-impl AnyRandom {
-    fn next_int_bounded(&mut self, bound: i32) -> i32 {
+    /// `fromHashOf(name)`.
+    pub(crate) fn named(&self, name: &str) -> AnyRandom {
         match self {
-            AnyRandom::Legacy(r) => r.next_int_bounded(bound),
-            AnyRandom::Xoroshiro(r) => r.next_int_bounded(bound),
+            Factory::Legacy(f) => AnyRandom::Legacy(f.named(name)),
+            Factory::Xoroshiro(f) => AnyRandom::Xoroshiro(f.named(name)),
         }
     }
 
-    fn next_float(&mut self) -> f32 {
+    /// Шум по имени записи `noise`: `NormalNoise.create(root.fromHashOf(name), ...)`.
+    pub(crate) fn create_noise(
+        &self,
+        name: &str,
+        first_octave: i32,
+        amplitudes: &[f64],
+    ) -> NormalNoise {
+        match self.named(name) {
+            AnyRandom::Legacy(mut r) => NormalNoise::create(&mut r, first_octave, amplitudes),
+            AnyRandom::Xoroshiro(mut r) => NormalNoise::create(&mut r, first_octave, amplitudes),
+        }
+    }
+}
+
+impl AnyRandom {
+    pub(crate) fn next_int_bounded(&mut self, bound: i32) -> i32 {
+        any_random!(self, r => r.next_int_bounded(bound))
+    }
+
+    pub(crate) fn next_int_between_inclusive(&mut self, min: i32, max: i32) -> i32 {
+        any_random!(self, r => r.next_int_between_inclusive(min, max))
+    }
+
+    pub(crate) fn next_float(&mut self) -> f32 {
+        any_random!(self, r => r.next_float())
+    }
+
+    pub(crate) fn next_double(&mut self) -> f64 {
+        any_random!(self, r => r.next_double())
+    }
+
+    pub(crate) fn next_bool(&mut self) -> bool {
+        any_random!(self, r => r.next_bool())
+    }
+
+    pub(crate) fn fork_positional(&mut self) -> Factory {
         match self {
-            AnyRandom::Legacy(r) => r.next_float(),
-            AnyRandom::Xoroshiro(r) => r.next_float(),
+            AnyRandom::Legacy(r) => Factory::Legacy(r.fork_positional()),
+            AnyRandom::Xoroshiro(r) => Factory::Xoroshiro(r.fork_positional()),
         }
     }
 }

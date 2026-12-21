@@ -308,22 +308,9 @@ impl<'a> Builder<'a> {
         if let Some(&i) = self.noise_by_name.get(&name) {
             return Ok(i);
         }
-        let json = self.data.worldgen("noise", &name)?;
-        let first_octave = int(&json, "firstOctave")?;
-        let amplitudes = field(&json, "amplitudes")?
-            .as_array()
-            .ok_or("amplitudes не массив")?
-            .iter()
-            .map(|a| a.as_f64().ok_or("амплитуда не число"))
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let max_value = NormalNoise::max_value_of(&amplitudes);
+        let def = read_noise_def(self.data, &name)?;
         let i = self.g.noises.len() as u32;
-        self.g.noises.push(NoiseDef {
-            id: name.clone(),
-            first_octave,
-            amplitudes,
-            max_value,
-        });
+        self.g.noises.push(def);
         self.noise_by_name.insert(name, i);
         Ok(i)
     }
@@ -1066,4 +1053,24 @@ impl Graph {
             Node::Reference(inner) => vec![*inner],
         }
     }
+}
+
+/// Описание шума из записи `worldgen/noise/<name>.json`.
+pub fn read_noise_def(data: &DataDir, name: &str) -> Result<NoiseDef> {
+    let name = full_id(name);
+    let json = data.worldgen("noise", &name)?;
+    let first_octave = int(&json, "firstOctave")?;
+    let amplitudes = field(&json, "amplitudes")?
+        .as_array()
+        .ok_or("amplitudes не массив")?
+        .iter()
+        .map(|a| a.as_f64().ok_or("амплитуда не число"))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let max_value = NormalNoise::max_value_of(&amplitudes);
+    Ok(NoiseDef {
+        id: name,
+        first_octave,
+        amplitudes,
+        max_value,
+    })
 }

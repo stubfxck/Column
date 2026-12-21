@@ -10,6 +10,7 @@ pub mod jmath;
 mod math;
 mod md5;
 pub mod noise;
+pub mod noise_chunk;
 pub mod random;
 pub mod spline;
 

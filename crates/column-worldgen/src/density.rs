@@ -764,8 +764,8 @@ impl BlendedNoise {
 
 /// Все шумы мира для одного зерна.
 pub struct Noises {
-    normal: Vec<NormalNoise>,
-    blended: Vec<BlendedNoise>,
+    pub(crate) normal: Vec<NormalNoise>,
+    pub(crate) blended: Vec<BlendedNoise>,
 }
 
 impl Noises {
@@ -812,40 +812,104 @@ impl Noises {
 // Вычисление
 // ---------------------------------------------------------------------------
 
+/// Контекст вычисления: точка и признак «это контекст самого NoiseChunk».
+/// В ванили кэши и интерполяторы ведут себя по-разному для контекста чанка и
+/// для отдельной точки (`SinglePointContext`).
+#[derive(Clone, Copy, Debug)]
+pub struct Cx {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub chunk: bool,
+}
+
+impl Cx {
+    pub fn point(x: i32, y: i32, z: i32) -> Self {
+        Self {
+            x,
+            y,
+            z,
+            chunk: false,
+        }
+    }
+}
+
+/// Окружение вычисления: шумы и поведение маркеров (кэшей/интерполяции).
+pub trait Env {
+    fn noises(&self) -> &Noises;
+    /// Значение маркера `kind` (узел `id` оборачивает `wrapped`).
+    fn marker(
+        &mut self,
+        graph: &Graph,
+        id: NodeId,
+        kind: MarkerKind,
+        wrapped: NodeId,
+        cx: Cx,
+    ) -> f64;
+}
+
+/// Окружение отдельной точки: маркеры не меняют значение.
+struct PointEnv<'a>(&'a Noises);
+
+impl Env for PointEnv<'_> {
+    fn noises(&self) -> &Noises {
+        self.0
+    }
+
+    fn marker(
+        &mut self,
+        graph: &Graph,
+        _id: NodeId,
+        _kind: MarkerKind,
+        wrapped: NodeId,
+        cx: Cx,
+    ) -> f64 {
+        graph.eval(self, wrapped, cx)
+    }
+}
+
 impl Graph {
     /// Значение узла в точке (аналог `compute(SinglePointContext)`).
     pub fn compute(&self, noises: &Noises, id: NodeId, x: i32, y: i32, z: i32) -> f64 {
-        let ev = |n: NodeId| self.compute(noises, n, x, y, z);
+        self.eval(&mut PointEnv(noises), id, Cx::point(x, y, z))
+    }
+
+    pub fn eval<E: Env>(&self, env: &mut E, id: NodeId, cx: Cx) -> f64 {
+        let Cx { x, y, z, .. } = cx;
         match &self.nodes[id as usize] {
             Node::Constant(c) => *c,
             Node::Add(a, b) => {
-                let v1 = ev(*a);
-                v1 + ev(*b)
+                let v1 = self.eval(env, *a, cx);
+                v1 + self.eval(env, *b, cx)
             }
             Node::Mul(a, b) => {
-                let v1 = ev(*a);
-                if v1 == 0.0 { 0.0 } else { v1 * ev(*b) }
+                let v1 = self.eval(env, *a, cx);
+                if v1 == 0.0 {
+                    0.0
+                } else {
+                    v1 * self.eval(env, *b, cx)
+                }
             }
             Node::Min(a, b) => {
-                let v1 = ev(*a);
+                let v1 = self.eval(env, *a, cx);
                 if v1 < self.min[*b as usize] {
                     v1
                 } else {
-                    min_f64(v1, ev(*b))
+                    min_f64(v1, self.eval(env, *b, cx))
                 }
             }
             Node::Max(a, b) => {
-                let v1 = ev(*a);
+                let v1 = self.eval(env, *a, cx);
                 if v1 > self.max[*b as usize] {
                     v1
                 } else {
-                    max_f64(v1, ev(*b))
+                    max_f64(v1, self.eval(env, *b, cx))
                 }
             }
-            Node::AddConst { input, arg } => ev(*input) + arg,
-            Node::MulConst { input, arg } => ev(*input) * arg,
-            Node::Mapped { kind, input } => map_value(*kind, ev(*input)),
-            Node::Clamp { input, min, max } => clamp(ev(*input), *min, *max),
+            Node::AddConst { input, arg } => self.eval(env, *input, cx) + arg,
+            Node::MulConst { input, arg } => self.eval(env, *input, cx) * arg,
+            Node::Mapped { kind, input } => map_value(*kind, self.eval(env, *input, cx)),
+            Node::Clamp { input, min, max } => clamp(self.eval(env, *input, cx), *min, *max),
             Node::YGradient {
                 from_y,
                 to_y,
@@ -862,7 +926,7 @@ impl Graph {
                 noise,
                 xz_scale,
                 y_scale,
-            } => noises.normal[*noise as usize].get_value(
+            } => env.noises().normal[*noise as usize].get_value(
                 x as f64 * xz_scale,
                 y as f64 * y_scale,
                 z as f64 * xz_scale,
@@ -873,7 +937,8 @@ impl Graph {
                     ShiftKind::ShiftA => (x as f64, 0.0, z as f64),
                     ShiftKind::ShiftB => (z as f64, x as f64, 0.0),
                 };
-                noises.normal[*noise as usize].get_value(lx * 0.25, ly * 0.25, lz * 0.25) * 4.0
+                env.noises().normal[*noise as usize].get_value(lx * 0.25, ly * 0.25, lz * 0.25)
+                    * 4.0
             }
             Node::ShiftedNoise {
                 shift_x,
@@ -883,10 +948,10 @@ impl Graph {
                 y_scale,
                 noise,
             } => {
-                let sx = x as f64 * xz_scale + ev(*shift_x);
-                let sy = y as f64 * y_scale + ev(*shift_y);
-                let sz = z as f64 * xz_scale + ev(*shift_z);
-                noises.normal[*noise as usize].get_value(sx, sy, sz)
+                let sx = x as f64 * xz_scale + self.eval(env, *shift_x, cx);
+                let sy = y as f64 * y_scale + self.eval(env, *shift_y, cx);
+                let sz = z as f64 * xz_scale + self.eval(env, *shift_z, cx);
+                env.noises().normal[*noise as usize].get_value(sx, sy, sz)
             }
             Node::RangeChoice {
                 input,
@@ -895,11 +960,11 @@ impl Graph {
                 in_range,
                 out_of_range,
             } => {
-                let v = ev(*input);
+                let v = self.eval(env, *input, cx);
                 if v >= *min_inclusive && v < *max_exclusive {
-                    ev(*in_range)
+                    self.eval(env, *in_range, cx)
                 } else {
-                    ev(*out_of_range)
+                    self.eval(env, *out_of_range, cx)
                 }
             }
             Node::IntervalSelect {
@@ -907,16 +972,16 @@ impl Graph {
                 thresholds,
                 functions,
             } => {
-                let v = ev(*input);
+                let v = self.eval(env, *input, cx);
                 for (i, t) in thresholds.iter().enumerate() {
                     if v < *t {
-                        return ev(functions[i]);
+                        return self.eval(env, functions[i], cx);
                     }
                 }
-                ev(*functions.last().unwrap())
+                self.eval(env, *functions.last().unwrap(), cx)
             }
             Node::Spline(i) => {
-                let mut coord = |c: NodeId| ev(c) as f32;
+                let mut coord = |c: NodeId| self.eval(env, c, cx) as f32;
                 self.splines[*i as usize].sample(&mut coord) as f64
             }
             Node::FindTopSurface {
@@ -925,26 +990,80 @@ impl Graph {
                 lower_bound,
                 cell_height,
             } => {
-                let top = floor(ev(*upper_bound) / *cell_height as f64).wrapping_mul(*cell_height);
+                let top = floor(self.eval(env, *upper_bound, cx) / *cell_height as f64)
+                    .wrapping_mul(*cell_height);
                 if top <= *lower_bound {
                     return *lower_bound as f64;
                 }
                 let mut by = top;
                 while by >= *lower_bound {
-                    if self.compute(noises, *density, x, by, z) > 0.0 {
+                    if self.eval(env, *density, Cx::point(x, by, z)) > 0.0 {
                         return by as f64;
                     }
                     by -= *cell_height;
                 }
                 *lower_bound as f64
             }
-            Node::Marker { wrapped, .. } => ev(*wrapped),
-            Node::Reference(inner) => ev(*inner),
+            Node::Marker { kind, wrapped } => env.marker(self, id, *kind, *wrapped, cx),
+            Node::Reference(inner) => self.eval(env, *inner, cx),
             Node::BlendAlpha => 1.0,
             Node::BlendOffset => 0.0,
             Node::Beardifier => 0.0,
-            Node::BlendedNoise(i) => noises.blended[*i as usize].compute(x, y, z),
+            Node::BlendedNoise(i) => env.noises().blended[*i as usize].compute(x, y, z),
             Node::EndIslands => unreachable!("Noises::new отклоняет end_islands"),
+        }
+    }
+}
+
+impl Graph {
+    /// Прямые дочерние узлы (аргументы).
+    pub fn children(&self, id: NodeId) -> Vec<NodeId> {
+        match &self.nodes[id as usize] {
+            Node::Constant(_)
+            | Node::YGradient { .. }
+            | Node::Noise { .. }
+            | Node::Shift { .. }
+            | Node::BlendAlpha
+            | Node::BlendOffset
+            | Node::BlendedNoise(_)
+            | Node::EndIslands
+            | Node::Beardifier => Vec::new(),
+            Node::Add(a, b) | Node::Mul(a, b) | Node::Min(a, b) | Node::Max(a, b) => vec![*a, *b],
+            Node::AddConst { input, .. }
+            | Node::MulConst { input, .. }
+            | Node::Mapped { input, .. }
+            | Node::Clamp { input, .. } => vec![*input],
+            Node::ShiftedNoise {
+                shift_x,
+                shift_y,
+                shift_z,
+                ..
+            } => vec![*shift_x, *shift_y, *shift_z],
+            Node::RangeChoice {
+                input,
+                in_range,
+                out_of_range,
+                ..
+            } => vec![*input, *in_range, *out_of_range],
+            Node::IntervalSelect {
+                input, functions, ..
+            } => {
+                let mut v = vec![*input];
+                v.extend_from_slice(functions);
+                v
+            }
+            Node::Spline(i) => {
+                let mut v = Vec::new();
+                self.splines[*i as usize].coordinates(&mut v);
+                v
+            }
+            Node::FindTopSurface {
+                density,
+                upper_bound,
+                ..
+            } => vec![*density, *upper_bound],
+            Node::Marker { wrapped, .. } => vec![*wrapped],
+            Node::Reference(inner) => vec![*inner],
         }
     }
 }

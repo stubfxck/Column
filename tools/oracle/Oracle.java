@@ -254,6 +254,85 @@ public class Oracle {
       }
    }
 
+   /** Подкласс только ради доступа к protected-методу. */
+   static class OracleChunk extends net.minecraft.world.level.levelgen.NoiseChunk {
+      OracleChunk(int cellCountXZ, RandomState rs, int minX, int minZ,
+                  net.minecraft.world.level.levelgen.NoiseSettings ns, NoiseGeneratorSettings settings,
+                  net.minecraft.world.level.levelgen.Aquifer.FluidPicker picker) {
+         super(cellCountXZ, rs, minX, minZ, ns,
+               net.minecraft.world.level.levelgen.Beardifier.EMPTY, settings, picker,
+               net.minecraft.world.level.levelgen.blending.Blender.empty());
+      }
+
+      net.minecraft.world.level.block.state.BlockState state() {
+         return getInterpolatedState();
+      }
+   }
+
+   /** Стадия noise ванильного генератора (как `doFill`): хэши блоков по секциям. */
+   static void chunks() {
+      SharedConstants.tryDetectVersion();
+      Bootstrap.bootStrap();
+      HolderLookup.Provider lookup = VanillaRegistries.createLookup();
+      NoiseGeneratorSettings settings = lookup.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
+      HolderGetter<NormalNoise.NoiseParameters> noises = lookup.lookupOrThrow(Registries.NOISE);
+      net.minecraft.world.level.levelgen.NoiseSettings ns = settings.noiseSettings();
+      net.minecraft.world.level.block.state.BlockState lava = net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState();
+      net.minecraft.world.level.block.state.BlockState air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+      int seaLevel = settings.seaLevel();
+      var lavaStatus = new net.minecraft.world.level.levelgen.Aquifer.FluidStatus(-54, lava);
+      var seaStatus = new net.minecraft.world.level.levelgen.Aquifer.FluidStatus(seaLevel, settings.defaultFluid());
+      net.minecraft.world.level.levelgen.Aquifer.FluidPicker picker = (x, y, z) -> y < Math.min(-54, seaLevel) ? lavaStatus : seaStatus;
+
+      int[][] chunkPos = {{0, 0}, {-1, -1}, {5, -3}, {100, 100}, {-50, 37}, {1000, -1000}, {7, 7}, {-300, 20}};
+      for (long seed : new long[]{0L, 12345L, -987654321L}) {
+         RandomState rs = RandomState.create(settings, noises, seed);
+         for (int[] cp : chunkPos) {
+            int minX = cp[0] * 16;
+            int minZ = cp[1] * 16;
+            OracleChunk nc = new OracleChunk(16 / ns.getCellWidth(), rs, minX, minZ, ns, settings, picker);
+            int cellW = ns.getCellWidth();
+            int cellH = ns.getCellHeight();
+            int cellMinY = Mth.floorDiv(ns.minY(), cellH);
+            int cellCountY = Mth.floorDiv(ns.height(), cellH);
+            int sections = ns.height() / 16;
+            long[] hashes = new long[sections];
+            nc.initializeForFirstCellX();
+            for (int cellX = 0; cellX < 16 / cellW; cellX++) {
+               nc.advanceCellX(cellX);
+               for (int cellZ = 0; cellZ < 16 / cellW; cellZ++) {
+                  for (int cellY = cellCountY - 1; cellY >= 0; cellY--) {
+                     nc.selectCellYZ(cellY, cellZ);
+                     for (int yInCell = cellH - 1; yInCell >= 0; yInCell--) {
+                        int posY = (cellMinY + cellY) * cellH + yInCell;
+                        nc.updateForY(posY, (double)yInCell / cellH);
+                        for (int xInCell = 0; xInCell < cellW; xInCell++) {
+                           int posX = minX + cellX * cellW + xInCell;
+                           nc.updateForX(posX, (double)xInCell / cellW);
+                           for (int zInCell = 0; zInCell < cellW; zInCell++) {
+                              int posZ = minZ + cellZ * cellW + zInCell;
+                              nc.updateForZ(posZ, (double)zInCell / cellW);
+                              var state = nc.state();
+                              if (state == null) state = settings.defaultBlock();
+                              int sec = (posY - ns.minY()) >> 4;
+                              int idx = ((posY & 15) << 8) | ((posZ & 15) << 4) | (posX & 15);
+                              String name = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+                              hashes[sec] += (long)name.hashCode() * (idx * 2L + 1) * 0x9E3779B97F4A7C15L;
+                           }
+                        }
+                     }
+                  }
+               }
+               nc.swapSlices();
+            }
+            nc.stopInterpolation();
+            List<Long> out = new ArrayList<>();
+            for (long h : hashes) out.add(h);
+            emit("chunk " + seed + " " + cp[0] + " " + cp[1], out);
+         }
+      }
+   }
+
    public static void main(String[] args) throws IOException {
       Path dir = Path.of(args[0]);
       Files.createDirectories(dir);
@@ -265,5 +344,8 @@ public class Oracle {
       OUT.setLength(0);
       density();
       Files.writeString(dir.resolve("density.txt"), OUT.toString());
+      OUT.setLength(0);
+      chunks();
+      Files.writeString(dir.resolve("chunks.txt"), OUT.toString());
    }
 }

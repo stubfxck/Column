@@ -193,3 +193,15 @@ impl Multipoint {
         lerp(t, y1, y2) + t * (1.0 - t) * lerp(t, a, b)
     }
 }
+
+impl Spline {
+    /// Все функции-координаты сплайна (включая вложенные).
+    pub fn coordinates(&self, out: &mut Vec<CoordId>) {
+        if let Spline::Multipoint(m) = self {
+            out.push(m.coordinate);
+            for v in &m.values {
+                v.coordinates(out);
+            }
+        }
+    }
+}

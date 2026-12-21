@@ -61,6 +61,9 @@ final class OracleWorld {
          var builtin = net.minecraft.core.RegistryAccess.fromRegistryOfRegistries(net.minecraft.core.registries.BuiltInRegistries.REGISTRY);
          net.minecraft.tags.TagLoader.loadTagsForExistingRegistries(resources, builtin).forEach(net.minecraft.core.Registry.PendingTags::apply);
       }
+      // Компоненты предметов (экипировка утопленников и т. п.).
+      net.minecraft.core.registries.BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(VanillaRegistries.createLookup())
+         .forEach(net.minecraft.core.component.DataComponentInitializers.PendingComponents::apply);
       booted = true;
    }
 
@@ -72,7 +75,7 @@ final class OracleWorld {
       settings = settingsHolder.value();
       noises = lookup.lookupOrThrow(Registries.NOISE);
       ns = settings.noiseSettings();
-      biomeKeys = taggedBiomes ? StructureOracle.registries().lookupOrThrow(Registries.BIOME) : lookup.lookupOrThrow(Registries.BIOME);
+      biomeKeys = lookup.lookupOrThrow(Registries.BIOME);
       var biomeRegistry = new net.minecraft.core.MappedRegistry<net.minecraft.world.level.biome.Biome>(Registries.BIOME, com.mojang.serialization.Lifecycle.stable());
       biomeKeys.listElements().forEach(h -> biomeRegistry.register(h.key(), h.value(), net.minecraft.core.RegistrationInfo.BUILT_IN));
       biomeRegistry.freeze();
@@ -93,6 +96,19 @@ final class OracleWorld {
       sampler = rs.sampler();
       net.minecraft.world.level.biome.BiomeManager.NoiseBiomeSource source = this::noiseBiome;
       manager = new BiomeManager(source, BiomeManager.obfuscateSeed(seed));
+   }
+
+   /** Менеджер биомов для кода структур: биомы с привязанными тегами (генерация рельефа идёт на обычных). */
+   private BiomeManager taggedManager;
+
+   BiomeManager regionManager() {
+      if (!taggedBiomes) return manager;
+      if (taggedManager == null) {
+         var tagged = StructureOracle.registries().lookupOrThrow(Registries.BIOME);
+         BiomeManager.NoiseBiomeSource source = (qx, qy, qz) -> tagged.getOrThrow(noiseBiome(qx, qy, qz).unwrapKey().orElseThrow());
+         taggedManager = new BiomeManager(source, BiomeManager.obfuscateSeed(seed));
+      }
+      return taggedManager;
    }
 
    private final java.util.Map<Long, net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome>[]> biomeStore = new java.util.HashMap<>();

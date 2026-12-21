@@ -154,7 +154,7 @@ final class FeatureOracle {
             case "getRandom":
                return random;
             case "getBiomeManager":
-               return w.manager;
+               return w.regionManager();
             case "nextSubTickCount":
             case "getGameTime":
                return 0L;
@@ -204,9 +204,16 @@ final class FeatureOracle {
             case "gameEvent":
                return null;
             case "registryAccess":
-               return registryAccessStub(w);
+               return OracleWorld.taggedBiomes ? StructureOracle.registries() : registryAccessStub(w);
             case "getLevel":
                return serverLevelStub(w);
+            case "environmentAttributes":
+               return net.minecraft.world.attribute.EnvironmentAttributeReader.EMPTY;
+            case "getCurrentDifficultyAt":
+               return new net.minecraft.world.DifficultyInstance(net.minecraft.world.Difficulty.NORMAL, 0L, 0L, 0.0F);
+            case "addFreshEntityWithPassengers":
+            case "addFreshEntity":
+               return true;
             case "isClientSide":
                return false;
             case "hashCode":
@@ -251,13 +258,28 @@ final class FeatureOracle {
          Object context = new net.minecraft.world.level.chunk.status.WorldGenContext(null, w.generator, null, null, null, null);
          Object chunkMap = u.allocateInstance(net.minecraft.server.level.ChunkMap.class);
          setField(u, chunkMap, "worldGenContext", context);
+         setField(u, chunkMap, "entityMap", new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>());
          Object cache = u.allocateInstance(net.minecraft.server.level.ServerChunkCache.class);
          setField(u, cache, "chunkMap", chunkMap);
          Object level = u.allocateInstance(net.minecraft.server.level.ServerLevel.class);
          setField(u, level, "chunkSource", cache);
          Object server = u.allocateInstance(net.minecraft.server.dedicated.DedicatedServer.class);
          setField(u, server, "structureTemplateManager", structureManager(u));
+         Object genSettings = u.allocateInstance(net.minecraft.world.level.levelgen.WorldGenSettings.class);
+         setField(u, genSettings, "options", new net.minecraft.world.level.levelgen.WorldOptions(w.seed, true, false));
+         setField(u, server, "worldGenSettings", genSettings);
+         Object worldData = Proxy.newProxyInstance(FeatureOracle.class.getClassLoader(), new Class<?>[]{net.minecraft.world.level.storage.WorldData.class}, (p, m, args) -> {
+            if (m.getName().equals("enabledFeatures")) return net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS;
+            throw new UnsupportedOperationException("WorldData." + m.getName());
+         });
+         setField(u, server, "worldData", worldData);
          setField(u, level, "server", server);
+         Object levelData = Proxy.newProxyInstance(FeatureOracle.class.getClassLoader(), new Class<?>[]{net.minecraft.world.level.storage.LevelData.class}, (p, m, args) -> {
+            if (m.getName().equals("getDifficulty")) return net.minecraft.world.Difficulty.NORMAL;
+            throw new UnsupportedOperationException("LevelData." + m.getName());
+         });
+         setField(u, level, "levelData", levelData);
+         setField(u, level, "registryAccess", StructureOracle.registries());
          return level;
       } catch (ReflectiveOperationException e) {
          throw new IllegalStateException(e);

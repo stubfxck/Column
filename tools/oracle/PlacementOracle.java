@@ -23,7 +23,7 @@ import net.minecraft.world.level.levelgen.structure.StructureStart;
 final class PlacementOracle {
    static void run(BiConsumer<String, long[]> emit) throws ReflectiveOperationException {
       OracleWorld.boot();
-      OracleWorld.taggedBiomes = System.getenv("PLACE_TAGGED") != null;
+      OracleWorld.taggedBiomes = true;
       var f = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
       f.setAccessible(true);
       var unsafe = (sun.misc.Unsafe) f.get(null);
@@ -189,6 +189,20 @@ final class PlacementOracle {
             for (int dz = -1; dz <= 1; dz++) {
                for (int dx = -1; dx <= 1; dx++) {
                   for (var e : region.chunk(cx + dx, cz + dz).getBlockEntities().entrySet()) {
+                     if (e.getValue() instanceof net.minecraft.world.level.block.entity.BrushableBlockEntity bbe) {
+                        try {
+                           var lt = net.minecraft.world.level.block.entity.BrushableBlockEntity.class.getDeclaredField("lootTable");
+                           var ls = net.minecraft.world.level.block.entity.BrushableBlockEntity.class.getDeclaredField("lootTableSeed");
+                           lt.setAccessible(true);
+                           ls.setAccessible(true);
+                           var lootKey = (net.minecraft.resources.ResourceKey<?>) lt.get(bbe);
+                           if (lootKey != null) {
+                              var bp = e.getKey();
+                              long th = lootKey.identifier().toString().hashCode();
+                              beHash += ((((long)bp.getX() * 1000003L + bp.getY()) * 1000003L + bp.getZ()) * 1000003L + th) * 1000003L + ls.getLong(bbe);
+                           }
+                        } catch (ReflectiveOperationException ex) { throw new IllegalStateException(ex); }
+                     }
                      if (e.getValue() instanceof net.minecraft.world.RandomizableContainer rc && rc.getLootTable() != null) {
                         var bp = e.getKey();
                         long th = rc.getLootTable().identifier().toString().hashCode();

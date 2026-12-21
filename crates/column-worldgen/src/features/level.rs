@@ -481,6 +481,19 @@ impl FeatureLevel<'_> {
         crate::features::template::is_randomizable_container(self.data.reg.name(state))
     }
 
+    /// Удаляет данные блока-сущности в позиции.
+    pub fn remove_block_entity(&mut self, pos: (i32, i32, i32)) {
+        let idx = self.chunk_index(pos.0 >> 4, pos.2 >> 4);
+        self.chunks[idx].loot.remove(&pos);
+        self.chunks[idx].block_entity_nbt.remove(&pos);
+    }
+
+    /// Таблица добычи блока-сущности, не являющегося контейнером (например, подозрительный песок).
+    pub fn set_loot_raw(&mut self, pos: (i32, i32, i32), table: &str, seed: i64) {
+        let idx = self.chunk_index(pos.0 >> 4, pos.2 >> 4);
+        self.chunks[idx].loot.insert(pos, (table.to_string(), seed));
+    }
+
     /// `RandomizableContainer.setLootTable(table, seed)` у блока-сущности в позиции.
     pub fn set_loot_table(&mut self, pos: (i32, i32, i32), table: &str, seed: i64) {
         if !self.has_randomizable_container(pos) {

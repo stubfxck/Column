@@ -30,15 +30,9 @@ fn hashes(data: &BlockData, blocks: &[u16], names: &mut [i64]) -> Vec<i64> {
 }
 
 /// Хеш таблиц добычи: то же, что считает оракул.
-fn loot_hash(data: &BlockData, chunk: &ChunkData) -> i64 {
+fn loot_hash(chunk: &ChunkData) -> i64 {
     let mut sum = 0i64;
     for (pos, (table, seed)) in &chunk.loot {
-        let state = chunk.blocks[(((pos.1 - -64) as usize) << 8)
-            | ((pos.2 & 15) << 4) as usize
-            | (pos.0 & 15) as usize];
-        if !column_worldgen::features::template::is_randomizable_container(data.reg.name(state)) {
-            continue;
-        }
         let th = java_string_hash(table) as i64;
         let h = (pos.0 as i64)
             .wrapping_mul(1000003)
@@ -169,7 +163,7 @@ fn placement_matches_vanilla() {
             got.push(
                 chunks
                     .iter()
-                    .fold(0i64, |a, c| a.wrapping_add(loot_hash(&blocks, c))),
+                    .fold(0i64, |a, c| a.wrapping_add(loot_hash(c))),
             );
             got.extend(pre);
             let diff: Vec<usize> = (0..want.len()).filter(|&i| got[i] != want[i]).collect();

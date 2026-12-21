@@ -10,7 +10,9 @@ use super::generate::Generator;
 use super::piece::{Piece, PieceData, TemplateExtra};
 use crate::features::FRandom;
 use crate::features::level::{BlockData, FeatureLevel, Heightmap};
-use crate::features::template::{PlaceSettings, Processor, Rotation, Template, set_block};
+use crate::features::template::{
+    Mirror, PlaceSettings, Processor, Rotation, Template, set_block, transform_pos,
+};
 use crate::random::Random;
 
 type Pos = (i32, i32, i32);
@@ -63,6 +65,7 @@ fn post_process(
     match piece.kind {
         "btp" => buried_treasure(piece, level, random, chunk_bb),
         "shipwreck" => shipwreck(piece, env, level, random, chunk_bb, reference),
+        "orp" => ocean_ruin(piece, env, level, random, chunk_bb, reference),
         // Остальные части ещё не портированы: пока они ничего не строят.
         _ => {}
     }
@@ -403,6 +406,150 @@ fn shipwreck(
                     level.set_loot_table(below, table, random.next_long());
                 }
             }
+        },
+    );
+}
+
+/// `OceanRuinPieces.OceanRuinPiece.getHeight`: опускает постройку, если под ней обрыв.
+fn ocean_ruin_height(level: &FeatureLevel, pos: Pos, corner: Pos) -> i32 {
+    use crate::features::level::flag;
+    let mut new_y = pos.1;
+    let mut min_y = 512;
+    let top_y = new_y - 1;
+    let mut area = 0;
+    let (x0, x1) = (pos.0.min(corner.0), pos.0.max(corner.0));
+    let (z0, z1) = (pos.2.min(corner.2), pos.2.max(corner.2));
+    let ice = level.data.tag("minecraft:ice").expect("тег льда");
+    for z in z0..=z1 {
+        for x in x0..=x1 {
+            let mut floor_y = pos.1 - 1;
+            let mut state = level.get(x, floor_y, z);
+            while (level.data.is_air_state(state)
+                || level.data.has(state, flag::WATER)
+                || ice[state as usize])
+                && floor_y > level.min_y() + 1
+            {
+                floor_y -= 1;
+                state = level.get(x, floor_y, z);
+            }
+            min_y = min_y.min(floor_y);
+            if floor_y < top_y - 2 {
+                area += 1;
+            }
+        }
+    }
+    let width = (pos.0 - corner.0).abs();
+    if top_y - min_y > 2 && area > width - 2 {
+        new_y = min_y + 1;
+    }
+    new_y
+}
+
+/// `OceanRuinPieces.OceanRuinPiece.postProcess`.
+fn ocean_ruin(
+    piece: &mut Piece,
+    env: &PlaceEnv,
+    level: &mut FeatureLevel,
+    random: &mut FRandom,
+    chunk_bb: &BoundingBox,
+    reference: Pos,
+) {
+    let (template, mut position, rotation) = {
+        let p = template_parts(piece);
+        (env.generator.template(p.id), p.position, p.rotation)
+    };
+    let (integrity, cold, large) = match &piece.data {
+        PieceData::Template {
+            extra:
+                TemplateExtra::OceanRuin {
+                    integrity,
+                    cold,
+                    large,
+                },
+            ..
+        } => (*integrity, *cold, *large),
+        _ => unreachable!(),
+    };
+    position.1 = level.height(Heightmap::OceanFloorWg, position.0, position.2);
+    let size = template.size();
+    let t = transform_pos(
+        (size.0 - 1, 0, size.2 - 1),
+        Mirror::None,
+        rotation,
+        (0, 0, 0),
+    );
+    let corner = (t.0 + position.0, t.1 + position.1, t.2 + position.2);
+    position.1 = ocean_ruin_height(level, position, corner);
+    if let PieceData::Template { position: p, .. } = &mut piece.data {
+        *p = position;
+    }
+    let (candidate, replacement, table) = if cold {
+        (
+            "minecraft:gravel",
+            "minecraft:suspicious_gravel",
+            "minecraft:archaeology/ocean_ruin_cold",
+        )
+    } else {
+        (
+            "minecraft:sand",
+            "minecraft:suspicious_sand",
+            "minecraft:archaeology/ocean_ruin_warm",
+        )
+    };
+    let processors = [
+        Processor::block_rot(integrity),
+        Processor::block_ignore(env.blocks, &["minecraft:structure_block", "minecraft:air"])
+            .expect("в данных нет воздуха"),
+        Processor::archaeology(env.blocks, candidate, replacement, table)
+            .expect("нет блоков археологии"),
+    ];
+    let mut settings = PlaceSettings::new(rotation);
+    settings.processors = &processors;
+    settings.bounding_box = Some(bounds_of(chunk_bb));
+    let sea_level = level.sea_level;
+    place_template(
+        piece,
+        env,
+        level,
+        random,
+        chunk_bb,
+        reference,
+        &settings,
+        |level, random, marker, pos| match marker {
+            "chest" => {
+                let here = level.get(pos.0, pos.1, pos.2);
+                let water = level.data.has(here, crate::features::level::flag::WATER);
+                let chest = level
+                    .data
+                    .reg
+                    .default_state("minecraft:chest")
+                    .and_then(|c| {
+                        level.data.reg.with_property(
+                            c,
+                            "waterlogged",
+                            if water { "true" } else { "false" },
+                        )
+                    })
+                    .expect("в данных нет сундука");
+                set_block(level, pos, chest, 2);
+                let table = if large {
+                    "minecraft:chests/underwater_ruin_big"
+                } else {
+                    "minecraft:chests/underwater_ruin_small"
+                };
+                level.set_loot_table(pos, table, random.next_long());
+            }
+            "drowned" => {
+                // Утопленник (сущность) пока не создаётся; блок под ним меняется как в ванили.
+                let name = if pos.1 > sea_level {
+                    "minecraft:air"
+                } else {
+                    "minecraft:water"
+                };
+                let state = level.data.reg.default_state(name).expect("нет блока");
+                set_block(level, pos, state, 2);
+            }
+            _ => {}
         },
     );
 }

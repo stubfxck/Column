@@ -17,7 +17,7 @@ use super::tree::shape::{update_from_neighbour_shapes, update_shape_at_edge};
 use crate::blocks::StateId;
 use crate::data::{DataDir, Result, full_id};
 use crate::nbt::{self, Tag};
-use crate::random::{LegacyRandom, Random, get_seed};
+use crate::random::{LegacyRandom, PositionalRandom, Random, get_seed};
 use crate::structure::bbox::Dir;
 
 /// `Rotation`: порядок значений как у `Rotation.values()`.
@@ -748,6 +748,8 @@ pub struct Rule {
     location: RuleTest,
     position: PosTest,
     output: StateId,
+    /// `AppendLoot`: таблица добычи, дописываемая в данные блока-сущности.
+    append_loot: Option<String>,
 }
 
 /// Процессор блоков шаблона (`StructureProcessor`).
@@ -767,6 +769,11 @@ pub enum Processor {
     Gravity {
         heightmap: Heightmap,
         offset: i32,
+    },
+    /// `CappedProcessor`: делегат применяется не более чем к `limit` случайным блокам шаблона.
+    Capped {
+        delegate: Box<Processor>,
+        limit: i32,
     },
 }
 
@@ -808,13 +815,28 @@ impl Processor {
                     .and_then(Value::as_array)
                     .ok_or("нет rules")?
                 {
-                    if let Some(m) = r.get("block_entity_modifier")
-                        && m.get("type").and_then(Value::as_str).map(full_id)
-                            != Some("minecraft:passthrough".into())
-                    {
-                        return Err("block_entity_modifier не поддержан".into());
+                    let mut append_loot = None;
+                    if let Some(m) = r.get("block_entity_modifier") {
+                        match m
+                            .get("type")
+                            .and_then(Value::as_str)
+                            .map(full_id)
+                            .as_deref()
+                        {
+                            Some("minecraft:passthrough") => {}
+                            Some("minecraft:append_loot") => {
+                                append_loot = Some(
+                                    m.get("loot_table")
+                                        .and_then(Value::as_str)
+                                        .map(full_id)
+                                        .ok_or("append_loot без loot_table")?,
+                                );
+                            }
+                            _ => return Err("block_entity_modifier не поддержан".into()),
+                        }
                     }
                     rules.push(Rule {
+                        append_loot,
                         input: RuleTest::parse(data, r.get("input_predicate").ok_or("input")?)?,
                         location: RuleTest::parse(
                             data,
@@ -826,7 +848,50 @@ impl Processor {
                 }
                 Self::Rule(rules)
             }
+            "minecraft:capped" => Self::Capped {
+                delegate: Box::new(Self::parse(data, v.get("delegate").ok_or("нет delegate")?)?),
+                limit: v
+                    .get("limit")
+                    .and_then(Value::as_i64)
+                    .ok_or("limit должен быть константой")? as i32,
+            },
             other => return Err(format!("процессор {other} не поддержан")),
+        })
+    }
+
+    /// `BlockRotProcessor(integrity)` для всех блоков.
+    pub fn block_rot(integrity: f32) -> Self {
+        Self::BlockRot {
+            rottable: None,
+            integrity,
+        }
+    }
+
+    /// `OceanRuinPieces.archyRuleProcessor`: до пяти блоков `candidate` становятся `replacement`
+    /// с таблицей добычи археологии.
+    pub fn archaeology(
+        data: &BlockData,
+        candidate: &str,
+        replacement: &str,
+        loot_table: &str,
+    ) -> Result<Self> {
+        let block = data
+            .reg
+            .block_index(candidate)
+            .ok_or_else(|| format!("нет блока {candidate}"))?;
+        let output = data
+            .reg
+            .default_state(replacement)
+            .ok_or_else(|| format!("нет блока {replacement}"))?;
+        Ok(Self::Capped {
+            delegate: Box::new(Self::Rule(vec![Rule {
+                input: RuleTest::BlockMatch(block),
+                location: RuleTest::AlwaysTrue,
+                position: PosTest::AlwaysTrue,
+                output,
+                append_loot: Some(loot_table.to_string()),
+            }])),
+            limit: 5,
         })
     }
 
@@ -834,6 +899,68 @@ impl Processor {
     pub fn block_ignore(data: &BlockData, names: &[&str]) -> Result<Self> {
         let list = Value::Array(names.iter().map(|n| Value::String(n.to_string())).collect());
         Ok(Self::BlockIgnore(block_table(data, &list)?))
+    }
+
+    /// `evaluatesEntirePieceState`: процессору нужен весь шаблон, а не только текущий чанк.
+    fn evaluates_entire_piece(&self) -> bool {
+        matches!(self, Self::Capped { .. })
+    }
+
+    /// `CappedProcessor.finalizeProcessing`.
+    fn finalize(
+        &self,
+        level: &mut FeatureLevel,
+        ctx: &ProcCtx,
+        originals: &[&BlockInfo],
+        mut processed: Vec<BlockInfo>,
+        shared: &mut Option<&mut FRandom>,
+    ) -> Vec<BlockInfo> {
+        let Self::Capped { delegate, limit } = self else {
+            return processed;
+        };
+        if *limit == 0 || processed.is_empty() || originals.len() != processed.len() {
+            return processed;
+        }
+        let mut random = LegacyRandom::new(level.seed).fork_positional().at(
+            ctx.position.0,
+            ctx.position.1,
+            ctx.position.2,
+        );
+        let max = (*limit).min(processed.len() as i32);
+        if max < 1 {
+            return processed;
+        }
+        let mut indices: Vec<usize> = (0..processed.len()).collect();
+        for i in (2..=indices.len()).rev() {
+            let swap = random.next_int_bounded(i as i32) as usize;
+            indices.swap(i - 1, swap);
+        }
+        let mut replaced = 0;
+        for index in indices {
+            if replaced >= max {
+                break;
+            }
+            let item_ctx = ProcCtx {
+                position: ctx.position,
+                reference: ctx.reference,
+                template_pos: originals[index].pos,
+            };
+            let current = processed[index].clone();
+            if let Some(altered) = delegate.process(level, &item_ctx, shared, current.clone()) {
+                let same = altered.pos == current.pos
+                    && altered.state == current.state
+                    && match (&altered.nbt, &current.nbt) {
+                        (None, None) => true,
+                        (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+                        _ => false,
+                    };
+                if !same {
+                    replaced += 1;
+                    processed[index] = altered;
+                }
+            }
+        }
+        processed
     }
 
     /// `StructureProcessor.processBlock`: `None` — блок отбрасывается. `shared` — ГСЧ настроек
@@ -882,12 +1009,26 @@ impl Processor {
                             .test(info.pos, ctx.reference, &mut rule_random)
                     {
                         info.state = rule.output;
+                        if let Some(table) = &rule.append_loot {
+                            // `AppendLoot.apply`: копия данных блока-сущности + таблица и зерно.
+                            let mut entries = match info.nbt.as_deref() {
+                                Some(Tag::Compound(e)) => e.clone(),
+                                _ => Vec::new(),
+                            };
+                            entries.retain(|(k, _)| k != "LootTable" && k != "LootTableSeed");
+                            entries.push(("LootTable".into(), Tag::String(table.clone())));
+                            entries
+                                .push(("LootTableSeed".into(), Tag::Long(rule_random.next_long())));
+                            info.nbt = Some(Arc::new(Tag::Compound(entries)));
+                        }
                         return Some(info);
                     }
                 }
                 Some(info)
             }
             Self::BlockIgnore(table) => (!table[info.state as usize]).then_some(info),
+            // Сам по себе ничего не меняет: работает на завершающем проходе.
+            Self::Capped { .. } => Some(info),
             Self::JigsawReplacement => {
                 let data = level.data;
                 if data.reg.name(info.state) != "minecraft:jigsaw" {
@@ -983,8 +1124,13 @@ fn post_process_pos(level: &FeatureLevel, state: StateId, pos: Pos) -> Option<Po
 
 /// `WorldGenRegion.setBlock`: запись и пометка позиции для постобработки.
 pub fn set_block(level: &mut FeatureLevel, pos: Pos, state: StateId, flags: i32) -> bool {
+    let old = level.get(pos.0, pos.1, pos.2);
     if !level.set(pos.0, pos.1, pos.2, state) {
         return false;
+    }
+    // `WorldGenRegion.setBlock`: блок без блок-сущности стирает прежнюю.
+    if level.data.has(old, flag::BLOCK_ENTITY) && !level.data.has(state, flag::BLOCK_ENTITY) {
+        level.remove_block_entity(pos);
     }
     if flags & 16 == 0
         && let Some(p) = post_process_pos(level, state, pos)
@@ -1110,7 +1256,10 @@ impl Template {
         let mirror = settings.mirror;
 
         // `processBlockInfos`.
-        let only_current_chunk = true;
+        let only_current_chunk = !settings
+            .processors
+            .iter()
+            .any(Processor::evaluates_entire_piece);
         let mut originals: Vec<&BlockInfo> = Vec::with_capacity(palette.len());
         let mut processed: Vec<BlockInfo> = Vec::with_capacity(palette.len());
         let mut shared = settings.shared_random.then_some(&mut *random);
@@ -1141,8 +1290,15 @@ impl Template {
                 processed.push(c);
             }
         }
+        let ctx = ProcCtx {
+            position,
+            reference,
+            template_pos: position,
+        };
+        for p in settings.processors {
+            processed = p.finalize(level, &ctx, &originals, processed, &mut shared);
+        }
         drop(shared);
-        let _ = originals;
 
         let mut to_fill: Vec<Pos> = Vec::new();
         let mut locked: Vec<Pos> = Vec::new();
@@ -1181,6 +1337,12 @@ impl Template {
                     if let Some(table) = nbt.get("LootTable").and_then(Tag::as_str) {
                         level.set_loot_table(pos, table, seed);
                     }
+                } else if let (Some(table), Some(Tag::Long(seed))) = (
+                    nbt.get("LootTable").and_then(Tag::as_str),
+                    nbt.get("LootTableSeed"),
+                ) {
+                    // `BrushableBlockEntity`: таблица и зерно читаются из данных блока.
+                    level.set_loot_raw(pos, table, *seed);
                 }
                 level.set_block_entity_nbt(pos, nbt.clone());
             }

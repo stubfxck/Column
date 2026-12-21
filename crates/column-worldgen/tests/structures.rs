@@ -390,7 +390,11 @@ fn forced_starts_match_vanilla() {
     // Структуры без единого эталонного старта проверены только на «ничего не получилось».
     let empty: Vec<&str> = structures
         .iter()
-        .filter(|st| !text.lines().any(|l| l.starts_with("fstart ") && l.contains(&format!(" {} :", st.id))))
+        .filter(|st| {
+            !text
+                .lines()
+                .any(|l| l.starts_with("fstart ") && l.contains(&format!(" {} :", st.id)))
+        })
         .map(|st| st.id.as_str())
         .collect();
     if !empty.is_empty() {

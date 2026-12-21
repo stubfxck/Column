@@ -33,7 +33,8 @@ fn parallel_equals_sequential() {
     }
     let decorator = Decorator::new(&data, &blocks, vert, &names).unwrap();
     let mut world = WorldNoise::new(&data, "minecraft:overworld", seed).unwrap();
-    let surface = SurfaceWorld::new(&data, "minecraft:overworld", &mut world, seed, &biomes).unwrap();
+    let surface =
+        SurfaceWorld::new(&data, "minecraft:overworld", &mut world, seed, &biomes).unwrap();
     let carvers = Carvers::new(&data, &mut world, seed, &biomes).unwrap();
     let pipeline = Pipeline {
         world: &world,
@@ -45,6 +46,7 @@ fn parallel_equals_sequential() {
         vert,
         seed,
         sea_level: 63,
+        timing: Default::default(),
     };
     // Порядок «по строкам» плюс несколько чанков вразнобой: пересечения областей есть и у соседей,
     // и у чанков через один.
@@ -73,5 +75,108 @@ fn parallel_equals_sequential() {
                 "чанк {key:?} отличается при потоков {threads}"
             );
         }
+    }
+}
+
+/// Масштабирование по потокам на области 24×24 центров (`cargo test --release --test pipeline -- --ignored --nocapture`).
+#[test]
+#[ignore]
+fn scaling() {
+    let Some(data) = DataDir::vanilla() else {
+        return;
+    };
+    let seed = 12345;
+    let biomes = MultiNoiseBiomes::overworld();
+    let blocks = BlockData::load(&data).unwrap();
+    let vert = Vertical {
+        min_y: -64,
+        height: 384,
+    };
+    let mut names: Vec<&str> = Vec::new();
+    for (_, b) in biomes.list().values() {
+        if !names.contains(b) {
+            names.push(b);
+        }
+    }
+    let decorator = Decorator::new(&data, &blocks, vert, &names).unwrap();
+    let mut world = WorldNoise::new(&data, "minecraft:overworld", seed).unwrap();
+    let surface =
+        SurfaceWorld::new(&data, "minecraft:overworld", &mut world, seed, &biomes).unwrap();
+    let carvers = Carvers::new(&data, &mut world, seed, &biomes).unwrap();
+    let pipeline = Pipeline {
+        world: &world,
+        surface: &surface,
+        carvers: &carvers,
+        biomes: &biomes,
+        blocks: &blocks,
+        decorator: &decorator,
+        vert,
+        seed,
+        sea_level: 63,
+        timing: Default::default(),
+    };
+
+    let side: i32 = std::env::var("SIDE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(24);
+    let order: Vec<(i32, i32)> = (0..side)
+        .flat_map(|z| (0..side).map(move |x| (x, z)))
+        .collect();
+    // Только чистые стадии: простая очередь без зависимостей — предел масштабирования самих стадий.
+    let mut base = 0.0;
+    for threads in [1, 2, 4, 8, 12] {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let t = Instant::now();
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if i >= 400 {
+                            break;
+                        }
+                        let c = pipeline.pre_features((i % 20) as i32, (i / 20) as i32);
+                        std::hint::black_box(&c);
+                    }
+                });
+            }
+        });
+        let secs = t.elapsed().as_secs_f64();
+        if threads == 1 {
+            base = secs;
+        }
+        eprintln!(
+            "чистые стадии, потоков {threads:2}: {secs:6.2} с, {:6.1} чанков/с, ускорение {:.2}x",
+            400.0 / secs,
+            base / secs
+        );
+    }
+    pipeline
+        .timing
+        .pre_features
+        .store(0, std::sync::atomic::Ordering::Relaxed);
+    let mut base = 0.0;
+    for threads in [1, 2, 4, 8, 12] {
+        let t = Instant::now();
+        let got = pipeline.generate(&order, threads);
+        let secs = t.elapsed().as_secs_f64();
+        if threads == 1 {
+            base = secs;
+        }
+        let ms = |c: &std::sync::atomic::AtomicU64| {
+            c.swap(0, std::sync::atomic::Ordering::Relaxed) as f64 / 1e6
+        };
+        eprintln!(
+            "  чистые стадии {:.0} мс, декорация {:.0} мс (сумма по потокам)",
+            ms(&pipeline.timing.pre_features),
+            ms(&pipeline.timing.decorate)
+        );
+        eprintln!(
+            "потоков {threads:2}: {secs:7.2} с, {:6.1} чанков/с (охват {}), ускорение {:.2}x",
+            order.len() as f64 / secs,
+            got.len(),
+            base / secs
+        );
     }
 }

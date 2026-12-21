@@ -18,6 +18,7 @@ pub mod nbt;
 pub mod noise;
 pub mod noise_chunk;
 pub mod overworld_biomes;
+pub mod pipeline;
 pub mod random;
 mod sha256;
 pub mod simplex;

@@ -9,7 +9,9 @@
 //! декорируются одновременно.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
+use std::time::Instant;
 
 use crate::biome_source::MultiNoiseBiomes;
 use crate::carver::Carvers;
@@ -18,6 +20,13 @@ use crate::features::level::{BlockData, ChunkData, FeatureLevel};
 use crate::features::providers::Vertical;
 use crate::noise_chunk::{NoiseChunk, WorldNoise};
 use crate::surface::SurfaceWorld;
+
+/// Суммарное время стадий по всем потокам, наносекунды.
+#[derive(Default)]
+pub struct Timing {
+    pub pre_features: AtomicU64,
+    pub decorate: AtomicU64,
+}
 
 /// Общее неизменяемое состояние мира для всех потоков.
 pub struct Pipeline<'a> {
@@ -30,6 +39,7 @@ pub struct Pipeline<'a> {
     pub vert: Vertical,
     pub seed: i64,
     pub sea_level: i32,
+    pub timing: Timing,
 }
 
 /// Состояние задачи.
@@ -53,17 +63,23 @@ struct State {
 impl<'a> Pipeline<'a> {
     /// Чанк после шума, поверхности и карверов — всё, что нужно до FEATURES.
     pub fn pre_features(&self, x: i32, z: i32) -> ChunkData {
+        let started = Instant::now();
         let mut blocks = vec![0u16; 384 * 256];
         NoiseChunk::new(self.world, x, z).fill(x, z, &mut blocks);
         self.surface
             .build_surface(self.world, self.biomes, x, z, &mut blocks);
         self.carvers
             .carve_chunk(self.world, self.surface, self.biomes, x, z, &mut blocks);
-        ChunkData::new(x, z, blocks, self.blocks, self.vert.min_y)
+        let chunk = ChunkData::new(x, z, blocks, self.blocks, self.vert.min_y);
+        self.timing
+            .pre_features
+            .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        chunk
     }
 
     /// FEATURES центра `center`: `chunks` — 3×3 в порядке z снаружи, x внутри (центр — пятый).
     pub fn decorate(&self, center: (i32, i32), chunks: Vec<ChunkData>) -> Vec<ChunkData> {
+        let started = Instant::now();
         let lookup = self.surface.biome_lookup(self.world, self.biomes);
         let mut level = FeatureLevel::new(
             self.blocks,
@@ -75,7 +91,11 @@ impl<'a> Pipeline<'a> {
             lookup,
         );
         self.decorator.decorate(&mut level);
-        level.into_chunks()
+        let chunks = level.into_chunks();
+        self.timing
+            .decorate
+            .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        chunks
     }
 
     /// Последовательная эталонная реализация: чанки охвата строятся по порядку, затем декорация.

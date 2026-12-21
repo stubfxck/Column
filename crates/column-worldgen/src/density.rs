@@ -172,6 +172,10 @@ pub struct Graph {
     noises: Vec<NoiseDef>,
     blended: Vec<BlendedDef>,
     splines: Vec<Spline>,
+    /// Значение узла не зависит от `y` (для общего кэша колонки).
+    y_free: Vec<bool>,
+    /// Значение узла в точке стоит запомнить: он дорогой или общий для корней.
+    memoize: Vec<bool>,
 }
 
 impl Graph {
@@ -240,6 +244,8 @@ impl<'a> Builder<'a> {
                 noises: Vec::new(),
                 blended: Vec::new(),
                 splines: Vec::new(),
+                y_free: Vec::new(),
+                memoize: Vec::new(),
             },
             by_name: HashMap::new(),
             noise_by_name: HashMap::new(),
@@ -247,7 +253,39 @@ impl<'a> Builder<'a> {
         }
     }
 
-    pub fn finish(self) -> Graph {
+    pub fn finish(mut self) -> Graph {
+        // Дочерние узлы всегда создаются раньше родителя, поэтому хватает одного прохода.
+        let mut y_free = Vec::with_capacity(self.g.nodes.len());
+        let mut memoize = Vec::with_capacity(self.g.nodes.len());
+        for (i, node) in self.g.nodes.iter().enumerate() {
+            let children = self.g.children(i as NodeId);
+            let kids_free = children
+                .iter()
+                .all(|&c| (c as usize) < i && y_free[c as usize]);
+            let own_free = match node {
+                Node::Constant(_) | Node::BlendAlpha | Node::BlendOffset => true,
+                Node::Noise { y_scale, .. } => *y_scale == 0.0,
+                Node::Shift { kind, .. } => !matches!(kind, ShiftKind::Shift),
+                Node::ShiftedNoise { y_scale, .. } => *y_scale == 0.0,
+                Node::YGradient { .. }
+                | Node::FindTopSurface { .. }
+                | Node::BlendedNoise(_)
+                | Node::EndIslands
+                | Node::Beardifier => false,
+                _ => true,
+            };
+            y_free.push(own_free && kids_free);
+            memoize.push(matches!(
+                node,
+                Node::Noise { .. }
+                    | Node::Shift { .. }
+                    | Node::ShiftedNoise { .. }
+                    | Node::Spline(_)
+                    | Node::Reference(_)
+            ));
+        }
+        self.g.y_free = y_free;
+        self.g.memoize = memoize;
         self.g
     }
 
@@ -823,7 +861,16 @@ impl Cx {
 
 /// Окружение вычисления: шумы и поведение маркеров (кэшей/интерполяции).
 pub trait Env {
+    /// Окружение запоминает значения узлов в точке (`recall`/`remember`).
+    const MEMO: bool = false;
+
     fn noises(&self) -> &Noises;
+
+    fn recall(&mut self, _id: NodeId, _y_free: bool, _cx: &Cx) -> Option<f64> {
+        None
+    }
+
+    fn remember(&mut self, _id: NodeId, _y_free: bool, _cx: &Cx, _value: f64) {}
     /// Значение маркера `kind` (узел `id` оборачивает `wrapped`).
     fn marker(
         &mut self,
@@ -855,6 +902,107 @@ impl Env for PointEnv<'_> {
     }
 }
 
+/// Память значений узлов для выборок в точках одной колонки: общие подвыражения считаются один раз,
+/// а не зависящие от `y` — один раз на колонку (`x`, `z`).
+pub struct PointMemo {
+    values: Vec<f64>,
+    stamp_point: Vec<u32>,
+    stamp_column: Vec<u32>,
+    epoch_point: u32,
+    epoch_column: u32,
+    point: Option<(i32, i32, i32)>,
+}
+
+impl PointMemo {
+    pub fn new(graph: &Graph) -> Self {
+        let n = graph.len();
+        Self {
+            values: vec![0.0; n * 2],
+            stamp_point: vec![0; n],
+            stamp_column: vec![0; n],
+            epoch_point: 0,
+            epoch_column: 0,
+            point: None,
+        }
+    }
+}
+
+struct MemoEnv<'a> {
+    noises: &'a Noises,
+    memo: &'a mut PointMemo,
+    cur: (i32, i32, i32),
+}
+
+impl Env for MemoEnv<'_> {
+    const MEMO: bool = true;
+
+    fn noises(&self) -> &Noises {
+        self.noises
+    }
+
+    fn recall(&mut self, id: NodeId, y_free: bool, cx: &Cx) -> Option<f64> {
+        // Вычисления в других точках (FindTopSurface) память обходят.
+        if (cx.x, cx.y, cx.z) != self.cur {
+            return None;
+        }
+        let i = id as usize;
+        if y_free {
+            (self.memo.stamp_column[i] == self.memo.epoch_column)
+                .then(|| self.memo.values[i * 2 + 1])
+        } else {
+            (self.memo.stamp_point[i] == self.memo.epoch_point).then(|| self.memo.values[i * 2])
+        }
+    }
+
+    fn remember(&mut self, id: NodeId, y_free: bool, cx: &Cx, value: f64) {
+        if (cx.x, cx.y, cx.z) != self.cur {
+            return;
+        }
+        let i = id as usize;
+        if y_free {
+            self.memo.stamp_column[i] = self.memo.epoch_column;
+            self.memo.values[i * 2 + 1] = value;
+        } else {
+            self.memo.stamp_point[i] = self.memo.epoch_point;
+            self.memo.values[i * 2] = value;
+        }
+    }
+
+    fn marker(
+        &mut self,
+        graph: &Graph,
+        _id: NodeId,
+        _kind: MarkerKind,
+        wrapped: NodeId,
+        cx: Cx,
+    ) -> f64 {
+        graph.eval(self, wrapped, cx)
+    }
+}
+
+impl Graph {
+    /// Как `compute`, но с памятью узлов между вызовами для близких точек.
+    pub fn compute_memo(
+        &self,
+        noises: &Noises,
+        memo: &mut PointMemo,
+        id: NodeId,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> f64 {
+        let cur = (x, y, z);
+        if memo.point != Some(cur) {
+            if memo.point.is_none_or(|(px, _, pz)| (px, pz) != (x, z)) {
+                memo.epoch_column = memo.epoch_column.wrapping_add(1);
+            }
+            memo.epoch_point = memo.epoch_point.wrapping_add(1);
+            memo.point = Some(cur);
+        }
+        self.eval(&mut MemoEnv { noises, memo, cur }, id, Cx::point(x, y, z))
+    }
+}
+
 impl Graph {
     /// Значение узла в точке (аналог `compute(SinglePointContext)`).
     pub fn compute(&self, noises: &Noises, id: NodeId, x: i32, y: i32, z: i32) -> f64 {
@@ -862,6 +1010,20 @@ impl Graph {
     }
 
     pub fn eval<E: Env>(&self, env: &mut E, id: NodeId, cx: Cx) -> f64 {
+        if E::MEMO && self.memoize[id as usize] {
+            let y_free = self.y_free[id as usize];
+            if let Some(v) = env.recall(id, y_free, &cx) {
+                return v;
+            }
+            let v = self.eval_node(env, id, cx);
+            env.remember(id, y_free, &cx, v);
+            return v;
+        }
+        self.eval_node(env, id, cx)
+    }
+
+    #[inline(always)]
+    fn eval_node<E: Env>(&self, env: &mut E, id: NodeId, cx: Cx) -> f64 {
         let Cx { x, y, z, .. } = cx;
         match &self.nodes[id as usize] {
             Node::Constant(c) => *c,

@@ -8,7 +8,7 @@ use column_worldgen::data::DataDir;
 use column_worldgen::features::Decorator;
 use column_worldgen::features::level::BlockData;
 use column_worldgen::features::providers::Vertical;
-use column_worldgen::noise_chunk::WorldNoise;
+use column_worldgen::noise_chunk::{NoiseChunk, WorldNoise};
 use column_worldgen::pipeline::Pipeline;
 use column_worldgen::surface::SurfaceWorld;
 
@@ -179,4 +179,74 @@ fn scaling() {
             base / secs
         );
     }
+}
+
+/// Время подстадий на одном потоке после прогрева.
+#[test]
+#[ignore]
+fn stage_profile() {
+    let Some(data) = DataDir::vanilla() else {
+        return;
+    };
+    let seed = 12345;
+    let biomes = MultiNoiseBiomes::overworld();
+    let blocks = BlockData::load(&data).unwrap();
+    let vert = Vertical {
+        min_y: -64,
+        height: 384,
+    };
+    let mut names: Vec<&str> = Vec::new();
+    for (_, b) in biomes.list().values() {
+        if !names.contains(b) {
+            names.push(b);
+        }
+    }
+    let decorator = Decorator::new(&data, &blocks, vert, &names).unwrap();
+    let mut world = WorldNoise::new(&data, "minecraft:overworld", seed).unwrap();
+    let surface =
+        SurfaceWorld::new(&data, "minecraft:overworld", &mut world, seed, &biomes).unwrap();
+    let carvers = Carvers::new(&data, &mut world, seed, &biomes).unwrap();
+    let pipeline = Pipeline {
+        world: &world,
+        surface: &surface,
+        carvers: &carvers,
+        biomes: &biomes,
+        blocks: &blocks,
+        decorator: &decorator,
+        vert,
+        seed,
+        sea_level: 63,
+        timing: Default::default(),
+    };
+
+    let mut t = [0f64; 4];
+    for i in 0..60 {
+        let (x, z) = (i % 10 + 100, i / 10 + 100);
+        let started = Instant::now();
+        let mut cells = vec![0u16; 384 * 256];
+        NoiseChunk::new(&world, x, z).fill(x, z, &mut cells);
+        let a = started.elapsed().as_secs_f64();
+        surface.build_surface(&world, &biomes, x, z, &mut cells);
+        let b = started.elapsed().as_secs_f64();
+        carvers.carve_chunk(&world, &surface, &biomes, x, z, &mut cells);
+        let c = started.elapsed().as_secs_f64();
+        let chunk =
+            column_worldgen::features::level::ChunkData::new(x, z, cells, &blocks, vert.min_y);
+        std::hint::black_box(&chunk);
+        let d = started.elapsed().as_secs_f64();
+        if i >= 10 {
+            t[0] += a;
+            t[1] += b - a;
+            t[2] += c - b;
+            t[3] += d - c;
+        }
+    }
+    let _ = (&decorator, &pipeline);
+    eprintln!(
+        "на чанк, мс: шум {:.1}, поверхность {:.1}, карверы {:.1}, ChunkData {:.1}",
+        t[0] / 50.0 * 1e3,
+        t[1] / 50.0 * 1e3,
+        t[2] / 50.0 * 1e3,
+        t[3] / 50.0 * 1e3
+    );
 }

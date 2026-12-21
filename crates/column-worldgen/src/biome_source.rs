@@ -1,7 +1,9 @@
 //! Источник биомов по многомерному шуму (`specs/biomes.md`).
 
 use crate::climate::{ParameterList, Searcher, TargetPoint};
-use crate::density::{Graph, Noises, Router};
+use std::cell::RefCell;
+
+use crate::density::{Graph, Noises, PointMemo, Router};
 use crate::overworld_biomes;
 
 /// Выборка климата в точке квартовой сетки: шесть корней роутера.
@@ -9,6 +11,7 @@ pub struct ClimateSampler<'a> {
     graph: &'a Graph,
     noises: &'a Noises,
     router: Router,
+    memo: RefCell<PointMemo>,
 }
 
 impl<'a> ClimateSampler<'a> {
@@ -17,13 +20,15 @@ impl<'a> ClimateSampler<'a> {
             graph,
             noises,
             router,
+            memo: RefCell::new(PointMemo::new(graph)),
         }
     }
 
     /// `Climate.Sampler.sample`: координаты в квартах, значения приводятся к f32 и квантуются.
     pub fn sample(&self, quart_x: i32, quart_y: i32, quart_z: i32) -> TargetPoint {
         let (x, y, z) = (quart_x << 2, quart_y << 2, quart_z << 2);
-        let f = |id| self.graph.compute(self.noises, id, x, y, z) as f32;
+        let mut memo = self.memo.borrow_mut();
+        let mut f = |id| self.graph.compute_memo(self.noises, &mut memo, id, x, y, z) as f32;
         let r = &self.router;
         TargetPoint::from_floats(
             f(r.temperature),
@@ -154,10 +159,13 @@ pub fn zoom_quart(zoom_seed: i64, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
 /// история не нужна вовсе.
 type ChunkSlots = std::collections::HashMap<(i32, i32), std::sync::Arc<std::sync::Mutex<Vec<u16>>>>;
 
+/// Число независимых частей таблицы чанков: потоки редко берут одну и ту же блокировку.
+const SHARDS: usize = 64;
+
 pub struct BiomeStore {
     min_quart: i32,
     cells_y: i32,
-    chunks: std::sync::Mutex<ChunkSlots>,
+    shards: Vec<std::sync::Mutex<ChunkSlots>>,
 }
 
 impl BiomeStore {
@@ -165,8 +173,21 @@ impl BiomeStore {
         Self {
             min_quart: min_y >> 2,
             cells_y: height >> 2,
-            chunks: Default::default(),
+            shards: (0..SHARDS).map(|_| Default::default()).collect(),
         }
+    }
+
+    fn shard_of(chunk: (i32, i32)) -> usize {
+        (chunk.0.wrapping_mul(31).wrapping_add(chunk.1) as u32 as usize) % SHARDS
+    }
+
+    /// Забывает биомы чанка (выгрузка): они пересчитаются с тем же результатом.
+    pub fn forget_chunk(&self, chunk_x: i32, chunk_z: i32) {
+        let chunk = (chunk_x, chunk_z);
+        self.shards[Self::shard_of(chunk)]
+            .lock()
+            .unwrap()
+            .remove(&chunk);
     }
 
     pub fn min_quart(&self) -> i32 {
@@ -230,7 +251,7 @@ impl BiomeStore {
         let qy = qy.clamp(self.min_quart, self.max_quart());
         let chunk = (qx >> 2, qz >> 2);
         let slot = {
-            let mut map = self.chunks.lock().unwrap();
+            let mut map = self.shards[Self::shard_of(chunk)].lock().unwrap();
             map.entry(chunk)
                 .or_insert_with(|| {
                     std::sync::Arc::new(std::sync::Mutex::new(vec![

@@ -1,0 +1,950 @@
+//! Граф density functions и его вычисление в одной точке (`specs/density-functions.md`).
+//!
+//! Граф строится из JSON данных мира и не зависит от зерна. Шумы привязываются к
+//! зерну отдельно (`Noises`). Здесь нет кэшей и интерполяции чанка: маркеры
+//! (`interpolated`, `flat_cache` и т. п.) пропускают значение как есть, так же как
+//! в ванили при вычислении вне `NoiseChunk`.
+
+use std::collections::{HashMap, HashSet};
+
+use serde_json::Value;
+
+use crate::data::{DataDir, Result, full_id};
+use crate::jmath::{clamp, clamped_lerp, clamped_map, floor, max_f64, min_f64};
+use crate::noise::{NormalNoise, PerlinNoise};
+use crate::random::{LegacyRandom, PositionalRandom, Random, XoroshiroRandom};
+use crate::spline::{Multipoint, Spline};
+
+pub type NodeId = u32;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MappedKind {
+    Abs,
+    Square,
+    Cube,
+    HalfNegative,
+    QuarterNegative,
+    Invert,
+    Squeeze,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkerKind {
+    Interpolated,
+    FlatCache,
+    Cache2D,
+    CacheOnce,
+    CacheAllInCell,
+    BlendDensity,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShiftKind {
+    Shift,
+    ShiftA,
+    ShiftB,
+}
+
+#[derive(Debug, Clone)]
+pub enum Node {
+    Constant(f64),
+    Add(NodeId, NodeId),
+    Mul(NodeId, NodeId),
+    Min(NodeId, NodeId),
+    Max(NodeId, NodeId),
+    /// `input + arg` (сложение с константой).
+    AddConst {
+        input: NodeId,
+        arg: f64,
+    },
+    /// `input * arg` (умножение на константу).
+    MulConst {
+        input: NodeId,
+        arg: f64,
+    },
+    Mapped {
+        kind: MappedKind,
+        input: NodeId,
+    },
+    Clamp {
+        input: NodeId,
+        min: f64,
+        max: f64,
+    },
+    YGradient {
+        from_y: i32,
+        to_y: i32,
+        from_value: f64,
+        to_value: f64,
+    },
+    Noise {
+        noise: u32,
+        xz_scale: f64,
+        y_scale: f64,
+    },
+    Shift {
+        kind: ShiftKind,
+        noise: u32,
+    },
+    ShiftedNoise {
+        shift_x: NodeId,
+        shift_y: NodeId,
+        shift_z: NodeId,
+        xz_scale: f64,
+        y_scale: f64,
+        noise: u32,
+    },
+    RangeChoice {
+        input: NodeId,
+        min_inclusive: f64,
+        max_exclusive: f64,
+        in_range: NodeId,
+        out_of_range: NodeId,
+    },
+    IntervalSelect {
+        input: NodeId,
+        thresholds: Vec<f64>,
+        functions: Vec<NodeId>,
+    },
+    Spline(u32),
+    FindTopSurface {
+        density: NodeId,
+        upper_bound: NodeId,
+        lower_bound: i32,
+        cell_height: i32,
+    },
+    Marker {
+        kind: MarkerKind,
+        wrapped: NodeId,
+    },
+    /// Ссылка на именованную функцию (`HolderHolder`).
+    Reference(NodeId),
+    BlendAlpha,
+    BlendOffset,
+    BlendedNoise(u32),
+    EndIslands,
+    Beardifier,
+}
+
+#[derive(Debug, Clone)]
+pub struct NoiseDef {
+    pub id: String,
+    pub first_octave: i32,
+    pub amplitudes: Vec<f64>,
+    pub max_value: f64,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct BlendedDef {
+    pub xz_scale: f64,
+    pub y_scale: f64,
+    pub xz_factor: f64,
+    pub y_factor: f64,
+    pub smear_scale_multiplier: f64,
+    pub max_value: f64,
+}
+
+/// Корни `noise_router`.
+#[derive(Debug, Clone, Copy)]
+pub struct Router {
+    pub barrier: NodeId,
+    pub fluid_level_floodedness: NodeId,
+    pub fluid_level_spread: NodeId,
+    pub lava: NodeId,
+    pub temperature: NodeId,
+    pub vegetation: NodeId,
+    pub continents: NodeId,
+    pub erosion: NodeId,
+    pub depth: NodeId,
+    pub ridges: NodeId,
+    pub preliminary_surface_level: NodeId,
+    pub final_density: NodeId,
+    pub vein_toggle: NodeId,
+    pub vein_ridged: NodeId,
+    pub vein_gap: NodeId,
+}
+
+#[derive(Debug, Clone)]
+pub struct Graph {
+    nodes: Vec<Node>,
+    min: Vec<f64>,
+    max: Vec<f64>,
+    noises: Vec<NoiseDef>,
+    blended: Vec<BlendedDef>,
+    splines: Vec<Spline>,
+}
+
+impl Graph {
+    pub fn min_value(&self, id: NodeId) -> f64 {
+        self.min[id as usize]
+    }
+
+    pub fn max_value(&self, id: NodeId) -> f64 {
+        self.max[id as usize]
+    }
+
+    pub fn node(&self, id: NodeId) -> &Node {
+        &self.nodes[id as usize]
+    }
+
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    pub fn noise_defs(&self) -> &[NoiseDef] {
+        &self.noises
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Построение графа
+// ---------------------------------------------------------------------------
+
+pub struct Builder<'a> {
+    data: &'a DataDir,
+    g: Graph,
+    by_name: HashMap<String, NodeId>,
+    noise_by_name: HashMap<String, u32>,
+    resolving: HashSet<String>,
+}
+
+fn field<'v>(v: &'v Value, key: &str) -> Result<&'v Value> {
+    v.get(key).ok_or_else(|| format!("нет поля `{key}`"))
+}
+
+fn num(v: &Value, key: &str) -> Result<f64> {
+    field(v, key)?
+        .as_f64()
+        .ok_or_else(|| format!("поле `{key}` не число"))
+}
+
+fn int(v: &Value, key: &str) -> Result<i32> {
+    field(v, key)?
+        .as_i64()
+        .and_then(|i| i32::try_from(i).ok())
+        .ok_or_else(|| format!("поле `{key}` не целое"))
+}
+
+impl<'a> Builder<'a> {
+    pub fn new(data: &'a DataDir) -> Self {
+        Self {
+            data,
+            g: Graph {
+                nodes: Vec::new(),
+                min: Vec::new(),
+                max: Vec::new(),
+                noises: Vec::new(),
+                blended: Vec::new(),
+                splines: Vec::new(),
+            },
+            by_name: HashMap::new(),
+            noise_by_name: HashMap::new(),
+            resolving: HashSet::new(),
+        }
+    }
+
+    pub fn finish(self) -> Graph {
+        self.g
+    }
+
+    fn push(&mut self, node: Node, min: f64, max: f64) -> NodeId {
+        self.g.nodes.push(node);
+        self.g.min.push(min);
+        self.g.max.push(max);
+        (self.g.nodes.len() - 1) as NodeId
+    }
+
+    fn bounds(&self, id: NodeId) -> (f64, f64) {
+        (self.g.min[id as usize], self.g.max[id as usize])
+    }
+
+    fn constant_value(&self, id: NodeId) -> Option<f64> {
+        match self.g.nodes[id as usize] {
+            Node::Constant(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    /// Функция из значения JSON: число, ссылка на именованную или встроенное описание.
+    pub fn function(&mut self, v: &Value) -> Result<NodeId> {
+        match v {
+            Value::Number(n) => {
+                let c = n.as_f64().ok_or("число вне диапазона")?;
+                Ok(self.push(Node::Constant(c), c, c))
+            }
+            Value::String(name) => self.reference(name),
+            Value::Object(_) => self.typed(v),
+            _ => Err(format!("не density function: {v}")),
+        }
+    }
+
+    /// Именованная функция реестра; один узел на имя.
+    pub fn reference(&mut self, name: &str) -> Result<NodeId> {
+        let name = full_id(name);
+        if let Some(&id) = self.by_name.get(&name) {
+            return Ok(id);
+        }
+        if !self.resolving.insert(name.clone()) {
+            return Err(format!("цикл в density function {name}"));
+        }
+        let json = self.data.worldgen("density_function", &name)?;
+        let inner = self.function(&json).map_err(|e| format!("{name}: {e}"))?;
+        self.resolving.remove(&name);
+        let (min, max) = self.bounds(inner);
+        let id = self.push(Node::Reference(inner), min, max);
+        self.by_name.insert(name, id);
+        Ok(id)
+    }
+
+    fn noise_ref(&mut self, v: &Value) -> Result<u32> {
+        let name = v
+            .as_str()
+            .ok_or("шум должен быть ссылкой на запись noise")?;
+        let name = full_id(name);
+        if let Some(&i) = self.noise_by_name.get(&name) {
+            return Ok(i);
+        }
+        let json = self.data.worldgen("noise", &name)?;
+        let first_octave = int(&json, "firstOctave")?;
+        let amplitudes = field(&json, "amplitudes")?
+            .as_array()
+            .ok_or("amplitudes не массив")?
+            .iter()
+            .map(|a| a.as_f64().ok_or("амплитуда не число"))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let max_value = NormalNoise::max_value_of(&amplitudes);
+        let i = self.g.noises.len() as u32;
+        self.g.noises.push(NoiseDef {
+            id: name.clone(),
+            first_octave,
+            amplitudes,
+            max_value,
+        });
+        self.noise_by_name.insert(name, i);
+        Ok(i)
+    }
+
+    fn two_arg(&mut self, kind: &str, a: NodeId, b: NodeId) -> NodeId {
+        let (min1, max1) = self.bounds(a);
+        let (min2, max2) = self.bounds(b);
+        if kind == "add" || kind == "mul" {
+            // Если один из аргументов — встроенная константа, узел превращается в
+            // «операция с числом» (сначала проверяется первый аргумент).
+            let folded = match (self.constant_value(a), self.constant_value(b)) {
+                (Some(c), _) => Some((b, c)),
+                (None, Some(c)) => Some((a, c)),
+                _ => None,
+            };
+            if let Some((input, arg)) = folded {
+                let (min, max) = self.bounds(input);
+                return if kind == "add" {
+                    self.push(Node::AddConst { input, arg }, min + arg, max + arg)
+                } else if arg >= 0.0 {
+                    self.push(Node::MulConst { input, arg }, min * arg, max * arg)
+                } else {
+                    self.push(Node::MulConst { input, arg }, max * arg, min * arg)
+                };
+            }
+        }
+        match kind {
+            "add" => self.push(Node::Add(a, b), min1 + min2, max1 + max2),
+            "mul" => {
+                let lo = if min1 > 0.0 && min2 > 0.0 {
+                    min1 * min2
+                } else if max1 < 0.0 && max2 < 0.0 {
+                    max1 * max2
+                } else {
+                    min_f64(min1 * max2, max1 * min2)
+                };
+                let hi = if min1 > 0.0 && min2 > 0.0 {
+                    max1 * max2
+                } else if max1 < 0.0 && max2 < 0.0 {
+                    min1 * min2
+                } else {
+                    max_f64(min1 * min2, max1 * max2)
+                };
+                self.push(Node::Mul(a, b), lo, hi)
+            }
+            "min" => self.push(Node::Min(a, b), min_f64(min1, min2), min_f64(max1, max2)),
+            _ => self.push(Node::Max(a, b), max_f64(min1, min2), max_f64(max1, max2)),
+        }
+    }
+
+    fn mapped(&mut self, kind: MappedKind, input: NodeId) -> NodeId {
+        let (min, max) = self.bounds(input);
+        let min_image = map_value(kind, min);
+        let max_image = map_value(kind, max);
+        let (lo, hi) = match kind {
+            MappedKind::Invert => {
+                if min < 0.0 && max > 0.0 {
+                    (f64::NEG_INFINITY, f64::INFINITY)
+                } else {
+                    (max_image, min_image)
+                }
+            }
+            MappedKind::Abs | MappedKind::Square => {
+                (max_f64(0.0, min), max_f64(min_image, max_image))
+            }
+            _ => (min_image, max_image),
+        };
+        self.push(Node::Mapped { kind, input }, lo, hi)
+    }
+
+    fn typed(&mut self, v: &Value) -> Result<NodeId> {
+        let ty = field(v, "type")?.as_str().ok_or("type не строка")?;
+        let ty = ty.strip_prefix("minecraft:").unwrap_or(ty);
+        match ty {
+            "add" | "mul" | "min" | "max" => {
+                let a = self.function(field(v, "argument1")?)?;
+                let b = self.function(field(v, "argument2")?)?;
+                Ok(self.two_arg(ty, a, b))
+            }
+            "abs" | "square" | "cube" | "half_negative" | "quarter_negative" | "invert"
+            | "squeeze" => {
+                let kind = match ty {
+                    "abs" => MappedKind::Abs,
+                    "square" => MappedKind::Square,
+                    "cube" => MappedKind::Cube,
+                    "half_negative" => MappedKind::HalfNegative,
+                    "quarter_negative" => MappedKind::QuarterNegative,
+                    "invert" => MappedKind::Invert,
+                    _ => MappedKind::Squeeze,
+                };
+                let input = self.function(field(v, "argument")?)?;
+                Ok(self.mapped(kind, input))
+            }
+            "clamp" => {
+                let input = self.function(field(v, "input")?)?;
+                let (min, max) = (num(v, "min")?, num(v, "max")?);
+                Ok(self.push(Node::Clamp { input, min, max }, min, max))
+            }
+            "constant" => {
+                let c = num(v, "argument")?;
+                Ok(self.push(Node::Constant(c), c, c))
+            }
+            "y_clamped_gradient" => {
+                let (from_y, to_y) = (int(v, "from_y")?, int(v, "to_y")?);
+                let (from_value, to_value) = (num(v, "from_value")?, num(v, "to_value")?);
+                Ok(self.push(
+                    Node::YGradient {
+                        from_y,
+                        to_y,
+                        from_value,
+                        to_value,
+                    },
+                    min_f64(from_value, to_value),
+                    max_f64(from_value, to_value),
+                ))
+            }
+            "noise" => {
+                let noise = self.noise_ref(field(v, "noise")?)?;
+                let max = self.g.noises[noise as usize].max_value;
+                Ok(self.push(
+                    Node::Noise {
+                        noise,
+                        xz_scale: num(v, "xz_scale")?,
+                        y_scale: num(v, "y_scale")?,
+                    },
+                    -max,
+                    max,
+                ))
+            }
+            "shift" | "shift_a" | "shift_b" => {
+                let kind = match ty {
+                    "shift" => ShiftKind::Shift,
+                    "shift_a" => ShiftKind::ShiftA,
+                    _ => ShiftKind::ShiftB,
+                };
+                let noise = self.noise_ref(field(v, "argument")?)?;
+                let max = self.g.noises[noise as usize].max_value * 4.0;
+                Ok(self.push(Node::Shift { kind, noise }, -max, max))
+            }
+            "shifted_noise" => {
+                let shift_x = self.function(field(v, "shift_x")?)?;
+                let shift_y = self.function(field(v, "shift_y")?)?;
+                let shift_z = self.function(field(v, "shift_z")?)?;
+                let noise = self.noise_ref(field(v, "noise")?)?;
+                let max = self.g.noises[noise as usize].max_value;
+                Ok(self.push(
+                    Node::ShiftedNoise {
+                        shift_x,
+                        shift_y,
+                        shift_z,
+                        xz_scale: num(v, "xz_scale")?,
+                        y_scale: num(v, "y_scale")?,
+                        noise,
+                    },
+                    -max,
+                    max,
+                ))
+            }
+            "range_choice" => {
+                let input = self.function(field(v, "input")?)?;
+                let in_range = self.function(field(v, "when_in_range")?)?;
+                let out_of_range = self.function(field(v, "when_out_of_range")?)?;
+                let (a_min, a_max) = self.bounds(in_range);
+                let (b_min, b_max) = self.bounds(out_of_range);
+                Ok(self.push(
+                    Node::RangeChoice {
+                        input,
+                        min_inclusive: num(v, "min_inclusive")?,
+                        max_exclusive: num(v, "max_exclusive")?,
+                        in_range,
+                        out_of_range,
+                    },
+                    min_f64(a_min, b_min),
+                    max_f64(a_max, b_max),
+                ))
+            }
+            "interval_select" => {
+                let input = self.function(field(v, "input")?)?;
+                let thresholds = field(v, "thresholds")?
+                    .as_array()
+                    .ok_or("thresholds не массив")?
+                    .iter()
+                    .map(|t| t.as_f64().ok_or("порог не число"))
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                let functions = field(v, "functions")?
+                    .as_array()
+                    .ok_or("functions не массив")?
+                    .iter()
+                    .map(|f| self.function(f))
+                    .collect::<Result<Vec<_>>>()?;
+                if functions.len() < 2 || thresholds.len() != functions.len() - 1 {
+                    return Err(
+                        "interval_select: число порогов должно быть на 1 меньше числа функций"
+                            .into(),
+                    );
+                }
+                let mut min = f64::MAX;
+                let mut max = -f64::MAX;
+                for &f in &functions {
+                    let (lo, hi) = self.bounds(f);
+                    min = min_f64(lo, min);
+                    max = max_f64(hi, max);
+                }
+                Ok(self.push(
+                    Node::IntervalSelect {
+                        input,
+                        thresholds,
+                        functions,
+                    },
+                    min,
+                    max,
+                ))
+            }
+            "find_top_surface" => {
+                let density = self.function(field(v, "density")?)?;
+                let upper_bound = self.function(field(v, "upper_bound")?)?;
+                let lower_bound = int(v, "lower_bound")?;
+                let cell_height = int(v, "cell_height")?;
+                let (_, upper_max) = self.bounds(upper_bound);
+                Ok(self.push(
+                    Node::FindTopSurface {
+                        density,
+                        upper_bound,
+                        lower_bound,
+                        cell_height,
+                    },
+                    lower_bound as f64,
+                    max_f64(lower_bound as f64, upper_max),
+                ))
+            }
+            "spline" => {
+                let spline = self.spline(field(v, "spline")?)?;
+                let (min, max) = (spline.min_value() as f64, spline.max_value() as f64);
+                self.g.splines.push(spline);
+                Ok(self.push(Node::Spline((self.g.splines.len() - 1) as u32), min, max))
+            }
+            "interpolated" | "flat_cache" | "cache_2d" | "cache_once" | "cache_all_in_cell"
+            | "blend_density" => {
+                let kind = match ty {
+                    "interpolated" => MarkerKind::Interpolated,
+                    "flat_cache" => MarkerKind::FlatCache,
+                    "cache_2d" => MarkerKind::Cache2D,
+                    "cache_once" => MarkerKind::CacheOnce,
+                    "cache_all_in_cell" => MarkerKind::CacheAllInCell,
+                    _ => MarkerKind::BlendDensity,
+                };
+                let wrapped = self.function(field(v, "argument")?)?;
+                let (min, max) = if kind == MarkerKind::BlendDensity {
+                    (f64::NEG_INFINITY, f64::INFINITY)
+                } else {
+                    self.bounds(wrapped)
+                };
+                Ok(self.push(Node::Marker { kind, wrapped }, min, max))
+            }
+            "blend_alpha" => Ok(self.push(Node::BlendAlpha, 1.0, 1.0)),
+            "blend_offset" => Ok(self.push(Node::BlendOffset, 0.0, 0.0)),
+            "beardifier" => Ok(self.push(Node::Beardifier, 0.0, 0.0)),
+            "end_islands" => Ok(self.push(Node::EndIslands, -0.84375, 0.5625)),
+            "old_blended_noise" => {
+                let xz_scale = num(v, "xz_scale")?;
+                let y_scale = num(v, "y_scale")?;
+                let y_multiplier = 684.412 * y_scale;
+                let max_value = PerlinNoise::max_broken_value_of(&[1.0; 16], y_multiplier);
+                let def = BlendedDef {
+                    xz_scale,
+                    y_scale,
+                    xz_factor: num(v, "xz_factor")?,
+                    y_factor: num(v, "y_factor")?,
+                    smear_scale_multiplier: num(v, "smear_scale_multiplier")?,
+                    max_value,
+                };
+                self.g.blended.push(def);
+                Ok(self.push(
+                    Node::BlendedNoise((self.g.blended.len() - 1) as u32),
+                    -max_value,
+                    max_value,
+                ))
+            }
+            other => Err(format!("неизвестный тип density function: {other}")),
+        }
+    }
+
+    fn spline(&mut self, v: &Value) -> Result<Spline> {
+        if let Some(n) = v.as_f64() {
+            return Ok(Spline::Constant(n as f32));
+        }
+        let coordinate = self.function(field(v, "coordinate")?)?;
+        let (min, max) = self.bounds(coordinate);
+        let mut locations = Vec::new();
+        let mut values = Vec::new();
+        let mut derivatives = Vec::new();
+        for p in field(v, "points")?.as_array().ok_or("points не массив")? {
+            locations.push(num(p, "location")? as f32);
+            derivatives.push(num(p, "derivative")? as f32);
+            values.push(self.spline(field(p, "value")?)?);
+        }
+        let m = Multipoint::new(
+            coordinate,
+            min as f32,
+            max as f32,
+            locations,
+            values,
+            derivatives,
+        )?;
+        Ok(Spline::Multipoint(Box::new(m)))
+    }
+
+    /// Строит корни `noise_router` из записи `noise_settings`.
+    pub fn router(&mut self, settings: &Value) -> Result<Router> {
+        let r = field(settings, "noise_router")?;
+        let mut get = |key: &str| -> Result<NodeId> { self.function(field(r, key)?) };
+        Ok(Router {
+            barrier: get("barrier")?,
+            fluid_level_floodedness: get("fluid_level_floodedness")?,
+            fluid_level_spread: get("fluid_level_spread")?,
+            lava: get("lava")?,
+            temperature: get("temperature")?,
+            vegetation: get("vegetation")?,
+            continents: get("continents")?,
+            erosion: get("erosion")?,
+            depth: get("depth")?,
+            ridges: get("ridges")?,
+            preliminary_surface_level: get("preliminary_surface_level")?,
+            final_density: get("final_density")?,
+            vein_toggle: get("vein_toggle")?,
+            vein_ridged: get("vein_ridged")?,
+            vein_gap: get("vein_gap")?,
+        })
+    }
+}
+
+fn map_value(kind: MappedKind, x: f64) -> f64 {
+    match kind {
+        MappedKind::Abs => x.abs(),
+        MappedKind::Square => x * x,
+        MappedKind::Cube => x * x * x,
+        MappedKind::HalfNegative => {
+            if x > 0.0 {
+                x
+            } else {
+                x * 0.5
+            }
+        }
+        MappedKind::QuarterNegative => {
+            if x > 0.0 {
+                x
+            } else {
+                x * 0.25
+            }
+        }
+        MappedKind::Invert => 1.0 / x,
+        MappedKind::Squeeze => {
+            let c = clamp(x, -1.0, 1.0);
+            c / 2.0 - c * c * c / 24.0
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Шумы, привязанные к зерну
+// ---------------------------------------------------------------------------
+
+/// Старый смешанный шум рельефа (`old_blended_noise`).
+pub struct BlendedNoise {
+    min_limit: PerlinNoise,
+    max_limit: PerlinNoise,
+    main: PerlinNoise,
+    def: BlendedDef,
+    xz_multiplier: f64,
+    y_multiplier: f64,
+}
+
+impl BlendedNoise {
+    fn new<R: Random>(random: &mut R, def: BlendedDef) -> Self {
+        let min_limit = PerlinNoise::create_legacy_blended(random, 16);
+        let max_limit = PerlinNoise::create_legacy_blended(random, 16);
+        let main = PerlinNoise::create_legacy_blended(random, 8);
+        Self {
+            min_limit,
+            max_limit,
+            main,
+            def,
+            xz_multiplier: 684.412 * def.xz_scale,
+            y_multiplier: 684.412 * def.y_scale,
+        }
+    }
+
+    fn compute(&self, x: i32, y: i32, z: i32) -> f64 {
+        use crate::noise::wrap;
+        let limit_x = x as f64 * self.xz_multiplier;
+        let limit_y = y as f64 * self.y_multiplier;
+        let limit_z = z as f64 * self.xz_multiplier;
+        let main_x = limit_x / self.def.xz_factor;
+        let main_y = limit_y / self.def.y_factor;
+        let main_z = limit_z / self.def.xz_factor;
+        let limit_smear = self.y_multiplier * self.def.smear_scale_multiplier;
+        let main_smear = limit_smear / self.def.y_factor;
+        let mut blend_min = 0.0;
+        let mut blend_max = 0.0;
+        let mut main_value = 0.0;
+        let mut pow = 1.0;
+        for i in 0..8 {
+            if let Some(noise) = self.main.octave_noise(i) {
+                main_value += noise.noise_scaled(
+                    wrap(main_x * pow),
+                    wrap(main_y * pow),
+                    wrap(main_z * pow),
+                    main_smear * pow,
+                    main_y * pow,
+                ) / pow;
+            }
+            pow /= 2.0;
+        }
+        let factor = (main_value / 10.0 + 1.0) / 2.0;
+        let is_max = factor >= 1.0;
+        let is_min = factor <= 0.0;
+        pow = 1.0;
+        for i in 0..16 {
+            let wx = wrap(limit_x * pow);
+            let wy = wrap(limit_y * pow);
+            let wz = wrap(limit_z * pow);
+            let y_scale_pow = limit_smear * pow;
+            if !is_max {
+                if let Some(noise) = self.min_limit.octave_noise(i) {
+                    blend_min += noise.noise_scaled(wx, wy, wz, y_scale_pow, limit_y * pow) / pow;
+                }
+            }
+            if !is_min {
+                if let Some(noise) = self.max_limit.octave_noise(i) {
+                    blend_max += noise.noise_scaled(wx, wy, wz, y_scale_pow, limit_y * pow) / pow;
+                }
+            }
+            pow /= 2.0;
+        }
+        clamped_lerp(factor, blend_min / 512.0, blend_max / 512.0) / 128.0
+    }
+}
+
+/// Все шумы мира для одного зерна.
+pub struct Noises {
+    normal: Vec<NormalNoise>,
+    blended: Vec<BlendedNoise>,
+}
+
+impl Noises {
+    /// `legacy` — `legacy_random_source` из настроек шума (Нижний мир, Энд).
+    pub fn new(graph: &Graph, seed: i64, legacy: bool) -> Result<Self> {
+        let mut normal = Vec::with_capacity(graph.noises.len());
+        let mut blended = Vec::with_capacity(graph.blended.len());
+        if legacy {
+            let root = LegacyRandom::new(seed).fork_positional();
+            for def in &graph.noises {
+                normal.push(NormalNoise::create(
+                    &mut root.named(&def.id),
+                    def.first_octave,
+                    &def.amplitudes,
+                ));
+            }
+            for def in &graph.blended {
+                blended.push(BlendedNoise::new(&mut LegacyRandom::new(seed), *def));
+            }
+        } else {
+            let root = XoroshiroRandom::new(seed).fork_positional();
+            for def in &graph.noises {
+                normal.push(NormalNoise::create(
+                    &mut root.named(&def.id),
+                    def.first_octave,
+                    &def.amplitudes,
+                ));
+            }
+            for def in &graph.blended {
+                blended.push(BlendedNoise::new(
+                    &mut root.named("minecraft:terrain"),
+                    *def,
+                ));
+            }
+        }
+        if graph.nodes.iter().any(|n| matches!(n, Node::EndIslands)) {
+            return Err("end_islands пока не реализован".into());
+        }
+        Ok(Self { normal, blended })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Вычисление
+// ---------------------------------------------------------------------------
+
+impl Graph {
+    /// Значение узла в точке (аналог `compute(SinglePointContext)`).
+    pub fn compute(&self, noises: &Noises, id: NodeId, x: i32, y: i32, z: i32) -> f64 {
+        let ev = |n: NodeId| self.compute(noises, n, x, y, z);
+        match &self.nodes[id as usize] {
+            Node::Constant(c) => *c,
+            Node::Add(a, b) => {
+                let v1 = ev(*a);
+                v1 + ev(*b)
+            }
+            Node::Mul(a, b) => {
+                let v1 = ev(*a);
+                if v1 == 0.0 { 0.0 } else { v1 * ev(*b) }
+            }
+            Node::Min(a, b) => {
+                let v1 = ev(*a);
+                if v1 < self.min[*b as usize] {
+                    v1
+                } else {
+                    min_f64(v1, ev(*b))
+                }
+            }
+            Node::Max(a, b) => {
+                let v1 = ev(*a);
+                if v1 > self.max[*b as usize] {
+                    v1
+                } else {
+                    max_f64(v1, ev(*b))
+                }
+            }
+            Node::AddConst { input, arg } => ev(*input) + arg,
+            Node::MulConst { input, arg } => ev(*input) * arg,
+            Node::Mapped { kind, input } => map_value(*kind, ev(*input)),
+            Node::Clamp { input, min, max } => clamp(ev(*input), *min, *max),
+            Node::YGradient {
+                from_y,
+                to_y,
+                from_value,
+                to_value,
+            } => clamped_map(
+                y as f64,
+                *from_y as f64,
+                *to_y as f64,
+                *from_value,
+                *to_value,
+            ),
+            Node::Noise {
+                noise,
+                xz_scale,
+                y_scale,
+            } => noises.normal[*noise as usize].get_value(
+                x as f64 * xz_scale,
+                y as f64 * y_scale,
+                z as f64 * xz_scale,
+            ),
+            Node::Shift { kind, noise } => {
+                let (lx, ly, lz) = match kind {
+                    ShiftKind::Shift => (x as f64, y as f64, z as f64),
+                    ShiftKind::ShiftA => (x as f64, 0.0, z as f64),
+                    ShiftKind::ShiftB => (z as f64, x as f64, 0.0),
+                };
+                noises.normal[*noise as usize].get_value(lx * 0.25, ly * 0.25, lz * 0.25) * 4.0
+            }
+            Node::ShiftedNoise {
+                shift_x,
+                shift_y,
+                shift_z,
+                xz_scale,
+                y_scale,
+                noise,
+            } => {
+                let sx = x as f64 * xz_scale + ev(*shift_x);
+                let sy = y as f64 * y_scale + ev(*shift_y);
+                let sz = z as f64 * xz_scale + ev(*shift_z);
+                noises.normal[*noise as usize].get_value(sx, sy, sz)
+            }
+            Node::RangeChoice {
+                input,
+                min_inclusive,
+                max_exclusive,
+                in_range,
+                out_of_range,
+            } => {
+                let v = ev(*input);
+                if v >= *min_inclusive && v < *max_exclusive {
+                    ev(*in_range)
+                } else {
+                    ev(*out_of_range)
+                }
+            }
+            Node::IntervalSelect {
+                input,
+                thresholds,
+                functions,
+            } => {
+                let v = ev(*input);
+                for (i, t) in thresholds.iter().enumerate() {
+                    if v < *t {
+                        return ev(functions[i]);
+                    }
+                }
+                ev(*functions.last().unwrap())
+            }
+            Node::Spline(i) => {
+                let mut coord = |c: NodeId| ev(c) as f32;
+                self.splines[*i as usize].sample(&mut coord) as f64
+            }
+            Node::FindTopSurface {
+                density,
+                upper_bound,
+                lower_bound,
+                cell_height,
+            } => {
+                let top = floor(ev(*upper_bound) / *cell_height as f64).wrapping_mul(*cell_height);
+                if top <= *lower_bound {
+                    return *lower_bound as f64;
+                }
+                let mut by = top;
+                while by >= *lower_bound {
+                    if self.compute(noises, *density, x, by, z) > 0.0 {
+                        return by as f64;
+                    }
+                    by -= *cell_height;
+                }
+                *lower_bound as f64
+            }
+            Node::Marker { wrapped, .. } => ev(*wrapped),
+            Node::Reference(inner) => ev(*inner),
+            Node::BlendAlpha => 1.0,
+            Node::BlendOffset => 0.0,
+            Node::Beardifier => 0.0,
+            Node::BlendedNoise(i) => noises.blended[*i as usize].compute(x, y, z),
+            Node::EndIslands => unreachable!("Noises::new отклоняет end_islands"),
+        }
+    }
+}

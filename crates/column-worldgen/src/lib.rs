@@ -4,9 +4,13 @@
 //! декомпилированному коду (см. `docs/CLEAN_ROOM.md`). Корректность проверяется
 //! дифф-тестами против эталонного ванильного сервера.
 
+pub mod data;
+pub mod density;
+pub mod jmath;
 mod math;
 mod md5;
 pub mod noise;
 pub mod random;
+pub mod spline;
 
 pub use math::ln;

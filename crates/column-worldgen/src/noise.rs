@@ -189,6 +189,23 @@ pub fn wrap(x: f64) -> f64 {
     x - ((x / 33_554_432.0 + 0.5).floor() as i64) as f64 * 33_554_432.0
 }
 
+fn edge_sum(
+    present: impl Iterator<Item = bool>,
+    amplitudes: &[f64],
+    lowest_value_factor: f64,
+    noise_value: f64,
+) -> f64 {
+    let mut value = 0.0;
+    let mut value_factor = lowest_value_factor;
+    for (present, &amp) in present.zip(amplitudes) {
+        if present {
+            value += amp * noise_value * value_factor;
+        }
+        value_factor /= 2.0;
+    }
+    value
+}
+
 /// Сумма октав.
 #[derive(Clone)]
 pub struct PerlinNoise {
@@ -214,33 +231,77 @@ impl PerlinNoise {
                 levels.push(None);
             }
         }
-        let lowest_freq_input_factor = 2f64.powi(first_octave);
-        let lowest_freq_value_factor = 2f64.powi(n as i32 - 1) / (2f64.powi(n as i32) - 1.0);
+        Self::assemble(levels, amplitudes, first_octave)
+    }
+
+    /// «Старая» схема для BlendedNoise: октавы `-(n-1)..=0`, все амплитуды 1.
+    /// Слои берутся из одного генератора подряд: сначала нулевая октава, затем
+    /// всё более низкие частоты.
+    pub fn create_legacy_blended<R: Random>(random: &mut R, octaves: usize) -> Self {
+        let first_octave = 1 - octaves as i32;
+        let mut levels: Vec<Option<ImprovedNoise>> = (0..octaves).map(|_| None).collect();
+        for slot in levels.iter_mut().rev() {
+            *slot = Some(ImprovedNoise::new(random));
+        }
+        Self::assemble(levels, &vec![1.0; octaves], first_octave)
+    }
+
+    fn assemble(levels: Vec<Option<ImprovedNoise>>, amplitudes: &[f64], first_octave: i32) -> Self {
+        let n = amplitudes.len();
         let mut me = Self {
             levels,
             amplitudes: amplitudes.to_vec(),
-            lowest_freq_input_factor,
-            lowest_freq_value_factor,
+            lowest_freq_input_factor: 2f64.powi(first_octave),
+            lowest_freq_value_factor: 2f64.powi(n as i32 - 1) / (2f64.powi(n as i32) - 1.0),
             max_value: 0.0,
         };
         me.max_value = me.edge_value(2.0);
         me
     }
 
+    /// Максимум суммы октав. Зависит только от амплитуд, не от зерна.
+    pub fn max_value_of(amplitudes: &[f64]) -> f64 {
+        let n = amplitudes.len() as i32;
+        edge_sum(
+            amplitudes.iter().map(|&a| a != 0.0),
+            amplitudes,
+            2f64.powi(n - 1) / (2f64.powi(n) - 1.0),
+            2.0,
+        )
+    }
+
     pub fn max_value(&self) -> f64 {
         self.max_value
     }
 
+    /// То же, что `max_broken_value`, но только по амплитудам.
+    pub fn max_broken_value_of(amplitudes: &[f64], y_scale: f64) -> f64 {
+        let n = amplitudes.len() as i32;
+        edge_sum(
+            amplitudes.iter().map(|&a| a != 0.0),
+            amplitudes,
+            2f64.powi(n - 1) / (2f64.powi(n) - 1.0),
+            y_scale + 2.0,
+        )
+    }
+
+    /// Предел для «сломанного» значения (используется для границ BlendedNoise).
+    pub fn max_broken_value(&self, y_scale: f64) -> f64 {
+        self.edge_value(y_scale + 2.0)
+    }
+
+    /// Октава по индексу от самой высокой частоты (как `getOctaveNoise`).
+    pub fn octave_noise(&self, i: usize) -> Option<&ImprovedNoise> {
+        self.levels[self.levels.len() - 1 - i].as_ref()
+    }
+
     fn edge_value(&self, noise_value: f64) -> f64 {
-        let mut value = 0.0;
-        let mut value_factor = self.lowest_freq_value_factor;
-        for (level, &amp) in self.levels.iter().zip(&self.amplitudes) {
-            if level.is_some() {
-                value += amp * noise_value * value_factor;
-            }
-            value_factor /= 2.0;
-        }
-        value
+        edge_sum(
+            self.levels.iter().map(|l| l.is_some()),
+            &self.amplitudes,
+            self.lowest_freq_value_factor,
+            noise_value,
+        )
     }
 
     pub fn get_value(&self, x: f64, y: f64, z: f64) -> f64 {
@@ -280,6 +341,17 @@ impl NormalNoise {
     pub fn create<R: Random>(random: &mut R, first_octave: i32, amplitudes: &[f64]) -> Self {
         let first = PerlinNoise::create(random, first_octave, amplitudes);
         let second = PerlinNoise::create(random, first_octave, amplitudes);
+        let value_factor = Self::value_factor_of(amplitudes);
+        let max_value = (first.max_value() + second.max_value()) * value_factor;
+        Self {
+            value_factor,
+            first,
+            second,
+            max_value,
+        }
+    }
+
+    fn value_factor_of(amplitudes: &[f64]) -> f64 {
         let nonzero = || {
             amplitudes
                 .iter()
@@ -292,14 +364,13 @@ impl NormalNoise {
             .expect("нужна хотя бы одна ненулевая амплитуда");
         let max_octave = nonzero().max().unwrap();
         let span = (max_octave - min_octave) as i32;
-        let value_factor = 0.16666666666666666 / (0.1 * (1.0 + 1.0 / (span + 1) as f64));
-        let max_value = (first.max_value() + second.max_value()) * value_factor;
-        Self {
-            value_factor,
-            first,
-            second,
-            max_value,
-        }
+        0.16666666666666666 / (0.1 * (1.0 + 1.0 / (span + 1) as f64))
+    }
+
+    /// Максимум шума. Зависит только от амплитуд, не от зерна.
+    pub fn max_value_of(amplitudes: &[f64]) -> f64 {
+        let p = PerlinNoise::max_value_of(amplitudes);
+        (p + p) * Self::value_factor_of(amplitudes)
     }
 
     pub fn max_value(&self) -> f64 {

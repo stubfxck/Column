@@ -43,7 +43,8 @@
 - Оракул `tools/oracle` (Java) и эталонные данные `crates/column-worldgen/tests/golden`.
 - `random.rs`: Legacy, Xoroshiro128++, WorldgenRandom, позиционные фабрики, MD5. Совпадает с ванилью бит в бит.
 - `noise.rs`: ImprovedNoise, PerlinNoise, NormalNoise. Совпадает с ванилью бит в бит.
+- `density.rs`, `spline.rs`, `data.rs`, `jmath.rs`: граф density functions из JSON ванили, сплайны в f32, привязка шумов к зерну, BlendedNoise. Весь `noise_router` Overworld (границы и значения 15 корней, 3 зерна, 120 точек) совпадает с ванилью бит в бит.
 
 ## Дальше
-1. Загрузчик данных ванили из `reference/vanilla-data` (JSON в структуры), затем density functions.
+1. Мозаика чанка (`NoiseChunk`): интерполяция и кэши (`specs/noise-chunk.md`), затем аквиферы и жилы руды. EndIslands (Simplex) и легаси-шумы Нижнего мира.
 2. Таблица `Mth.sin`/`cos` и сверка с эталоном (нужна для карверов).

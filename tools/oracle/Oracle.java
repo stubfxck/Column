@@ -5,7 +5,17 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.HolderGetter;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.server.Bootstrap;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.levelgen.DensityFunction;
+import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.levelgen.NoiseRouter;
+import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.PositionalRandomFactory;
@@ -213,6 +223,37 @@ public class Oracle {
       }
    }
 
+   /** Значения корневых density functions роутера Overworld в точках, без интерполяции чанка. */
+   static void density() {
+      SharedConstants.tryDetectVersion();
+      Bootstrap.bootStrap();
+      HolderLookup.Provider lookup = VanillaRegistries.createLookup();
+      NoiseGeneratorSettings settings = lookup.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
+      HolderGetter<NormalNoise.NoiseParameters> noises = lookup.lookupOrThrow(Registries.NOISE);
+      Random gen = new Random(99L);
+      int[][] pts = new int[120][];
+      for (int i = 0; i < pts.length; i++) {
+         int range = i < 60 ? 3000 : 60000;
+         pts[i] = new int[]{gen.nextInt(range * 2) - range, gen.nextInt(384 + 64) - 64, gen.nextInt(range * 2) - range};
+      }
+
+      List<Long> pl = new ArrayList<>();
+      for (int[] p : pts) for (int c : p) pl.add((long)c);
+      emit("dfpoints", pl);
+      for (long seed : new long[]{0L, 12345L, -987654321L}) {
+         NoiseRouter r = RandomState.create(settings, noises, seed).router();
+         String[] names = {"barrier", "floodedness", "spread", "lava", "temperature", "vegetation", "continents", "erosion", "depth", "ridges", "surface", "final", "vein_toggle", "vein_ridged", "vein_gap"};
+         DensityFunction[] fns = {r.barrierNoise(), r.fluidLevelFloodednessNoise(), r.fluidLevelSpreadNoise(), r.lavaNoise(), r.temperature(), r.vegetation(), r.continents(), r.erosion(), r.depth(), r.ridges(), r.preliminarySurfaceLevel(), r.finalDensity(), r.veinToggle(), r.veinRidged(), r.veinGap()};
+         for (int f = 0; f < fns.length; f++) {
+            List<Long> v = new ArrayList<>();
+            v.add(bits(fns[f].minValue()));
+            v.add(bits(fns[f].maxValue()));
+            for (int[] p : pts) v.add(bits(fns[f].compute(new DensityFunction.SinglePointContext(p[0], p[1], p[2]))));
+            emit("density " + seed + " " + names[f], v);
+         }
+      }
+   }
+
    public static void main(String[] args) throws IOException {
       Path dir = Path.of(args[0]);
       Files.createDirectories(dir);
@@ -221,5 +262,8 @@ public class Oracle {
       OUT.setLength(0);
       noises();
       Files.writeString(dir.resolve("noise.txt"), OUT.toString());
+      OUT.setLength(0);
+      density();
+      Files.writeString(dir.resolve("density.txt"), OUT.toString());
    }
 }

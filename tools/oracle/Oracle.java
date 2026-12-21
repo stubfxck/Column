@@ -148,7 +148,7 @@ public class Oracle {
    static void lnStress() {
       RandomSource r = new XoroshiroRandomSource(777L);
       List<Long> v = new ArrayList<>();
-      for (int i = 0; i < 4000; i++) {
+      for (int i = 0; i < 1500; i++) {
          double x = i % 4 == 0 ? r.nextDouble() * 1e-3 : r.nextDouble();
          v.add(x == 0.0 ? 0L : bits(Math.log(x)));
       }
@@ -254,6 +254,59 @@ public class Oracle {
       }
    }
 
+   static void paramLines(String tag, net.minecraft.world.level.biome.Climate.ParameterList<net.minecraft.resources.ResourceKey<net.minecraft.world.level.biome.Biome>> list) {
+      long fp = 0;
+      int n = 0;
+      for (var p : list.values()) {
+         var pt = p.getFirst();
+         fp = fp * 1000003L + p.getSecond().identifier().getPath().hashCode();
+         for (var par : new net.minecraft.world.level.biome.Climate.Parameter[]{pt.temperature(), pt.humidity(), pt.continentalness(), pt.erosion(), pt.depth(), pt.weirdness()}) {
+            fp = fp * 1000003L + par.min();
+            fp = fp * 1000003L + par.max();
+         }
+         fp = fp * 1000003L + pt.offset();
+         if (++n % 100 == 0 || n == list.values().size()) {
+            OUT.append(tag).append(' ').append(n).append(' ').append(fp).append('\n');
+         }
+      }
+   }
+
+   /** Таблицы параметров биомов и результаты поиска (в том числе по настоящему сэмплеру). */
+   static void biomes() {
+      SharedConstants.tryDetectVersion();
+      Bootstrap.bootStrap();
+      var presets = net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList.knownPresets();
+      var overworld = presets.get(net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD);
+      var nether = presets.get(net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList.Preset.NETHER);
+      paramLines("p", overworld);
+      paramLines("n", nether);
+      Random gen = new Random(5L);
+      for (int i = 0; i < 1500; i++) {
+         long[] v = new long[6];
+         for (int k = 0; k < 6; k++) v[k] = gen.nextInt(24001) - 12000;
+         v[4] = gen.nextInt(13001) - 1000;
+         var t = new net.minecraft.world.level.biome.Climate.TargetPoint(v[0], v[1], v[2], v[3], v[4], v[5]);
+         OUT.append("a");
+         for (long x : v) OUT.append(' ').append(x);
+         OUT.append(' ').append(overworld.findValue(t).identifier().getPath()).append('\n');
+      }
+      HolderLookup.Provider lookup = VanillaRegistries.createLookup();
+      NoiseGeneratorSettings settings = lookup.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
+      HolderGetter<NormalNoise.NoiseParameters> noises = lookup.lookupOrThrow(Registries.NOISE);
+      Random pos = new Random(6L);
+      for (long seed : new long[]{0L, 12345L, -987654321L}) {
+         var sampler = RandomState.create(settings, noises, seed).sampler();
+         for (int i = 0; i < 700; i++) {
+            int qx = pos.nextInt(10001) - 5000;
+            int qy = pos.nextInt(97) - 16;
+            int qz = pos.nextInt(10001) - 5000;
+            var t = sampler.sample(qx, qy, qz);
+            OUT.append("b ").append(seed).append(' ').append(qx).append(' ').append(qy).append(' ').append(qz).append(' ')
+               .append(overworld.findValue(t).identifier().getPath()).append('\n');
+         }
+      }
+   }
+
    /** Подкласс только ради доступа к protected-методу. */
    static class OracleChunk extends net.minecraft.world.level.levelgen.NoiseChunk {
       OracleChunk(int cellCountXZ, RandomState rs, int minX, int minZ,
@@ -347,5 +400,8 @@ public class Oracle {
       OUT.setLength(0);
       chunks();
       Files.writeString(dir.resolve("chunks.txt"), OUT.toString());
+      OUT.setLength(0);
+      biomes();
+      Files.writeString(dir.resolve("biomes.txt"), OUT.toString());
    }
 }

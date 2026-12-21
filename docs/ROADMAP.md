@@ -45,7 +45,8 @@
 - `noise.rs`: ImprovedNoise, PerlinNoise, NormalNoise. Совпадает с ванилью бит в бит.
 - `noise_chunk.rs`: стадия noise целиком (интерполяция, flat_cache, аквиферы, жилы руды), 24 чанка на 3 зёрнах совпадают с ванилью побайтово (`tests/noise_chunk.rs`, `specs/noise-stage.md`).
 - `density.rs`, `spline.rs`, `data.rs`, `jmath.rs`: граф density functions из JSON ванили, сплайны в f32, привязка шумов к зерну, BlendedNoise. Весь `noise_router` Overworld (границы и значения 15 корней, 3 зерна, 120 точек) совпадает с ванилью бит в бит.
+- `climate.rs`, `overworld_biomes.rs`, `biome_source.rs`: квантование, R-дерево поиска, таблица параметров Overworld (7594 записи) и Нижнего мира, сэмплер климата. Таблицы, поиск и биомы по сэмплеру совпадают с ванилью (`tests/biomes.rs`, `specs/biomes.md`).
 
 ## Дальше
-1. Биомы: Climate (multi-noise), параметры из `reference/vanilla-data`, BiomeSource; затем поверхностные правила (`SurfaceSystem`), карверы.
+1. Поверхностные правила (`SurfaceSystem`, `SurfaceRules`), затем карверы.
 2. Таблица `Mth.sin`/`cos` и сверка с эталоном (нужна для карверов).

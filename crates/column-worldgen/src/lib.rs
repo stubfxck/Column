@@ -4,6 +4,8 @@
 //! декомпилированному коду (см. `docs/CLEAN_ROOM.md`). Корректность проверяется
 //! дифф-тестами против эталонного ванильного сервера.
 
+pub mod biome_source;
+pub mod climate;
 pub mod data;
 pub mod density;
 pub mod jmath;
@@ -11,6 +13,7 @@ mod math;
 mod md5;
 pub mod noise;
 pub mod noise_chunk;
+pub mod overworld_biomes;
 pub mod random;
 pub mod spline;
 

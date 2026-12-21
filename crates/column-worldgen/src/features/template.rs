@@ -46,7 +46,7 @@ impl Rotation {
     }
 
     /// `Rotation.getRandom`.
-    pub fn random(random: &mut FRandom) -> Self {
+    pub fn random(random: &mut impl Random) -> Self {
         Self::ALL[random.next_int_bounded(4) as usize]
     }
 
@@ -74,6 +74,54 @@ impl Rotation {
     fn transform(self, p: Pos) -> Pos {
         let (x, z) = self.rotate_xz((p.0, p.2));
         (x, p.1, z)
+    }
+}
+
+/// `Mirror`: порядок значений как у `Mirror.values()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mirror {
+    None,
+    LeftRight,
+    FrontBack,
+}
+
+impl Mirror {
+    pub const ALL: [Mirror; 3] = [Mirror::None, Mirror::LeftRight, Mirror::FrontBack];
+}
+
+/// `StructureTemplate.transform(BlockPos, Mirror, Rotation, pivot)`.
+pub fn transform_pos(pos: Pos, mirror: Mirror, rotation: Rotation, pivot: Pos) -> Pos {
+    let (mut x, y, mut z) = pos;
+    match mirror {
+        Mirror::LeftRight => z = -z,
+        Mirror::FrontBack => x = -x,
+        Mirror::None => {}
+    }
+    let (px, pz) = (pivot.0, pivot.2);
+    match rotation {
+        Rotation::Counterclockwise90 => (px - pz + z, y, px + pz - x),
+        Rotation::Clockwise90 => (px + pz - z, y, pz - px + x),
+        Rotation::Clockwise180 => (px + px - x, y, pz + pz - z),
+        Rotation::None => (x, y, z),
+    }
+}
+
+/// `StructureTemplate.getZeroPositionWithTransform` с зеркалом.
+pub fn zero_position_with_transform(
+    zero: Pos,
+    mirror: Mirror,
+    rotation: Rotation,
+    size_x: i32,
+    size_z: i32,
+) -> Pos {
+    let (sx, sz) = (size_x - 1, size_z - 1);
+    let mirror_dx = if mirror == Mirror::FrontBack { sx } else { 0 };
+    let mirror_dz = if mirror == Mirror::LeftRight { sz } else { 0 };
+    match rotation {
+        Rotation::Counterclockwise90 => (zero.0 + mirror_dz, zero.1, zero.2 + sx - mirror_dx),
+        Rotation::Clockwise90 => (zero.0 + sz - mirror_dz, zero.1, zero.2 + mirror_dx),
+        Rotation::Clockwise180 => (zero.0 + sx - mirror_dx, zero.1, zero.2 + sz - mirror_dz),
+        Rotation::None => (zero.0 + mirror_dx, zero.1, zero.2 + mirror_dz),
     }
 }
 
@@ -350,6 +398,35 @@ impl Template {
             Rotation::Counterclockwise90 => (zero.0, zero.1, zero.2 + sx),
             Rotation::Clockwise90 => (zero.0 + sz, zero.1, zero.2),
             Rotation::Clockwise180 => (zero.0 + sx, zero.1, zero.2 + sz),
+        }
+    }
+
+    /// `getBoundingBox(position, rotation, pivot, mirror)`.
+    pub fn bounding_box_with(
+        &self,
+        position: Pos,
+        rotation: Rotation,
+        pivot: Pos,
+        mirror: Mirror,
+    ) -> Bounds {
+        let a = transform_pos((0, 0, 0), mirror, rotation, pivot);
+        let b = transform_pos(
+            (self.size.0 - 1, self.size.1 - 1, self.size.2 - 1),
+            mirror,
+            rotation,
+            pivot,
+        );
+        Bounds {
+            min: (
+                a.0.min(b.0) + position.0,
+                a.1.min(b.1) + position.1,
+                a.2.min(b.2) + position.2,
+            ),
+            max: (
+                a.0.max(b.0) + position.0,
+                a.1.max(b.1) + position.1,
+                a.2.max(b.2) + position.2,
+            ),
         }
     }
 

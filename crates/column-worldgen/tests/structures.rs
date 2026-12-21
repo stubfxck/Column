@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use column_worldgen::biome_source::{ClimateSampler, MultiNoiseBiomes};
 use column_worldgen::climate::Searcher;
 use column_worldgen::data::DataDir;
+use column_worldgen::features::level::BlockData;
 use column_worldgen::noise_chunk::WorldNoise;
 use column_worldgen::random::java_string_hash;
 use column_worldgen::structure::placement::{Kind, StructureSets};
@@ -161,6 +162,7 @@ fn starts_match_vanilla() {
         .trim()
         .parse()
         .unwrap();
+    let block_data = BlockData::load(&data).unwrap();
     let biomes = MultiNoiseBiomes::overworld();
     let possible: BTreeSet<String> = biomes
         .list()
@@ -179,7 +181,7 @@ fn starts_match_vanilla() {
     let mut checked = 0;
     for seed in seeds {
         let world = WorldNoise::new(&data, "minecraft:overworld", seed).unwrap();
-        let generator = Generator::new(&world, &biomes, seed);
+        let generator = Generator::new(&world, &biomes, seed, &data, &block_data);
         let mut sets = StructureSets::load(&data, seed, &possible).unwrap();
         {
             let sampler = ClimateSampler::new(&world.graph, &world.noises, world.router);
@@ -281,6 +283,7 @@ fn forced_starts_match_vanilla() {
         env!("CARGO_MANIFEST_DIR")
     );
     let text = std::fs::read_to_string(path).unwrap();
+    let block_data = BlockData::load(&data).unwrap();
     let biomes = MultiNoiseBiomes::overworld();
     let mut seeds: Vec<i64> = Vec::new();
     // Сетка по структуре: `fgrid <зерно> <id> : радиус шаг`.
@@ -323,7 +326,7 @@ fn forced_starts_match_vanilla() {
     let mut checked = 0;
     for seed in seeds {
         let world = WorldNoise::new(&data, "minecraft:overworld", seed).unwrap();
-        let generator = Generator::new(&world, &biomes, seed);
+        let generator = Generator::new(&world, &biomes, seed, &data, &block_data);
         let mut want = std::collections::BTreeMap::new();
         for line in text.lines().filter(|l| l.starts_with("fstart ")) {
             let (head, vals) = line.split_once(" :").unwrap();

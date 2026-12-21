@@ -1,6 +1,7 @@
 //! Части структур (`StructurePiece`).
 
 use super::bbox::{BoundingBox, Dir};
+use crate::features::template::{Mirror, Rotation, Template};
 
 /// Часть структуры: общая часть (`StructurePiece`) и данные вида.
 #[derive(Debug, Clone)]
@@ -23,6 +24,30 @@ pub enum PieceData {
         height: i32,
         depth: i32,
         height_position: i32,
+    },
+    /// `TemplateStructurePiece`: шаблон, позиция и параметры размещения.
+    Template {
+        id: String,
+        position: (i32, i32, i32),
+        rotation: Rotation,
+        mirror: Mirror,
+        pivot: (i32, i32, i32),
+        extra: TemplateExtra,
+    },
+}
+
+/// Особенности конкретного вида части на основе шаблона.
+#[derive(Debug, Clone)]
+pub enum TemplateExtra {
+    Igloo,
+    Shipwreck {
+        beached: bool,
+        height_adjusted: bool,
+    },
+    OceanRuin {
+        integrity: f32,
+        cold: bool,
+        large: bool,
     },
 }
 
@@ -66,6 +91,36 @@ impl Piece {
                 height,
                 depth,
                 height_position: -1,
+            },
+        }
+    }
+
+    /// `TemplateStructurePiece`: границы по шаблону, ориентация — север.
+    #[allow(clippy::too_many_arguments)]
+    pub fn template(
+        kind: &'static str,
+        gen_depth: i32,
+        template: &Template,
+        id: &str,
+        position: (i32, i32, i32),
+        rotation: Rotation,
+        mirror: Mirror,
+        pivot: (i32, i32, i32),
+        extra: TemplateExtra,
+    ) -> Self {
+        let b = template.bounding_box_with(position, rotation, pivot, mirror);
+        Self {
+            kind,
+            bbox: BoundingBox::new(b.min.0, b.min.1, b.min.2, b.max.0, b.max.1, b.max.2),
+            orientation: Some(Dir::North),
+            gen_depth,
+            data: PieceData::Template {
+                id: id.to_string(),
+                position,
+                rotation,
+                mirror,
+                pivot,
+                extra,
             },
         }
     }

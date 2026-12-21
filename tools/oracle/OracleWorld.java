@@ -25,6 +25,9 @@ import net.minecraft.world.level.levelgen.synth.NormalNoise;
 final class OracleWorld {
    private static boolean booted;
 
+   /** Биомы из реестров с привязанными тегами (структурам нужны теги биомов). */
+   static boolean taggedBiomes;
+
    final long seed;
    final HolderLookup.Provider lookup;
    final net.minecraft.core.Holder<NoiseGeneratorSettings> settingsHolder;
@@ -43,6 +46,8 @@ final class OracleWorld {
    final Climate.Sampler sampler;
    final BiomeManager manager;
    final int seaLevel;
+   /** Старты структур для бороды (если заданы, стадия noise идёт с настоящим `Beardifier`). */
+   net.minecraft.world.level.StructureManager beardSource;
 
    record Gen(ProtoChunk chunk, BlockState[] afterSurface, BlockState[] afterCarvers, Oracle.Filled filled) {}
 
@@ -67,7 +72,7 @@ final class OracleWorld {
       settings = settingsHolder.value();
       noises = lookup.lookupOrThrow(Registries.NOISE);
       ns = settings.noiseSettings();
-      biomeKeys = lookup.lookupOrThrow(Registries.BIOME);
+      biomeKeys = taggedBiomes ? StructureOracle.registries().lookupOrThrow(Registries.BIOME) : lookup.lookupOrThrow(Registries.BIOME);
       var biomeRegistry = new net.minecraft.core.MappedRegistry<net.minecraft.world.level.biome.Biome>(Registries.BIOME, com.mojang.serialization.Lifecycle.stable());
       biomeKeys.listElements().forEach(h -> biomeRegistry.register(h.key(), h.value(), net.minecraft.core.RegistrationInfo.BUILT_IN));
       biomeRegistry.freeze();
@@ -137,7 +142,9 @@ final class OracleWorld {
 
    /** Стадии noise, surface и carvers одного чанка настоящим кодом. */
    Gen generate(int cx, int cz) {
-      var filled = Oracle.fillChunk(rs, settings, picker, cx, cz);
+      var beard = beardSource == null ? net.minecraft.world.level.levelgen.Beardifier.EMPTY
+         : net.minecraft.world.level.levelgen.Beardifier.forStructuresInChunk(beardSource, new ChunkPos(cx, cz));
+      var filled = Oracle.fillChunk(rs, settings, picker, cx, cz, beard);
       var chunk = new ProtoChunk(new ChunkPos(cx, cz), UpgradeData.EMPTY, heightAccessor, factory, null);
       chunk.setPersistedStatus(ChunkStatus.SURFACE);
       BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();

@@ -166,6 +166,12 @@ final class StructureOracle {
       }
 
       @Override
+      public java.util.List<net.minecraft.world.level.levelgen.structure.StructureStart> startsForStructure(net.minecraft.core.SectionPos pos,
+            net.minecraft.world.level.levelgen.structure.Structure structure) {
+         return startsForStructure(pos.chunk(), s -> s == structure);
+      }
+
+      @Override
       public java.util.List<net.minecraft.world.level.levelgen.structure.StructureStart> startsForStructure(ChunkPos pos,
             java.util.function.Predicate<net.minecraft.world.level.levelgen.structure.Structure> matcher) {
          var out = new ArrayList<net.minecraft.world.level.levelgen.structure.StructureStart>();

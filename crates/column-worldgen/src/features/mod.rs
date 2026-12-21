@@ -1,5 +1,6 @@
 //! Стадия FEATURES: декорация мира (руды, растения, деревья…) поверх сгенерированных чанков.
 
+pub mod block_shape;
 pub mod climate;
 pub mod coral;
 pub mod feature;
@@ -43,6 +44,20 @@ use providers::Vertical;
 
 /// Генератор для декорирования, общий для всех областей.
 pub type FRandom = WorldgenRandom<XoroshiroRandom>;
+
+/// Число шагов генерации (`GenerationStep.Decoration`).
+pub const STRUCTURE_STEPS: usize = 11;
+
+/// Размещение структур внутри `applyBiomeDecoration`: вызывается перед фичами каждого шага.
+pub trait StructurePass {
+    fn place_step(
+        &mut self,
+        level: &mut FeatureLevel,
+        random: &mut FRandom,
+        decoration_seed: i64,
+        step: usize,
+    );
+}
 
 /// Размещённые фичи по шагам в ванильном порядке и данные биомов.
 pub struct Decorator {
@@ -182,8 +197,18 @@ impl Decorator {
         feature.place(&self.shared, level, random, origin)
     }
 
-    /// `ChunkGenerator.applyBiomeDecoration` для центрального чанка области.
+    /// `ChunkGenerator.applyBiomeDecoration` без структур.
     pub fn decorate(&self, level: &mut FeatureLevel) {
+        self.decorate_with(level, None);
+    }
+
+    /// `ChunkGenerator.applyBiomeDecoration` для центрального чанка области: на каждом шаге
+    /// сначала структуры (`pass`), затем фичи.
+    pub fn decorate_with(
+        &self,
+        level: &mut FeatureLevel,
+        mut pass: Option<&mut dyn StructurePass>,
+    ) {
         let (cx, cz) = level.center();
         let (ox, oz) = (cx * 16, cz * 16);
         let origin = (ox, self.vert.min_y, oz);
@@ -212,7 +237,14 @@ impl Decorator {
             .into_iter()
             .filter_map(|b| self.biome_steps.get(full_id(b).as_str()))
             .collect();
-        for (step, features) in self.steps.iter().enumerate() {
+        let step_count = self.steps.len().max(STRUCTURE_STEPS);
+        for step in 0..step_count {
+            if let Some(pass) = pass.as_deref_mut() {
+                pass.place_step(level, &mut random, decoration_seed, step);
+            }
+            let Some(features) = self.steps.get(step) else {
+                continue;
+            };
             let mut this_step = BTreeSet::new();
             for steps in &possible {
                 if let Some(list) = steps.get(step) {

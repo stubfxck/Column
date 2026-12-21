@@ -203,6 +203,11 @@ pub struct ChunkData {
     pub post_process: Vec<Vec<u16>>,
     /// Отложенные тики блоков (`ProtoChunk.getBlockTicks`): позиция и номер блока.
     pub block_ticks: std::collections::HashSet<(i32, i32, i32, u32)>,
+    /// Таблицы добычи блоков-сущностей: позиция → (таблица, зерно).
+    pub loot: std::collections::HashMap<(i32, i32, i32), (String, i64)>,
+    /// Данные блоков-сущностей из шаблонов построек: позиция → NBT.
+    pub block_entity_nbt:
+        std::collections::HashMap<(i32, i32, i32), std::sync::Arc<crate::nbt::Tag>>,
 }
 
 impl ChunkData {
@@ -221,6 +226,8 @@ impl ChunkData {
             non_air,
             post_process: vec![Vec::new(); blocks_len >> 12],
             block_ticks: std::collections::HashSet::new(),
+            loot: std::collections::HashMap::new(),
+            block_entity_nbt: std::collections::HashMap::new(),
         };
         for col in 0..256 {
             c.heights[0][col] = c.scan(Heightmap::WorldSurfaceWg, col, data, min_y);
@@ -253,6 +260,12 @@ impl ChunkData {
 }
 
 impl BlockData {
+    /// Состояние воздуха любого вида (`BlockState.isAir`).
+    #[inline]
+    pub fn is_air_state(&self, state: StateId) -> bool {
+        self.has(state, flag::AIR)
+    }
+
     /// Блок-лист (`LeavesBlock` и наследники).
     #[inline]
     pub fn is_leaves(&self, state: StateId) -> bool {
@@ -462,6 +475,31 @@ impl FeatureLevel<'_> {
 }
 
 impl FeatureLevel<'_> {
+    /// В позиции стоит блок с `RandomizableContainer` (`getBlockEntity(pos) instanceof RandomizableContainer`).
+    pub fn has_randomizable_container(&self, pos: (i32, i32, i32)) -> bool {
+        let state = self.get(pos.0, pos.1, pos.2);
+        crate::features::template::is_randomizable_container(self.data.reg.name(state))
+    }
+
+    /// `RandomizableContainer.setLootTable(table, seed)` у блока-сущности в позиции.
+    pub fn set_loot_table(&mut self, pos: (i32, i32, i32), table: &str, seed: i64) {
+        if !self.has_randomizable_container(pos) {
+            return;
+        }
+        let idx = self.chunk_index(pos.0 >> 4, pos.2 >> 4);
+        self.chunks[idx].loot.insert(pos, (table.to_string(), seed));
+    }
+
+    /// Данные блока-сущности, загруженные из шаблона (`loadWithComponents`).
+    pub fn set_block_entity_nbt(
+        &mut self,
+        pos: (i32, i32, i32),
+        nbt: std::sync::Arc<crate::nbt::Tag>,
+    ) {
+        let idx = self.chunk_index(pos.0 >> 4, pos.2 >> 4);
+        self.chunks[idx].block_entity_nbt.insert(pos, nbt);
+    }
+
     /// `scheduleTick(pos, block, delay)`: тик хранится в чанке, пока не будет обработан.
     pub fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, block: u32) {
         let idx = self.chunk_index(x >> 4, z >> 4);

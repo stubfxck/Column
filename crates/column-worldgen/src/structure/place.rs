@@ -1,0 +1,408 @@
+//! Размещение частей структур в чанке: `StructureStart.placeInChunk` и `StructurePiece.postProcess`.
+//!
+//! Часть может менять своё состояние при размещении (положение шаблона, ограничивающий объём,
+//! признак «высота подогнана»), и следующие чанки той же структуры видят уже изменённое. Поэтому
+//! размещение идёт над «живой» копией частей, а старт, по которому считаются ссылки и борода,
+//! остаётся таким, каким был создан.
+
+use super::bbox::BoundingBox;
+use super::generate::Generator;
+use super::piece::{Piece, PieceData, TemplateExtra};
+use crate::features::FRandom;
+use crate::features::level::{BlockData, FeatureLevel, Heightmap};
+use crate::features::template::{PlaceSettings, Processor, Rotation, Template, set_block};
+use crate::random::Random;
+
+type Pos = (i32, i32, i32);
+
+/// Что нужно размещению от мира: шаблоны и таблицы блоков.
+pub struct PlaceEnv<'a, 'g> {
+    pub generator: &'a Generator<'g>,
+    pub blocks: &'a BlockData,
+}
+
+/// `StructureStart.placeInChunk`: части, пересекающие записываемую область чанка, по порядку.
+pub fn place_in_chunk(
+    pieces: &mut [Piece],
+    env: &PlaceEnv,
+    level: &mut FeatureLevel,
+    random: &mut FRandom,
+    chunk: (i32, i32),
+) {
+    if pieces.is_empty() {
+        return;
+    }
+    // `getWritableArea`: чанк по горизонтали, по вертикали от `minY + 1` до верха мира.
+    let min_y = level.min_y();
+    let chunk_bb = BoundingBox::new(
+        chunk.0 * 16,
+        min_y + 1,
+        chunk.1 * 16,
+        chunk.0 * 16 + 15,
+        level.max_y(),
+        chunk.1 * 16 + 15,
+    );
+    let first = pieces[0].bbox;
+    let center = first.center();
+    let reference = (center.0, first.min_y, center.2);
+    for piece in pieces.iter_mut() {
+        if piece.bbox.intersects(&chunk_bb) {
+            post_process(piece, env, level, random, &chunk_bb, reference);
+        }
+    }
+}
+
+fn post_process(
+    piece: &mut Piece,
+    env: &PlaceEnv,
+    level: &mut FeatureLevel,
+    random: &mut FRandom,
+    chunk_bb: &BoundingBox,
+    reference: Pos,
+) {
+    match piece.kind {
+        "btp" => buried_treasure(piece, level, random, chunk_bb),
+        "shipwreck" => shipwreck(piece, env, level, random, chunk_bb, reference),
+        // Остальные части ещё не портированы: пока они ничего не строят.
+        _ => {}
+    }
+}
+
+fn is_block(level: &FeatureLevel, state: u16, name: &str) -> bool {
+    level.data.reg.name(state) == name
+}
+
+fn is_liquid_block(level: &FeatureLevel, state: u16) -> bool {
+    is_block(level, state, "minecraft:water") || is_block(level, state, "minecraft:lava")
+}
+
+/// `Direction.values()`: вниз, вверх, север, юг, запад, восток.
+const DIRECTIONS: [Pos; 6] = [
+    (0, -1, 0),
+    (0, 1, 0),
+    (0, 0, -1),
+    (0, 0, 1),
+    (-1, 0, 0),
+    (1, 0, 0),
+];
+
+/// `StructurePiece.reorient`: сундук поворачивается лицом от стены.
+fn reorient_chest(level: &FeatureLevel, pos: Pos, chest: u16) -> u16 {
+    use crate::features::level::flag;
+    const HORIZONTAL: [(&str, Pos); 4] = [
+        ("north", (0, 0, -1)),
+        ("east", (1, 0, 0)),
+        ("south", (0, 0, 1)),
+        ("west", (-1, 0, 0)),
+    ];
+    let data = level.data;
+    let at = |d: Pos| level.get(pos.0 + d.0, pos.1 + d.1, pos.2 + d.2);
+    let solid = |d: Pos| data.has(at(d), flag::SOLID_RENDER);
+    let mut solid_neighbor: Option<usize> = None;
+    for (i, (_, d)) in HORIZONTAL.iter().enumerate() {
+        if is_block(level, at(*d), "minecraft:chest") {
+            return chest;
+        }
+        if solid(*d) {
+            if solid_neighbor.is_some() {
+                solid_neighbor = None;
+                break;
+            }
+            solid_neighbor = Some(i);
+        }
+    }
+    let set = |facing: usize| {
+        data.reg
+            .with_property(chest, "facing", HORIZONTAL[facing].0)
+            .unwrap_or(chest)
+    };
+    if let Some(i) = solid_neighbor {
+        return set((i + 2) % 4);
+    }
+    // Лицо по умолчанию — север.
+    let mut dir = data
+        .reg
+        .property(chest, "facing")
+        .and_then(|f| HORIZONTAL.iter().position(|(n, _)| *n == f))
+        .unwrap_or(0);
+    if solid(HORIZONTAL[dir].1) {
+        dir = (dir + 2) % 4;
+    }
+    if solid(HORIZONTAL[dir].1) {
+        dir = (dir + 1) % 4;
+    }
+    if solid(HORIZONTAL[dir].1) {
+        dir = (dir + 2) % 4;
+    }
+    set(dir)
+}
+
+/// `StructurePiece.createChest(level, chunkBB, random, pos, lootTable, null)`.
+pub fn create_chest(
+    level: &mut FeatureLevel,
+    chunk_bb: &BoundingBox,
+    random: &mut FRandom,
+    pos: Pos,
+    loot_table: &str,
+) -> bool {
+    if !chunk_bb.is_inside(pos.0, pos.1, pos.2) {
+        return false;
+    }
+    let existing = level.get(pos.0, pos.1, pos.2);
+    if is_block(level, existing, "minecraft:chest") {
+        return false;
+    }
+    let chest = level
+        .data
+        .reg
+        .default_state("minecraft:chest")
+        .expect("в данных нет сундука");
+    let state = reorient_chest(level, pos, chest);
+    set_block(level, pos, state, 2);
+    level.set_loot_table(pos, loot_table, random.next_long());
+    true
+}
+
+/// `BuriedTreasurePieces.BuriedTreasurePiece.postProcess`.
+fn buried_treasure(
+    piece: &mut Piece,
+    level: &mut FeatureLevel,
+    random: &mut FRandom,
+    chunk_bb: &BoundingBox,
+) {
+    let (min_x, min_z) = (piece.bbox.min_x, piece.bbox.min_z);
+    let y = level.height(Heightmap::OceanFloorWg, min_x, min_z);
+    let mut pos = (min_x, y, min_z);
+    let sand = level
+        .data
+        .reg
+        .default_state("minecraft:sand")
+        .expect("в данных нет песка");
+    while pos.1 > level.min_y() {
+        let current = level.get(pos.0, pos.1, pos.2);
+        let below = level.get(pos.0, pos.1 - 1, pos.2);
+        if ["sandstone", "stone", "andesite", "granite", "diorite"]
+            .iter()
+            .any(|n| is_block(level, below, &format!("minecraft:{n}")))
+        {
+            let air = |level: &FeatureLevel, s: u16| level.data.is_air_state(s);
+            let soft = if !air(level, current) && !is_liquid_block(level, current) {
+                current
+            } else {
+                sand
+            };
+            for d in DIRECTIONS {
+                let rel = (pos.0 + d.0, pos.1 + d.1, pos.2 + d.2);
+                let rel_state = level.get(rel.0, rel.1, rel.2);
+                if air(level, rel_state) || is_liquid_block(level, rel_state) {
+                    let below_rel = level.get(rel.0, rel.1 - 1, rel.2);
+                    if (air(level, below_rel) || is_liquid_block(level, below_rel))
+                        && d != (0, 1, 0)
+                    {
+                        set_block(level, rel, below, 3);
+                    } else {
+                        set_block(level, rel, soft, 3);
+                    }
+                }
+            }
+            piece.bbox = BoundingBox::new(pos.0, pos.1, pos.2, pos.0, pos.1, pos.2);
+            create_chest(
+                level,
+                chunk_bb,
+                random,
+                pos,
+                "minecraft:chests/buried_treasure",
+            );
+            return;
+        }
+        pos.1 -= 1;
+    }
+}
+
+/// Шаблонная часть: данные размещения, общие для `TemplateStructurePiece`.
+struct TemplateParts<'a> {
+    id: &'a str,
+    position: Pos,
+    rotation: Rotation,
+}
+
+fn template_parts(piece: &Piece) -> TemplateParts<'_> {
+    match &piece.data {
+        PieceData::Template {
+            id,
+            position,
+            rotation,
+            ..
+        } => TemplateParts {
+            id,
+            position: *position,
+            rotation: *rotation,
+        },
+        _ => panic!("часть {} не на шаблоне", piece.kind),
+    }
+}
+
+/// `TemplateStructurePiece.postProcess`: размещение шаблона и разбор меток данных.
+#[allow(clippy::too_many_arguments)]
+fn place_template(
+    piece: &mut Piece,
+    env: &PlaceEnv,
+    level: &mut FeatureLevel,
+    random: &mut FRandom,
+    chunk_bb: &BoundingBox,
+    reference: Pos,
+    settings: &PlaceSettings,
+    mut data_marker: impl FnMut(&mut FeatureLevel, &mut FRandom, &str, Pos),
+) {
+    let (template, position) = {
+        let p = template_parts(piece);
+        (env.generator.template(p.id), p.position)
+    };
+    piece.bbox = bounding_box_of(&template, position, settings);
+    if !template.place_with(level, position, reference, settings, random, 2) {
+        return;
+    }
+    let data = env.blocks;
+    for marker in template.filter_blocks(data, position, settings, "minecraft:structure_block") {
+        let Some(nbt) = &marker.nbt else { continue };
+        if nbt.get("mode").and_then(crate::nbt::Tag::as_str) == Some("DATA") {
+            let metadata = nbt
+                .get("metadata")
+                .and_then(crate::nbt::Tag::as_str)
+                .unwrap_or("");
+            data_marker(level, random, metadata, marker.pos);
+        }
+    }
+    for jigsaw in template.filter_blocks(data, position, settings, "minecraft:jigsaw") {
+        let Some(nbt) = &jigsaw.nbt else { continue };
+        let text = nbt
+            .get("final_state")
+            .and_then(crate::nbt::Tag::as_str)
+            .unwrap_or("minecraft:air");
+        let state = data
+            .reg
+            .parse_state(text)
+            .unwrap_or_else(|_| data.reg.default_state("minecraft:air").unwrap());
+        set_block(level, jigsaw.pos, state, 3);
+    }
+    let _ = chunk_bb;
+}
+
+fn bounding_box_of(template: &Template, position: Pos, settings: &PlaceSettings) -> BoundingBox {
+    let b =
+        template.bounding_box_with(position, settings.rotation, settings.pivot, settings.mirror);
+    BoundingBox::new(b.min.0, b.min.1, b.min.2, b.max.0, b.max.1, b.max.2)
+}
+
+/// Границы чанка как ограничивающий объём настроек.
+fn bounds_of(bb: &BoundingBox) -> crate::features::tree::Bounds {
+    crate::features::tree::Bounds {
+        min: (bb.min_x, bb.min_y, bb.min_z),
+        max: (bb.max_x, bb.max_y, bb.max_z),
+    }
+}
+
+/// Метки данных кораблекрушений, у которых под меткой лежит сундук с добычей.
+fn shipwreck_loot(marker: &str) -> Option<&'static str> {
+    match marker {
+        "map_chest" => Some("minecraft:chests/shipwreck_map"),
+        "treasure_chest" => Some("minecraft:chests/shipwreck_treasure"),
+        "supply_chest" => Some("minecraft:chests/shipwreck_supply"),
+        _ => None,
+    }
+}
+
+/// `ShipwreckPieces.ShipwreckPiece.postProcess`.
+fn shipwreck(
+    piece: &mut Piece,
+    env: &PlaceEnv,
+    level: &mut FeatureLevel,
+    random: &mut FRandom,
+    chunk_bb: &BoundingBox,
+    reference: Pos,
+) {
+    let (template, position) = {
+        let p = template_parts(piece);
+        (env.generator.template(p.id), p.position)
+    };
+    let (beached, height_adjusted) = match &piece.data {
+        PieceData::Template {
+            extra:
+                TemplateExtra::Shipwreck {
+                    beached,
+                    height_adjusted,
+                },
+            ..
+        } => (*beached, *height_adjusted),
+        _ => unreachable!(),
+    };
+    let size = template.size();
+    let too_big = size.0 > 32 || size.1 > 32;
+    if !height_adjusted && !too_big {
+        let mut min_y = level.max_y() + 1;
+        let mut mean = 0;
+        let map = if beached {
+            Heightmap::WorldSurfaceWg
+        } else {
+            Heightmap::OceanFloorWg
+        };
+        let base = size.0 * size.2;
+        if base == 0 {
+            mean = level.height(map, position.0, position.2);
+        } else {
+            // `BlockPos.betweenClosed(position, corner)`: x снаружи, затем y, затем z.
+            for x in position.0..=position.0 + size.0 - 1 {
+                for z in position.2..=position.2 + size.2 - 1 {
+                    let h = level.height(map, x, z);
+                    mean += h;
+                    min_y = min_y.min(h);
+                }
+            }
+            mean /= base;
+        }
+        let new_height = if beached {
+            min_y - size.1 / 2 - random.next_int_bounded(3)
+        } else {
+            mean
+        };
+        if let PieceData::Template {
+            position, extra, ..
+        } = &mut piece.data
+        {
+            position.1 = new_height;
+            if let TemplateExtra::Shipwreck {
+                height_adjusted, ..
+            } = extra
+            {
+                *height_adjusted = true;
+            }
+        }
+    }
+    let ignore =
+        Processor::block_ignore(env.blocks, &["minecraft:air", "minecraft:structure_block"])
+            .expect("в данных нет воздуха");
+    let rotation = template_parts(piece).rotation;
+    let processors = [ignore];
+    let mut settings = PlaceSettings::new(rotation);
+    settings.pivot = (4, 0, 15);
+    settings.processors = &processors;
+    settings.bounding_box = Some(bounds_of(chunk_bb));
+    place_template(
+        piece,
+        env,
+        level,
+        random,
+        chunk_bb,
+        reference,
+        &settings,
+        |level, random, marker, pos| {
+            if let Some(table) = shipwreck_loot(marker) {
+                // `RandomizableContainer.setBlockEntityLootTable(level, random, pos.below(), table)`.
+                let below = (pos.0, pos.1 - 1, pos.2);
+                if level.has_randomizable_container(below) {
+                    level.set_loot_table(below, table, random.next_long());
+                }
+            }
+        },
+    );
+}

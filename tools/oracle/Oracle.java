@@ -535,6 +535,19 @@ public class Oracle {
          structuresOnly(dir);
          return;
       }
+      if ("placement".equals(System.getenv("ORACLE_ONLY"))) {
+         try {
+            PlacementOracle.run((head, values) -> {
+               List<Long> list = new ArrayList<>();
+               for (long v : values) list.add(v);
+               emit(head, list);
+            });
+         } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+         }
+         Files.writeString(dir.resolve(System.getenv().getOrDefault("PLACE_FILE", "placement.txt")), OUT.toString());
+         return;
+      }
       if ("beard".equals(System.getenv("ORACLE_ONLY"))) {
          try {
             StructureOracle.beard((head, values) -> {

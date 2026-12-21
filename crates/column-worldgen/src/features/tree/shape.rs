@@ -207,7 +207,8 @@ fn update_shape(
         "minecraft:pointed_dripstone" | "minecraft:sulfur_spike" => {
             speleothem_update_shape(level, state, pos, dir)
         }
-        _ => state,
+        _ => crate::features::block_shape::update_shape(level, state, kind, pos, dir)
+            .unwrap_or(state),
     }
 }
 

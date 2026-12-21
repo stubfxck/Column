@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 
 use super::FRandom;
 use super::jset::Pos;
+use super::level::Heightmap;
 use super::level::{BlockData, FeatureLevel, flag};
 use super::predicate::block_table;
 use super::tree::Bounds;
@@ -248,7 +249,7 @@ fn rotate_rail_shape(shape: &str, rotation: Rotation) -> Option<&'static str> {
 pub struct BlockInfo {
     pub pos: Pos,
     pub state: StateId,
-    pub nbt: bool,
+    pub nbt: Option<Arc<Tag>>,
 }
 
 /// Шаблон постройки: размер и палитры блоков в порядке `StructureTemplate.buildInfoList`.
@@ -345,6 +346,11 @@ impl Template {
             jigsaws: Vec::new(),
             has_entities: false,
         }
+    }
+
+    /// Все состояния блоков шаблона (по всем палитрам).
+    pub fn states(&self) -> impl Iterator<Item = u16> + '_ {
+        self.palettes.iter().flatten().map(|b| b.state)
     }
 
     /// Шаблон по идентификатору (`data/<ns>/structure/<путь>.nbt`).
@@ -500,9 +506,9 @@ impl Template {
             let info = BlockInfo {
                 pos,
                 state,
-                nbt: b.get("nbt").is_some(),
+                nbt: b.get("nbt").map(|n| Arc::new(n.clone())),
             };
-            if info.nbt {
+            if info.nbt.is_some() {
                 entities.push(info);
             } else if data.has(state, flag::FULL_COLLISION) {
                 full.push(info);
@@ -655,10 +661,92 @@ impl RuleTest {
     }
 }
 
+/// `PosRuleTest`: условие на положение блока.
+#[derive(Debug)]
+enum PosTest {
+    AlwaysTrue,
+    /// `AxisAlignedLinearPosTest`: вероятность линейно растёт с расстоянием вдоль оси.
+    AxisAlignedLinear {
+        min_chance: f32,
+        max_chance: f32,
+        min_dist: i32,
+        max_dist: i32,
+        axis: usize,
+    },
+}
+
+impl PosTest {
+    fn parse(v: Option<&Value>) -> Result<Self> {
+        let Some(v) = v else {
+            return Ok(Self::AlwaysTrue);
+        };
+        let kind = v
+            .get("predicate_type")
+            .and_then(Value::as_str)
+            .map(full_id)
+            .ok_or("условие положения без predicate_type")?;
+        Ok(match kind.as_str() {
+            "minecraft:always_true" => Self::AlwaysTrue,
+            "minecraft:axis_aligned_linear_pos" => {
+                let f = |name: &str| v.get(name).and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                let i = |name: &str| v.get(name).and_then(Value::as_i64).unwrap_or(0) as i32;
+                let axis = match v.get("axis").and_then(Value::as_str).unwrap_or("y") {
+                    "x" => 0,
+                    "y" => 1,
+                    _ => 2,
+                };
+                if i("min_dist") >= i("max_dist") {
+                    return Err("axis_aligned_linear_pos: неверный диапазон".into());
+                }
+                Self::AxisAlignedLinear {
+                    min_chance: f("min_chance"),
+                    max_chance: f("max_chance"),
+                    min_dist: i("min_dist"),
+                    max_dist: i("max_dist"),
+                    axis,
+                }
+            }
+            other => return Err(format!("условие положения {other} не поддержано")),
+        })
+    }
+
+    fn test(&self, world: Pos, reference: Pos, random: &mut LegacyRandom) -> bool {
+        match self {
+            Self::AlwaysTrue => true,
+            Self::AxisAlignedLinear {
+                min_chance,
+                max_chance,
+                min_dist,
+                max_dist,
+                axis,
+            } => {
+                let d = [
+                    world.0 - reference.0,
+                    world.1 - reference.1,
+                    world.2 - reference.2,
+                ];
+                let dist = d[*axis].abs() as f32 as i32;
+                let rnd = random.next_float();
+                // `Mth.clampedLerp(Mth.inverseLerp(dist, min, max), minChance, maxChance)`.
+                let t = (dist as f32 - *min_dist as f32) / (*max_dist as f32 - *min_dist as f32);
+                let chance = if t < 0.0 {
+                    *min_chance
+                } else if t > 1.0 {
+                    *max_chance
+                } else {
+                    *min_chance + t * (*max_chance - *min_chance)
+                };
+                rnd <= chance
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Rule {
     input: RuleTest,
     location: RuleTest,
+    position: PosTest,
     output: StateId,
 }
 
@@ -671,7 +759,26 @@ pub enum Processor {
     },
     Protected(Arc<Vec<bool>>),
     Rule(Vec<Rule>),
+    /// `BlockIgnoreProcessor`: перечисленные блоки не ставятся.
+    BlockIgnore(Arc<Vec<bool>>),
+    /// `JigsawReplacementProcessor`: блок-пазл заменяется на `final_state`.
+    JigsawReplacement,
+    /// `GravityProcessor`: блок опускается на карту высот.
+    Gravity {
+        heightmap: Heightmap,
+        offset: i32,
+    },
 }
+
+/// Данные одного вызова процессора: положение шаблона, опорная точка и точка в шаблоне.
+pub struct ProcCtx {
+    pub position: Pos,
+    pub reference: Pos,
+    pub template_pos: Pos,
+}
+
+/// `StructureTemplate.StructureBlockInfo` с данными блока-сущности.
+pub type Nbt = Option<Arc<Tag>>;
 
 impl Processor {
     fn parse(data: &BlockData, v: &Value) -> Result<Self> {
@@ -701,12 +808,6 @@ impl Processor {
                     .and_then(Value::as_array)
                     .ok_or("нет rules")?
                 {
-                    if let Some(p) = r.get("position_predicate")
-                        && p.get("predicate_type").and_then(Value::as_str).map(full_id)
-                            != Some("minecraft:always_true".into())
-                    {
-                        return Err("position_predicate не поддержан".into());
-                    }
                     if let Some(m) = r.get("block_entity_modifier")
                         && m.get("type").and_then(Value::as_str).map(full_id)
                             != Some("minecraft:passthrough".into())
@@ -719,6 +820,7 @@ impl Processor {
                             data,
                             r.get("location_predicate").ok_or("location")?,
                         )?,
+                        position: PosTest::parse(r.get("position_predicate"))?,
                         output: data.state_json(r.get("output_state").ok_or("output_state")?)?,
                     });
                 }
@@ -728,11 +830,19 @@ impl Processor {
         })
     }
 
-    /// `StructureProcessor.processBlock`: `None` — блок отбрасывается.
+    /// `BlockIgnoreProcessor` по именам блоков.
+    pub fn block_ignore(data: &BlockData, names: &[&str]) -> Result<Self> {
+        let list = Value::Array(names.iter().map(|n| Value::String(n.to_string())).collect());
+        Ok(Self::BlockIgnore(block_table(data, &list)?))
+    }
+
+    /// `StructureProcessor.processBlock`: `None` — блок отбрасывается. `shared` — ГСЧ настроек
+    /// (`StructurePlaceSettings.setRandom`), если он задан; иначе случайность позиционная.
     fn process(
         &self,
-        level: &FeatureLevel,
-        random: &mut FRandom,
+        level: &mut FeatureLevel,
+        ctx: &ProcCtx,
+        shared: &mut Option<&mut FRandom>,
         mut info: BlockInfo,
     ) -> Option<BlockInfo> {
         match self {
@@ -741,12 +851,17 @@ impl Processor {
                 integrity,
             } => {
                 let applies = rottable.as_ref().is_none_or(|t| t[info.state as usize]);
-                // ГСЧ расходуется только для подходящих блоков.
-                if applies && random.next_float() > *integrity {
-                    None
-                } else {
-                    Some(info)
+                if !applies {
+                    return Some(info);
                 }
+                // ГСЧ расходуется только для подходящих блоков.
+                let roll = match shared {
+                    Some(r) => r.next_float(),
+                    None => {
+                        LegacyRandom::new(get_seed(info.pos.0, info.pos.1, info.pos.2)).next_float()
+                    }
+                };
+                if roll > *integrity { None } else { Some(info) }
             }
             Self::Protected(cannot_replace) => {
                 let at = level.get(info.pos.0, info.pos.1, info.pos.2);
@@ -762,11 +877,42 @@ impl Processor {
                             level.get(info.pos.0, info.pos.1, info.pos.2),
                             &mut rule_random,
                         )
+                        && rule
+                            .position
+                            .test(info.pos, ctx.reference, &mut rule_random)
                     {
                         info.state = rule.output;
                         return Some(info);
                     }
                 }
+                Some(info)
+            }
+            Self::BlockIgnore(table) => (!table[info.state as usize]).then_some(info),
+            Self::JigsawReplacement => {
+                let data = level.data;
+                if data.reg.name(info.state) != "minecraft:jigsaw" {
+                    return Some(info);
+                }
+                let Some(nbt) = &info.nbt else {
+                    return Some(info);
+                };
+                let text = nbt
+                    .get("final_state")
+                    .and_then(Tag::as_str)
+                    .unwrap_or("minecraft:air");
+                let state = data.reg.parse_state(text).ok()?;
+                if data.reg.name(state) == "minecraft:structure_void" {
+                    return None;
+                }
+                Some(BlockInfo {
+                    pos: info.pos,
+                    state,
+                    nbt: None,
+                })
+            }
+            Self::Gravity { heightmap, offset } => {
+                let height = level.height(*heightmap, info.pos.0, info.pos.2) + offset;
+                info.pos = (info.pos.0, height + ctx.template_pos.1, info.pos.2);
                 Some(info)
             }
         }
@@ -795,6 +941,37 @@ pub fn load_processors(data: &DataDir, blocks: &BlockData, v: &Value) -> Result<
 
 // ──────────────────────────────── размещение ────────────────────────────────
 
+/// `StructurePlaceSettings`.
+pub struct PlaceSettings<'p> {
+    pub rotation: Rotation,
+    pub mirror: Mirror,
+    pub pivot: Pos,
+    /// Записываются только блоки внутри (обычно — чанк, который сейчас строится).
+    pub bounding_box: Option<Bounds>,
+    pub processors: &'p [Processor],
+    /// ГСЧ настроек — тот же поток, что и у вызывающего (`setRandom(random)`); иначе позиционный.
+    pub shared_random: bool,
+    pub apply_waterlogging: bool,
+    pub ignore_entities: bool,
+    pub known_shape: bool,
+}
+
+impl<'p> PlaceSettings<'p> {
+    pub fn new(rotation: Rotation) -> Self {
+        Self {
+            rotation,
+            mirror: Mirror::None,
+            pivot: (0, 0, 0),
+            bounding_box: None,
+            processors: &[],
+            shared_random: false,
+            apply_waterlogging: true,
+            ignore_entities: false,
+            known_shape: false,
+        }
+    }
+}
+
 /// `BlockState.getPostProcessPos`: у грибов — сам блок, у песка душ и магмы — блок над ним.
 fn post_process_pos(level: &FeatureLevel, state: StateId, pos: Pos) -> Option<Pos> {
     match level.data.reg.block_of(state).name.as_str() {
@@ -805,7 +982,7 @@ fn post_process_pos(level: &FeatureLevel, state: StateId, pos: Pos) -> Option<Po
 }
 
 /// `WorldGenRegion.setBlock`: запись и пометка позиции для постобработки.
-fn set_block(level: &mut FeatureLevel, pos: Pos, state: StateId, flags: i32) -> bool {
+pub fn set_block(level: &mut FeatureLevel, pos: Pos, state: StateId, flags: i32) -> bool {
     if !level.set(pos.0, pos.1, pos.2, state) {
         return false;
     }
@@ -858,10 +1035,31 @@ fn place_liquid(level: &mut FeatureLevel, pos: Pos, state: StateId, fluid: Fluid
     }
 }
 
+/// Блок-сущность хранит таблицу добычи (`RandomizableContainer`): при размещении из шаблона
+/// ГСЧ расходуется на `LootTableSeed`.
+pub fn is_randomizable_container(name: &str) -> bool {
+    matches!(
+        name,
+        "minecraft:chest"
+            | "minecraft:trapped_chest"
+            | "minecraft:barrel"
+            | "minecraft:crafter"
+            | "minecraft:decorated_pot"
+            | "minecraft:dispenser"
+            | "minecraft:dropper"
+            | "minecraft:hopper"
+    ) || name.ends_with("shulker_box")
+}
+
+/// `BlockState.mirror(mirror)`: пока поддержано только отсутствие зеркала.
+pub fn mirror_state(_data: &BlockData, state: StateId, mirror: Mirror) -> StateId {
+    assert!(mirror == Mirror::None, "зеркало блоков ещё не портировано");
+    state
+}
+
 impl Template {
-    /// `StructureTemplate.placeInWorld` с `StructurePlaceSettings`: поворот, ограничивающий
-    /// объём, процессоры и случайный источник (им же выбирается палитра). Знание формы и
-    /// игнор жидкости остаются по умолчанию.
+    /// `StructureTemplate.placeInWorld` для фич: поворот, ограничивающий объём, процессоры и
+    /// общий ГСЧ (им же выбирается палитра).
     #[allow(clippy::too_many_arguments)]
     pub fn place_in_world(
         &self,
@@ -873,40 +1071,78 @@ impl Template {
         random: &mut FRandom,
         flags: i32,
     ) -> bool {
+        let mut settings = PlaceSettings::new(rotation);
+        settings.bounding_box = bounding_box.copied();
+        settings.processors = processors;
+        settings.shared_random = true;
+        self.place_with(level, position, position, &settings, random, flags)
+    }
+
+    /// `StructureTemplate.placeInWorld(level, position, referencePos, settings, random, flags)`.
+    pub fn place_with(
+        &self,
+        level: &mut FeatureLevel,
+        position: Pos,
+        reference: Pos,
+        settings: &PlaceSettings,
+        random: &mut FRandom,
+        flags: i32,
+    ) -> bool {
         if self.palettes.is_empty() {
             return false;
         }
-        let palette = &self.palettes[random.next_int_bounded(self.palettes.len() as i32) as usize];
-        if (palette.is_empty() && !self.has_entities)
+        let palette_index = if settings.shared_random {
+            random.next_int_bounded(self.palettes.len() as i32)
+        } else {
+            LegacyRandom::new(get_seed(position.0, position.1, position.2))
+                .next_int_bounded(self.palettes.len() as i32)
+        } as usize;
+        let palette = &self.palettes[palette_index];
+        if (palette.is_empty() && (settings.ignore_entities || !self.has_entities))
             || self.size.0 < 1
             || self.size.1 < 1
             || self.size.2 < 1
         {
             return false;
         }
-        // `processBlockInfos`: блоки вне ограничивающего объёма отбрасываются до процессоров.
-        let mut processed = Vec::with_capacity(palette.len());
+        let bounding_box = settings.bounding_box;
+        let rotation = settings.rotation;
+        let mirror = settings.mirror;
+
+        // `processBlockInfos`.
+        let only_current_chunk = true;
+        let mut originals: Vec<&BlockInfo> = Vec::with_capacity(palette.len());
+        let mut processed: Vec<BlockInfo> = Vec::with_capacity(palette.len());
+        let mut shared = settings.shared_random.then_some(&mut *random);
         for original in palette {
-            let t = rotation.transform(original.pos);
+            let t = transform_pos(original.pos, mirror, rotation, settings.pivot);
             let pos = (t.0 + position.0, t.1 + position.1, t.2 + position.2);
-            if bounding_box.is_some_and(|b| !b.contains(pos)) {
+            if only_current_chunk && bounding_box.as_ref().is_some_and(|b| !b.contains(pos)) {
                 continue;
             }
+            let ctx = ProcCtx {
+                position,
+                reference,
+                template_pos: original.pos,
+            };
             let mut cur = Some(BlockInfo {
                 pos,
                 state: original.state,
-                nbt: original.nbt,
+                nbt: original.nbt.clone(),
             });
-            for p in processors {
-                cur = cur.and_then(|c| p.process(level, random, c));
+            for p in settings.processors {
+                cur = cur.and_then(|c| p.process(level, &ctx, &mut shared, c));
                 if cur.is_none() {
                     break;
                 }
             }
             if let Some(c) = cur {
+                originals.push(original);
                 processed.push(c);
             }
         }
+        drop(shared);
+        let _ = originals;
 
         let mut to_fill: Vec<Pos> = Vec::new();
         let mut locked: Vec<Pos> = Vec::new();
@@ -918,15 +1154,19 @@ impl Template {
         let data = level.data;
         for info in &processed {
             let pos = info.pos;
-            if bounding_box.is_some_and(|b| !b.contains(pos)) {
+            if bounding_box.as_ref().is_some_and(|b| !b.contains(pos)) {
                 continue;
             }
-            let previous = fluid_at(level, pos);
-            let state = rotate_state(data, info.state, rotation);
-            if info.nbt {
-                if let Some(barrier) = data.reg.default_state("minecraft:barrier") {
-                    set_block(level, pos, barrier, 820);
-                }
+            let previous = if settings.apply_waterlogging {
+                fluid_at(level, pos)
+            } else {
+                None
+            };
+            let state = rotate_state(data, mirror_state(data, info.state, mirror), rotation);
+            if info.nbt.is_some()
+                && let Some(barrier) = data.reg.default_state("minecraft:barrier")
+            {
+                set_block(level, pos, barrier, 820);
             }
             if !set_block(level, pos, state, flags) {
                 continue;
@@ -934,18 +1174,30 @@ impl Template {
             min = (min.0.min(pos.0), min.1.min(pos.1), min.2.min(pos.2));
             max = (max.0.max(pos.0), max.1.max(pos.1), max.2.max(pos.2));
             placed.push(pos);
-            let new_fluid = data.flags(state);
-            if new_fluid & flag::FLUID != 0 && new_fluid & flag::SOURCE != 0 {
-                locked.push(pos);
-            } else if is_liquid_container(data, state) {
-                if let Some(prev) = previous {
-                    place_liquid(level, pos, state, prev);
-                    if !prev.source {
+            if let Some(nbt) = &info.nbt {
+                if is_randomizable_container(data.reg.name(state)) {
+                    // `blockInfo.nbt.putLong("LootTableSeed", random.nextLong())`.
+                    let seed = random.next_long();
+                    if let Some(table) = nbt.get("LootTable").and_then(Tag::as_str) {
+                        level.set_loot_table(pos, table, seed);
+                    }
+                }
+                level.set_block_entity_nbt(pos, nbt.clone());
+            }
+            if settings.apply_waterlogging {
+                let new_fluid = data.flags(state);
+                if new_fluid & flag::FLUID != 0 && new_fluid & flag::SOURCE != 0 {
+                    locked.push(pos);
+                } else if is_liquid_container(data, state) {
+                    if let Some(prev) = previous {
+                        place_liquid(level, pos, state, prev);
+                        if !prev.source {
+                            to_fill.push(pos);
+                        }
+                    } else {
+                        // Пустая жидкость не источник: позиция ждёт заполнения соседями.
                         to_fill.push(pos);
                     }
-                } else {
-                    // Пустая жидкость не источник: позиция ждёт заполнения соседями.
-                    to_fill.push(pos);
                 }
             }
         }
@@ -984,7 +1236,7 @@ impl Template {
             }
         }
 
-        if min.0 <= max.0 {
+        if min.0 <= max.0 && !settings.known_shape {
             let bounds = Bounds { min, max };
             let (sx, sy, sz) = bounds.span();
             let mut shape = vec![false; (sx * sy * sz) as usize];
@@ -1002,6 +1254,39 @@ impl Template {
             }
         }
         true
+    }
+
+    /// `StructureTemplate.filterBlocks`: блоки данного вида из палитры, выбранной для `position`
+    /// (позиционный выбор, как у настроек без общего ГСЧ), с преобразованными положениями.
+    pub fn filter_blocks(
+        &self,
+        data: &BlockData,
+        position: Pos,
+        settings: &PlaceSettings,
+        block_name: &str,
+    ) -> Vec<BlockInfo> {
+        if self.palettes.is_empty() {
+            return Vec::new();
+        }
+        let index = LegacyRandom::new(get_seed(position.0, position.1, position.2))
+            .next_int_bounded(self.palettes.len() as i32) as usize;
+        self.palettes[index]
+            .iter()
+            .filter(|b| data.reg.name(b.state) == block_name)
+            .filter_map(|b| {
+                let p = transform_pos(b.pos, settings.mirror, settings.rotation, settings.pivot);
+                let pos = (p.0 + position.0, p.1 + position.1, p.2 + position.2);
+                // `boundingBox == null || boundingBox.isInside(blockPos)`.
+                if settings.bounding_box.is_some_and(|bb| !bb.contains(pos)) {
+                    return None;
+                }
+                Some(BlockInfo {
+                    pos,
+                    state: b.state,
+                    nbt: b.nbt.clone(),
+                })
+            })
+            .collect()
     }
 }
 

@@ -21,6 +21,7 @@ use crate::features::level::{BlockData, ChunkData, FeatureLevel};
 use crate::features::providers::Vertical;
 use crate::noise_chunk::{NoiseChunk, WorldNoise};
 use crate::structure::generate::Generator;
+use crate::structure::place::PlaceEnv;
 use crate::structure::world::StructureWorld;
 use crate::surface::SurfaceWorld;
 
@@ -98,7 +99,12 @@ impl<'a> Pipeline<'a> {
     }
 
     /// FEATURES центра `center`: `chunks` — 3×3 в порядке z снаружи, x внутри (центр — пятый).
-    pub fn decorate(&self, center: (i32, i32), chunks: Vec<ChunkData>) -> Vec<ChunkData> {
+    pub fn decorate(
+        &self,
+        generator: Option<&Generator>,
+        center: (i32, i32),
+        chunks: Vec<ChunkData>,
+    ) -> Vec<ChunkData> {
         let started = Instant::now();
         let lookup = self.surface.biome_lookup(self.world, self.biomes);
         let mut level = FeatureLevel::new(
@@ -110,7 +116,17 @@ impl<'a> Pipeline<'a> {
             chunks,
             lookup,
         );
-        self.decorator.decorate(&mut level);
+        match (self.structures, generator) {
+            (Some((world, _)), Some(generator)) => {
+                let env = PlaceEnv {
+                    generator,
+                    blocks: self.blocks,
+                };
+                let mut pass = world.pass(env, generator, center);
+                self.decorator.decorate_with(&mut level, Some(&mut pass));
+            }
+            _ => self.decorator.decorate(&mut level),
+        }
         let chunks = level.into_chunks();
         self.timing
             .decorate
@@ -133,7 +149,7 @@ impl<'a> Pipeline<'a> {
             }
             let keys = footprint(cx, cz);
             let taken: Vec<ChunkData> = keys.iter().map(|k| chunks.remove(k).unwrap()).collect();
-            for c in self.decorate((cx, cz), taken) {
+            for c in self.decorate(generator.as_ref(), (cx, cz), taken) {
                 chunks.insert((c.x, c.z), c);
             }
         }
@@ -217,7 +233,7 @@ impl<'a> Pipeline<'a> {
                     st.pre.insert((x, z), Status::Done);
                 }
                 Task::Decorate(i, taken) => {
-                    let out = self.decorate(order[i], taken);
+                    let out = self.decorate(generator.as_ref(), order[i], taken);
                     let mut st = state.lock().unwrap();
                     for c in out {
                         st.chunks.insert((c.x, c.z), c);

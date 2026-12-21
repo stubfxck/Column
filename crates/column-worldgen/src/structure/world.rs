@@ -10,16 +10,48 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use super::beardifier::{Adjustment, Beardifier};
 use super::generate::{Generator, Start, Structures};
+use super::piece::Piece;
+use super::place::{PlaceEnv, place_in_chunk};
 use super::placement::StructureSets;
 use crate::biome_source::{ClimateSampler, MultiNoiseBiomes};
 use crate::climate::Searcher;
 use crate::data::{DataDir, Result};
+use crate::features::level::FeatureLevel;
+use crate::features::{FRandom, STRUCTURE_STEPS, StructurePass};
 use crate::noise_chunk::WorldNoise;
 
 /// Радиус поиска ссылок: самые дальние старты, чьи части могут достичь чанка (`createReferences`).
 const REFERENCE_RANGE: i32 = 8;
 
-type Cell = Arc<OnceLock<Arc<Vec<Arc<Start>>>>>;
+/// Старт и «живое» состояние его частей, меняющееся при размещении (см. `place`).
+pub struct StartEntry {
+    pub start: Arc<Start>,
+    live: Mutex<Option<Vec<Piece>>>,
+}
+
+impl StartEntry {
+    fn new(start: Start) -> Self {
+        Self {
+            start: Arc::new(start),
+            live: Mutex::new(None),
+        }
+    }
+
+    /// `StructureStart.placeInChunk` над живыми частями.
+    pub fn place(
+        &self,
+        env: &PlaceEnv,
+        level: &mut FeatureLevel,
+        random: &mut FRandom,
+        chunk: (i32, i32),
+    ) {
+        let mut live = self.live.lock().unwrap();
+        let pieces = live.get_or_insert_with(|| self.start.pieces.clone());
+        place_in_chunk(pieces, env, level, random, chunk);
+    }
+}
+
+type Cell = Arc<OnceLock<Arc<Vec<Arc<StartEntry>>>>>;
 
 pub struct StructureWorld {
     sets: StructureSets,
@@ -27,6 +59,8 @@ pub struct StructureWorld {
     /// Старты по чанкам (в том числе пустые), в порядке наборов.
     starts: Mutex<HashMap<(i32, i32), Cell>>,
     adjustments: HashMap<String, Adjustment>,
+    /// Структуры реестра по шагам: порядок задаёт `index` в `setFeatureSeed`.
+    step_order: Vec<Vec<String>>,
 }
 
 impl StructureWorld {
@@ -57,16 +91,18 @@ impl StructureWorld {
             .iter()
             .map(|(id, s)| (id.clone(), Adjustment::parse(&s.terrain_adaptation)))
             .collect();
+        let step_order = registry_order(data)?;
         Ok(Self {
             sets,
             structures,
             starts: Mutex::new(HashMap::new()),
             adjustments,
+            step_order,
         })
     }
 
     /// Старты, созданные в чанке (`ChunkAccess.getAllStarts`): общий кэш всех потоков.
-    pub fn starts_in(&self, generator: &Generator, cx: i32, cz: i32) -> Arc<Vec<Arc<Start>>> {
+    pub fn starts_in(&self, generator: &Generator, cx: i32, cz: i32) -> Arc<Vec<Arc<StartEntry>>> {
         let cell = {
             let mut map = self.starts.lock().unwrap();
             map.entry((cx, cz)).or_default().clone()
@@ -80,7 +116,7 @@ impl StructureWorld {
                     continue;
                 }
                 if let Some(start) = self.structures.create_for_set(generator, set, cx, cz) {
-                    out.push(Arc::new(start));
+                    out.push(Arc::new(StartEntry::new(start)));
                 }
             }
             Arc::new(out)
@@ -100,7 +136,8 @@ impl StructureWorld {
         let mut out = Vec::new();
         for sz in cz - REFERENCE_RANGE..=cz + REFERENCE_RANGE {
             for sx in cx - REFERENCE_RANGE..=cx + REFERENCE_RANGE {
-                for start in self.starts_in(generator, sx, sz).iter() {
+                for entry in self.starts_in(generator, sx, sz).iter() {
+                    let start = &entry.start;
                     let adjustment = self.adjustments[&start.structure];
                     if adjustment == Adjustment::None {
                         continue;
@@ -117,6 +154,47 @@ impl StructureWorld {
         out
     }
 
+    /// Структуры реестра по шагам: порядок задаёт `index` в `setFeatureSeed`.
+    pub fn step_order(&self) -> &[Vec<String>] {
+        &self.step_order
+    }
+
+    /// Все старты, ссылающиеся на чанк (без разбора подгонки рельефа), по чанкам-источникам.
+    pub fn all_references(&self, generator: &Generator, cx: i32, cz: i32) -> Vec<Arc<StartEntry>> {
+        let (min_x, min_z) = (cx * 16, cz * 16);
+        let mut out = Vec::new();
+        for sz in cz - REFERENCE_RANGE..=cz + REFERENCE_RANGE {
+            for sx in cx - REFERENCE_RANGE..=cx + REFERENCE_RANGE {
+                for entry in self.starts_in(generator, sx, sz).iter() {
+                    if entry.start.bounding_box().intersects_xz(
+                        min_x,
+                        min_z,
+                        min_x + 15,
+                        min_z + 15,
+                    ) {
+                        out.push(entry.clone());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Размещение структур центрального чанка области для `Decorator::decorate_with`.
+    pub fn pass<'a>(
+        &'a self,
+        env: PlaceEnv<'a, 'a>,
+        generator: &Generator,
+        chunk: (i32, i32),
+    ) -> Pass<'a> {
+        Pass {
+            world: self,
+            env,
+            refs: self.all_references(generator, chunk.0, chunk.1),
+            chunk,
+        }
+    }
+
     /// Борода для стадии шума чанка.
     pub fn beardifier(&self, generator: &Generator, cx: i32, cz: i32) -> Arc<Beardifier> {
         Arc::new(Beardifier::for_chunk(
@@ -125,4 +203,71 @@ impl StructureWorld {
             cz,
         ))
     }
+}
+
+/// Размещение структур одного чанка (`StructurePass`).
+pub struct Pass<'a> {
+    world: &'a StructureWorld,
+    env: PlaceEnv<'a, 'a>,
+    refs: Vec<Arc<StartEntry>>,
+    chunk: (i32, i32),
+}
+
+impl StructurePass for Pass<'_> {
+    fn place_step(
+        &mut self,
+        level: &mut FeatureLevel,
+        random: &mut FRandom,
+        decoration_seed: i64,
+        step: usize,
+    ) {
+        let Some(structures) = self.world.step_order.get(step) else {
+            return;
+        };
+        for (index, id) in structures.iter().enumerate() {
+            random.set_feature_seed(decoration_seed, index as i32, step as i32);
+            for entry in self.refs.iter().filter(|e| &e.start.structure == id) {
+                entry.place(&self.env, level, random, self.chunk);
+            }
+        }
+    }
+}
+
+/// Структуры реестра по шагам генерации в порядке реестра (по идентификатору).
+fn registry_order(data: &DataDir) -> Result<Vec<Vec<String>>> {
+    let dir = data.root().join("data/minecraft/worldgen/structure");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .filter_map(|e| e.ok())
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .filter_map(|n| n.strip_suffix(".json").map(str::to_string))
+        .collect();
+    names.sort();
+    let mut order = vec![Vec::new(); STRUCTURE_STEPS];
+    for name in names {
+        let id = format!("minecraft:{name}");
+        let json = data.worldgen("structure", &id)?;
+        let step = json
+            .get("step")
+            .and_then(|s| s.as_str())
+            .ok_or("у структуры нет step")?;
+        let index = [
+            "raw_generation",
+            "lakes",
+            "local_modifications",
+            "underground_structures",
+            "surface_structures",
+            "strongholds",
+            "underground_ores",
+            "underground_decoration",
+            "fluid_springs",
+            "vegetal_decoration",
+            "top_layer_modification",
+        ]
+        .iter()
+        .position(|s| *s == step)
+        .ok_or_else(|| format!("неизвестный шаг {step}"))?;
+        order[index].push(id);
+    }
+    Ok(order)
 }

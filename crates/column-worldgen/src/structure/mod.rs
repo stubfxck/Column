@@ -7,6 +7,7 @@ pub mod jigsaw;
 pub mod mansion;
 pub mod mineshaft;
 pub mod piece;
+pub mod place;
 pub mod placement;
 pub mod stronghold;
 pub mod world;

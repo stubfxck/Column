@@ -237,6 +237,7 @@ final class FeatureOracle {
             });
             return java.util.Optional.of(registry);
          }
+         if (m.isDefault()) return InvocationHandler.invokeDefault(p, m, a);
          throw new UnsupportedOperationException("RegistryAccess." + m.getName());
       });
    }

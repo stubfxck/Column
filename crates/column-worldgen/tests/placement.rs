@@ -1,0 +1,186 @@
+//! Сверка размещения структур с настоящим `StructureStart.placeInChunk` ванили (`tools/oracle`,
+//! ORACLE_ONLY=placement). Фичи отключены: проверяется только структурная часть `applyBiomeDecoration`.
+//! Для каждой строки эталона строится 3×3 чанка (с бородой структур), центральный декорируется,
+//! сравниваются хеши блоков и таблицы добычи блоков-сущностей.
+
+use column_worldgen::biome_source::MultiNoiseBiomes;
+use column_worldgen::carver::Carvers;
+use column_worldgen::data::DataDir;
+use column_worldgen::features::Decorator;
+use column_worldgen::features::level::{BlockData, ChunkData};
+use column_worldgen::features::providers::Vertical;
+use column_worldgen::noise_chunk::WorldNoise;
+use column_worldgen::pipeline::Pipeline;
+use column_worldgen::random::java_string_hash;
+use column_worldgen::structure::world::StructureWorld;
+use column_worldgen::surface::SurfaceWorld;
+
+fn hashes(data: &BlockData, blocks: &[u16], names: &mut [i64]) -> Vec<i64> {
+    let mut out = vec![0i64; blocks.len() >> 12];
+    for (idx, &b) in blocks.iter().enumerate() {
+        if names[b as usize] == 0 {
+            names[b as usize] = java_string_hash(&data.reg.format_state(b)) as i64;
+        }
+        let term = names[b as usize]
+            .wrapping_mul(((idx & 0xFFF) as i64) * 2 + 1)
+            .wrapping_mul(0x9E3779B97F4A7C15u64 as i64);
+        out[idx >> 12] = out[idx >> 12].wrapping_add(term);
+    }
+    out
+}
+
+/// Хеш таблиц добычи: то же, что считает оракул.
+fn loot_hash(data: &BlockData, chunk: &ChunkData) -> i64 {
+    let mut sum = 0i64;
+    for (pos, (table, seed)) in &chunk.loot {
+        let state = chunk.blocks[(((pos.1 - -64) as usize) << 8)
+            | ((pos.2 & 15) << 4) as usize
+            | (pos.0 & 15) as usize];
+        if !column_worldgen::features::template::is_randomizable_container(data.reg.name(state)) {
+            continue;
+        }
+        let th = java_string_hash(table) as i64;
+        let h = (pos.0 as i64)
+            .wrapping_mul(1000003)
+            .wrapping_add(pos.1 as i64)
+            .wrapping_mul(1000003)
+            .wrapping_add(pos.2 as i64)
+            .wrapping_mul(1000003)
+            .wrapping_add(th)
+            .wrapping_mul(1000003)
+            .wrapping_add(*seed);
+        sum = sum.wrapping_add(h);
+    }
+    sum
+}
+
+#[test]
+fn placement_matches_vanilla() {
+    let Some(data) = DataDir::vanilla() else {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    };
+    let path = format!("{}/tests/golden/placement.txt", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(path).unwrap();
+    let biomes = MultiNoiseBiomes::overworld();
+    let blocks = BlockData::load(&data).unwrap();
+    let vert = Vertical {
+        min_y: -64,
+        height: 384,
+    };
+    let decorator = Decorator::new(&data, &blocks, vert, &[]).unwrap();
+    let mut names = vec![0i64; blocks.reg.state_count()];
+    let mut seeds: Vec<i64> = Vec::new();
+    for line in text.lines().filter(|l| l.starts_with("place ")) {
+        let seed: i64 = line.split_whitespace().nth(1).unwrap().parse().unwrap();
+        if !seeds.contains(&seed) {
+            seeds.push(seed);
+        }
+    }
+    let mut bad = Vec::new();
+    let mut checked = 0;
+    let mut by_structure: std::collections::BTreeMap<String, i32> = Default::default();
+    for seed in seeds {
+        let mut world = WorldNoise::new(&data, "minecraft:overworld", seed).unwrap();
+        let surface =
+            SurfaceWorld::new(&data, "minecraft:overworld", &mut world, seed, &biomes).unwrap();
+        let carvers = Carvers::new(&data, &mut world, seed, &biomes).unwrap();
+        let structures = StructureWorld::new(&data, &world, &biomes, seed).unwrap();
+        if seed == 0 {
+            // Порядок структур по шагам — от него зависит `index` в `setFeatureSeed`.
+            for line in text.lines().filter(|l| l.starts_with("sorder ")) {
+                let mut it = line.split_whitespace().skip(1);
+                let step: usize = it.next().unwrap().parse().unwrap();
+                let index: usize = it.next().unwrap().parse().unwrap();
+                let id = it.next().unwrap();
+                assert_eq!(
+                    structures.step_order().get(step).and_then(|s| s.get(index)),
+                    Some(&id.to_string()),
+                    "порядок структур: шаг {step}, индекс {index}"
+                );
+            }
+        }
+        let pipeline = Pipeline {
+            world: &world,
+            surface: &surface,
+            carvers: &carvers,
+            biomes: &biomes,
+            blocks: &blocks,
+            decorator: &decorator,
+            vert,
+            seed,
+            sea_level: 63,
+            structures: Some((&structures, &data)),
+            timing: Default::default(),
+        };
+        let generator = pipeline.generator();
+        for line in text.lines().filter(|l| l.starts_with("place ")) {
+            let (head, vals) = line.split_once(" :").unwrap();
+            let mut it = head.split_whitespace().skip(1);
+            let line_seed: i64 = it.next().unwrap().parse().unwrap();
+            if line_seed != seed {
+                continue;
+            }
+            let cx: i32 = it.next().unwrap().parse().unwrap();
+            let cz: i32 = it.next().unwrap().parse().unwrap();
+            let id = it.next().unwrap().to_string();
+            let want: Vec<i64> = vals
+                .split_whitespace()
+                .map(|v| v.parse().unwrap())
+                .collect();
+            let mut chunks = Vec::new();
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    chunks.push(pipeline.pre_features_with(generator.as_ref(), cx + dx, cz + dz));
+                }
+            }
+            let pre: Vec<i64> = chunks
+                .iter()
+                .map(|c| {
+                    hashes(&blocks, &c.blocks, &mut names)
+                        .iter()
+                        .fold(0i64, |a, h| a.wrapping_add(*h))
+                })
+                .collect();
+            let before = chunks[4].blocks.clone();
+            let chunks = pipeline.decorate(generator.as_ref(), (cx, cz), chunks);
+            if std::env::var("RCHG").is_ok() {
+                for (i, (b, a)) in before.iter().zip(&chunks[4].blocks).enumerate() {
+                    if b != a {
+                        eprintln!(
+                            "rchg {cx} {cz} {} {} {} {}",
+                            cx * 16 + (i & 15) as i32,
+                            (i >> 8) as i32 - 64,
+                            cz * 16 + ((i >> 4) & 15) as i32,
+                            blocks.reg.format_state(*a)
+                        );
+                    }
+                }
+            }
+            let mut got = Vec::new();
+            for c in &chunks {
+                got.push(
+                    hashes(&blocks, &c.blocks, &mut names)
+                        .iter()
+                        .fold(0i64, |a, h| a.wrapping_add(*h)),
+                );
+            }
+            got.extend(hashes(&blocks, &chunks[4].blocks, &mut names));
+            got.push(
+                chunks
+                    .iter()
+                    .fold(0i64, |a, c| a.wrapping_add(loot_hash(&blocks, c))),
+            );
+            got.extend(pre);
+            let diff: Vec<usize> = (0..want.len()).filter(|&i| got[i] != want[i]).collect();
+            checked += 1;
+            *by_structure.entry(id.clone()).or_default() += 1;
+            if !diff.is_empty() {
+                bad.push(format!("{id} seed {seed} chunk ({cx},{cz}): {diff:?}"));
+            }
+        }
+    }
+    eprintln!("проверено чанков: {checked}; по структурам: {by_structure:?}");
+    assert!(checked > 0, "в эталоне нет чанков");
+    assert!(bad.is_empty(), "расхождения:\n{}", bad.join("\n"));
+}

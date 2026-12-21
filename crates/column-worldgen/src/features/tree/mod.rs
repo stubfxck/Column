@@ -262,6 +262,7 @@ impl TreeConfig {
 }
 
 /// Прямоугольник по позициям (`BoundingBox.encapsulatingPositions`).
+#[derive(Debug, Clone, Copy)]
 pub struct Bounds {
     pub min: Pos,
     pub max: Pos,

@@ -244,22 +244,51 @@ final class FeatureOracle {
          var f = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
          f.setAccessible(true);
          var u = (sun.misc.Unsafe) f.get(null);
-         Object context = u.allocateInstance(net.minecraft.world.level.chunk.status.WorldGenContext.class);
-         setField(u, context, "generator", w.generator);
+         Object context = new net.minecraft.world.level.chunk.status.WorldGenContext(null, w.generator, null, null, null, null);
          Object chunkMap = u.allocateInstance(net.minecraft.server.level.ChunkMap.class);
          setField(u, chunkMap, "worldGenContext", context);
          Object cache = u.allocateInstance(net.minecraft.server.level.ServerChunkCache.class);
          setField(u, cache, "chunkMap", chunkMap);
          Object level = u.allocateInstance(net.minecraft.server.level.ServerLevel.class);
          setField(u, level, "chunkSource", cache);
+         Object server = u.allocateInstance(net.minecraft.server.dedicated.DedicatedServer.class);
+         setField(u, server, "structureTemplateManager", structureManager(u));
+         setField(u, level, "server", server);
          return level;
       } catch (ReflectiveOperationException e) {
          throw new IllegalStateException(e);
       }
    }
 
+   private static Object structureManager;
+
+   /** `StructureTemplateManager` поверх ресурсов ванили: шаблоны читаются из серверного пака. */
+   static synchronized Object structureManager(sun.misc.Unsafe u) throws ReflectiveOperationException {
+      if (structureManager == null) {
+         var resources = new net.minecraft.server.packs.resources.MultiPackResourceManager(net.minecraft.server.packs.PackType.SERVER_DATA,
+            java.util.List.of(net.minecraft.server.packs.repository.ServerPacksSource.createVanillaPackSource()));
+         var source = new net.minecraft.world.level.levelgen.structure.templatesystem.loader.ResourceManagerTemplateSource(
+            net.minecraft.util.datafix.DataFixers.getDataFixer(), net.minecraft.core.registries.BuiltInRegistries.BLOCK, resources,
+            net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager.WORLD_STRUCTURE_LISTER);
+         Object manager = u.allocateInstance(net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager.class);
+         setField(u, manager, "structureRepository", new java.util.concurrent.ConcurrentHashMap<>());
+         setField(u, manager, "sources", java.util.List.of(source));
+         structureManager = manager;
+      }
+      return structureManager;
+   }
+
    static void setField(sun.misc.Unsafe u, Object target, String name, Object value) throws ReflectiveOperationException {
-      var field = target.getClass().getDeclaredField(name);
+      var owner = target.getClass();
+      java.lang.reflect.Field field = null;
+      while (field == null) {
+         try {
+            field = owner.getDeclaredField(name);
+         } catch (NoSuchFieldException e) {
+            owner = owner.getSuperclass();
+            if (owner == null) throw e;
+         }
+      }
       u.putObject(target, u.objectFieldOffset(field), value);
    }
 
@@ -337,6 +366,9 @@ final class FeatureOracle {
             || f instanceof net.minecraft.world.level.levelgen.feature.HugeBrownMushroomFeature
             || f instanceof net.minecraft.world.level.levelgen.feature.VegetationPatchFeature
             || f instanceof net.minecraft.world.level.levelgen.feature.GeodeFeature
+            || f instanceof net.minecraft.world.level.levelgen.feature.FossilFeature
+            || f instanceof net.minecraft.world.level.levelgen.feature.TemplateFeature
+            || f instanceof net.minecraft.world.level.levelgen.feature.WeightedRandomSelectorFeature
             || f instanceof net.minecraft.world.level.levelgen.feature.SpeleothemFeature
             || f instanceof net.minecraft.world.level.levelgen.feature.SpeleothemClusterFeature
             || f instanceof net.minecraft.world.level.levelgen.feature.LargeDripstoneFeature
@@ -372,6 +404,7 @@ final class FeatureOracle {
                e.getValue().place(level, w.generator, random, new BlockPos(x, y, z));
             }
          } catch (UnsupportedOperationException ex) {
+            System.err.println("forced: пропуск " + e.getKey() + ": " + ex.getMessage());
             salt++;
             continue; // пока не умеем в оракуле (пустынный мох требует реестров)
          }

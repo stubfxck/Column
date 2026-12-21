@@ -55,6 +55,18 @@ impl DataDir {
 }
 
 impl DataDir {
+    /// Сжатый NBT шаблона постройки `data/<ns>/structure/<path>.nbt`.
+    pub fn structure(&self, id: &str) -> Result<Vec<u8>> {
+        let (ns, path) = split_id(id);
+        let file = self
+            .root
+            .join("data")
+            .join(ns)
+            .join("structure")
+            .join(format!("{path}.nbt"));
+        std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))
+    }
+
     /// Блоки тега `tags/block/<id>.json` с раскрытием вложенных тегов (`#ns:имя`).
     pub fn block_tag(&self, id: &str) -> Result<std::collections::BTreeSet<String>> {
         let mut out = std::collections::BTreeSet::new();

@@ -14,6 +14,7 @@ pub mod features;
 pub mod jmath;
 mod math;
 mod md5;
+pub mod nbt;
 pub mod noise;
 pub mod noise_chunk;
 pub mod overworld_biomes;

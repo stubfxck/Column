@@ -78,7 +78,7 @@ fn is_pale_carpet(level: &FeatureLevel, s: StateId) -> bool {
 }
 
 /// `MossyCarpetBlock.getUpdatedState`.
-fn mossy_updated_state(
+pub(crate) fn mossy_updated_state(
     level: &FeatureLevel,
     mut state: StateId,
     (x, y, z): Pos,
@@ -114,7 +114,7 @@ fn mossy_updated_state(
     state
 }
 
-fn mossy_has_faces(level: &FeatureLevel, s: StateId) -> bool {
+pub(crate) fn mossy_has_faces(level: &FeatureLevel, s: StateId) -> bool {
     let reg = &level.data.reg;
     reg.property(s, "bottom") == Some("true")
         || HORIZONTAL

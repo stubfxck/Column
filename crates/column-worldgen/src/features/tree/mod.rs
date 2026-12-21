@@ -4,7 +4,7 @@ mod decorator;
 mod fallen;
 mod foliage;
 mod root;
-mod shape;
+pub mod shape;
 mod trunk;
 
 use std::sync::Arc;

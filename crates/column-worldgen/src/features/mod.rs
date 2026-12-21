@@ -20,6 +20,8 @@ pub mod sorter;
 pub mod speleothem;
 pub mod state_provider;
 pub mod survival;
+pub mod template;
+pub mod templated;
 pub mod tree;
 pub mod vegetation;
 

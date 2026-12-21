@@ -201,6 +201,8 @@ pub struct ChunkData {
     non_air: Vec<u16>,
     /// Позиции для постобработки по секциям (`markPosForPostProcessing`).
     pub post_process: Vec<Vec<u16>>,
+    /// Отложенные тики блоков (`ProtoChunk.getBlockTicks`): позиция и номер блока.
+    pub block_ticks: std::collections::HashSet<(i32, i32, i32, u32)>,
 }
 
 impl ChunkData {
@@ -218,6 +220,7 @@ impl ChunkData {
             heights: [[UNKNOWN; 256]; 6],
             non_air,
             post_process: vec![Vec::new(); blocks_len >> 12],
+            block_ticks: std::collections::HashSet::new(),
         };
         for col in 0..256 {
             c.heights[0][col] = c.scan(Heightmap::WorldSurfaceWg, col, data, min_y);
@@ -459,6 +462,18 @@ impl FeatureLevel<'_> {
 }
 
 impl FeatureLevel<'_> {
+    /// `scheduleTick(pos, block, delay)`: тик хранится в чанке, пока не будет обработан.
+    pub fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, block: u32) {
+        let idx = self.chunk_index(x >> 4, z >> 4);
+        self.chunks[idx].block_ticks.insert((x, y, z, block));
+    }
+
+    /// `getBlockTicks().hasScheduledTick(pos, block)`.
+    pub fn has_block_tick(&self, x: i32, y: i32, z: i32, block: u32) -> bool {
+        let idx = self.chunk_index(x >> 4, z >> 4);
+        self.chunks[idx].block_ticks.contains(&(x, y, z, block))
+    }
+
     /// `ProtoChunk.markPosForPostProcessing`.
     pub fn mark_for_post_processing(&mut self, x: i32, y: i32, z: i32) {
         if self.is_outside_build_height(y) {

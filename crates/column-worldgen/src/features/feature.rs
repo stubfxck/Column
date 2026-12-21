@@ -17,6 +17,7 @@ use super::ore::{OreConfig, place_ore, place_scattered_ore};
 use super::placement::{PlaceShared, PlacedFeature};
 use super::simple::{BlockColumn, Disk, Kelp, SeaPickle, Seagrass, SimpleBlock, Spring};
 use super::speleothem::{LargeDripstone, Speleothem, SpeleothemCluster};
+use super::templated::{Fossil, TemplateFeature};
 use super::tree::{FallenTree, TreeConfig};
 use super::vegetation::VegetationPatch;
 use crate::data::Result;
@@ -42,6 +43,8 @@ pub enum ConfiguredFeature {
     Bamboo(Bamboo),
     HugeMushroom(HugeMushroom),
     Geode(Geode),
+    Template(TemplateFeature),
+    Fossil(Box<Fossil>),
     Speleothem(Speleothem),
     SpeleothemCluster(SpeleothemCluster),
     LargeDripstone(LargeDripstone),
@@ -65,6 +68,10 @@ pub enum ConfiguredFeature {
         on_false: Arc<PlacedFeature>,
     },
     Sequence(Vec<Arc<PlacedFeature>>),
+    WeightedRandomSelector {
+        features: Vec<(Arc<PlacedFeature>, i32)>,
+        total_weight: i32,
+    },
 }
 
 fn placed_list(loader: &Loader, v: &Value, key: &str) -> Result<Vec<Arc<PlacedFeature>>> {
@@ -99,6 +106,27 @@ impl ConfiguredFeature {
             }
             "minecraft:huge_brown_mushroom" => {
                 Self::HugeMushroom(HugeMushroom::parse(blocks, config, false)?)
+            }
+            "minecraft:template" => Self::Template(TemplateFeature::parse(loader, config)?),
+            "minecraft:fossil" => Self::Fossil(Box::new(Fossil::parse(loader, config)?)),
+            "minecraft:weighted_random_selector" => {
+                let mut features = Vec::new();
+                for f in config
+                    .get("features")
+                    .and_then(Value::as_array)
+                    .ok_or("нет features")?
+                {
+                    let weight = f
+                        .get("weight")
+                        .and_then(Value::as_i64)
+                        .ok_or("нет weight")? as i32;
+                    features.push((loader.placed(f.get("data").ok_or("нет data")?)?, weight));
+                }
+                let total_weight = features.iter().map(|(_, w)| *w).sum();
+                Self::WeightedRandomSelector {
+                    features,
+                    total_weight,
+                }
             }
             "minecraft:geode" => Self::Geode(Geode::parse(blocks, config)?),
             "minecraft:speleothem" => Self::Speleothem(Speleothem::parse(blocks, config)?),
@@ -190,6 +218,8 @@ impl ConfiguredFeature {
             Self::Bamboo(c) => c.place(level, random, origin),
             Self::HugeMushroom(c) => c.place(level, random, origin),
             Self::Geode(c) => c.place(level, random, origin),
+            Self::Template(c) => c.place(level, random, origin),
+            Self::Fossil(c) => c.place(level, random, origin),
             Self::Speleothem(c) => c.place(level, random, origin),
             Self::SpeleothemCluster(c) => c.place(level, random, origin),
             Self::LargeDripstone(c) => c.place(level, random, origin),
@@ -221,6 +251,23 @@ impl ConfiguredFeature {
                 } else {
                     on_false.place(shared, level, random, origin)
                 }
+            }
+            Self::WeightedRandomSelector {
+                features,
+                total_weight,
+            } => {
+                // `WeightedList.getRandom`: пустой (нулевой вес) список ничего не размещает.
+                if *total_weight == 0 {
+                    return false;
+                }
+                let mut selection = random.next_int_bounded(*total_weight);
+                for (f, weight) in features {
+                    selection -= weight;
+                    if selection < 0 {
+                        return f.place(shared, level, random, origin);
+                    }
+                }
+                false
             }
             Self::Sequence(features) => {
                 for f in features {

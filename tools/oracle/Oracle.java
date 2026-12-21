@@ -499,12 +499,27 @@ public class Oracle {
 
    /** Только эталон структур (`ORACLE_ONLY=structures`). */
    static void structuresOnly(Path dir) throws IOException {
-      StructureOracle.placements((head, values) -> {
-         List<Long> list = new ArrayList<>();
-         for (long v : values) list.add(v);
-         emit(head, list);
-      });
-      Files.writeString(dir.resolve("structures.txt"), OUT.toString());
+      if (!"starts".equals(System.getenv("STRUCT_ONLY"))) {
+         StructureOracle.placements((head, values) -> {
+            List<Long> list = new ArrayList<>();
+            for (long v : values) list.add(v);
+            emit(head, list);
+         });
+      }
+      if (!"starts".equals(System.getenv("STRUCT_ONLY"))) {
+         Files.writeString(dir.resolve("structures.txt"), OUT.toString());
+         OUT.setLength(0);
+      }
+      try {
+         StructureOracle.starts((head, values) -> {
+            List<Long> list = new ArrayList<>();
+            for (long v : values) list.add(v);
+            emit(head, list);
+         });
+      } catch (ReflectiveOperationException e) {
+         throw new IllegalStateException(e);
+      }
+      Files.writeString(dir.resolve("structure_starts.txt"), OUT.toString());
    }
 
    public static void main(String[] args) throws IOException {

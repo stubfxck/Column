@@ -405,12 +405,19 @@ pub struct NoiseChunk<'a> {
 
 impl<'a> NoiseChunk<'a> {
     pub fn new(world: &'a WorldNoise, chunk_x: i32, chunk_z: i32) -> Self {
+        Self::with_origin(
+            world,
+            chunk_x * 16,
+            chunk_z * 16,
+            16 / world.settings.cell_width(),
+        )
+    }
+
+    /// Конструктор ванили: начало в блоках и число ячеек по горизонтали (для колонки — одна).
+    pub fn with_origin(world: &'a WorldNoise, min_x: i32, min_z: i32, cell_count_xz: i32) -> Self {
         let s = &world.settings;
         let cell_width = s.cell_width();
         let cell_height = s.cell_height();
-        let cell_count_xz = 16 / cell_width;
-        let min_x = chunk_x * 16;
-        let min_z = chunk_z * 16;
         let g = &world.graph;
         let mut me = Self {
             world,
@@ -455,7 +462,7 @@ impl<'a> NoiseChunk<'a> {
         };
         me.register_nodes();
         if s.aquifers_enabled {
-            me.init_aquifer(chunk_x, chunk_z);
+            me.init_aquifer(min_x >> 4, min_z >> 4);
         }
         me
     }
@@ -1243,6 +1250,49 @@ impl<'a> NoiseChunk<'a> {
             self.swap_slices();
         }
         self.stop_interpolation();
+    }
+}
+
+impl<'a> NoiseChunk<'a> {
+    /// `NoiseBasedChunkGenerator.iterateNoiseColumn` с проверкой `tester`: высота первого сверху
+    /// блока, для которого `tester` истинно (`y + 1`); `None`, если такого нет.
+    pub fn column_height(
+        world: &'a WorldNoise,
+        block_x: i32,
+        block_z: i32,
+        tester: &dyn Fn(BlockId) -> bool,
+    ) -> Option<i32> {
+        let s = &world.settings;
+        let (cw, ch) = (s.cell_width(), s.cell_height());
+        let cell_min_y = s.min_y.div_euclid(ch);
+        let cell_count_y = s.height.div_euclid(ch);
+        if cell_count_y <= 0 {
+            return None;
+        }
+        let first_x = block_x.div_euclid(cw) * cw;
+        let first_z = block_z.div_euclid(cw) * cw;
+        let factor_x = f64::from(block_x.rem_euclid(cw)) / f64::from(cw);
+        let factor_z = f64::from(block_z.rem_euclid(cw)) / f64::from(cw);
+        let mut chunk = Self::with_origin(world, first_x, first_z, 1);
+        chunk.initialize_for_first_cell_x();
+        chunk.advance_cell_x(0);
+        let default_block = world.states.default_block;
+        for cell_y in (0..cell_count_y).rev() {
+            chunk.select_cell_yz(cell_y, 0);
+            for y_in_cell in (0..ch).rev() {
+                let pos_y = (cell_min_y + cell_y) * ch + y_in_cell;
+                chunk.update_for_y(pos_y, f64::from(y_in_cell) / f64::from(ch));
+                chunk.update_for_x(block_x, factor_x);
+                chunk.update_for_z(block_z, factor_z);
+                let state = chunk.interpolated_state().unwrap_or(default_block);
+                if tester(state) {
+                    chunk.stop_interpolation();
+                    return Some(pos_y + 1);
+                }
+            }
+        }
+        chunk.stop_interpolation();
+        None
     }
 }
 

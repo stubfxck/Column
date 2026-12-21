@@ -7,6 +7,7 @@ use column_worldgen::biome_source::{ClimateSampler, MultiNoiseBiomes};
 use column_worldgen::climate::Searcher;
 use column_worldgen::data::DataDir;
 use column_worldgen::noise_chunk::WorldNoise;
+use column_worldgen::random::java_string_hash;
 use column_worldgen::structure::placement::{Kind, StructureSets};
 
 #[test]
@@ -90,4 +91,295 @@ fn placement_matches_vanilla() {
         }
     }
     assert!(bad.is_empty(), "расхождения:\n{}", bad.join("\n"));
+}
+
+/// Высота по колонке (`iterateNoiseColumn`) совпадает с высотой из полного заполнения чанка.
+#[test]
+fn column_height_matches_chunk_fill() {
+    use column_worldgen::noise_chunk::NoiseChunk;
+    let Some(data) = DataDir::vanilla() else {
+        return;
+    };
+    let world = WorldNoise::new(&data, "minecraft:overworld", 12345).unwrap();
+    let (cx, cz) = (3, -5);
+    let mut blocks = vec![0; 16 * 16 * 384];
+    NoiseChunk::new(&world, cx, cz).fill(cx, cz, &mut blocks);
+    let min_y = world.settings.min_y;
+    for lx in (0..16).step_by(3) {
+        for lz in (0..16).step_by(5) {
+            let top = (0..384)
+                .rev()
+                .find(|&y| blocks[(y << 8) | (lz << 4) | lx] != 0)
+                .map_or(None, |y| Some(y as i32 + min_y + 1));
+            let got =
+                NoiseChunk::column_height(&world, cx * 16 + lx as i32, cz * 16 + lz as i32, &|b| {
+                    b != 0
+                });
+            assert_eq!(got, top, "колонка {lx},{lz}");
+        }
+    }
+}
+
+fn piece_hash(start: &column_worldgen::structure::generate::Start) -> i64 {
+    let mut hash = 0i64;
+    for p in &start.pieces {
+        let fields = [
+            java_string_hash(&format!("minecraft:{}", p.kind)) as i64,
+            p.bbox.min_x as i64,
+            p.bbox.min_y as i64,
+            p.bbox.min_z as i64,
+            p.bbox.max_x as i64,
+            p.bbox.max_y as i64,
+            p.bbox.max_z as i64,
+            p.orientation.map_or(-1, |d| d.ordinal() as i64),
+            p.gen_depth as i64,
+        ];
+        for v in fields {
+            hash = hash.wrapping_mul(1_000_003).wrapping_add(v);
+        }
+    }
+    hash
+}
+
+/// Старты структур совпадают с `ChunkGenerator.createStructures` ванили (только портированные наборы).
+#[test]
+fn starts_match_vanilla() {
+    use column_worldgen::structure::generate::{Generator, Structures};
+    let Some(data) = DataDir::vanilla() else {
+        return;
+    };
+    let path = format!(
+        "{}/tests/golden/structure_starts.txt",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let text = std::fs::read_to_string(path).unwrap();
+    let radius: i32 = text
+        .lines()
+        .find(|l| l.starts_with("radius "))
+        .and_then(|l| l.split(" : ").nth(1))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let biomes = MultiNoiseBiomes::overworld();
+    let possible: BTreeSet<String> = biomes
+        .list()
+        .values()
+        .iter()
+        .map(|(_, b)| b.to_string())
+        .collect();
+    let mut seeds: Vec<i64> = Vec::new();
+    for line in text.lines().filter(|l| l.starts_with("start ")) {
+        let seed: i64 = line.split_whitespace().nth(1).unwrap().parse().unwrap();
+        if !seeds.contains(&seed) {
+            seeds.push(seed);
+        }
+    }
+    let mut bad = Vec::new();
+    let mut checked = 0;
+    for seed in seeds {
+        let world = WorldNoise::new(&data, "minecraft:overworld", seed).unwrap();
+        let generator = Generator::new(&world, &biomes, seed);
+        let mut sets = StructureSets::load(&data, seed, &possible).unwrap();
+        {
+            let sampler = ClimateSampler::new(&world.graph, &world.noises, world.router);
+            let searcher = RefCell::new(Searcher::new());
+            sets.generate_rings(&|qx, qy, qz| {
+                biomes.biome_at(&sampler, &mut searcher.borrow_mut(), qx, qy, qz)
+            });
+        }
+        let structures = Structures::load(&data, &sets.sets).unwrap();
+        // Ожидаемое: (cx, cz, структура) -> значения строки.
+        let mut want = std::collections::BTreeMap::new();
+        for line in text.lines().filter(|l| l.starts_with("start ")) {
+            let (head, vals) = line.split_once(" :").unwrap();
+            let mut it = head.split_whitespace().skip(1);
+            let line_seed: i64 = it.next().unwrap().parse().unwrap();
+            if line_seed != seed {
+                continue;
+            }
+            let cx: i32 = it.next().unwrap().parse().unwrap();
+            let cz: i32 = it.next().unwrap().parse().unwrap();
+            let id = it.next().unwrap().to_string();
+            let v: Vec<i64> = vals
+                .split_whitespace()
+                .map(|x| x.parse().unwrap())
+                .collect();
+            want.insert((cx, cz, id), v);
+        }
+        let mut got = std::collections::BTreeMap::new();
+        for (index, set) in sets.sets.iter().enumerate() {
+            if !structures.set_supported(set) {
+                continue;
+            }
+            for cx in -radius..=radius {
+                for cz in -radius..=radius {
+                    if !sets.is_structure_chunk(index, cx, cz) {
+                        continue;
+                    }
+                    if let Some(start) = structures.create_for_set(&generator, set, cx, cz) {
+                        let b = start.bounding_box();
+                        got.insert(
+                            (cx, cz, start.structure.clone()),
+                            vec![
+                                b.min_x as i64,
+                                b.min_y as i64,
+                                b.min_z as i64,
+                                b.max_x as i64,
+                                b.max_y as i64,
+                                b.max_z as i64,
+                                start.pieces.len() as i64,
+                                piece_hash(&start),
+                            ],
+                        );
+                    }
+                }
+            }
+        }
+        let supported_ids: BTreeSet<&String> = sets
+            .sets
+            .iter()
+            .filter(|s| structures.set_supported(s))
+            .flat_map(|s| s.structures.iter().map(|e| &e.structure))
+            .collect();
+        for (key, v) in &want {
+            if !supported_ids.contains(&key.2) {
+                continue;
+            }
+            checked += 1;
+            match got.get(key) {
+                None => bad.push(format!("{seed} {key:?}: нет старта у нас")),
+                Some(g) if g != v => {
+                    bad.push(format!("{seed} {key:?}: ждали {v:?}, получили {g:?}"))
+                }
+                _ => {}
+            }
+        }
+        for key in got.keys() {
+            if !want.contains_key(key) {
+                bad.push(format!("{seed} {key:?}: лишний старт"));
+            }
+        }
+    }
+    eprintln!("проверено стартов: {checked}");
+    assert!(
+        bad.is_empty(),
+        "расхождения:\n{}",
+        bad[..bad.len().min(20)].join("\n")
+    );
+}
+
+/// Прямой `Structure.generate` по сетке чанков для каждой портированной структуры.
+#[test]
+fn forced_starts_match_vanilla() {
+    use column_worldgen::structure::generate::{Generator, Structure};
+    let Some(data) = DataDir::vanilla() else {
+        return;
+    };
+    let path = format!(
+        "{}/tests/golden/structure_starts.txt",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let text = std::fs::read_to_string(path).unwrap();
+    let biomes = MultiNoiseBiomes::overworld();
+    let mut seeds: Vec<i64> = Vec::new();
+    // Сетка по структуре: `fgrid <зерно> <id> : радиус шаг`.
+    let mut grids = std::collections::HashMap::new();
+    for line in text.lines().filter(|l| l.starts_with("fgrid ")) {
+        let (head, vals) = line.split_once(" :").unwrap();
+        let mut it = head.split_whitespace().skip(1);
+        let seed: i64 = it.next().unwrap().parse().unwrap();
+        let id = it.next().unwrap().to_string();
+        let v: Vec<i32> = vals
+            .split_whitespace()
+            .map(|x| x.parse().unwrap())
+            .collect();
+        grids.insert((seed, id), (v[0], v[1]));
+    }
+    for line in text.lines().filter(|l| l.starts_with("fgrid ")) {
+        let seed: i64 = line.split_whitespace().nth(1).unwrap().parse().unwrap();
+        if !seeds.contains(&seed) {
+            seeds.push(seed);
+        }
+    }
+    let dir = data.root().join("data/minecraft/worldgen/structure");
+    let mut ids: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| {
+            e.ok()?
+                .file_name()
+                .to_str()?
+                .strip_suffix(".json")
+                .map(|n| format!("minecraft:{n}"))
+        })
+        .collect();
+    ids.sort();
+    let structures: Vec<Structure> = ids
+        .iter()
+        .map(|id| Structure::load(&data, id).unwrap())
+        .filter(Structure::is_supported)
+        .collect();
+    let mut bad = Vec::new();
+    let mut checked = 0;
+    for seed in seeds {
+        let world = WorldNoise::new(&data, "minecraft:overworld", seed).unwrap();
+        let generator = Generator::new(&world, &biomes, seed);
+        let mut want = std::collections::BTreeMap::new();
+        for line in text.lines().filter(|l| l.starts_with("fstart ")) {
+            let (head, vals) = line.split_once(" :").unwrap();
+            let mut it = head.split_whitespace().skip(1);
+            if it.next().unwrap().parse::<i64>().unwrap() != seed {
+                continue;
+            }
+            let cx: i32 = it.next().unwrap().parse().unwrap();
+            let cz: i32 = it.next().unwrap().parse().unwrap();
+            let id = it.next().unwrap().to_string();
+            let v: Vec<i64> = vals
+                .split_whitespace()
+                .map(|x| x.parse().unwrap())
+                .collect();
+            want.insert((cx, cz, id), v);
+        }
+        for structure in &structures {
+            let Some(&(radius, step)) = grids.get(&(seed, structure.id.clone())) else {
+                continue;
+            };
+            let mut cx = -radius;
+            while cx <= radius {
+                let mut cz = -radius;
+                while cz <= radius {
+                    let key = (cx, cz, structure.id.clone());
+                    let got = structure.generate(&generator, cx, cz).map(|start| {
+                        let b = start.bounding_box();
+                        vec![
+                            b.min_x as i64,
+                            b.min_y as i64,
+                            b.min_z as i64,
+                            b.max_x as i64,
+                            b.max_y as i64,
+                            b.max_z as i64,
+                            start.pieces.len() as i64,
+                            piece_hash(&start),
+                        ]
+                    });
+                    checked += 1;
+                    if got.as_ref() != want.get(&key) {
+                        bad.push(format!(
+                            "{seed} {key:?}: ждали {:?}, получили {got:?}",
+                            want.get(&key)
+                        ));
+                    }
+                    cz += step;
+                }
+                cx += step;
+            }
+        }
+    }
+    eprintln!("проверено позиций: {checked}");
+    assert!(
+        bad.is_empty(),
+        "расхождения ({}):\n{}",
+        bad.len(),
+        bad[..bad.len().min(20)].join("\n")
+    );
 }

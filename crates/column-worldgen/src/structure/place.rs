@@ -66,6 +66,7 @@ fn post_process(
         "btp" => buried_treasure(piece, level, random, chunk_bb),
         "shipwreck" => shipwreck(piece, env, level, random, chunk_bb, reference),
         "orp" => ocean_ruin(piece, env, level, random, chunk_bb, reference),
+        "iglu" => igloo(piece, env, level, random, chunk_bb, reference),
         // Остальные части ещё не портированы: пока они ничего не строят.
         _ => {}
     }
@@ -552,4 +553,88 @@ fn ocean_ruin(
             _ => {}
         },
     );
+}
+
+/// `IglooPieces.IglooPiece.postProcess`.
+fn igloo(
+    piece: &mut Piece,
+    env: &PlaceEnv,
+    level: &mut FeatureLevel,
+    random: &mut FRandom,
+    chunk_bb: &BoundingBox,
+    reference: Pos,
+) {
+    let (position, rotation, pivot, id) = match &piece.data {
+        PieceData::Template {
+            id,
+            position,
+            rotation,
+            pivot,
+            ..
+        } => (*position, *rotation, *pivot, id.clone()),
+        _ => unreachable!(),
+    };
+    let offset = match id.as_str() {
+        "minecraft:igloo/middle" => (2, -3, 4),
+        "minecraft:igloo/bottom" => (0, -3, -2),
+        _ => (0, 0, 0),
+    };
+    let relative = |p: Pos| transform_pos(p, Mirror::None, rotation, pivot);
+    let entrance = relative((3 - offset.0, 0, -offset.2));
+    let entrance = (
+        position.0 + entrance.0,
+        position.1 + entrance.1,
+        position.2 + entrance.2,
+    );
+    let height = level.height(Heightmap::WorldSurfaceWg, entrance.0, entrance.2);
+    let shifted = (position.0, position.1 + height - 90 - 1, position.2);
+    let ignore = Processor::block_ignore(env.blocks, &["minecraft:structure_block"])
+        .expect("в данных нет блока-структуры");
+    let processors = [ignore];
+    let mut settings = PlaceSettings::new(rotation);
+    settings.pivot = pivot;
+    settings.processors = &processors;
+    settings.bounding_box = Some(bounds_of(chunk_bb));
+    // `LiquidSettings.IGNORE_WATERLOGGING`.
+    settings.apply_waterlogging = false;
+    // Положение шаблона временно сдвигается на высоту поверхности.
+    if let PieceData::Template { position: p, .. } = &mut piece.data {
+        *p = shifted;
+    }
+    place_template(
+        piece,
+        env,
+        level,
+        random,
+        chunk_bb,
+        reference,
+        &settings,
+        |level, random, marker, pos| {
+            if marker == "chest" {
+                let air = level.data.air;
+                set_block(level, pos, air, 3);
+                let below = (pos.0, pos.1 - 1, pos.2);
+                let chest = level.get(below.0, below.1, below.2);
+                if level.data.reg.block_of(chest).kind == "minecraft:chest" {
+                    level.set_loot_table(below, "minecraft:chests/igloo_chest", random.next_long());
+                }
+            }
+        },
+    );
+    if id == "minecraft:igloo/top" {
+        let t = relative((3, 0, 5));
+        let trap = (shifted.0 + t.0, shifted.1 + t.1, shifted.2 + t.2);
+        let below = level.get(trap.0, trap.1 - 1, trap.2);
+        if !level.data.is_air_state(below) && level.data.reg.name(below) != "minecraft:ladder" {
+            let snow = level
+                .data
+                .reg
+                .default_state("minecraft:snow_block")
+                .expect("в данных нет снежного блока");
+            set_block(level, trap, snow, 3);
+        }
+    }
+    if let PieceData::Template { position: p, .. } = &mut piece.data {
+        *p = position;
+    }
 }

@@ -207,6 +207,8 @@ final class FeatureOracle {
                return OracleWorld.taggedBiomes ? StructureOracle.registries() : registryAccessStub(w);
             case "getLevel":
                return serverLevelStub(w);
+            case "enabledFeatures":
+               return net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS;
             case "environmentAttributes":
                return net.minecraft.world.attribute.EnvironmentAttributeReader.EMPTY;
             case "getCurrentDifficultyAt":
@@ -276,9 +278,17 @@ final class FeatureOracle {
          setField(u, level, "server", server);
          Object levelData = Proxy.newProxyInstance(FeatureOracle.class.getClassLoader(), new Class<?>[]{net.minecraft.world.level.storage.LevelData.class}, (p, m, args) -> {
             if (m.getName().equals("getDifficulty")) return net.minecraft.world.Difficulty.NORMAL;
+            var rt = m.getReturnType();
+            if (rt == long.class) return 0L;
+            if (rt == int.class) return 0;
+            if (rt == boolean.class) return false;
+            if (rt == float.class) return 0.0F;
+            if (rt == double.class) return 0.0;
+            if (!rt.isPrimitive()) return null;
             throw new UnsupportedOperationException("LevelData." + m.getName());
          });
          setField(u, level, "levelData", levelData);
+         setField(u, level, "structureManager", new StructureOracle.ListedStructures(new java.util.ArrayList<>(), w.seed));
          setField(u, level, "registryAccess", StructureOracle.registries());
          return level;
       } catch (ReflectiveOperationException e) {

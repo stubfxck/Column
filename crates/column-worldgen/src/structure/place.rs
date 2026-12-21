@@ -7,6 +7,7 @@
 
 use super::bbox::BoundingBox;
 use super::generate::Generator;
+use super::jigsaw::{Element, Projection};
 use super::piece::{Piece, PieceData, TemplateExtra};
 use crate::features::FRandom;
 use crate::features::level::{BlockData, FeatureLevel, Heightmap};
@@ -21,6 +22,7 @@ type Pos = (i32, i32, i32);
 pub struct PlaceEnv<'a, 'g> {
     pub generator: &'a Generator<'g>,
     pub blocks: &'a BlockData,
+    pub decorator: &'a crate::features::Decorator,
 }
 
 /// `StructureStart.placeInChunk`: части, пересекающие записываемую область чанка, по порядку.
@@ -67,6 +69,7 @@ fn post_process(
         "shipwreck" => shipwreck(piece, env, level, random, chunk_bb, reference),
         "orp" => ocean_ruin(piece, env, level, random, chunk_bb, reference),
         "iglu" => igloo(piece, env, level, random, chunk_bb, reference),
+        "jigsaw" => jigsaw(piece, env, level, random, chunk_bb, reference),
         // Остальные части ещё не портированы: пока они ничего не строят.
         _ => {}
     }
@@ -636,5 +639,126 @@ fn igloo(
     }
     if let PieceData::Template { position: p, .. } = &mut piece.data {
         *p = position;
+    }
+}
+
+/// `PoolElementStructurePiece.postProcess` → `StructurePoolElement.place`.
+fn jigsaw(
+    piece: &mut Piece,
+    env: &PlaceEnv,
+    level: &mut FeatureLevel,
+    random: &mut FRandom,
+    chunk_bb: &BoundingBox,
+    reference: Pos,
+) {
+    let PieceData::Jigsaw(jp) = &piece.data else {
+        unreachable!()
+    };
+    let liquid_apply = jp.liquid_settings != "ignore_waterlogging";
+    place_element(
+        &jp.element.clone(),
+        jp.position,
+        jp.rotation,
+        env,
+        level,
+        random,
+        chunk_bb,
+        reference,
+        liquid_apply,
+        false,
+    );
+}
+
+/// `StructurePoolElement.place`.
+#[allow(clippy::too_many_arguments)]
+fn place_element(
+    element: &std::sync::Arc<Element>,
+    position: Pos,
+    rotation: Rotation,
+    env: &PlaceEnv,
+    level: &mut FeatureLevel,
+    random: &mut FRandom,
+    chunk_bb: &BoundingBox,
+    reference: Pos,
+    liquid_apply: bool,
+    keep_jigsaws: bool,
+) -> bool {
+    match element.as_ref() {
+        Element::Empty => true,
+        Element::List { elements, .. } => {
+            for e in elements {
+                if !place_element(
+                    e,
+                    position,
+                    rotation,
+                    env,
+                    level,
+                    random,
+                    chunk_bb,
+                    reference,
+                    liquid_apply,
+                    keep_jigsaws,
+                ) {
+                    return false;
+                }
+            }
+            true
+        }
+        Element::Feature { feature, .. } => {
+            let placed = env.generator.placed_feature(feature);
+            env.decorator.place_placed(&placed, level, random, position)
+        }
+        Element::Single {
+            location,
+            projection,
+            legacy,
+            processors,
+            liquid,
+        } => {
+            let template = env.generator.template(location);
+            let key = (std::sync::Arc::as_ptr(element) as usize, keep_jigsaws);
+            let list = env.generator.element_processors(key, || {
+                let mut list = vec![
+                    Processor::block_ignore(env.blocks, &["minecraft:structure_block"])
+                        .expect("в данных нет блока-структуры"),
+                ];
+                if !keep_jigsaws {
+                    list.push(Processor::jigsaw_replacement());
+                }
+                list.extend(
+                    crate::features::template::load_processors(
+                        env.generator.data(),
+                        env.blocks,
+                        processors,
+                    )
+                    .unwrap_or_else(|e| panic!("процессоры {location}: {e}")),
+                );
+                if *projection == Projection::TerrainMatching {
+                    list.push(Processor::gravity(Heightmap::WorldSurfaceWg, -1));
+                }
+                if *legacy {
+                    // `popProcessor(STRUCTURE_BLOCK)` и `addProcessor(STRUCTURE_AND_AIR)`.
+                    list.remove(0);
+                    list.push(
+                        Processor::block_ignore(
+                            env.blocks,
+                            &["minecraft:structure_block", "minecraft:air"],
+                        )
+                        .expect("в данных нет воздуха"),
+                    );
+                }
+                list
+            });
+            let mut settings = PlaceSettings::new(rotation);
+            settings.processors = &list;
+            settings.bounding_box = Some(bounds_of(chunk_bb));
+            settings.known_shape = true;
+            settings.shared_random = false;
+            settings.apply_waterlogging = match liquid.as_deref() {
+                Some(s) => s != "ignore_waterlogging",
+                None => liquid_apply,
+            };
+            template.place_with(level, position, reference, &settings, random, 18)
+        }
     }
 }

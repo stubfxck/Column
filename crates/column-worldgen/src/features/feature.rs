@@ -11,7 +11,7 @@ use super::ice::{BlueIce, Iceberg, Spike, UnderwaterMagma};
 use super::lake::Lake;
 use super::level::FeatureLevel;
 use super::loader::Loader;
-use super::misc::{Bamboo, BlockBlob, DesertWell, FreezeTopLayer, HugeMushroom, Vines};
+use super::misc::{Bamboo, BlockBlob, BlockPile, DesertWell, FreezeTopLayer, HugeMushroom, Vines};
 use super::monster_room::MonsterRoom;
 use super::multiface::MultifaceGrowth;
 use super::ore::{OreConfig, place_ore, place_scattered_ore};
@@ -41,6 +41,7 @@ pub enum ConfiguredFeature {
     SeaPickle(SeaPickle),
     Vines(Vines),
     BlockBlob(BlockBlob),
+    BlockPile(BlockPile),
     FreezeTopLayer(FreezeTopLayer),
     DesertWell(DesertWell),
     Bamboo(Bamboo),
@@ -104,6 +105,7 @@ impl ConfiguredFeature {
             "minecraft:sea_pickle" => Self::SeaPickle(SeaPickle::parse(blocks, config)?),
             "minecraft:vines" => Self::Vines(Vines::new(blocks)?),
             "minecraft:block_blob" => Self::BlockBlob(BlockBlob::parse(blocks, config)?),
+            "minecraft:block_pile" => Self::BlockPile(BlockPile::parse(blocks, config)?),
             "minecraft:freeze_top_layer" => Self::FreezeTopLayer(FreezeTopLayer::new(blocks)?),
             "minecraft:desert_well" => Self::DesertWell(DesertWell::new(blocks)?),
             "minecraft:bamboo" => Self::Bamboo(Bamboo::parse(blocks, config)?),
@@ -228,6 +230,7 @@ impl ConfiguredFeature {
             Self::SeaPickle(c) => c.place(level, random, origin),
             Self::Vines(c) => c.place(level, origin),
             Self::BlockBlob(c) => c.place(level, random, origin),
+            Self::BlockPile(c) => c.place(level, random, origin),
             Self::FreezeTopLayer(c) => c.place(shared, level, origin),
             Self::DesertWell(c) => c.place(level, random, origin),
             Self::Bamboo(c) => c.place(level, random, origin),

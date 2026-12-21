@@ -38,6 +38,10 @@ pub struct Generator<'a> {
     biome_info: PerlinSimplexNoise,
     climates: RefCell<HashMap<String, Climate>>,
     pools: super::jigsaw::Pools,
+    /// Итоговые списки процессоров элементов пула: ключ — адрес элемента и `keepJigsaws`.
+    processor_cache:
+        RefCell<HashMap<(usize, bool), Arc<Vec<crate::features::template::Processor>>>>,
+    placed_cache: RefCell<HashMap<String, Arc<crate::features::placement::PlacedFeature>>>,
 }
 
 impl<'a> Generator<'a> {
@@ -65,6 +69,8 @@ impl<'a> Generator<'a> {
             biome_info: PerlinSimplexNoise::new(&mut LegacyRandom::new(2345), &[0]),
             climates: RefCell::new(HashMap::new()),
             pools: super::jigsaw::Pools::default(),
+            processor_cache: RefCell::new(HashMap::new()),
+            placed_cache: RefCell::new(HashMap::new()),
         }
     }
 
@@ -84,6 +90,43 @@ impl<'a> Generator<'a> {
             .borrow_mut()
             .insert(id.to_string(), t.clone());
         t
+    }
+
+    /// Размещённая фича по идентификатору (кэшируется).
+    pub fn placed_feature(&self, id: &str) -> Arc<crate::features::placement::PlacedFeature> {
+        if let Some(p) = self.placed_cache.borrow().get(id) {
+            return p.clone();
+        }
+        let vert = crate::features::providers::Vertical {
+            min_y: self.min_y(),
+            height: self.height(),
+        };
+        let loader = crate::features::loader::Loader::new(self.data, self.blocks, vert);
+        let placed = loader
+            .placed_by_id(id)
+            .unwrap_or_else(|e| panic!("размещённая фича {id}: {e}"));
+        self.placed_cache
+            .borrow_mut()
+            .insert(id.to_string(), placed.clone());
+        placed
+    }
+
+    /// Кэш итоговых списков процессоров элементов пула.
+    pub fn element_processors(
+        &self,
+        key: (usize, bool),
+        build: impl FnOnce() -> Vec<crate::features::template::Processor>,
+    ) -> Arc<Vec<crate::features::template::Processor>> {
+        if let Some(p) = self.processor_cache.borrow().get(&key) {
+            return p.clone();
+        }
+        let list = Arc::new(build());
+        self.processor_cache.borrow_mut().insert(key, list.clone());
+        list
+    }
+
+    pub fn blocks(&self) -> &'a BlockData {
+        self.blocks
     }
 
     pub fn data(&self) -> &'a DataDir {

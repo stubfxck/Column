@@ -601,7 +601,7 @@ impl Template {
 // ─────────────────────────────── процессоры ───────────────────────────────
 
 /// `RuleTest`: условие на состояние блока.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum RuleTest {
     AlwaysTrue,
     BlockMatch(u32),
@@ -662,7 +662,7 @@ impl RuleTest {
 }
 
 /// `PosRuleTest`: условие на положение блока.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum PosTest {
     AlwaysTrue,
     /// `AxisAlignedLinearPosTest`: вероятность линейно растёт с расстоянием вдоль оси.
@@ -742,7 +742,7 @@ impl PosTest {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Rule {
     input: RuleTest,
     location: RuleTest,
@@ -753,7 +753,7 @@ pub struct Rule {
 }
 
 /// Процессор блоков шаблона (`StructureProcessor`).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Processor {
     BlockRot {
         rottable: Option<Arc<Vec<bool>>>,
@@ -857,6 +857,16 @@ impl Processor {
             },
             other => return Err(format!("процессор {other} не поддержан")),
         })
+    }
+
+    /// `GravityProcessor(heightmap, offset)`.
+    pub fn gravity(heightmap: Heightmap, offset: i32) -> Self {
+        Self::Gravity { heightmap, offset }
+    }
+
+    /// `JigsawReplacementProcessor`.
+    pub fn jigsaw_replacement() -> Self {
+        Self::JigsawReplacement
     }
 
     /// `BlockRotProcessor(integrity)` для всех блоков.

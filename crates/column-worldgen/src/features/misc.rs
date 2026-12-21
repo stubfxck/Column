@@ -503,3 +503,58 @@ impl HugeMushroom {
         true
     }
 }
+
+/// `BlockPileFeature`: куча блоков (сено, арбузы, лёд) вокруг точки.
+#[derive(Debug)]
+pub struct BlockPile {
+    state: StateProvider,
+}
+
+impl BlockPile {
+    pub fn parse(data: &BlockData, config: &Value) -> Result<Self> {
+        Ok(Self {
+            state: StateProvider::parse(data, field(config, "state_provider")?)?,
+        })
+    }
+
+    fn try_place(&self, level: &mut FeatureLevel, random: &mut FRandom, p: Pos) {
+        if !level.data.has(level.get(p.0, p.1, p.2), flag::AIR) {
+            return;
+        }
+        let below = level.get(p.0, p.1 - 1, p.2);
+        let ok = if level.data.reg.name(below) == "minecraft:dirt_path" {
+            random.next_bool()
+        } else {
+            level.data.has(below, flag::STURDY_UP)
+        };
+        if ok {
+            let s = self.state.get(level, random, p);
+            level.set(p.0, p.1, p.2, s);
+        }
+    }
+
+    pub fn place(&self, level: &mut FeatureLevel, random: &mut FRandom, origin: Pos) -> bool {
+        if origin.1 < level.min_y() + 5 {
+            return false;
+        }
+        let xr = 2 + random.next_int_bounded(2);
+        let zr = 2 + random.next_int_bounded(2);
+        // `BlockPos.betweenClosed`: x быстрее всего, затем y, затем z.
+        for z in origin.2 - zr..=origin.2 + zr {
+            for y in origin.1..=origin.1 + 1 {
+                for x in origin.0 - xr..=origin.0 + xr {
+                    let (xd, zd) = (origin.0 - x, origin.2 - z);
+                    let dist = (xd * xd + zd * zd) as f32;
+                    let a = random.next_float();
+                    let b = random.next_float();
+                    if dist <= a * 10.0 - b * 6.0 {
+                        self.try_place(level, random, (x, y, z));
+                    } else if random.next_float() < 0.031 {
+                        self.try_place(level, random, (x, y, z));
+                    }
+                }
+            }
+        }
+        true
+    }
+}

@@ -166,6 +166,11 @@ final class StructureOracle {
       }
 
       @Override
+      public net.minecraft.world.level.levelgen.structure.StructureStart getStructureWithPieceAt(net.minecraft.core.BlockPos pos, net.minecraft.core.HolderSet<net.minecraft.world.level.levelgen.structure.Structure> structures) {
+         return net.minecraft.world.level.levelgen.structure.StructureStart.INVALID_START;
+      }
+
+      @Override
       public java.util.List<net.minecraft.world.level.levelgen.structure.StructureStart> startsForStructure(net.minecraft.core.SectionPos pos,
             net.minecraft.world.level.levelgen.structure.Structure structure) {
          return startsForStructure(pos.chunk(), s -> s == structure);

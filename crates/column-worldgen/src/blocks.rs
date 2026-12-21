@@ -209,7 +209,9 @@ impl BlockRegistry {
     /// Разбор `ns:имя` или `ns:имя[a=b,c=d]`; пропущенные свойства — по умолчанию.
     pub fn parse_state(&self, text: &str) -> Result<StateId> {
         let (name, props) = match text.split_once('[') {
-            Some((n, rest)) => (n, Some(rest.strip_suffix(']').ok_or("нет закрывающей ]")?)),
+            // Как `BlockStateParser`: всё после первой `]` игнорируется (в данных ванили
+            // есть `final_state` с лишней скобкой).
+            Some((n, rest)) => (n, Some(rest.split_once(']').ok_or("нет закрывающей ]")?.0)),
             None => (text, None),
         };
         let mut state = self

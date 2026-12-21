@@ -21,10 +21,6 @@ fn facing_index(level: &FeatureLevel, state: StateId) -> usize {
     HORIZONTAL.iter().position(|(n, _)| *n == f).unwrap_or(0)
 }
 
-fn add(p: Pos, d: Pos) -> Pos {
-    (p.0 + d.0, p.1 + d.1, p.2 + d.2)
-}
-
 fn is_stairs(level: &FeatureLevel, state: StateId) -> bool {
     level.data.reg.block_of(state).kind == "minecraft:stair"
 }

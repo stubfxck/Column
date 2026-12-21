@@ -186,6 +186,17 @@ impl Decorator {
         random
     }
 
+    /// `PlacedFeature.place(level, generator, random, pos)`: вложенная размещённая фича.
+    pub fn place_placed(
+        &self,
+        placed: &PlacedFeature,
+        level: &mut FeatureLevel,
+        random: &mut FRandom,
+        origin: (i32, i32, i32),
+    ) -> bool {
+        placed.place(&self.shared, level, random, origin)
+    }
+
     /// Ставит настроенную фичу в `origin`.
     pub fn place_feature(
         &self,

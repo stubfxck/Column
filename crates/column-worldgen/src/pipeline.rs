@@ -121,6 +121,7 @@ impl<'a> Pipeline<'a> {
                 let env = PlaceEnv {
                     generator,
                     blocks: self.blocks,
+                    decorator: self.decorator,
                 };
                 let mut pass = world.pass(env, generator, center);
                 self.decorator.decorate_with(&mut level, Some(&mut pass));

@@ -41,3 +41,19 @@
 - Добавка входит в `final_density + beardifier` при заполнении кэша ячейки; `getBaseHeight` и поиск высоты для старта используют пустую бороду.
 - Порядок слагаемых в ванили зависит от порядка `HashMap` по идентичности, поэтому он недетерминирован; у нас порядок фиксирован (по структуре и чанку старта). Различия возможны лишь в последних битах суммы.
 - Старты считаются по требованию и кэшируются (`StructureWorld`), общий кэш для всех потоков; каждому потоку нужен свой `Generator` (в нём `RefCell`-кэши шаблонов и пулов).
+
+## Постановка частей в чанк (`structure/place.rs`, `structure/world.rs`)
+
+Проверено против оракула (`tests/placement.rs`, `tools/oracle/PlacementOracle.java`): блоки, записи таблиц добычи и их сиды для buried_treasure, shipwreck(+beached), ocean_ruin_cold/warm, igloo, village_plains/desert/savanna/taiga/snowy, pillager_outpost, ancient_city, trail_ruins.
+
+- Порядок (`ChunkGenerator.applyBiomeDecoration`): для шага 0..10: структуры этого шага в порядке реестра (по алфавиту id), `setFeatureSeed(decorationSeed, index, step)`, каждый старт, ссылающийся на чанк → `StructureStart.placeInChunk` (область записи: центральный чанк, y от minY+1 до maxY; referencePos = центр рамки первой части по x/z, minY рамки по y); части, пересекающие чанк, получают `postProcess`; индекс растёт на каждую структуру, даже без стартов; затем фичи шага.
+- Части меняют своё состояние при постановке (высота, позиция, рамка) → неизменяемый `Start` остаётся для ссылок и Бороды, а `StartEntry` хранит живые копии (`Mutex<Option<Vec<Piece>>>`), клонируемые лениво. TODO планировщика: задачи с общим стартом выполнять в детерминированном порядке.
+- `TemplateStructurePiece.postProcess`: рамка размещения = рамка чанка, `placeInWorld(flags 2)`, маркеры данных (`filterBlocks` по рамке!), jigsaw-блоки заменяются `final_state`. Если форма не «известна» — после постановки `updateShapeAtEdge` и пересчёт формы у каждого поставленного блока (`features/block_shape.rs`: лестницы, заборы, решётки, калитки, сундуки, двери, лестницы-стремянки, факелы; остальные виды добавлять по расхождениям).
+- Контейнеры с `RandomizableContainer` (сундуки, бочки, воронки, шалкеры…) получают `LootTableSeed = random.nextLong()` — тратят ГСЧ части. `Brushable` берёт таблицу и сид из nbt (правило `append_loot` использует позиционный ГСЧ правила).
+- `Capped`-процессор: `limit` — константа в данных; ГСЧ = `LegacyRandom(seed мира).forkPositional().at(позиция шаблона)`, индексы перемешиваются `for i in size..2: swap(i-1, nextInt(i))`, делегат применяется, пока не изменится `limit` блоков.
+- Jigsaw-части (`PoolElementStructurePiece`): `SinglePoolElement.place` = `placeInWorld(flags 18, knownShape)` с процессорами `[BlockIgnore(structure_block), JigsawReplacement, процессоры пула, Gravity(WORLD_SURFACE_WG, -1) для terrain_matching]`; legacy-элемент убирает первый и добавляет `BlockIgnore(structure_block, air)` в конец; `List` ставит элементы подряд и обрывается на первой неудаче; `Feature` вызывает размещённую фичу в позиции части (без биом-фильтра).
+- В данных ванили `final_state` пазла может содержать лишнюю `]` (`…west=false]]`): `BlockStateParser` игнорирует хвост — `parse_state` делает так же. Это терялась ограда фонарного столба в саванне.
+
+### Артефакты оракула
+- Мир оракула нельзя строить с размеченными (tagged) биомами реестра `StructureOracle.registries()`: под водой у пляжа появляется земля вместо песка (первопричину не нашли; Rust совпадает с неразмеченным). Поэтому рельеф строится на `VanillaRegistries`, а код структур получает размеченный `BiomeManager` (`OracleWorld.regionManager()`).
+- Заглушка серверного уровня расширена для создания сущностей при постановке (жители, жители-зомби, кошки, верблюды): `worldGenSettings`, `levelData` (числа → 0), `structureManager` без структур, `enabledFeatures`. Сами сущности в Rust пока не создаются.

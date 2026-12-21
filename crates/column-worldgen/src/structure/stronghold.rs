@@ -178,19 +178,53 @@ impl Layout {
                 let door = random_door(random);
                 let left = random.next_int_bounded(2) == 0;
                 let right = random.next_int_bounded(2) == 0;
-                Some(make("shs", depth, b, dir, door, StrongholdExtra::Straight { left, right }))
+                Some(make(
+                    "shs",
+                    depth,
+                    b,
+                    dir,
+                    door,
+                    StrongholdExtra::Straight { left, right },
+                ))
             }
             Kind::PrisonHall => {
                 let b = orient((-1, -1, 0), 9, 5, 11);
-                ok(&b).then(|| make("shph", depth, b, dir, random_door(random), StrongholdExtra::None))
+                ok(&b).then(|| {
+                    make(
+                        "shph",
+                        depth,
+                        b,
+                        dir,
+                        random_door(random),
+                        StrongholdExtra::None,
+                    )
+                })
             }
             Kind::LeftTurn => {
                 let b = orient((-1, -1, 0), 5, 5, 5);
-                ok(&b).then(|| make("shlt", depth, b, dir, random_door(random), StrongholdExtra::None))
+                ok(&b).then(|| {
+                    make(
+                        "shlt",
+                        depth,
+                        b,
+                        dir,
+                        random_door(random),
+                        StrongholdExtra::None,
+                    )
+                })
             }
             Kind::RightTurn => {
                 let b = orient((-1, -1, 0), 5, 5, 5);
-                ok(&b).then(|| make("shrt", depth, b, dir, random_door(random), StrongholdExtra::None))
+                ok(&b).then(|| {
+                    make(
+                        "shrt",
+                        depth,
+                        b,
+                        dir,
+                        random_door(random),
+                        StrongholdExtra::None,
+                    )
+                })
             }
             Kind::RoomCrossing => {
                 let b = orient((-4, -1, 0), 11, 7, 11);
@@ -199,15 +233,40 @@ impl Layout {
                 }
                 let door = random_door(random);
                 let kind = random.next_int_bounded(5);
-                Some(make("shrc", depth, b, dir, door, StrongholdExtra::RoomCrossing { kind }))
+                Some(make(
+                    "shrc",
+                    depth,
+                    b,
+                    dir,
+                    door,
+                    StrongholdExtra::RoomCrossing { kind },
+                ))
             }
             Kind::StraightStairsDown => {
                 let b = orient((-1, -7, 0), 5, 11, 8);
-                ok(&b).then(|| make("shssd", depth, b, dir, random_door(random), StrongholdExtra::None))
+                ok(&b).then(|| {
+                    make(
+                        "shssd",
+                        depth,
+                        b,
+                        dir,
+                        random_door(random),
+                        StrongholdExtra::None,
+                    )
+                })
             }
             Kind::StairsDown => {
                 let b = orient((-1, -7, 0), 5, 11, 5);
-                ok(&b).then(|| make("shsd", depth, b, dir, random_door(random), StrongholdExtra::None))
+                ok(&b).then(|| {
+                    make(
+                        "shsd",
+                        depth,
+                        b,
+                        dir,
+                        random_door(random),
+                        StrongholdExtra::None,
+                    )
+                })
             }
             Kind::FiveCrossing => {
                 let b = orient((-4, -3, 0), 10, 9, 11);
@@ -235,7 +294,16 @@ impl Layout {
             }
             Kind::ChestCorridor => {
                 let b = orient((-1, -1, 0), 5, 5, 7);
-                ok(&b).then(|| make("shcc", depth, b, dir, random_door(random), StrongholdExtra::None))
+                ok(&b).then(|| {
+                    make(
+                        "shcc",
+                        depth,
+                        b,
+                        dir,
+                        random_door(random),
+                        StrongholdExtra::None,
+                    )
+                })
             }
             Kind::Library => {
                 let mut b = orient((-4, -1, 0), 14, 11, 15);
@@ -247,7 +315,14 @@ impl Layout {
                 }
                 let door = random_door(random);
                 let tall = b.y_span() > 6;
-                Some(make("shli", depth, b, dir, door, StrongholdExtra::Library { tall }))
+                Some(make(
+                    "shli",
+                    depth,
+                    b,
+                    dir,
+                    door,
+                    StrongholdExtra::Library { tall },
+                ))
             }
             Kind::PortalRoom => {
                 let b = orient((-4, -1, 0), 11, 8, 16);
@@ -296,7 +371,9 @@ impl Layout {
             for i in 0..self.weights.len() {
                 selection -= self.weights[i].weight;
                 if selection < 0 {
-                    if !self.weights[i].do_place(depth) || Some(self.weights[i].kind) == self.previous {
+                    if !self.weights[i].do_place(depth)
+                        || Some(self.weights[i].kind) == self.previous
+                    {
                         break;
                     }
                     let kind = self.weights[i].kind;

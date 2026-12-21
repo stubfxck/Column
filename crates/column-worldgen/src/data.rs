@@ -42,6 +42,18 @@ impl DataDir {
         root.join("data").is_dir().then(|| Self::new(root))
     }
 
+    /// Есть ли запись реестра worldgen.
+    pub fn has_worldgen(&self, kind: &str, id: &str) -> bool {
+        let (ns, path) = split_id(id);
+        self.root
+            .join("data")
+            .join(ns)
+            .join("worldgen")
+            .join(kind)
+            .join(format!("{path}.json"))
+            .is_file()
+    }
+
     /// Загружает запись реестра worldgen: `kind` — `density_function`, `noise`, `noise_settings`…
     pub fn worldgen(&self, kind: &str, id: &str) -> Result<Value> {
         let (ns, path) = split_id(id);
@@ -60,6 +72,17 @@ impl DataDir {
 
 impl DataDir {
     /// Сжатый NBT шаблона постройки `data/<ns>/structure/<path>.nbt`.
+    /// Есть ли шаблон постройки (`data/<ns>/structure/<путь>.nbt`).
+    pub fn has_structure(&self, id: &str) -> bool {
+        let (ns, path) = split_id(id);
+        self.root
+            .join("data")
+            .join(ns)
+            .join("structure")
+            .join(format!("{path}.nbt"))
+            .is_file()
+    }
+
     pub fn structure(&self, id: &str) -> Result<Vec<u8>> {
         let (ns, path) = split_id(id);
         let file = self

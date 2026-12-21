@@ -278,11 +278,19 @@ fn forced_starts_match_vanilla() {
     let Some(data) = DataDir::vanilla() else {
         return;
     };
-    let path = format!(
-        "{}/tests/golden/structure_starts.txt",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let text = std::fs::read_to_string(path).unwrap();
+    // Основной файл и дополнительные `structure_forced*.txt` (по группам структур).
+    let golden = format!("{}/tests/golden", env!("CARGO_MANIFEST_DIR"));
+    let mut text = std::fs::read_to_string(format!("{golden}/structure_starts.txt")).unwrap();
+    let mut extra: Vec<_> = std::fs::read_dir(&golden)
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.starts_with("structure_forced") && n.ends_with(".txt"))
+        .collect();
+    extra.sort();
+    for name in extra {
+        text.push('\n');
+        text.push_str(&std::fs::read_to_string(format!("{golden}/{name}")).unwrap());
+    }
     let block_data = BlockData::load(&data).unwrap();
     let biomes = MultiNoiseBiomes::overworld();
     let mut seeds: Vec<i64> = Vec::new();
@@ -399,4 +407,39 @@ fn forced_starts_match_vanilla() {
         bad.len(),
         report.join("\n")
     );
+}
+
+/// Отладка: `DUMP=зерно,cx,cz,id` печатает части старта (сравнивать с `FORCED_AT` оракула).
+#[test]
+#[ignore]
+fn dump_start() {
+    use column_worldgen::structure::generate::{Generator, Structure};
+    use column_worldgen::structure::piece::PieceData;
+    let Ok(spec) = std::env::var("DUMP") else {
+        return;
+    };
+    let f: Vec<&str> = spec.split(',').collect();
+    let seed: i64 = f[0].parse().unwrap();
+    let (cx, cz): (i32, i32) = (f[1].parse().unwrap(), f[2].parse().unwrap());
+    let data = DataDir::vanilla().unwrap();
+    let block_data = BlockData::load(&data).unwrap();
+    let biomes = MultiNoiseBiomes::overworld();
+    let world = WorldNoise::new(&data, "minecraft:overworld", seed).unwrap();
+    let generator = Generator::new(&world, &biomes, seed, &data, &block_data);
+    let structure = Structure::load(&data, f[3]).unwrap();
+    let Some(start) = structure.generate(&generator, cx, cz) else {
+        println!("нет старта");
+        return;
+    };
+    for (i, p) in start.pieces.iter().enumerate() {
+        let b = p.bbox;
+        let extra = match &p.data {
+            PieceData::Jigsaw(j) => format!("{:?} {:?} {:?}", j.rotation, j.position, j.element),
+            _ => String::new(),
+        };
+        println!(
+            "PIECE {i} [{},{},{} .. {},{},{}] {extra}",
+            b.min_x, b.min_y, b.min_z, b.max_x, b.max_y, b.max_z
+        );
+    }
 }

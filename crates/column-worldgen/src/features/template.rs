@@ -17,6 +17,7 @@ use crate::blocks::StateId;
 use crate::data::{DataDir, Result, full_id};
 use crate::nbt::{self, Tag};
 use crate::random::{LegacyRandom, Random, get_seed};
+use crate::structure::bbox::Dir;
 
 /// `Rotation`: порядок значений как у `Rotation.values()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,7 +52,7 @@ impl Rotation {
     }
 
     /// Число поворотов на 90° по часовой стрелке.
-    fn steps(self) -> usize {
+    pub fn steps(self) -> usize {
         match self {
             Self::None => 0,
             Self::Clockwise90 => 1,
@@ -255,7 +256,59 @@ pub struct BlockInfo {
 pub struct Template {
     size: Pos,
     palettes: Vec<Vec<BlockInfo>>,
+    /// Блоки-пазлы каждой палитры (`Palette.jigsaws`) в порядке палитры.
+    jigsaws: Vec<Vec<JigsawBlock>>,
     has_entities: bool,
+}
+
+/// `StructureTemplate.JigsawBlockInfo`: позиция, ориентация и данные блока-пазла.
+#[derive(Debug, Clone)]
+pub struct JigsawBlock {
+    pub pos: Pos,
+    pub front: Dir,
+    pub top: Dir,
+    pub rollable: bool,
+    pub name: String,
+    pub pool: String,
+    pub target: String,
+    pub placement_priority: i32,
+    pub selection_priority: i32,
+}
+
+impl JigsawBlock {
+    /// Пазл `FeaturePoolElement`: вниз/юг, пустые имена.
+    pub fn feature_default(pos: Pos) -> Self {
+        Self {
+            pos,
+            front: Dir::Down,
+            top: Dir::South,
+            rollable: true,
+            // `FeaturePoolElement.DEFAULT_JIGSAW_NAME`.
+            name: "minecraft:bottom".into(),
+            pool: "minecraft:empty".into(),
+            target: "minecraft:empty".into(),
+            placement_priority: 0,
+            selection_priority: 0,
+        }
+    }
+}
+
+/// Поворот направления вокруг вертикали на `steps` четвертей по часовой стрелке.
+fn rotate_dir(d: Dir, rotation: Rotation) -> Dir {
+    (0..rotation.steps()).fold(d, |d, _| d.clockwise())
+}
+
+fn jigsaw_id(tag: &Tag, key: &str) -> String {
+    tag.get(key)
+        .and_then(Tag::as_str)
+        .map_or_else(|| "minecraft:empty".to_string(), full_id)
+}
+
+fn dir_from_name(name: &str) -> Result<Dir> {
+    Dir::ALL
+        .into_iter()
+        .find(|d| d.name() == name)
+        .ok_or_else(|| format!("направление {name}"))
 }
 
 fn tag_int(t: &Tag, at: usize) -> Result<i32> {
@@ -284,6 +337,16 @@ fn state_json(entry: &Tag) -> Result<Value> {
 }
 
 impl Template {
+    /// Пустой шаблон: так ванильный `getOrCreate` отвечает на отсутствующий файл.
+    pub fn empty() -> Self {
+        Self {
+            size: (0, 0, 0),
+            palettes: Vec::new(),
+            jigsaws: Vec::new(),
+            has_entities: false,
+        }
+    }
+
     /// Шаблон по идентификатору (`data/<ns>/structure/<путь>.nbt`).
     pub fn load(data: &DataDir, blocks: &BlockData, id: &str) -> Result<Arc<Self>> {
         let bytes = data.structure(id)?;
@@ -306,14 +369,13 @@ impl Template {
             .and_then(Tag::as_list)
             .ok_or("нет blocks")?;
         let mut palettes = Vec::new();
+        let mut jigsaws = Vec::new();
         match root.get("palettes").and_then(Tag::as_list) {
             Some(lists) => {
                 for p in lists {
-                    palettes.push(Self::load_palette(
-                        data,
-                        p.as_list().ok_or("palettes")?,
-                        blocks,
-                    )?);
+                    let list = p.as_list().ok_or("palettes")?;
+                    palettes.push(Self::load_palette(data, list, blocks)?);
+                    jigsaws.push(Self::load_jigsaws(data, list, blocks)?);
                 }
             }
             None => {
@@ -322,6 +384,7 @@ impl Template {
                     .and_then(Tag::as_list)
                     .ok_or("нет palette")?;
                 palettes.push(Self::load_palette(data, p, blocks)?);
+                jigsaws.push(Self::load_jigsaws(data, p, blocks)?);
             }
         }
         let has_entities = root
@@ -331,8 +394,88 @@ impl Template {
         Ok(Self {
             size,
             palettes,
+            jigsaws,
             has_entities,
         })
+    }
+
+    /// Блоки `minecraft:jigsaw` палитры в её порядке (по y, x, z — как `buildInfoList`).
+    fn load_jigsaws(data: &BlockData, palette: &[Tag], blocks: &[Tag]) -> Result<Vec<JigsawBlock>> {
+        let mut out = Vec::new();
+        let states = palette
+            .iter()
+            .map(|e| data.state_json(&state_json(e)?))
+            .collect::<Result<Vec<_>>>()?;
+        for b in blocks {
+            let index = b.get("state").and_then(Tag::as_int).unwrap_or(0);
+            let Some(state) = usize::try_from(index)
+                .ok()
+                .and_then(|i| states.get(i).copied())
+            else {
+                continue;
+            };
+            if data.reg.name(state) != "minecraft:jigsaw" {
+                continue;
+            }
+            let pos_tag = b.get("pos").ok_or("блок без pos")?;
+            let pos = (
+                tag_int(pos_tag, 0)?,
+                tag_int(pos_tag, 1)?,
+                tag_int(pos_tag, 2)?,
+            );
+            let nbt = b.get("nbt").ok_or("пазл без nbt")?;
+            let orientation = data
+                .reg
+                .property(state, "orientation")
+                .ok_or("пазл без orientation")?;
+            let (front, top) = orientation.split_once('_').ok_or("orientation")?;
+            let (front, top) = (dir_from_name(front)?, dir_from_name(top)?);
+            let rollable = match nbt.get("joint").and_then(Tag::as_str) {
+                Some("rollable") => true,
+                Some("aligned") => false,
+                _ => !matches!(front, Dir::North | Dir::South | Dir::West | Dir::East),
+            };
+            out.push(JigsawBlock {
+                pos,
+                front,
+                top,
+                rollable,
+                name: jigsaw_id(nbt, "name"),
+                pool: jigsaw_id(nbt, "pool"),
+                target: jigsaw_id(nbt, "target"),
+                placement_priority: nbt
+                    .get("placement_priority")
+                    .and_then(Tag::as_int)
+                    .unwrap_or(0),
+                selection_priority: nbt
+                    .get("selection_priority")
+                    .and_then(Tag::as_int)
+                    .unwrap_or(0),
+            });
+        }
+        out.sort_by_key(|j| (j.pos.1, j.pos.0, j.pos.2));
+        Ok(out)
+    }
+
+    /// `getJigsaws(position, rotation)`: палитра выбирается по позиции, как в ванили.
+    pub fn jigsaws(&self, position: Pos, rotation: Rotation) -> Vec<JigsawBlock> {
+        if self.jigsaws.is_empty() {
+            return Vec::new();
+        }
+        let mut random = LegacyRandom::new(get_seed(position.0, position.1, position.2));
+        let palette = random.next_int_bounded(self.jigsaws.len() as i32) as usize;
+        self.jigsaws[palette]
+            .iter()
+            .map(|j| {
+                let p = transform_pos(j.pos, Mirror::None, rotation, (0, 0, 0));
+                JigsawBlock {
+                    pos: (p.0 + position.0, p.1 + position.1, p.2 + position.2),
+                    front: rotate_dir(j.front, rotation),
+                    top: rotate_dir(j.top, rotation),
+                    ..j.clone()
+                }
+            })
+            .collect()
     }
 
     fn load_palette(data: &BlockData, palette: &[Tag], blocks: &[Tag]) -> Result<Vec<BlockInfo>> {

@@ -35,6 +35,7 @@ pub struct Generator<'a> {
     climate_noise: ClimateNoise,
     biome_info: PerlinSimplexNoise,
     climates: RefCell<HashMap<String, Climate>>,
+    pools: super::jigsaw::Pools,
 }
 
 impl<'a> Generator<'a> {
@@ -61,6 +62,7 @@ impl<'a> Generator<'a> {
             climate_noise: ClimateNoise::new(),
             biome_info: PerlinSimplexNoise::new(&mut LegacyRandom::new(2345), &[0]),
             climates: RefCell::new(HashMap::new()),
+            pools: super::jigsaw::Pools::default(),
         }
     }
 
@@ -69,12 +71,30 @@ impl<'a> Generator<'a> {
         if let Some(t) = self.templates.borrow().get(id) {
             return t.clone();
         }
-        let t = Template::load(self.data, self.blocks, id)
-            .unwrap_or_else(|e| panic!("шаблон {id}: {e}"));
+        // Отсутствующий в данных шаблон ванили равен пустому (`getOrCreate`).
+        let t = if self.data.has_structure(id) {
+            Template::load(self.data, self.blocks, id)
+                .unwrap_or_else(|e| panic!("шаблон {id}: {e}"))
+        } else {
+            Arc::new(Template::empty())
+        };
         self.templates
             .borrow_mut()
             .insert(id.to_string(), t.clone());
         t
+    }
+
+    pub fn data(&self) -> &'a DataDir {
+        self.data
+    }
+
+    pub fn jigsaw_pools(&self) -> &super::jigsaw::Pools {
+        &self.pools
+    }
+
+    /// Высота мира (`LevelHeightAccessor.getHeight`).
+    pub fn height(&self) -> i32 {
+        self.world.settings.height
     }
 
     pub fn sea_level(&self) -> i32 {
@@ -261,6 +281,8 @@ pub enum Kind {
     JungleTemple,
     SwampHut,
     Igloo,
+    Jigsaw(Box<super::jigsaw::Params>),
+    Stronghold,
     Mineshaft {
         mesa: bool,
     },
@@ -297,6 +319,8 @@ impl Structure {
             "minecraft:jungle_temple" => Kind::JungleTemple,
             "minecraft:swamp_hut" => Kind::SwampHut,
             "minecraft:igloo" => Kind::Igloo,
+            "minecraft:stronghold" => Kind::Stronghold,
+            "minecraft:jigsaw" => Kind::Jigsaw(Box::new(super::jigsaw::Params::parse(&json)?)),
             "minecraft:mineshaft" => Kind::Mineshaft {
                 mesa: json["mineshaft_type"].as_str() == Some("mesa"),
             },
@@ -402,6 +426,11 @@ impl Structure {
             }
             Kind::RuinedPortal { setups } => find_ruined_portal(ctx, setups),
             Kind::Mineshaft { mesa } => Some(find_mineshaft(ctx, *mesa)),
+            Kind::Jigsaw(params) => super::jigsaw::find_generation_point(ctx, params),
+            Kind::Stronghold => Some(Stub {
+                position: (ctx.min_block_x(), 0, ctx.min_block_z()),
+                build: Box::new(build_stronghold),
+            }),
             Kind::Shipwreck { beached } => {
                 let beached = *beached;
                 let map = if beached {
@@ -474,6 +503,11 @@ impl Structure {
             structure: self.id.clone(),
             chunk: (chunk_x, chunk_z),
             pieces: builder.pieces,
+            inflate: if self.terrain_adaptation == "none" {
+                0
+            } else {
+                12
+            },
         })
     }
 }
@@ -489,17 +523,19 @@ pub struct Start {
     pub structure: String,
     pub chunk: (i32, i32),
     pub pieces: Vec<Piece>,
+    /// Поправка `Structure.adjustBoundingBox`: 12 блоков при подгонке рельефа.
+    pub inflate: i32,
 }
 
 impl Start {
-    /// `StructureStart.getBoundingBox` (без поправок `adjustBoundingBox`).
+    /// `StructureStart.getBoundingBox`: объединение частей, расширенное `adjustBoundingBox`.
     pub fn bounding_box(&self) -> BoundingBox {
         let mut it = self.pieces.iter();
         let mut b = it.next().expect("нет частей").bbox;
         for p in it {
             b.encapsulate(&p.bbox);
         }
-        b
+        b.inflated_by(self.inflate, self.inflate, self.inflate)
     }
 }
 
@@ -564,6 +600,32 @@ impl Structures {
             total -= selected.weight;
         }
         None
+    }
+}
+
+/// `StrongholdStructure.generatePieces`: попытки повторяются, пока не найдётся комната портала.
+fn build_stronghold(ctx: &mut GenContext, out: &mut PiecesBuilder) {
+    use super::mineshaft::move_below_sea_level;
+    use super::stronghold::Layout;
+    let mut tries = 0i64;
+    loop {
+        let seed = ctx.generator.seed.wrapping_add(tries);
+        tries += 1;
+        ctx.random
+            .set_large_feature_seed(seed, ctx.chunk_x, ctx.chunk_z);
+        let mut layout = Layout::new(&mut ctx.random, ctx.chunk_x * 16 + 2, ctx.chunk_z * 16 + 2);
+        layout.process_pending(&mut ctx.random);
+        move_below_sea_level(
+            &mut layout.builder,
+            ctx.generator.sea_level(),
+            ctx.generator.min_y(),
+            &mut ctx.random,
+            10,
+        );
+        if !layout.builder.pieces.is_empty() && layout.has_portal_room {
+            out.pieces = layout.builder.pieces;
+            return;
+        }
     }
 }
 

@@ -25,6 +25,10 @@ pub enum PieceData {
         depth: i32,
         height_position: i32,
     },
+    /// Часть пула jigsaw.
+    Jigsaw(Box<super::jigsaw::JigsawPiece>),
+    /// Часть крепости: тип входной двери (0 проём, 1 дверь, 2 решётка, 3 железная) и признаки.
+    Stronghold { door: u8, extra: StrongholdExtra },
     /// Часть шахты.
     Mineshaft { mesa: bool, part: MineshaftPart },
     /// `TemplateStructurePiece`: шаблон, позиция и параметры размещения.
@@ -35,6 +39,30 @@ pub enum PieceData {
         mirror: Mirror,
         pivot: (i32, i32, i32),
         extra: TemplateExtra,
+    },
+}
+
+/// Случайные признаки частей крепости.
+#[derive(Debug, Clone)]
+pub enum StrongholdExtra {
+    None,
+    Start,
+    Filler,
+    Straight {
+        left: bool,
+        right: bool,
+    },
+    RoomCrossing {
+        kind: i32,
+    },
+    FiveCrossing {
+        left_low: bool,
+        left_high: bool,
+        right_low: bool,
+        right_high: bool,
+    },
+    Library {
+        tall: bool,
     },
 }
 

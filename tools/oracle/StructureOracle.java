@@ -116,7 +116,8 @@ final class StructureOracle {
          var height = net.minecraft.world.level.LevelHeightAccessor.create(-64, 384);
          forcedStarts(s, seed, templates, forcedRadius, forcedStep, emit);
          var manager = new net.minecraft.world.level.StructureManager(null, new net.minecraft.world.level.levelgen.WorldOptions(seed, true, false), null);
-         for (int cx = -radius; cx <= radius; cx++) {
+         boolean forcedOnly = "forced".equals(System.getenv("STRUCT_ONLY"));
+         for (int cx = -radius; cx <= radius && !forcedOnly; cx++) {
             for (int cz = -radius; cz <= radius; cz++) {
                boolean any = false;
                for (var set : s.state().possibleStructureSets()) {
@@ -169,9 +170,12 @@ final class StructureOracle {
          if (only != null && !java.util.List.of(only.split(",")).contains(id)) continue;
          var holder = registry.get(net.minecraft.resources.ResourceKey.create(Registries.STRUCTURE, net.minecraft.resources.Identifier.parse(id))).get();
          int stepHere = CHEAP.contains(id) ? 2 : step;
+         var at = System.getenv("FORCED_AT");
+         if (at != null && !at.startsWith(seed + ",")) continue;
          emit.accept("fgrid " + seed + " " + id, new long[]{radius, stepHere});
          for (int cx = -radius; cx <= radius; cx += stepHere) {
             for (int cz = -radius; cz <= radius; cz += stepHere) {
+               if (at != null && !at.equals(seed + "," + cx + "," + cz)) continue;
                var start = holder.value().generate(holder, net.minecraft.world.level.Level.OVERWORLD, s.reg(), s.generator(), s.generator().getBiomeSource(), s.rs(), templates, seed,
                   new ChunkPos(cx, cz), 0, height, b -> holder.value().biomes().contains(b));
                if (!start.isValid()) continue;
@@ -184,6 +188,15 @@ final class StructureOracle {
                   var dir = piece.getOrientation();
                   long[] fields = {type.hashCode(), pb.minX(), pb.minY(), pb.minZ(), pb.maxX(), pb.maxY(), pb.maxZ(), dir == null ? -1 : dir.ordinal(), piece.getGenDepth()};
                   for (long v : fields) hash = hash * 1000003L + v;
+               }
+               if (at != null) {
+                  int n = 0;
+                  for (var piece : pieces) {
+                     var pb = piece.getBoundingBox();
+                     String extra = piece instanceof net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece pe
+                        ? pe.getRotation() + " " + pe.getPosition().toShortString() + " " + pe.getElement() : "";
+                     System.out.println("PIECE " + (n++) + " [" + pb.minX() + "," + pb.minY() + "," + pb.minZ() + " .. " + pb.maxX() + "," + pb.maxY() + "," + pb.maxZ() + "] " + extra);
+                  }
                }
                emit.accept("fstart " + seed + " " + cx + " " + cz + " " + id, new long[]{bb.minX(), bb.minY(), bb.minZ(), bb.maxX(), bb.maxY(), bb.maxZ(), pieces.size(), hash});
             }

@@ -499,14 +499,15 @@ public class Oracle {
 
    /** Только эталон структур (`ORACLE_ONLY=structures`). */
    static void structuresOnly(Path dir) throws IOException {
-      if (!"starts".equals(System.getenv("STRUCT_ONLY"))) {
+      boolean skipPlacement = System.getenv("STRUCT_ONLY") != null;
+      if (!skipPlacement) {
          StructureOracle.placements((head, values) -> {
             List<Long> list = new ArrayList<>();
             for (long v : values) list.add(v);
             emit(head, list);
          });
       }
-      if (!"starts".equals(System.getenv("STRUCT_ONLY"))) {
+      if (!skipPlacement) {
          Files.writeString(dir.resolve("structures.txt"), OUT.toString());
          OUT.setLength(0);
       }
@@ -519,7 +520,7 @@ public class Oracle {
       } catch (ReflectiveOperationException e) {
          throw new IllegalStateException(e);
       }
-      Files.writeString(dir.resolve("structure_starts.txt"), OUT.toString());
+      Files.writeString(dir.resolve(System.getenv().getOrDefault("STRUCT_FILE", "structure_starts.txt")), OUT.toString());
    }
 
    public static void main(String[] args) throws IOException {

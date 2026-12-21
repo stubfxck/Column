@@ -80,6 +80,10 @@ fn post_process(
         "msroom" | "mscorridor" | "mscrossing" | "msstairs" => {
             super::mineshaft_place::post_process(piece, env, level, random, chunk_bb)
         }
+        "shstart" | "shs" | "shph" | "shlt" | "shrt" | "shrc" | "shssd" | "shsd" | "sh5c"
+        | "shcc" | "shli" | "shpr" | "shfc" => {
+            super::stronghold_place::post_process(piece, level, random, chunk_bb)
+        }
         "jigsaw" => jigsaw(piece, env, level, random, chunk_bb, reference),
         // Остальные части ещё не портированы: пока они ничего не строят.
         _ => {}

@@ -301,7 +301,7 @@ impl Layout {
                         b,
                         dir,
                         random_door(random),
-                        StrongholdExtra::None,
+                        StrongholdExtra::ChestCorridor { placed: false },
                     )
                 })
             }
@@ -326,7 +326,16 @@ impl Layout {
             }
             Kind::PortalRoom => {
                 let b = orient((-4, -1, 0), 11, 8, 16);
-                ok(&b).then(|| make("shpr", depth, b, dir, 0, StrongholdExtra::None))
+                ok(&b).then(|| {
+                    make(
+                        "shpr",
+                        depth,
+                        b,
+                        dir,
+                        0,
+                        StrongholdExtra::PortalRoom { spawner: false },
+                    )
+                })
             }
         }
     }

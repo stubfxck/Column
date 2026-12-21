@@ -76,6 +76,14 @@ pub enum StrongholdExtra {
     Library {
         tall: bool,
     },
+    /// `hasPlacedChest` коридора с сундуком.
+    ChestCorridor {
+        placed: bool,
+    },
+    /// `hasPlacedSpawner` портальной комнаты.
+    PortalRoom {
+        spawner: bool,
+    },
 }
 
 /// Вид части шахты и её собственные случайные признаки.

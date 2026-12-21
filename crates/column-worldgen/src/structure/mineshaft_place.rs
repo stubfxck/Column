@@ -176,7 +176,14 @@ fn has_sturdy_neighbours(tk: &Toolkit, x: i32, y: i32, z: i32, count: i32) -> bo
 }
 
 /// `fillPillarDownOrChainUp`.
-fn fill_pillar_down_or_chain_up(tk: &mut Toolkit, wood: &Wood, pillar: StateId, x: i32, y: i32, z: i32) {
+fn fill_pillar_down_or_chain_up(
+    tk: &mut Toolkit,
+    wood: &Wood,
+    pillar: StateId,
+    x: i32,
+    y: i32,
+    z: i32,
+) {
     let pos = tk.world_pos(x, y, z);
     if !tk.chunk_bb.is_inside(pos.0, pos.1, pos.2) {
         return;
@@ -206,11 +213,18 @@ fn fill_pillar_down_or_chain_up(tk: &mut Toolkit, wood: &Wood, pillar: StateId, 
             // `Block.canSupportCenter(level, pos, DOWN)` и не падающий блок.
             if !empty_above
                 && data.has(above, flag::STURDY_DOWN_CENTER)
-                && !tk.level.data.tag("minecraft:unstable_bottom_center").expect("тег блоков")[above as usize]
+                && !tk
+                    .level
+                    .data
+                    .tag("minecraft:unstable_bottom_center")
+                    .expect("тег блоков")[above as usize]
                 && !is_falling_block(data.reg.name(above))
             {
                 set_block(tk.level, (p.0, world_y + 1, p.2), wood.fence, 2);
-                let chain = data.reg.default_state("minecraft:iron_chain").expect("цепь");
+                let chain = data
+                    .reg
+                    .default_state("minecraft:iron_chain")
+                    .expect("цепь");
                 for y in world_y + 2..world_y + distance {
                     set_block(tk.level, (p.0, y, p.2), chain, 2);
                 }
@@ -254,7 +268,11 @@ fn corridor_chest(tk: &mut Toolkit, random: &mut FRandom, x: i32, y: i32, z: i32
         && tk.level.is_air(pos.0, pos.1, pos.2)
         && !tk.level.is_air(pos.0, pos.1 - 1, pos.2)
     {
-        let shape = if random.next_bool() { "north_south" } else { "east_west" };
+        let shape = if random.next_bool() {
+            "north_south"
+        } else {
+            "east_west"
+        };
         let rail = tk.state(&format!("minecraft:rail[shape={shape}]"));
         tk.place_block(rail, x, y, z);
         let _loot_seed = random.next_long();
@@ -312,10 +330,14 @@ pub fn post_process(
         } => {
             let length = *num_sections * 5 - 1;
             tk.generate_box(0, 0, 0, 2, 1, length, cave_air, cave_air, false);
-            tk.generate_maybe_box(random, 0.8, 0, 2, 0, 2, 2, length, cave_air, cave_air, false, false);
+            tk.generate_maybe_box(
+                random, 0.8, 0, 2, 0, 2, 2, length, cave_air, cave_air, false, false,
+            );
             if *spider {
                 let web = tk.state("minecraft:cobweb");
-                tk.generate_maybe_box(random, 0.6, 0, 0, 0, 2, 1, length, web, cave_air, false, true);
+                tk.generate_maybe_box(
+                    random, 0.6, 0, 0, 0, 2, 1, length, web, cave_air, false, true,
+                );
             }
             let mut placed_spider = *placed;
             for section in 0..*num_sections {
@@ -375,21 +397,87 @@ pub fn post_process(
         }
         MineshaftPart::Crossing { two_floored, .. } => {
             if *two_floored {
-                tk.generate_box(b.min_x + 1, b.min_y, b.min_z, b.max_x - 1, b.min_y + 3 - 1, b.max_z, cave_air, cave_air, false);
-                tk.generate_box(b.min_x, b.min_y, b.min_z + 1, b.max_x, b.min_y + 3 - 1, b.max_z - 1, cave_air, cave_air, false);
-                tk.generate_box(b.min_x + 1, b.max_y - 2, b.min_z, b.max_x - 1, b.max_y, b.max_z, cave_air, cave_air, false);
-                tk.generate_box(b.min_x, b.max_y - 2, b.min_z + 1, b.max_x, b.max_y, b.max_z - 1, cave_air, cave_air, false);
-                tk.generate_box(b.min_x + 1, b.min_y + 3, b.min_z + 1, b.max_x - 1, b.min_y + 3, b.max_z - 1, cave_air, cave_air, false);
+                tk.generate_box(
+                    b.min_x + 1,
+                    b.min_y,
+                    b.min_z,
+                    b.max_x - 1,
+                    b.min_y + 3 - 1,
+                    b.max_z,
+                    cave_air,
+                    cave_air,
+                    false,
+                );
+                tk.generate_box(
+                    b.min_x,
+                    b.min_y,
+                    b.min_z + 1,
+                    b.max_x,
+                    b.min_y + 3 - 1,
+                    b.max_z - 1,
+                    cave_air,
+                    cave_air,
+                    false,
+                );
+                tk.generate_box(
+                    b.min_x + 1,
+                    b.max_y - 2,
+                    b.min_z,
+                    b.max_x - 1,
+                    b.max_y,
+                    b.max_z,
+                    cave_air,
+                    cave_air,
+                    false,
+                );
+                tk.generate_box(
+                    b.min_x,
+                    b.max_y - 2,
+                    b.min_z + 1,
+                    b.max_x,
+                    b.max_y,
+                    b.max_z - 1,
+                    cave_air,
+                    cave_air,
+                    false,
+                );
+                tk.generate_box(
+                    b.min_x + 1,
+                    b.min_y + 3,
+                    b.min_z + 1,
+                    b.max_x - 1,
+                    b.min_y + 3,
+                    b.max_z - 1,
+                    cave_air,
+                    cave_air,
+                    false,
+                );
             } else {
-                tk.generate_box(b.min_x + 1, b.min_y, b.min_z, b.max_x - 1, b.max_y, b.max_z, cave_air, cave_air, false);
-                tk.generate_box(b.min_x, b.min_y, b.min_z + 1, b.max_x, b.max_y, b.max_z - 1, cave_air, cave_air, false);
+                tk.generate_box(
+                    b.min_x + 1,
+                    b.min_y,
+                    b.min_z,
+                    b.max_x - 1,
+                    b.max_y,
+                    b.max_z,
+                    cave_air,
+                    cave_air,
+                    false,
+                );
+                tk.generate_box(
+                    b.min_x,
+                    b.min_y,
+                    b.min_z + 1,
+                    b.max_x,
+                    b.max_y,
+                    b.max_z - 1,
+                    cave_air,
+                    cave_air,
+                    false,
+                );
             }
             let pillar = |tk: &mut Toolkit, x: i32, z: i32| {
-                if !tk
-                    .level
-                    .data
-                    .is_air_state(tk.get_block(x, b.max_y + 1, z))
-                {
+                if !tk.level.data.is_air_state(tk.get_block(x, b.max_y + 1, z)) {
                     tk.generate_box(x, b.min_y, z, x, b.max_y, z, wood.planks, cave_air, false);
                 }
             };
@@ -417,9 +505,28 @@ pub fn post_process(
                 false,
             );
             for e in entrances.iter() {
-                tk.generate_box(e.min_x, e.max_y - 2, e.min_z, e.max_x, e.max_y, e.max_z, cave_air, cave_air, false);
+                tk.generate_box(
+                    e.min_x,
+                    e.max_y - 2,
+                    e.min_z,
+                    e.max_x,
+                    e.max_y,
+                    e.max_z,
+                    cave_air,
+                    cave_air,
+                    false,
+                );
             }
-            tk.generate_upper_half_sphere(b.min_x, b.min_y + 4, b.min_z, b.max_x, b.max_y, b.max_z, cave_air, false);
+            tk.generate_upper_half_sphere(
+                b.min_x,
+                b.min_y + 4,
+                b.min_z,
+                b.max_x,
+                b.max_y,
+                b.max_z,
+                cave_air,
+                false,
+            );
         }
         MineshaftPart::Stairs => {
             tk.generate_box(0, 5, 0, 2, 7, 1, cave_air, cave_air, false);
@@ -439,7 +546,14 @@ pub fn post_process(
             }
         }
     }
-    if let (Some(flag), PieceData::Mineshaft { part: MineshaftPart::Corridor { placed_spider, .. }, .. }) = (spider_placed, &mut piece.data) {
+    if let (
+        Some(flag),
+        PieceData::Mineshaft {
+            part: MineshaftPart::Corridor { placed_spider, .. },
+            ..
+        },
+    ) = (spider_placed, &mut piece.data)
+    {
         *placed_spider = flag;
     }
 }

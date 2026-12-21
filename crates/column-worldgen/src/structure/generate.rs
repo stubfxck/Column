@@ -261,6 +261,9 @@ pub enum Kind {
     JungleTemple,
     SwampHut,
     Igloo,
+    Mineshaft {
+        mesa: bool,
+    },
     RuinedPortal {
         setups: Vec<PortalSetup>,
     },
@@ -294,6 +297,9 @@ impl Structure {
             "minecraft:jungle_temple" => Kind::JungleTemple,
             "minecraft:swamp_hut" => Kind::SwampHut,
             "minecraft:igloo" => Kind::Igloo,
+            "minecraft:mineshaft" => Kind::Mineshaft {
+                mesa: json["mineshaft_type"].as_str() == Some("mesa"),
+            },
             "minecraft:ruined_portal" => {
                 let setups = json
                     .get("setups")
@@ -395,6 +401,7 @@ impl Structure {
                 })
             }
             Kind::RuinedPortal { setups } => find_ruined_portal(ctx, setups),
+            Kind::Mineshaft { mesa } => Some(find_mineshaft(ctx, *mesa)),
             Kind::Shipwreck { beached } => {
                 let beached = *beached;
                 let map = if beached {
@@ -557,6 +564,48 @@ impl Structures {
             total -= selected.weight;
         }
         None
+    }
+}
+
+/// `MineshaftStructure.findGenerationPoint`: части строятся сразу, позиция зависит от сдвига.
+fn find_mineshaft(ctx: &mut GenContext, mesa: bool) -> Stub {
+    use super::mineshaft::{generate_room, move_below_sea_level};
+    ctx.random.next_double();
+    let start = (ctx.min_block_x() + 8, 50, ctx.min_block_z());
+    let mut builder = PiecesBuilder::default();
+    generate_room(
+        &mut builder,
+        &mut ctx.random,
+        ctx.chunk_x * 16 + 2,
+        ctx.chunk_z * 16 + 2,
+        mesa,
+    );
+    let sea_level = ctx.generator.sea_level();
+    let dy = if mesa {
+        let center = builder.bounding_box().center();
+        let surface = ctx
+            .generator
+            .base_height(center.0, center.2, Heightmap::WorldSurfaceWg);
+        let target = if surface <= sea_level {
+            sea_level
+        } else {
+            next_int_between(&mut ctx.random, sea_level, surface)
+        };
+        let dy = target - center.1;
+        builder.offset_vertically(dy);
+        dy
+    } else {
+        move_below_sea_level(
+            &mut builder,
+            sea_level,
+            ctx.generator.min_y(),
+            &mut ctx.random,
+            10,
+        )
+    };
+    Stub {
+        position: (start.0, start.1 + dy, start.2),
+        build: Box::new(move |_, out| out.pieces.extend(builder.pieces)),
     }
 }
 

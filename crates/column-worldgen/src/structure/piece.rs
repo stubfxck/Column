@@ -25,6 +25,8 @@ pub enum PieceData {
         depth: i32,
         height_position: i32,
     },
+    /// Часть шахты.
+    Mineshaft { mesa: bool, part: MineshaftPart },
     /// `TemplateStructurePiece`: шаблон, позиция и параметры размещения.
     Template {
         id: String,
@@ -34,6 +36,25 @@ pub enum PieceData {
         pivot: (i32, i32, i32),
         extra: TemplateExtra,
     },
+}
+
+/// Вид части шахты и её собственные случайные признаки.
+#[derive(Debug, Clone)]
+pub enum MineshaftPart {
+    Room {
+        /// Рамки входов дочерних коридоров (`childEntranceBoxes`).
+        entrances: Vec<BoundingBox>,
+    },
+    Corridor {
+        has_rails: bool,
+        spider: bool,
+        num_sections: i32,
+    },
+    Crossing {
+        direction: Dir,
+        two_floored: bool,
+    },
+    Stairs,
 }
 
 /// Особенности конкретного вида части на основе шаблона.

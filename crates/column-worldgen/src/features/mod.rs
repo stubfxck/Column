@@ -15,6 +15,7 @@ pub mod sorter;
 pub mod state_provider;
 pub mod survival;
 pub mod tree;
+pub mod vegetation;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;

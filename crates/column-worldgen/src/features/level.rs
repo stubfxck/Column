@@ -13,6 +13,7 @@ use super::providers::Vertical;
 use crate::biome_source::BiomeLookup;
 use crate::blocks::{BlockRegistry, StateId};
 use crate::data::{DataDir, Result};
+use crate::noise_chunk::{AnyRandom, Factory};
 
 /// Флаги состояния блока из `derived/block_flags.txt` (считаются кодом ванили).
 pub mod flag {
@@ -250,6 +251,8 @@ pub struct FeatureLevel<'a> {
     radius: i32,
     chunks: Vec<ChunkData>,
     biomes: BiomeLookup<'a>,
+    /// `WorldGenRegion.getRandom()`: общий поток на область, не зависит от ГСЧ фичи.
+    region_random: AnyRandom,
 }
 
 impl<'a> FeatureLevel<'a> {
@@ -272,7 +275,16 @@ impl<'a> FeatureLevel<'a> {
             radius: 1,
             chunks,
             biomes,
+            region_random: Factory::root(seed, false)
+                .named("minecraft:worldgen_region_random")
+                .fork_positional()
+                .at(center.0 * 16, 0, center.1 * 16),
         }
+    }
+
+    /// `WorldGenRegion.getRandom()`.
+    pub(crate) fn region_random(&mut self) -> &mut AnyRandom {
+        &mut self.region_random
     }
 
     pub fn center(&self) -> (i32, i32) {

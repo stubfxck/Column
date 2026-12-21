@@ -36,7 +36,10 @@ fn check_supported(data: &BlockData, provider: &StateProvider) -> Result<()> {
 fn is_double_plant(data: &BlockData, state: StateId) -> bool {
     matches!(
         data.reg.block_of(state).kind.as_str(),
-        "minecraft:double_plant" | "minecraft:tall_flower" | "minecraft:tall_seagrass"
+        "minecraft:double_plant"
+            | "minecraft:tall_flower"
+            | "minecraft:tall_seagrass"
+            | "minecraft:small_dripleaf"
     )
 }
 
@@ -63,6 +66,104 @@ fn place_double_plant(level: &mut FeatureLevel, state: StateId, (x, y, z): Pos) 
     level.set(x, y + 1, z, upper);
 }
 
+const HORIZONTAL: [(&str, (i32, i32, i32)); 4] = [
+    ("north", (0, 0, -1)),
+    ("east", (1, 0, 0)),
+    ("south", (0, 0, 1)),
+    ("west", (-1, 0, 0)),
+];
+
+fn is_pale_carpet(level: &FeatureLevel, s: StateId) -> bool {
+    level.data.reg.block_of(s).kind == "minecraft:mossy_carpet"
+}
+
+/// `MossyCarpetBlock.getUpdatedState`.
+fn mossy_updated_state(
+    level: &FeatureLevel,
+    mut state: StateId,
+    (x, y, z): Pos,
+    create_sides: bool,
+) -> StateId {
+    let reg = &level.data.reg;
+    let base = reg.property(state, "bottom") == Some("true");
+    let create_sides = create_sides || base;
+    let above = level.get(x, y + 1, z);
+    let below = level.get(x, y - 1, z);
+    for (name, d) in HORIZONTAL {
+        let supported = survival::vine_acceptable(level, (x + d.0, y, z + d.2), d);
+        let mut side = if !supported {
+            "none"
+        } else if create_sides {
+            "low"
+        } else {
+            reg.property(state, name).unwrap()
+        };
+        if side == "low" {
+            if is_pale_carpet(level, above)
+                && reg.property(above, name) != Some("none")
+                && reg.property(above, "bottom") != Some("true")
+            {
+                side = "tall";
+            }
+            if !base && is_pale_carpet(level, below) && reg.property(below, name) == Some("none") {
+                side = "none";
+            }
+        }
+        state = reg.with_property(state, name, side).unwrap();
+    }
+    state
+}
+
+fn mossy_has_faces(level: &FeatureLevel, s: StateId) -> bool {
+    let reg = &level.data.reg;
+    reg.property(s, "bottom") == Some("true")
+        || HORIZONTAL
+            .iter()
+            .any(|(name, _)| reg.property(s, name) != Some("none"))
+}
+
+/// `MossyCarpetBlock.createTopperWithSideChance`; ГСЧ — общий ГСЧ области.
+fn mossy_topper(level: &mut FeatureLevel, (x, y, z): Pos) -> StateId {
+    let above_pos = (x, y + 1, z);
+    let previous = level.get(above_pos.0, above_pos.1, above_pos.2);
+    let is_carpet = is_pale_carpet(level, previous);
+    let previous_base = level.data.reg.property(previous, "bottom") == Some("true");
+    let replaceable = level.data.has(previous, flag::REPLACEABLE);
+    if (!is_carpet || !previous_base) && (is_carpet || replaceable) {
+        let reg = level.data.reg.clone();
+        let carpet = reg.default_state("minecraft:pale_moss_carpet").unwrap();
+        let no_base = reg.with_property(carpet, "bottom", "false").unwrap();
+        let mut above_state = mossy_updated_state(level, no_base, above_pos, true);
+        for (name, _) in HORIZONTAL {
+            if reg.property(above_state, name) != Some("none") && !level.region_random().next_bool()
+            {
+                above_state = reg.with_property(above_state, name, "none").unwrap();
+            }
+        }
+        if mossy_has_faces(level, above_state) && above_state != previous {
+            return above_state;
+        }
+    }
+    level.data.air
+}
+
+/// `MossyCarpetBlock.placeAt`.
+fn place_mossy_carpet(level: &mut FeatureLevel, pos: Pos) {
+    let carpet = level
+        .data
+        .reg
+        .default_state("minecraft:pale_moss_carpet")
+        .unwrap();
+    let adjusted = mossy_updated_state(level, carpet, pos, true);
+    level.set(pos.0, pos.1, pos.2, adjusted);
+    let topper = mossy_topper(level, pos);
+    if !level.data.has(topper, flag::AIR) {
+        level.set(pos.0, pos.1 + 1, pos.2, topper);
+        let bottom = mossy_updated_state(level, adjusted, pos, true);
+        level.set(pos.0, pos.1, pos.2, bottom);
+    }
+}
+
 #[derive(Debug)]
 pub struct SimpleBlock {
     provider: StateProvider,
@@ -87,6 +188,8 @@ impl SimpleBlock {
                 return false;
             }
             place_double_plant(level, state, pos);
+        } else if level.data.reg.block_of(state).kind == "minecraft:mossy_carpet" {
+            place_mossy_carpet(level, pos);
         } else {
             level.set(pos.0, pos.1, pos.2, state);
         }

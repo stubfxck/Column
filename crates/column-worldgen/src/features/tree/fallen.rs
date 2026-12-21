@@ -9,6 +9,7 @@ use crate::features::FRandom;
 use crate::features::jset::{Pos, PosSet};
 use crate::features::level::{FeatureLevel, flag};
 use crate::features::loader::Loader;
+use crate::features::placement::PlaceShared;
 use crate::features::providers::IntProvider;
 use crate::features::state_provider::StateProvider;
 use crate::random::Random;
@@ -60,9 +61,15 @@ impl FallenTree {
         self.valid_tree_pos(level, p) && self.over_solid_ground(level, p)
     }
 
-    pub fn place(&self, level: &mut FeatureLevel, random: &mut FRandom, origin: Pos) -> bool {
+    pub fn place(
+        &self,
+        shared: &PlaceShared,
+        level: &mut FeatureLevel,
+        random: &mut FRandom,
+        origin: Pos,
+    ) -> bool {
         let stump = self.place_log_block(level, random, origin, None);
-        self.decorate(level, random, vec![stump], &self.stump_decorators);
+        self.decorate(shared, level, random, vec![stump], &self.stump_decorators);
         let dir = random_horizontal(random);
         let log_length = self.log_length.sample(random) - 2;
         let distance = 2 + random.next_int_bounded(2);
@@ -87,7 +94,7 @@ impl FallenTree {
                 log.insert(p);
                 pos = (pos.0 + dir.0, pos.1, pos.2 + dir.1);
             }
-            self.decorate(level, random, log.to_vec(), &self.log_decorators);
+            self.decorate(shared, level, random, log.to_vec(), &self.log_decorators);
         }
         true
     }
@@ -141,6 +148,7 @@ impl FallenTree {
 
     fn decorate(
         &self,
+        shared: &PlaceShared,
         level: &mut FeatureLevel,
         random: &mut FRandom,
         logs: Vec<Pos>,
@@ -164,6 +172,7 @@ impl FallenTree {
             level,
             random,
             tables: &self.tables,
+            shared,
             decorations: PosSet::new(),
         };
         for d in decorators {

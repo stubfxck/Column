@@ -19,6 +19,7 @@ use super::predicate::block_table;
 use super::state_provider::StateProvider;
 use crate::blocks::StateId;
 use crate::data::{Result, full_id};
+use crate::features::placement::PlaceShared;
 use crate::random::Random;
 pub use decorator::Lists;
 use decorator::TreeDecorator;
@@ -208,7 +209,13 @@ impl TreeConfig {
     }
 
     /// `TreeFeature.place`.
-    pub fn place(&self, level: &mut FeatureLevel, random: &mut FRandom, origin: Pos) -> bool {
+    pub fn place(
+        &self,
+        shared: &PlaceShared,
+        level: &mut FeatureLevel,
+        random: &mut FRandom,
+        origin: Pos,
+    ) -> bool {
         let mut tree = Tree {
             level,
             random,
@@ -237,6 +244,7 @@ impl TreeConfig {
                 level: &mut *tree.level,
                 random: &mut *tree.random,
                 tables: &self.tables,
+                shared,
                 decorations: std::mem::take(&mut tree.decorations),
             };
             for decorator in &self.decorators {
@@ -283,6 +291,7 @@ pub struct Deco<'a, 'l> {
     pub level: &'a mut FeatureLevel<'l>,
     pub random: &'a mut FRandom,
     pub tables: &'a Tables,
+    pub shared: &'a PlaceShared,
     pub decorations: PosSet,
 }
 

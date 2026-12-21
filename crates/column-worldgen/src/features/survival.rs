@@ -30,6 +30,12 @@ enum Rule {
     LeafLitter,
     SporeBlossom,
     CaveVines,
+    Carpet,
+    MossyCarpet,
+    SmallDripleaf,
+    BigDripleaf,
+    BigDripleafStem,
+    HangingRoots,
 }
 
 fn rule_of(kind: &str) -> Option<Rule> {
@@ -63,6 +69,12 @@ fn rule_of(kind: &str) -> Option<Rule> {
         "minecraft:leaf_litter" => Rule::LeafLitter,
         "minecraft:spore_blossom" => Rule::SporeBlossom,
         "minecraft:cave_vines" | "minecraft:cave_vines_plant" => Rule::CaveVines,
+        "minecraft:carpet" => Rule::Carpet,
+        "minecraft:mossy_carpet" => Rule::MossyCarpet,
+        "minecraft:small_dripleaf" => Rule::SmallDripleaf,
+        "minecraft:big_dripleaf" => Rule::BigDripleaf,
+        "minecraft:big_dripleaf_stem" => Rule::BigDripleafStem,
+        "minecraft:hanging_roots" => Rule::HangingRoots,
         _ => return None,
     })
 }
@@ -212,6 +224,42 @@ pub fn can_survive(level: &mut FeatureLevel, state: StateId, x: i32, y: i32, z: 
             let vines = reg.block_index("minecraft:cave_vines").unwrap();
             let plant = reg.block_index("minecraft:cave_vines_plant").unwrap();
             ab == vines || ab == plant || level.data.has(above, flag::STURDY_DOWN)
+        }
+        Rule::Carpet => !level.data.has(below_state, flag::AIR),
+        Rule::MossyCarpet => {
+            if level.data.reg.property(state, "bottom") == Some("true") {
+                !level.data.has(below_state, flag::AIR)
+            } else {
+                same_block(level, below_state, state)
+                    && level.data.reg.property(below_state, "bottom") == Some("true")
+            }
+        }
+        Rule::SmallDripleaf => {
+            if !is_lower_half(level, state) {
+                same_block(level, below_state, state) && is_lower_half(level, below_state)
+            } else {
+                let here = level.get(x, y, z);
+                tag_has(level, "minecraft:supports_small_dripleaf", below_state)
+                    || level.data.has(here, flag::WATER)
+                        && level.data.has(here, flag::SOURCE)
+                        && tag_has(level, "minecraft:supports_vegetation", below_state)
+            }
+        }
+        Rule::BigDripleaf => {
+            same_block(level, below_state, state)
+                || level.data.reg.block_of(below_state).kind == "minecraft:big_dripleaf_stem"
+                || tag_has(level, "minecraft:supports_big_dripleaf", below_state)
+        }
+        Rule::BigDripleafStem => {
+            let above = level.get(x, y + 1, z);
+            let above_kind = &level.data.reg.block_of(above).kind;
+            (same_block(level, below_state, state)
+                || tag_has(level, "minecraft:supports_big_dripleaf", below_state))
+                && (same_block(level, above, state) || above_kind == "minecraft:big_dripleaf")
+        }
+        Rule::HangingRoots => {
+            let above = level.get(x, y + 1, z);
+            level.data.has(above, flag::STURDY_DOWN)
         }
         Rule::Propagule => {
             if level.data.reg.property(state, "hanging") == Some("true") {

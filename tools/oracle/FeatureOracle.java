@@ -74,13 +74,14 @@ final class FeatureOracle {
       final int centerX;
       final int centerZ;
       final Map<Long, ProtoChunk> chunks = new HashMap<>();
-      final WorldgenRandom random;
+      final net.minecraft.util.RandomSource random;
 
       Region(OracleWorld w, int centerX, int centerZ) {
          this.w = w;
          this.centerX = centerX;
          this.centerZ = centerZ;
-         this.random = new WorldgenRandom(new net.minecraft.world.level.levelgen.LegacyRandomSource(w.seed));
+         this.random = w.rs.getOrCreateRandomFactory(net.minecraft.resources.Identifier.withDefaultNamespace("worldgen_region_random"))
+            .at(new BlockPos(centerX * 16, 0, centerZ * 16));
       }
 
       static long key(int x, int z) {
@@ -199,6 +200,10 @@ final class FeatureOracle {
             }
             case "setCurrentlyGenerating":
                return null;
+            case "registryAccess":
+               return registryAccessStub(w);
+            case "getLevel":
+               return serverLevelStub(w);
             case "isClientSide":
                return false;
             case "hashCode":
@@ -213,6 +218,49 @@ final class FeatureOracle {
          if (m.isDefault()) return InvocationHandler.invokeDefault(proxy, m, a);
          throw new UnsupportedOperationException("WorldGenLevel." + m.getName());
       }
+   }
+
+   /** `RegistryAccess` с единственным реестром: `lookup(key).get(ключ записи)` отдаёт записи ванили. */
+   @SuppressWarnings("unchecked")
+   static Object registryAccessStub(OracleWorld w) {
+      return Proxy.newProxyInstance(FeatureOracle.class.getClassLoader(), new Class<?>[]{net.minecraft.core.RegistryAccess.class}, (p, m, a) -> {
+         if (m.getName().equals("lookup")) {
+            var lookup = w.lookup.lookup((net.minecraft.resources.ResourceKey) a[0]).orElseThrow();
+            Object registry = Proxy.newProxyInstance(FeatureOracle.class.getClassLoader(), new Class<?>[]{net.minecraft.core.Registry.class}, (p2, m2, a2) -> {
+               if (m2.getName().equals("get") && a2.length == 1 && a2[0] instanceof net.minecraft.resources.ResourceKey) {
+                  return ((net.minecraft.core.HolderLookup.RegistryLookup) lookup).get((net.minecraft.resources.ResourceKey) a2[0]);
+               }
+               throw new UnsupportedOperationException("Registry." + m2.getName());
+            });
+            return java.util.Optional.of(registry);
+         }
+         throw new UnsupportedOperationException("RegistryAccess." + m.getName());
+      });
+   }
+
+   /** `ServerLevel` без инициализации: цепочка `getChunkSource().getGenerator()` отдаёт генератор мира. */
+   static Object serverLevelStub(OracleWorld w) {
+      try {
+         var f = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+         f.setAccessible(true);
+         var u = (sun.misc.Unsafe) f.get(null);
+         Object context = u.allocateInstance(net.minecraft.world.level.chunk.status.WorldGenContext.class);
+         setField(u, context, "generator", w.generator);
+         Object chunkMap = u.allocateInstance(net.minecraft.server.level.ChunkMap.class);
+         setField(u, chunkMap, "worldGenContext", context);
+         Object cache = u.allocateInstance(net.minecraft.server.level.ServerChunkCache.class);
+         setField(u, cache, "chunkMap", chunkMap);
+         Object level = u.allocateInstance(net.minecraft.server.level.ServerLevel.class);
+         setField(u, level, "chunkSource", cache);
+         return level;
+      } catch (ReflectiveOperationException e) {
+         throw new IllegalStateException(e);
+      }
+   }
+
+   static void setField(sun.misc.Unsafe u, Object target, String name, Object value) throws ReflectiveOperationException {
+      var field = target.getClass().getDeclaredField(name);
+      u.putObject(target, u.objectFieldOffset(field), value);
    }
 
    /** Размещённые фичи по идентификатору (для пропуска ещё не портированных). */
@@ -287,6 +335,7 @@ final class FeatureOracle {
             || f instanceof net.minecraft.world.level.levelgen.feature.BambooFeature
             || f instanceof net.minecraft.world.level.levelgen.feature.HugeRedMushroomFeature
             || f instanceof net.minecraft.world.level.levelgen.feature.HugeBrownMushroomFeature
+            || f instanceof net.minecraft.world.level.levelgen.feature.VegetationPatchFeature
             || f instanceof net.minecraft.world.level.levelgen.feature.SnowAndFreezeFeature) {
             ids.put(h.key().identifier().toString(), h.value());
          }

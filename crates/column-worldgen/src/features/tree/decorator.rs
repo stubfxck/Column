@@ -1,12 +1,14 @@
 //! Декораторы деревьев.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use serde_json::Value;
 
 use super::{Deco, HORIZONTAL};
 use crate::blocks::StateId;
 use crate::data::{Result, full_id};
+use crate::features::feature::ConfiguredFeature;
 use crate::features::jset::Pos;
 use crate::features::level::{Heightmap, flag};
 use crate::features::loader::Loader;
@@ -41,6 +43,12 @@ pub enum TreeDecorator {
     },
     Cocoa {
         probability: f32,
+    },
+    PaleMoss {
+        leaves_probability: f32,
+        trunk_probability: f32,
+        ground_probability: f32,
+        patch: Arc<ConfiguredFeature>,
     },
     CreakingHeart {
         probability: f32,
@@ -148,6 +156,14 @@ impl TreeDecorator {
                 Some("minecraft:creaking_heart") => Self::CreakingHeart {
                     probability: float(v, "probability")?,
                 },
+                Some("minecraft:pale_moss") => Self::PaleMoss {
+                    leaves_probability: float(v, "leaves_probability")?,
+                    trunk_probability: float(v, "trunk_probability")?,
+                    ground_probability: float(v, "ground_probability")?,
+                    patch: Arc::new(
+                        loader.configured(&Value::String("minecraft:pale_moss_patch".into()))?,
+                    ),
+                },
                 other => return Err(format!("декоратор дерева {other:?} не поддержан")),
             },
         )
@@ -156,6 +172,17 @@ impl TreeDecorator {
     pub fn place(&self, t: &mut Deco, lists: &Lists) {
         match self {
             Self::Beehive { probability } => beehive(t, lists, *probability),
+            Self::PaleMoss {
+                leaves_probability,
+                trunk_probability,
+                ground_probability,
+                patch,
+            } => pale_moss(
+                t,
+                lists,
+                (*leaves_probability, *trunk_probability, *ground_probability),
+                patch,
+            ),
             Self::LeaveVine { probability } => {
                 for &pos in &lists.leaves {
                     for (dx, name) in [(-1, "east"), (1, "west")] {
@@ -341,6 +368,63 @@ fn add_hanging_vine(t: &mut Deco, p: Pos, face: &str) {
         q = (q.0, q.1 - 1, q.2);
         max -= 1;
     }
+}
+
+/// `PaleMossDecorator`: мох под деревом, свисающий мох с брёвен и листвы.
+fn pale_moss(
+    t: &mut Deco,
+    lists: &Lists,
+    (leaves, trunk, ground): (f32, f32, f32),
+    patch: &ConfiguredFeature,
+) {
+    // `Util.shuffledCopy`: тасование Фишера — Йетса с конца.
+    let mut logs = lists.logs.clone();
+    for i in (2..=logs.len()).rev() {
+        let swap_to = t.random.next_int_bounded(i as i32) as usize;
+        logs.swap(i - 1, swap_to);
+    }
+    if logs.is_empty() {
+        return;
+    }
+    // `Collections.min` по высоте: первый из минимальных.
+    let origin = logs
+        .iter()
+        .copied()
+        .reduce(|a, b| if b.1 < a.1 { b } else { a })
+        .unwrap();
+    if t.random.next_float() < ground {
+        patch.place(
+            t.shared,
+            t.level,
+            t.random,
+            (origin.0, origin.1 + 1, origin.2),
+        );
+    }
+    for (list, probability) in [(&lists.logs, trunk), (&lists.leaves, leaves)] {
+        for &pos in list {
+            if t.random.next_float() < probability {
+                let down = (pos.0, pos.1 - 1, pos.2);
+                if t.is_air(down) {
+                    add_moss_hanger(t, down);
+                }
+            }
+        }
+    }
+}
+
+fn add_moss_hanger(t: &mut Deco, mut pos: Pos) {
+    let moss = t
+        .data()
+        .reg
+        .default_state("minecraft:pale_hanging_moss")
+        .unwrap();
+    let body = t.try_set(moss, "tip", "false");
+    while t.is_air((pos.0, pos.1 - 1, pos.2)) && t.random.next_float() >= 0.5 {
+        t.set_decoration(pos, body);
+        pos.1 -= 1;
+    }
+    let tip = t.try_set(moss, "tip", "true");
+    t.set_decoration(pos, tip);
 }
 
 fn beehive(t: &mut Deco, lists: &Lists, probability: f32) {

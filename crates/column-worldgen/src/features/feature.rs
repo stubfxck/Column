@@ -12,6 +12,7 @@ use super::ore::{OreConfig, place_ore, place_scattered_ore};
 use super::placement::{PlaceShared, PlacedFeature};
 use super::simple::{BlockColumn, Disk, Kelp, SeaPickle, Seagrass, SimpleBlock, Spring};
 use super::tree::{FallenTree, TreeConfig};
+use super::vegetation::VegetationPatch;
 use crate::data::Result;
 use crate::random::Random;
 
@@ -34,6 +35,7 @@ pub enum ConfiguredFeature {
     DesertWell(DesertWell),
     Bamboo(Bamboo),
     HugeMushroom(HugeMushroom),
+    VegetationPatch(Box<VegetationPatch>),
     Tree(Box<TreeConfig>),
     FallenTree(Box<FallenTree>),
     RandomSelector {
@@ -80,6 +82,12 @@ impl ConfiguredFeature {
             }
             "minecraft:huge_brown_mushroom" => {
                 Self::HugeMushroom(HugeMushroom::parse(blocks, config, false)?)
+            }
+            "minecraft:vegetation_patch" => {
+                Self::VegetationPatch(Box::new(VegetationPatch::parse(loader, config, false)?))
+            }
+            "minecraft:waterlogged_vegetation_patch" => {
+                Self::VegetationPatch(Box::new(VegetationPatch::parse(loader, config, true)?))
             }
             "minecraft:tree" => Self::Tree(Box::new(TreeConfig::parse(loader, config)?)),
             "minecraft:fallen_tree" => {
@@ -145,8 +153,9 @@ impl ConfiguredFeature {
             Self::DesertWell(c) => c.place(level, random, origin),
             Self::Bamboo(c) => c.place(level, random, origin),
             Self::HugeMushroom(c) => c.place(level, random, origin),
-            Self::Tree(c) => c.place(level, random, origin),
-            Self::FallenTree(c) => c.place(level, random, origin),
+            Self::VegetationPatch(c) => c.place(shared, level, random, origin),
+            Self::Tree(c) => c.place(shared, level, random, origin),
+            Self::FallenTree(c) => c.place(shared, level, random, origin),
             Self::RandomSelector { features, default } => {
                 for (f, chance) in features {
                     if random.next_float() < *chance {

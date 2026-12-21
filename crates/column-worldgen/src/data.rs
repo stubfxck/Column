@@ -69,7 +69,13 @@ impl DataDir {
 
     /// Блоки тега `tags/block/<id>.json` с раскрытием вложенных тегов (`#ns:имя`).
     pub fn block_tag(&self, id: &str) -> Result<std::collections::BTreeSet<String>> {
-        let mut out = std::collections::BTreeSet::new();
+        Ok(self.block_tag_ordered(id)?.into_iter().collect())
+    }
+
+    /// Блоки тега в порядке загрузки ванили (вложенные теги раскрываются на месте, повторы
+    /// отбрасываются): так выбирает `Registry.getRandomElementOf`.
+    pub fn block_tag_ordered(&self, id: &str) -> Result<Vec<String>> {
+        let mut out = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
         self.collect_tag(id.trim_start_matches('#'), &mut out, &mut seen)?;
         Ok(out)
@@ -78,7 +84,7 @@ impl DataDir {
     fn collect_tag(
         &self,
         id: &str,
-        out: &mut std::collections::BTreeSet<String>,
+        out: &mut Vec<String>,
         seen: &mut std::collections::BTreeSet<String>,
     ) -> Result<()> {
         let id = full_id(id);
@@ -113,7 +119,10 @@ impl DataDir {
             if let Some(nested) = entry.strip_prefix('#') {
                 self.collect_tag(nested, out, seen)?;
             } else {
-                out.insert(full_id(entry));
+                let entry = full_id(entry);
+                if !out.contains(&entry) {
+                    out.push(entry);
+                }
             }
         }
         Ok(())

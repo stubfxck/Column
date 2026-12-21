@@ -18,7 +18,7 @@ fn field<'a>(v: &'a Value, name: &str) -> Result<&'a Value> {
     v.get(name).ok_or_else(|| format!("нет поля {name}"))
 }
 
-fn check_supported(data: &BlockData, provider: &StateProvider) -> Result<()> {
+pub(crate) fn check_supported(data: &BlockData, provider: &StateProvider) -> Result<()> {
     let mut states = Vec::new();
     provider.possible_states(&mut states);
     for s in states {

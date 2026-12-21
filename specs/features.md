@@ -126,6 +126,16 @@
 - `updateShape` расширен: `SpeleothemBlock` (толщина по соседям, отложенный тик хранится в чанке, `ChunkData.block_ticks`), `MossyCarpetBlock`, `PotentSulfurBlock` (состояние по воде сверху и блоку снизу).
 - Оракул: заглушка `ServerLevel` теперь отдаёт настоящий `StructureTemplateManager` с ресурсами ванили. Прежняя заглушка `WorldGenContext` падала на записи (record) и молча пропускала `pale_oak`, `pale_oak_creaking`; теперь они сверяются, а пропуск печатается в лог.
 
+## Корневые системы, сера, скалк и кораллы (шаг B9)
+
+Код: `features/root_system.rs`, `features/sculk.rs`, `features/coral.rs`.
+
+- `root_system`: требует воздух в точке; поднимается по одному блоку, пока `WORLD_SURFACE` не ниже, ставит дерево и землю (четыре случайных `x1,x2,z1,z2` на попытку), затем корни и висячие корни (`check_supported`). `sulfur_pool` проходит через `SequenceFeature`.
+- `sculk_patch`: `SculkSpreader` мира (стоимость роста 50, радиус без роста 1, затухание 5/10) — курсоры заряда, не более 32; слияния курсоров в генерации нет, дубли остаются. Поведения: `SculkBlock` (рост датчиков и крикунов, штраф затухания), `SculkVeinBlock` (жилы, `attemptPlaceSculk`, `onDischarged`), остальные блоки — по умолчанию. Переиспользован `MultifaceGrowth` (`spread_all`: цикл по D,U,N,S,W,E, типы распространения SAME_POSITION, SAME_PLANE, WRAP_AROUND; «в той же клетке» — только первый). Источником жилы годится любой блок, кроме самой жилы.
+- Во `multiface.rs` исправлено: «вода» проверяется как источник воды (`fluidState.is(WATER)` не пускает текущую воду).
+- `coral_tree/claw/mushroom`: случайный блок тега `coral_blocks` выбирается по порядку загрузки тега (`DataDir::block_tag_ordered`), рост проверяет воду над клеткой; веера и растения — случайные элементы тегов `corals` / `wall_corals`.
+- Оракул: `playSound`, `levelEvent`, `gameEvent` в заглушке `WorldGenLevel` — пустые; в список принудительной посадки добавлены `SculkPatchFeature`, `CoralFeature`, `SimpleRandomSelectorFeature`. Список пропусков `features.skip` теперь пуст: разобраны все размещённые фичи.
+
 ## Особенности хранилища блоков, найденные сверкой
 
 - **Пустые секции.** `LevelChunkSection.hasOnlyAir()` (счётчик не-воздушных блоков равен нулю) заставляет `ProtoChunk.getBlockState` возвращать обычный воздух, даже если в секции записан `cave_air`. `ChunkData` ведёт счётчики по секциям, `FeatureLevel::get` маскирует чтение, `into_chunks` приводит такие секции к воздуху.

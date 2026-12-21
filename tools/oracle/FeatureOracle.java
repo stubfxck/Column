@@ -199,6 +199,9 @@ final class FeatureOracle {
                return null;
             }
             case "setCurrentlyGenerating":
+            case "playSound":
+            case "levelEvent":
+            case "gameEvent":
                return null;
             case "registryAccess":
                return registryAccessStub(w);
@@ -368,6 +371,11 @@ final class FeatureOracle {
             || f instanceof net.minecraft.world.level.levelgen.feature.GeodeFeature
             || f instanceof net.minecraft.world.level.levelgen.feature.FossilFeature
             || f instanceof net.minecraft.world.level.levelgen.feature.TemplateFeature
+            || f instanceof net.minecraft.world.level.levelgen.feature.RootSystemFeature
+            || f instanceof net.minecraft.world.level.levelgen.feature.SculkPatchFeature
+            || f instanceof net.minecraft.world.level.levelgen.feature.CoralFeature
+            || f instanceof net.minecraft.world.level.levelgen.feature.SimpleRandomSelectorFeature
+            || f instanceof net.minecraft.world.level.levelgen.feature.SequenceFeature
             || f instanceof net.minecraft.world.level.levelgen.feature.WeightedRandomSelectorFeature
             || f instanceof net.minecraft.world.level.levelgen.feature.SpeleothemFeature
             || f instanceof net.minecraft.world.level.levelgen.feature.SpeleothemClusterFeature

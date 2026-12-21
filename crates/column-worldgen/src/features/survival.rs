@@ -40,7 +40,10 @@ enum Rule {
 
 fn rule_of(kind: &str) -> Option<Rule> {
     Some(match kind {
-        "minecraft:block" | "minecraft:pumpkin" | "minecraft:liquid" => Rule::Always,
+        "minecraft:block"
+        | "minecraft:pumpkin"
+        | "minecraft:liquid"
+        | "minecraft:potent_sulfur" => Rule::Always,
         "minecraft:flower"
         | "minecraft:tall_grass"
         | "minecraft:bush"

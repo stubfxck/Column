@@ -5,6 +5,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::FRandom;
+use super::coral::{Coral, CoralKind};
 use super::geode::Geode;
 use super::ice::{BlueIce, Iceberg, Spike, UnderwaterMagma};
 use super::lake::Lake;
@@ -15,6 +16,8 @@ use super::monster_room::MonsterRoom;
 use super::multiface::MultifaceGrowth;
 use super::ore::{OreConfig, place_ore, place_scattered_ore};
 use super::placement::{PlaceShared, PlacedFeature};
+use super::root_system::RootSystem;
+use super::sculk::SculkPatch;
 use super::simple::{BlockColumn, Disk, Kelp, SeaPickle, Seagrass, SimpleBlock, Spring};
 use super::speleothem::{LargeDripstone, Speleothem, SpeleothemCluster};
 use super::templated::{Fossil, TemplateFeature};
@@ -44,6 +47,9 @@ pub enum ConfiguredFeature {
     HugeMushroom(HugeMushroom),
     Geode(Geode),
     Template(TemplateFeature),
+    Coral(Coral),
+    SculkPatch(Box<SculkPatch>),
+    RootSystem(Box<RootSystem>),
     Fossil(Box<Fossil>),
     Speleothem(Speleothem),
     SpeleothemCluster(SpeleothemCluster),
@@ -107,6 +113,15 @@ impl ConfiguredFeature {
             "minecraft:huge_brown_mushroom" => {
                 Self::HugeMushroom(HugeMushroom::parse(blocks, config, false)?)
             }
+            "minecraft:root_system" => {
+                Self::RootSystem(Box::new(RootSystem::parse(loader, config)?))
+            }
+            "minecraft:sculk_patch" => {
+                Self::SculkPatch(Box::new(SculkPatch::parse(blocks, config)?))
+            }
+            "minecraft:coral_tree" => Self::Coral(Coral::parse(loader, CoralKind::Tree)?),
+            "minecraft:coral_claw" => Self::Coral(Coral::parse(loader, CoralKind::Claw)?),
+            "minecraft:coral_mushroom" => Self::Coral(Coral::parse(loader, CoralKind::Mushroom)?),
             "minecraft:template" => Self::Template(TemplateFeature::parse(loader, config)?),
             "minecraft:fossil" => Self::Fossil(Box::new(Fossil::parse(loader, config)?)),
             "minecraft:weighted_random_selector" => {
@@ -219,6 +234,9 @@ impl ConfiguredFeature {
             Self::HugeMushroom(c) => c.place(level, random, origin),
             Self::Geode(c) => c.place(level, random, origin),
             Self::Template(c) => c.place(level, random, origin),
+            Self::Coral(c) => c.place(level, random, origin),
+            Self::SculkPatch(c) => c.place(level, random, origin),
+            Self::RootSystem(c) => c.place(shared, level, random, origin),
             Self::Fossil(c) => c.place(level, random, origin),
             Self::Speleothem(c) => c.place(level, random, origin),
             Self::SpeleothemCluster(c) => c.place(level, random, origin),

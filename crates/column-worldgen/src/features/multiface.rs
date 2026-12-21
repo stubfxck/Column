@@ -97,17 +97,113 @@ impl MultifaceGrowth {
         })
     }
 
+    pub(crate) fn default_state(&self) -> StateId {
+        self.default_state
+    }
+
+    /// Жила скалка для распространителя `SculkSpreader`.
+    pub(crate) fn sculk_vein(data: &BlockData) -> Result<Self> {
+        let config = serde_json::json!({"block": "minecraft:sculk_vein", "can_be_placed_on": []});
+        Self::parse(data, &config)
+    }
+
+    /// `isOtherBlockValidAsSource`: у жилы скалка источником годится любой блок, кроме самой жилы.
+    fn other_valid_as_source(&self, level: &FeatureLevel, state: StateId) -> bool {
+        self.sculk && level.data.reg.block_index_of(state) != self.block
+    }
+
+    /// `canSpreadFrom`.
+    fn can_spread_from(&self, level: &FeatureLevel, state: StateId, face: Pos) -> bool {
+        self.other_valid_as_source(level, state) || Self::has_face(level, state, face)
+    }
+
+    /// `MultifaceSpreader.spreadAll`; `same_space` — распространитель только в той же клетке.
+    pub(crate) fn spread_all(
+        &self,
+        level: &mut FeatureLevel,
+        state: StateId,
+        pos: Pos,
+        post_process: bool,
+        same_space: bool,
+    ) -> u32 {
+        let mut count = 0;
+        for face in DIRECTIONS {
+            if !self.can_spread_from(level, state, face) {
+                continue;
+            }
+            for spread in DIRECTIONS {
+                if self.spread_from_face(level, state, pos, face, spread, post_process, same_space)
+                {
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+
+    /// `spreadFromFaceTowardDirection`: найти позицию по типам распространения и поставить грань.
+    #[allow(clippy::too_many_arguments)]
+    fn spread_from_face(
+        &self,
+        level: &mut FeatureLevel,
+        state: StateId,
+        pos: Pos,
+        from: Pos,
+        spread: Pos,
+        post_process: bool,
+        same_space: bool,
+    ) -> bool {
+        let axis = |d: Pos| (d.0 != 0, d.1 != 0);
+        if axis(spread) == axis(from) {
+            return false;
+        }
+        if !(self.other_valid_as_source(level, state)
+            || Self::has_face(level, state, from) && !Self::has_face(level, state, spread))
+        {
+            return false;
+        }
+        let add = |a: Pos, b: Pos| (a.0 + b.0, a.1 + b.1, a.2 + b.2);
+        let neg = |a: Pos| (-a.0, -a.1, -a.2);
+        let all = [
+            (pos, spread),
+            (add(pos, spread), from),
+            (add(add(pos, spread), from), neg(spread)),
+        ];
+        let count = if same_space { 1 } else { 3 };
+        for &(p, face) in &all[..count] {
+            let existing = level.get(p.0, p.1, p.2);
+            if self.can_be_replaced(level, pos, p, face, existing)
+                && self.valid_for_placement(level, existing, p, face)
+            {
+                let Some(new) = self.state_for_placement(level, existing, p, face) else {
+                    return false;
+                };
+                if post_process {
+                    level.mark_for_post_processing(p.0, p.1, p.2);
+                }
+                return level.set(p.0, p.1, p.2, new);
+            }
+        }
+        false
+    }
+
     fn is_air_or_water(&self, level: &FeatureLevel, p: Pos) -> bool {
         let s = level.get(p.0, p.1, p.2);
         level.data.has(s, flag::AIR) || level.data.reg.block_index_of(s) == self.water
     }
 
-    fn has_face(level: &FeatureLevel, state: StateId, dir: Pos) -> bool {
+    pub(crate) fn has_face(level: &FeatureLevel, state: StateId, dir: Pos) -> bool {
         level.data.reg.property(state, face_name(dir)) == Some("true")
     }
 
     /// `MultifaceBlock.isValidStateForPlacement`.
-    fn valid_for_placement(&self, level: &FeatureLevel, old: StateId, p: Pos, dir: Pos) -> bool {
+    pub(crate) fn valid_for_placement(
+        &self,
+        level: &FeatureLevel,
+        old: StateId,
+        p: Pos,
+        dir: Pos,
+    ) -> bool {
         let same = level.data.reg.block_index_of(old) == self.block;
         if !same || !Self::has_face(level, old, dir) {
             let n = (p.0 + dir.0, p.1 + dir.1, p.2 + dir.2);
@@ -118,7 +214,7 @@ impl MultifaceGrowth {
     }
 
     /// `MultifaceBlock.getStateForPlacement(oldState, level, pos, direction)`.
-    fn state_for_placement(
+    pub(crate) fn state_for_placement(
         &self,
         level: &FeatureLevel,
         old: StateId,
@@ -141,7 +237,7 @@ impl MultifaceGrowth {
     }
 
     /// `DefaultSpreaderConfig.stateCanBeReplaced` и вариант жил скалка.
-    fn can_be_replaced(
+    pub(crate) fn can_be_replaced(
         &self,
         level: &FeatureLevel,
         source: Pos,
@@ -171,7 +267,10 @@ impl MultifaceGrowth {
                 return false;
             }
         }
-        if level.data.has(existing, flag::FLUID) && !level.data.has(existing, flag::WATER) {
+        // `fluidState.is(Fluids.WATER)` — только источник воды, текущая вода не подходит.
+        if level.data.has(existing, flag::FLUID)
+            && !(level.data.has(existing, flag::WATER) && level.data.has(existing, flag::SOURCE))
+        {
             return false;
         }
         if self.fire[existing as usize] {

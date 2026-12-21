@@ -1,6 +1,7 @@
 //! Стадия FEATURES: декорация мира (руды, растения, деревья…) поверх сгенерированных чанков.
 
 pub mod climate;
+pub mod coral;
 pub mod feature;
 pub mod geode;
 pub mod ice;
@@ -15,6 +16,8 @@ pub mod ore;
 pub mod placement;
 pub mod predicate;
 pub mod providers;
+pub mod root_system;
+pub mod sculk;
 pub mod simple;
 pub mod sorter;
 pub mod speleothem;

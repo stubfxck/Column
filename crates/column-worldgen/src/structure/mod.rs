@@ -9,5 +9,7 @@ pub mod mineshaft;
 pub mod piece;
 pub mod place;
 pub mod placement;
+pub mod scattered;
 pub mod stronghold;
+pub mod toolkit;
 pub mod world;

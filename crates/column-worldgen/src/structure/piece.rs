@@ -24,6 +24,7 @@ pub enum PieceData {
         height: i32,
         depth: i32,
         height_position: i32,
+        state: ScatteredState,
     },
     /// Часть пула jigsaw.
     Jigsaw(Box<super::jigsaw::JigsawPiece>),
@@ -40,6 +41,17 @@ pub enum PieceData {
         pivot: (i32, i32, i32),
         extra: TemplateExtra,
     },
+}
+
+/// Изменяемое состояние рассыпанной части: признаки «уже поставлено» и накопленные позиции.
+#[derive(Debug, Clone, Default)]
+pub struct ScatteredState {
+    /// Пирамида в пустыне: сундуки по `get2DDataValue`; джунгли: сундук, тайник, ловушки 1 и 2.
+    pub flags: [bool; 4],
+    /// Позиции возможного подозрительного песка (пирамида).
+    pub sand: Vec<(i32, i32, i32)>,
+    /// Позиция обрушенной крыши (пирамида).
+    pub roof: Option<(i32, i32, i32)>,
 }
 
 /// Случайные признаки частей крепости.
@@ -181,6 +193,7 @@ impl Piece {
                 height,
                 depth,
                 height_position: -1,
+                state: ScatteredState::default(),
             },
         }
     }

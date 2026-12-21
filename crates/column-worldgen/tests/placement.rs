@@ -54,8 +54,24 @@ fn placement_matches_vanilla() {
         eprintln!("reference/vanilla-data не найден, тест пропущен");
         return;
     };
-    let path = format!("{}/tests/golden/placement.txt", env!("CARGO_MANIFEST_DIR"));
-    let text = std::fs::read_to_string(path).unwrap();
+    // Все файлы `placement*.txt`: каждая группа структур сверяется отдельным запуском оракула.
+    let dir = format!("{}/tests/golden", env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("placement") && n.ends_with(".txt"))
+        })
+        .collect();
+    files.sort();
+    let text: String = files
+        .iter()
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
     let biomes = MultiNoiseBiomes::overworld();
     let blocks = BlockData::load(&data).unwrap();
     let vert = Vertical {

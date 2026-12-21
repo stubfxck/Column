@@ -1207,10 +1207,138 @@ pub fn is_randomizable_container(name: &str) -> bool {
     ) || name.ends_with("shulker_box")
 }
 
-/// `BlockState.mirror(mirror)`: пока поддержано только отсутствие зеркала.
-pub fn mirror_state(_data: &BlockData, state: StateId, mirror: Mirror) -> StateId {
-    assert!(mirror == Mirror::None, "зеркало блоков ещё не портировано");
-    state
+/// `Mirror.mirror(rotation, steps)` для числового вращения (знаки, головы, флаги).
+fn mirror_steps(mirror: Mirror, rotation: i32, steps: i32) -> i32 {
+    let half = steps / 2;
+    let corrected = if rotation > half {
+        rotation - steps
+    } else {
+        rotation
+    };
+    match mirror {
+        Mirror::LeftRight => (half - corrected + steps) % steps,
+        Mirror::FrontBack => (steps - corrected) % steps,
+        Mirror::None => rotation,
+    }
+}
+
+/// `Mirror.getRotation(direction)`: поворот на 180°, если ось направления отражается.
+fn mirror_rotation(mirror: Mirror, direction: &str) -> Rotation {
+    match (mirror, direction) {
+        (Mirror::LeftRight, "north" | "south") | (Mirror::FrontBack, "east" | "west") => {
+            Rotation::Clockwise180
+        }
+        _ => Rotation::None,
+    }
+}
+
+/// `RailBlock.mirror(shape, mirror)`.
+fn mirror_rail_shape(shape: &str, mirror: Mirror) -> &str {
+    match mirror {
+        Mirror::LeftRight => match shape {
+            "ascending_north" => "ascending_south",
+            "ascending_south" => "ascending_north",
+            "south_east" => "north_east",
+            "south_west" => "north_west",
+            "north_west" => "south_west",
+            "north_east" => "south_east",
+            other => other,
+        },
+        Mirror::FrontBack => match shape {
+            "ascending_east" => "ascending_west",
+            "ascending_west" => "ascending_east",
+            "south_east" => "south_west",
+            "south_west" => "south_east",
+            "north_west" => "north_east",
+            "north_east" => "north_west",
+            other => other,
+        },
+        Mirror::None => shape,
+    }
+}
+
+/// `BlockState.mirror(mirror)`: отражение свойств направления, вращения и соединений.
+/// Правила повторяют переопределения `BlockBehaviour.mirror` ванили (у лестниц, дверей, рельсов
+/// и «ветвящихся» блоков свои; блоки без переопределения остаются как есть).
+pub fn mirror_state(data: &BlockData, state: StateId, mirror: Mirror) -> StateId {
+    if mirror == Mirror::None {
+        return state;
+    }
+    let reg = &data.reg;
+    let info = reg.block_of(state);
+    let name = reg.name(state);
+    let has = |n: &str| info.properties.iter().any(|p| p.name == n);
+    let mut out = state;
+    if name.ends_with("_stairs") && has("shape") {
+        let facing = reg.property(state, "facing").unwrap_or("north");
+        let shape = reg.property(state, "shape").unwrap_or("straight");
+        let flipped = |sh: &str, both: bool| -> &'static str {
+            match sh {
+                "outer_left" => "outer_right",
+                "outer_right" => "outer_left",
+                "inner_left" if both => "inner_right",
+                "inner_right" if both => "inner_left",
+                "inner_left" => "inner_left",
+                "inner_right" => "inner_right",
+                _ => "straight",
+            }
+        };
+        let rotated = rotate_state(data, state, Rotation::Clockwise180);
+        return match mirror {
+            Mirror::LeftRight if matches!(facing, "north" | "south") => reg
+                .with_property(rotated, "shape", flipped(shape, true))
+                .unwrap_or(rotated),
+            Mirror::FrontBack if matches!(facing, "east" | "west") => reg
+                .with_property(rotated, "shape", flipped(shape, false))
+                .unwrap_or(rotated),
+            _ => state,
+        };
+    }
+    if name.ends_with("_door") && has("hinge") {
+        let facing = reg.property(state, "facing").unwrap_or("north");
+        out = rotate_state(data, state, mirror_rotation(mirror, facing));
+        let hinge = if reg.property(out, "hinge") == Some("left") {
+            "right"
+        } else {
+            "left"
+        };
+        return reg.with_property(out, "hinge", hinge).unwrap_or(out);
+    }
+    if has("shape") && name.ends_with("rail") {
+        let shape = reg.property(state, "shape").unwrap_or("north_south");
+        return reg
+            .with_property(state, "shape", mirror_rail_shape(shape, mirror))
+            .unwrap_or(state);
+    }
+    if has("rotation")
+        && let Some(v) = reg
+            .property(state, "rotation")
+            .and_then(|v| v.parse::<i32>().ok())
+    {
+        let r = mirror_steps(mirror, v, 16).to_string();
+        return reg.with_property(state, "rotation", &r).unwrap_or(state);
+    }
+    if has("facing")
+        && let Some(f) = reg.property(state, "facing")
+    {
+        // `RodBlock` отражает направление целиком, остальные — поворотом на 180°.
+        out = rotate_state(data, state, mirror_rotation(mirror, f));
+    }
+    if HORIZONTAL_NAMES.iter().all(|n| has(n))
+        && !matches!(name, "minecraft:fire" | "minecraft:chorus_plant")
+    {
+        let (a, b) = match mirror {
+            Mirror::LeftRight => ("north", "south"),
+            _ => ("east", "west"),
+        };
+        let (va, vb) = (
+            reg.property(out, a).unwrap_or("").to_string(),
+            reg.property(out, b).unwrap_or("").to_string(),
+        );
+        out = reg.with_property(out, a, &vb).unwrap_or(out);
+        out = reg.with_property(out, b, &va).unwrap_or(out);
+    }
+    out
 }
 
 impl Template {

@@ -54,6 +54,10 @@ pub fn place_in_chunk(
             post_process(piece, env, level, random, &chunk_bb, reference);
         }
     }
+    // `Structure.afterPlace`.
+    if pieces[0].kind == "tedp" {
+        super::scattered::desert_pyramid_after_place(pieces, level, &chunk_bb);
+    }
 }
 
 fn post_process(
@@ -69,6 +73,9 @@ fn post_process(
         "shipwreck" => shipwreck(piece, env, level, random, chunk_bb, reference),
         "orp" => ocean_ruin(piece, env, level, random, chunk_bb, reference),
         "iglu" => igloo(piece, env, level, random, chunk_bb, reference),
+        "tedp" => super::scattered::desert_pyramid(piece, level, random, chunk_bb),
+        "tejp" => super::scattered::jungle_temple(piece, level, random, chunk_bb),
+        "tesh" => super::scattered::swamp_hut(piece, level, random, chunk_bb),
         "jigsaw" => jigsaw(piece, env, level, random, chunk_bb, reference),
         // Остальные части ещё не портированы: пока они ничего не строят.
         _ => {}

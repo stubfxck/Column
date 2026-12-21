@@ -1,0 +1,226 @@
+//! Конвейер чанков: чистые стадии (шум, поверхность, карверы) и стадия FEATURES с каноническим порядком.
+//!
+//! Чистые стадии зависят только от зерна и координат, поэтому идут параллельно как угодно.
+//! FEATURES читает и пишет 3×3 чанка, и итог зависит от порядка соседей. Здесь порядок задаёт
+//! вызывающий: `order` — последовательность запросов, как очередь тикетов в ванили. Результат
+//! определяется только этой последовательностью и не зависит от числа потоков: задача `i`
+//! стартует, когда завершены все более ранние задачи, область записи которых (3×3) пересекается
+//! с её областью, то есть чанки на расстоянии Чебышёва не больше 2. Независимые области мира
+//! декорируются одновременно.
+
+use std::collections::HashMap;
+use std::sync::{Condvar, Mutex};
+
+use crate::biome_source::MultiNoiseBiomes;
+use crate::carver::Carvers;
+use crate::features::Decorator;
+use crate::features::level::{BlockData, ChunkData, FeatureLevel};
+use crate::features::providers::Vertical;
+use crate::noise_chunk::{NoiseChunk, WorldNoise};
+use crate::surface::SurfaceWorld;
+
+/// Общее неизменяемое состояние мира для всех потоков.
+pub struct Pipeline<'a> {
+    pub world: &'a WorldNoise,
+    pub surface: &'a SurfaceWorld,
+    pub carvers: &'a Carvers,
+    pub biomes: &'a MultiNoiseBiomes,
+    pub blocks: &'a BlockData,
+    pub decorator: &'a Decorator,
+    pub vert: Vertical,
+    pub seed: i64,
+    pub sea_level: i32,
+}
+
+/// Состояние задачи.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Status {
+    Waiting,
+    Running,
+    Done,
+}
+
+struct State {
+    /// Готовые чанки, которых сейчас никто не держит.
+    chunks: HashMap<(i32, i32), ChunkData>,
+    /// Состояние чистых стадий по чанкам охвата.
+    pre: HashMap<(i32, i32), Status>,
+    /// Состояние FEATURES по индексам `order`.
+    decor: Vec<Status>,
+    decor_left: usize,
+}
+
+impl<'a> Pipeline<'a> {
+    /// Чанк после шума, поверхности и карверов — всё, что нужно до FEATURES.
+    pub fn pre_features(&self, x: i32, z: i32) -> ChunkData {
+        let mut blocks = vec![0u16; 384 * 256];
+        NoiseChunk::new(self.world, x, z).fill(x, z, &mut blocks);
+        self.surface
+            .build_surface(self.world, self.biomes, x, z, &mut blocks);
+        self.carvers
+            .carve_chunk(self.world, self.surface, self.biomes, x, z, &mut blocks);
+        ChunkData::new(x, z, blocks, self.blocks, self.vert.min_y)
+    }
+
+    /// FEATURES центра `center`: `chunks` — 3×3 в порядке z снаружи, x внутри (центр — пятый).
+    pub fn decorate(&self, center: (i32, i32), chunks: Vec<ChunkData>) -> Vec<ChunkData> {
+        let lookup = self.surface.biome_lookup(self.world, self.biomes);
+        let mut level = FeatureLevel::new(
+            self.blocks,
+            self.vert,
+            self.seed,
+            self.sea_level,
+            center,
+            chunks,
+            lookup,
+        );
+        self.decorator.decorate(&mut level);
+        level.into_chunks()
+    }
+
+    /// Последовательная эталонная реализация: чанки охвата строятся по порядку, затем декорация.
+    pub fn generate_sequential(&self, order: &[(i32, i32)]) -> HashMap<(i32, i32), ChunkData> {
+        let mut chunks: HashMap<(i32, i32), ChunkData> = HashMap::new();
+        for &(cx, cz) in order {
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    let key = (cx + dx, cz + dz);
+                    chunks
+                        .entry(key)
+                        .or_insert_with(|| self.pre_features(key.0, key.1));
+                }
+            }
+            let keys = footprint(cx, cz);
+            let taken: Vec<ChunkData> = keys.iter().map(|k| chunks.remove(k).unwrap()).collect();
+            for c in self.decorate((cx, cz), taken) {
+                chunks.insert((c.x, c.z), c);
+            }
+        }
+        chunks
+    }
+
+    /// Параллельная генерация. Результат равен `generate_sequential(order)` при любом `threads`.
+    ///
+    /// Каждый центр в `order` должен встречаться один раз.
+    pub fn generate(&self, order: &[(i32, i32)], threads: usize) -> HashMap<(i32, i32), ChunkData> {
+        let n = order.len();
+        let index: HashMap<(i32, i32), usize> =
+            order.iter().enumerate().map(|(i, &c)| (c, i)).collect();
+        assert_eq!(index.len(), n, "центры в порядке не должны повторяться");
+        // Чанки охвата по возрастанию наименьшего индекса задачи, которой они нужны.
+        let mut first_need: HashMap<(i32, i32), usize> = HashMap::new();
+        for (i, &(cx, cz)) in order.iter().enumerate() {
+            for k in footprint(cx, cz) {
+                first_need.entry(k).or_insert(i);
+            }
+        }
+        let mut queue: Vec<((i32, i32), usize)> = first_need.into_iter().collect();
+        queue.sort_by_key(|&(k, i)| (i, k));
+        let state = Mutex::new(State {
+            chunks: HashMap::new(),
+            pre: queue.iter().map(|&(k, _)| (k, Status::Waiting)).collect(),
+            decor: vec![Status::Waiting; n],
+            decor_left: n,
+        });
+        let cv = Condvar::new();
+        std::thread::scope(|scope| {
+            for _ in 0..threads.max(1) {
+                scope.spawn(|| self.worker(order, &index, &queue, &state, &cv));
+            }
+        });
+        state.into_inner().unwrap().chunks
+    }
+
+    fn worker(
+        &self,
+        order: &[(i32, i32)],
+        index: &HashMap<(i32, i32), usize>,
+        queue: &[((i32, i32), usize)],
+        state: &Mutex<State>,
+        cv: &Condvar,
+    ) {
+        enum Task {
+            Pre((i32, i32)),
+            Decorate(usize, Vec<ChunkData>),
+        }
+        loop {
+            let task = {
+                let mut st = state.lock().unwrap();
+                loop {
+                    if st.decor_left == 0 {
+                        return;
+                    }
+                    if let Some(i) = ready_decoration(order, index, &st) {
+                        let (cx, cz) = order[i];
+                        st.decor[i] = Status::Running;
+                        let taken = footprint(cx, cz)
+                            .iter()
+                            .map(|k| st.chunks.remove(k).expect("чанк охвата отсутствует"))
+                            .collect();
+                        break Task::Decorate(i, taken);
+                    }
+                    if let Some(&(k, _)) = queue.iter().find(|(k, _)| st.pre[k] == Status::Waiting)
+                    {
+                        st.pre.insert(k, Status::Running);
+                        break Task::Pre(k);
+                    }
+                    st = cv.wait(st).unwrap();
+                }
+            };
+            match task {
+                Task::Pre((x, z)) => {
+                    let chunk = self.pre_features(x, z);
+                    let mut st = state.lock().unwrap();
+                    st.chunks.insert((x, z), chunk);
+                    st.pre.insert((x, z), Status::Done);
+                }
+                Task::Decorate(i, taken) => {
+                    let out = self.decorate(order[i], taken);
+                    let mut st = state.lock().unwrap();
+                    for c in out {
+                        st.chunks.insert((c.x, c.z), c);
+                    }
+                    st.decor[i] = Status::Done;
+                    st.decor_left -= 1;
+                }
+            }
+            cv.notify_all();
+        }
+    }
+}
+
+/// 3×3 вокруг центра в порядке `FeatureLevel` (z снаружи, x внутри).
+fn footprint(cx: i32, cz: i32) -> Vec<(i32, i32)> {
+    (-1..=1)
+        .flat_map(|dz| (-1..=1).map(move |dx| (cx + dx, cz + dz)))
+        .collect()
+}
+
+/// Первая по порядку задача FEATURES, которую можно начинать.
+fn ready_decoration(
+    order: &[(i32, i32)],
+    index: &HashMap<(i32, i32), usize>,
+    st: &State,
+) -> Option<usize> {
+    'tasks: for (i, &(cx, cz)) in order.iter().enumerate() {
+        if st.decor[i] != Status::Waiting {
+            continue;
+        }
+        // Все 9 чанков охвата готовы и свободны.
+        if !footprint(cx, cz).iter().all(|k| st.chunks.contains_key(k)) {
+            continue;
+        }
+        // Более ранние задачи с пересекающейся областью записи завершены.
+        for dz in -2..=2 {
+            for dx in -2..=2 {
+                if let Some(&j) = index.get(&(cx + dx, cz + dz)) {
+                    if j < i && st.decor[j] != Status::Done {
+                        continue 'tasks;
+                    }
+                }
+            }
+        }
+        return Some(i);
+    }
+    None
+}

@@ -294,7 +294,7 @@ impl JigsawBlock {
 }
 
 /// Поворот направления вокруг вертикали на `steps` четвертей по часовой стрелке.
-fn rotate_dir(d: Dir, rotation: Rotation) -> Dir {
+pub fn rotate_dir(d: Dir, rotation: Rotation) -> Dir {
     (0..rotation.steps()).fold(d, |d, _| d.clockwise())
 }
 

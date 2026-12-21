@@ -88,6 +88,7 @@ pub enum MineshaftPart {
 /// Особенности конкретного вида части на основе шаблона.
 #[derive(Debug, Clone)]
 pub enum TemplateExtra {
+    None,
     Igloo,
     Shipwreck {
         beached: bool,

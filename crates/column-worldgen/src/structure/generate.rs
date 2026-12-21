@@ -7,7 +7,9 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::bbox::{BoundingBox, Dir};
-use super::piece::{Piece, PiecesBuilder, PortalProperties, TemplateExtra, VerticalPlacement};
+use super::piece::{
+    Piece, PieceData, PiecesBuilder, PortalProperties, TemplateExtra, VerticalPlacement,
+};
 use super::placement::{StructureSet, biome_set};
 use crate::biome_source::{ClimateSampler, MultiNoiseBiomes};
 use crate::climate::Searcher;
@@ -281,7 +283,10 @@ pub enum Kind {
     JungleTemple,
     SwampHut,
     Igloo,
+    /// Биомы, допустимые вокруг монумента (`REQUIRED_OCEAN_MONUMENT_SURROUNDING`).
+    OceanMonument(BTreeSet<String>),
     Jigsaw(Box<super::jigsaw::Params>),
+    WoodlandMansion,
     Stronghold,
     Mineshaft {
         mesa: bool,
@@ -319,6 +324,11 @@ impl Structure {
             "minecraft:jungle_temple" => Kind::JungleTemple,
             "minecraft:swamp_hut" => Kind::SwampHut,
             "minecraft:igloo" => Kind::Igloo,
+            "minecraft:woodland_mansion" => Kind::WoodlandMansion,
+            "minecraft:ocean_monument" => Kind::OceanMonument(biome_set(
+                data,
+                &Value::String("#minecraft:required_ocean_monument_surrounding".into()),
+            )?),
             "minecraft:stronghold" => Kind::Stronghold,
             "minecraft:jigsaw" => Kind::Jigsaw(Box::new(super::jigsaw::Params::parse(&json)?)),
             "minecraft:mineshaft" => Kind::Mineshaft {
@@ -413,6 +423,42 @@ impl Structure {
                     }),
                 })
             }
+            Kind::OceanMonument(surrounding) => {
+                // `getBiomesWithin(x, sea_level, z, 29)`: все кварты в кубе должны быть океаном или рекой.
+                let x = ctx.min_block_x() + 9;
+                let z = ctx.min_block_z() + 9;
+                let sea = ctx.generator.sea_level();
+                let (x0, x1) = ((x - 29) >> 2, (x + 29) >> 2);
+                let (y0, y1) = ((sea - 29) >> 2, (sea + 29) >> 2);
+                let (z0, z1) = ((z - 29) >> 2, (z + 29) >> 2);
+                for qz in z0..=z1 {
+                    for qx in x0..=x1 {
+                        for qy in y0..=y1 {
+                            if !surrounding.contains(ctx.generator.noise_biome(qx, qy, qz)) {
+                                return None;
+                            }
+                        }
+                    }
+                }
+                let position = Self::on_top_of_chunk_center(ctx, Heightmap::OceanFloorWg);
+                Some(Stub {
+                    position,
+                    build: Box::new(|ctx, builder| {
+                        // `createTopPiece`: часть-здание 58x23x58; комнаты — внутренность части.
+                        let west = ctx.min_block_x() - 29;
+                        let north = ctx.min_block_z() - 29;
+                        let direction = random_horizontal(&mut ctx.random);
+                        let bbox = Piece::make_bounding_box(west, 39, north, direction, 58, 23, 58);
+                        builder.add(Piece {
+                            kind: "omb",
+                            bbox,
+                            orientation: Some(direction),
+                            gen_depth: 0,
+                            data: PieceData::Plain,
+                        });
+                    }),
+                })
+            }
             Kind::Igloo => {
                 let position = Self::on_top_of_chunk_center(ctx, Heightmap::WorldSurfaceWg);
                 Some(Stub {
@@ -426,6 +472,7 @@ impl Structure {
             }
             Kind::RuinedPortal { setups } => find_ruined_portal(ctx, setups),
             Kind::Mineshaft { mesa } => Some(find_mineshaft(ctx, *mesa)),
+            Kind::WoodlandMansion => super::mansion::find_generation_point(ctx),
             Kind::Jigsaw(params) => super::jigsaw::find_generation_point(ctx, params),
             Kind::Stronghold => Some(Stub {
                 position: (ctx.min_block_x(), 0, ctx.min_block_z()),

@@ -3,6 +3,7 @@
 pub mod bbox;
 pub mod generate;
 pub mod jigsaw;
+pub mod mansion;
 pub mod mineshaft;
 pub mod piece;
 pub mod placement;

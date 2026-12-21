@@ -387,6 +387,15 @@ fn forced_starts_match_vanilla() {
         }
     }
     eprintln!("проверено позиций: {checked}");
+    // Структуры без единого эталонного старта проверены только на «ничего не получилось».
+    let empty: Vec<&str> = structures
+        .iter()
+        .filter(|st| !text.lines().any(|l| l.starts_with("fstart ") && l.contains(&format!(" {} :", st.id))))
+        .map(|st| st.id.as_str())
+        .collect();
+    if !empty.is_empty() {
+        eprintln!("нет эталонных стартов: {}", empty.join(", "));
+    }
     // По три примера на каждую структуру: общий список легко забивается одной структурой.
     let mut per_id: BTreeMap<String, (usize, Vec<String>)> = BTreeMap::new();
     for line in &bad {

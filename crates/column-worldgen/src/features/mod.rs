@@ -2,6 +2,7 @@
 
 pub mod climate;
 pub mod feature;
+pub mod geode;
 pub mod ice;
 pub mod jset;
 pub mod lake;

@@ -96,9 +96,7 @@ impl Blocks {
         let mut column: Vec<&str> = Vec::new();
         if height >= 3 {
             column.push(THICKNESS_BASE);
-            for _ in 0..height - 3 {
-                column.push(THICKNESS_MIDDLE);
-            }
+            column.extend(std::iter::repeat_n(THICKNESS_MIDDLE, (height - 3) as usize));
         }
         if height >= 2 {
             column.push(THICKNESS_FRUSTUM);
@@ -446,8 +444,7 @@ impl SpeleothemCluster {
         }
         let want_pool = random.next_float() < chance_of_water;
         let mut floor = base_floor;
-        if want_pool && base_floor.is_some() {
-            let y = base_floor.unwrap();
+        if let (true, Some(y)) = (want_pool, base_floor) {
             if self.can_place_pool(level, (pos.0, y, pos.2)) {
                 level.set(
                     pos.0,

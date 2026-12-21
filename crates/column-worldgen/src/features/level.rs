@@ -196,6 +196,9 @@ pub struct ChunkData {
     /// Индекс `((y - min_y) << 8) | (z << 4) | x`.
     pub blocks: Vec<StateId>,
     heights: [[i16; 256]; 6],
+    /// Число не-воздушных блоков в каждой секции (`LevelChunkSection.nonEmptyBlockCount`):
+    /// в секции без них любое чтение даёт воздух, даже если там лежит `cave_air`.
+    non_air: Vec<u16>,
     /// Позиции для постобработки по секциям (`markPosForPostProcessing`).
     pub post_process: Vec<Vec<u16>>,
 }
@@ -204,11 +207,16 @@ impl ChunkData {
     /// Чанк после карверов: карты `*_WG` вычисляются сейчас и больше не меняются.
     pub fn new(x: i32, z: i32, blocks: Vec<StateId>, data: &BlockData, min_y: i32) -> Self {
         let blocks_len = blocks.len();
+        let non_air = blocks
+            .chunks(4096)
+            .map(|s| s.iter().filter(|&&b| !data.has(b, flag::AIR)).count() as u16)
+            .collect();
         let mut c = Self {
             x,
             z,
             blocks,
             heights: [[UNKNOWN; 256]; 6],
+            non_air,
             post_process: vec![Vec::new(); blocks_len >> 12],
         };
         for col in 0..256 {
@@ -305,7 +313,16 @@ impl<'a> FeatureLevel<'a> {
         (self.center_x, self.center_z)
     }
 
-    pub fn into_chunks(self) -> Vec<ChunkData> {
+    /// Чанки как их видит чтение: в секциях без не-воздушных блоков остаётся обычный воздух.
+    pub fn into_chunks(mut self) -> Vec<ChunkData> {
+        let air = self.data.air;
+        for c in &mut self.chunks {
+            for (section, count) in c.non_air.iter().enumerate() {
+                if *count == 0 {
+                    c.blocks[section * 4096..(section + 1) * 4096].fill(air);
+                }
+            }
+        }
         self.chunks
     }
 
@@ -351,8 +368,11 @@ impl<'a> FeatureLevel<'a> {
             return self.data.air;
         }
         let c = &self.chunks[self.chunk_index(x >> 4, z >> 4)];
-        c.blocks
-            [(((y - self.vert.min_y) as usize) << 8) | ((z & 15) << 4) as usize | (x & 15) as usize]
+        let local = (y - self.vert.min_y) as usize;
+        if c.non_air[local >> 4] == 0 {
+            return self.data.air;
+        }
+        c.blocks[(local << 8) | ((z & 15) << 4) as usize | (x & 15) as usize]
     }
 
     /// Запись через чанк: карты высот «живых» типов пересчитаются при обращении.
@@ -367,7 +387,8 @@ impl<'a> FeatureLevel<'a> {
         let idx = self.chunk_index(x >> 4, z >> 4);
         let c = &mut self.chunks[idx];
         let col = ((z & 15) << 4) | (x & 15);
-        c.blocks[(((y - min_y) as usize) << 8) | col as usize] = state;
+        let at = (((y - min_y) as usize) << 8) | col as usize;
+        Self::swap_counted(c, at, state, self.data);
         for m in [1usize, 3, 4, 5] {
             c.heights[m][col as usize] = UNKNOWN;
         }
@@ -382,7 +403,20 @@ impl<'a> FeatureLevel<'a> {
         let min_y = self.vert.min_y;
         let idx = self.chunk_index(x >> 4, z >> 4);
         let c = &mut self.chunks[idx];
-        c.blocks[(((y - min_y) as usize) << 8) | (((z & 15) << 4) | (x & 15)) as usize] = state;
+        let at = (((y - min_y) as usize) << 8) | (((z & 15) << 4) | (x & 15)) as usize;
+        Self::swap_counted(c, at, state, self.data);
+    }
+
+    /// Записывает блок и ведёт счётчик не-воздушных блоков секции.
+    fn swap_counted(c: &mut ChunkData, at: usize, state: StateId, data: &BlockData) {
+        let old = std::mem::replace(&mut c.blocks[at], state);
+        let section = at >> 12;
+        if !data.has(old, flag::AIR) {
+            c.non_air[section] -= 1;
+        }
+        if !data.has(state, flag::AIR) {
+            c.non_air[section] += 1;
+        }
     }
 
     /// `WorldGenLevel.getHeight`: первое свободное `y` над верхним подходящим блоком.

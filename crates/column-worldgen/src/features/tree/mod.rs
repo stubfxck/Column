@@ -515,8 +515,7 @@ impl Tree<'_, '_> {
                 if smallest >= 7 {
                     return shape;
                 }
-                let pos = to_check[smallest].first().unwrap();
-                to_check[smallest].remove(pos);
+                let pos = to_check[smallest].pop_first().unwrap();
                 if bounds.contains(pos) {
                     if smallest != 0 {
                         let s = self.state(pos);

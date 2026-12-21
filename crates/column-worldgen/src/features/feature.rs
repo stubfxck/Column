@@ -5,6 +5,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::FRandom;
+use super::geode::Geode;
 use super::ice::{BlueIce, Iceberg, Spike, UnderwaterMagma};
 use super::lake::Lake;
 use super::level::FeatureLevel;
@@ -40,6 +41,7 @@ pub enum ConfiguredFeature {
     DesertWell(DesertWell),
     Bamboo(Bamboo),
     HugeMushroom(HugeMushroom),
+    Geode(Geode),
     Speleothem(Speleothem),
     SpeleothemCluster(SpeleothemCluster),
     LargeDripstone(LargeDripstone),
@@ -98,6 +100,7 @@ impl ConfiguredFeature {
             "minecraft:huge_brown_mushroom" => {
                 Self::HugeMushroom(HugeMushroom::parse(blocks, config, false)?)
             }
+            "minecraft:geode" => Self::Geode(Geode::parse(blocks, config)?),
             "minecraft:speleothem" => Self::Speleothem(Speleothem::parse(blocks, config)?),
             "minecraft:speleothem_cluster" => {
                 Self::SpeleothemCluster(SpeleothemCluster::parse(blocks, config)?)
@@ -186,6 +189,7 @@ impl ConfiguredFeature {
             Self::DesertWell(c) => c.place(level, random, origin),
             Self::Bamboo(c) => c.place(level, random, origin),
             Self::HugeMushroom(c) => c.place(level, random, origin),
+            Self::Geode(c) => c.place(level, random, origin),
             Self::Speleothem(c) => c.place(level, random, origin),
             Self::SpeleothemCluster(c) => c.place(level, random, origin),
             Self::LargeDripstone(c) => c.place(level, random, origin),

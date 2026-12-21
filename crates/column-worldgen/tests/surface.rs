@@ -4,23 +4,11 @@
 use column_worldgen::biome_source::MultiNoiseBiomes;
 use column_worldgen::data::DataDir;
 use column_worldgen::noise_chunk::{NoiseChunk, WorldNoise};
-use column_worldgen::random::java_string_hash;
 use column_worldgen::surface::SurfaceWorld;
 
-fn section_hashes(world: &WorldNoise, blocks: &[u16]) -> Vec<i64> {
-    let max = blocks.iter().copied().max().unwrap_or(0) as usize;
-    let names: Vec<i64> = (0..=max)
-        .map(|i| java_string_hash(world.states.name_or_empty(i as u16)) as i64)
-        .collect();
-    let mut out = vec![0i64; blocks.len() >> 12];
-    for (idx, &b) in blocks.iter().enumerate() {
-        let term = names[b as usize]
-            .wrapping_mul(((idx & 0xFFF) as i64) * 2 + 1)
-            .wrapping_mul(0x9E3779B97F4A7C15u64 as i64);
-        out[idx >> 12] = out[idx >> 12].wrapping_add(term);
-    }
-    out
-}
+mod common;
+
+use common::section_hashes;
 
 #[test]
 fn overworld_surface_matches_vanilla() {
@@ -35,7 +23,7 @@ fn overworld_surface_matches_vanilla() {
     let mut bad = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     let mut count = 0;
-    for line in text.lines() {
+    for line in text.lines().filter(|l| l.starts_with("surface ")) {
         let (head, vals) = line.split_once(" :").unwrap();
         let mut it = head
             .split_whitespace()

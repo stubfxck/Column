@@ -408,10 +408,25 @@ public class Oracle {
       return out;
    }
 
+   /** Хеш таблицы `Mth.sin` (биты float по индексам). */
+   static long sinTableHash() {
+      long h = 0;
+      for (int i = 0; i < 65536; i++) {
+         h += (long)Float.floatToRawIntBits(Mth.sin((i + 0.5) / 10430.378350470453)) * (i * 2L + 1);
+      }
+      return h;
+   }
+
    /** Поверхность настоящим `SurfaceSystem` на настоящем `ProtoChunk`. */
    static void surface() {
       SharedConstants.tryDetectVersion();
       Bootstrap.bootStrap();
+      // Теги блоков (например, `overworld_carver_replaceables`) без этого пусты, и карверы ничего не режут.
+      try (var resources = new net.minecraft.server.packs.resources.MultiPackResourceManager(net.minecraft.server.packs.PackType.SERVER_DATA,
+            List.of(net.minecraft.server.packs.repository.ServerPacksSource.createVanillaPackSource()))) {
+         var builtin = net.minecraft.core.RegistryAccess.fromRegistryOfRegistries(net.minecraft.core.registries.BuiltInRegistries.REGISTRY);
+         net.minecraft.tags.TagLoader.loadTagsForExistingRegistries(resources, builtin).forEach(net.minecraft.core.Registry.PendingTags::apply);
+      }
       HolderLookup.Provider lookup = VanillaRegistries.createLookup();
       var settingsHolder = lookup.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD);
       NoiseGeneratorSettings settings = settingsHolder.value();
@@ -484,6 +499,33 @@ public class Oracle {
                after[i] = chunk.getBlockState(pos.set(cx * 16 + (i & 15), ns.minY() + (i >> 8), cz * 16 + ((i >> 4) & 15)));
             }
             emit("surface " + seed + " " + cx + " " + cz, hashSections(after, ns.minY(), ns.height()));
+
+            // Карверы: тот же цикл, что в `NoiseBasedChunkGenerator.applyCarvers`.
+            chunk.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.CARVERS);
+            var carveContext = new net.minecraft.world.level.levelgen.carver.CarvingContext(generator, access, heightAccessor, filled.chunk(), rs, settings.surfaceRule());
+            var carveMask = chunk.getOrCreateCarvingMask();
+            var carveRandom = new WorldgenRandom(new LegacyRandomSource(RandomSupport.generateUniqueSeed()));
+            for (int ddx = -8; ddx <= 8; ddx++) {
+               for (int ddz = -8; ddz <= 8; ddz++) {
+                  int srcX = cx + ddx;
+                  int srcZ = cz + ddz;
+                  var sourceKey = overworld.findValue(sampler.sample((srcX * 16) >> 2, 0, (srcZ * 16) >> 2));
+                  var sourceBiome = biomeKeys.getOrThrow(sourceKey);
+                  int carverIndex = 0;
+                  for (var carverHolder : sourceBiome.value().getGenerationSettings().getCarvers()) {
+                     var carver = carverHolder.value();
+                     carveRandom.setLargeFeatureSeed(seed + carverIndex, srcX, srcZ);
+                     if (carver.isStartChunk(carveRandom)) {
+                        carver.carve(carveContext, chunk, manager::getBiome, carveRandom, filled.chunk().aquifer(), new net.minecraft.world.level.ChunkPos(srcX, srcZ), carveMask);
+                     }
+                     carverIndex++;
+                  }
+               }
+            }
+            for (int i = 0; i < after.length; i++) {
+               after[i] = chunk.getBlockState(pos.set(cx * 16 + (i & 15), ns.minY() + (i >> 8), cz * 16 + ((i >> 4) & 15)));
+            }
+            emit("carved " + seed + " " + cx + " " + cz, hashSections(after, ns.minY(), ns.height()));
          }
       }
    }
@@ -508,5 +550,8 @@ public class Oracle {
       OUT.setLength(0);
       surface();
       Files.writeString(dir.resolve("surface.txt"), OUT.toString());
+      OUT.setLength(0);
+      OUT.append("sin ").append(sinTableHash()).append('\n');
+      Files.writeString(dir.resolve("sin.txt"), OUT.toString());
    }
 }

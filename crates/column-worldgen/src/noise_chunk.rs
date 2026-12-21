@@ -71,6 +71,14 @@ impl BlockStates {
         }
     }
 
+    pub fn len(&self) -> usize {
+        self.names.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+
     pub fn name(&self, id: BlockId) -> &str {
         &self.names[id as usize]
     }
@@ -848,6 +856,11 @@ impl<'a> NoiseChunk<'a> {
         let a = &self.aquifer;
         let (x, y, z) = (gx - a.min_grid_x, gy - a.min_grid_y, gz - a.min_grid_z);
         ((y * a.grid_size_z + z) * a.grid_size_x + x) as usize
+    }
+
+    /// Вещество аквифера в точке при нулевой плотности (так его спрашивают карверы).
+    pub fn carve_substance(&mut self, x: i32, y: i32, z: i32) -> Option<BlockId> {
+        self.aquifer_substance(Cx::point(x, y, z), 0.0)
     }
 
     fn aquifer_substance(&mut self, cx: Cx, density: f64) -> Option<BlockId> {

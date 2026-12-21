@@ -20,13 +20,6 @@ use crate::simplex::PerlinSimplexNoise;
 // Правила
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy)]
-enum Anchor {
-    Absolute(i32),
-    AboveBottom(i32),
-    BelowTop(i32),
-}
-
 #[derive(Debug)]
 enum Cond {
     Biome(Vec<String>),
@@ -111,20 +104,7 @@ fn bool_field(v: &Value, key: &str) -> Result<bool> {
 
 impl Parser<'_> {
     fn anchor(&self, v: &Value) -> Result<i32> {
-        let a = if let Some(y) = v.get("absolute").and_then(Value::as_i64) {
-            Anchor::Absolute(y as i32)
-        } else if let Some(y) = v.get("above_bottom").and_then(Value::as_i64) {
-            Anchor::AboveBottom(y as i32)
-        } else if let Some(y) = v.get("below_top").and_then(Value::as_i64) {
-            Anchor::BelowTop(y as i32)
-        } else {
-            return Err("неизвестный якорь высоты".into());
-        };
-        Ok(match a {
-            Anchor::Absolute(y) => y,
-            Anchor::AboveBottom(o) => self.min_y + o,
-            Anchor::BelowTop(o) => self.height - 1 + self.min_y - o,
-        })
+        resolve_anchor(v, self.min_y, self.height)
     }
 
     fn noise_index(&mut self, name: &str) -> Result<usize> {
@@ -509,7 +489,7 @@ impl SurfaceWorld {
 // Выполнение
 // ---------------------------------------------------------------------------
 
-struct Run<'a> {
+pub(crate) struct Run<'a> {
     sw: &'a SurfaceWorld,
     world: &'a WorldNoise,
     biomes: BiomeLookup<'a>,
@@ -537,7 +517,7 @@ struct Run<'a> {
 }
 
 impl<'a> Run<'a> {
-    fn new(
+    pub(crate) fn new(
         sw: &'a SurfaceWorld,
         world: &'a WorldNoise,
         biomes: BiomeLookup<'a>,
@@ -590,7 +570,7 @@ impl<'a> Run<'a> {
         y >= self.sw.min_y && y < self.sw.min_y + self.sw.height
     }
 
-    fn get_block(&self, x: i32, y: i32, z: i32) -> BlockId {
+    pub(crate) fn get_block(&self, x: i32, y: i32, z: i32) -> BlockId {
         if self.inside(y) {
             self.blocks[self.index(x, y, z)]
         } else {
@@ -598,7 +578,7 @@ impl<'a> Run<'a> {
         }
     }
 
-    fn is_fluid(&self, id: BlockId) -> bool {
+    pub(crate) fn is_fluid(&self, id: BlockId) -> bool {
         self.world.states.is_fluid(id)
     }
 
@@ -624,7 +604,7 @@ impl<'a> Run<'a> {
         }
     }
 
-    fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockId) {
+    pub(crate) fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockId) {
         if !self.inside(y) {
             return;
         }
@@ -633,7 +613,7 @@ impl<'a> Run<'a> {
         self.update_height(x, y, z, state);
     }
 
-    fn build(&mut self) {
+    pub(crate) fn build(&mut self) {
         let sw = self.sw;
         let min_x = self.chunk_x << 4;
         let min_z = self.chunk_z << 4;
@@ -1049,5 +1029,52 @@ impl<'a> Run<'a> {
             }
             y -= 1;
         }
+    }
+}
+
+impl SurfaceWorld {
+    /// Источник биомов с зумом для мира (общий для поверхности и карверов).
+    pub(crate) fn biome_lookup<'a>(
+        &self,
+        world: &'a WorldNoise,
+        biomes: &'a MultiNoiseBiomes,
+    ) -> BiomeLookup<'a> {
+        let sampler = ClimateSampler::new(&world.graph, &world.noises, world.router);
+        BiomeLookup::new(sampler, biomes, self.seed, self.min_y, self.height)
+    }
+}
+
+impl Run<'_> {
+    /// `SurfaceSystem.topMaterial`: что поставила бы поверхность на место блока `y`.
+    pub(crate) fn top_material(
+        &mut self,
+        x: i32,
+        y: i32,
+        z: i32,
+        under_fluid: bool,
+    ) -> Option<BlockId> {
+        let sw = self.sw;
+        self.update_xz(x, z);
+        self.update_y(1, 1, if under_fluid { y + 1 } else { i32::MIN }, y);
+        self.apply_rule(&sw.rule)
+    }
+
+    /// Биом квартовой ячейки (для списка карверов исходного чанка).
+    pub(crate) fn noise_biome(&mut self, qx: i32, qy: i32, qz: i32) -> &'static str {
+        self.biomes.noise_biome(qx, qy, qz)
+    }
+}
+
+/// `VerticalAnchor.resolveY` для якоря из JSON (`absolute`, `above_bottom`, `below_top`).
+pub(crate) fn resolve_anchor(v: &Value, min_y: i32, height: i32) -> Result<i32> {
+    let get = |k: &str| v.get(k).and_then(Value::as_i64).map(|i| i as i32);
+    if let Some(y) = get("absolute") {
+        Ok(y)
+    } else if let Some(o) = get("above_bottom") {
+        Ok(min_y + o)
+    } else if let Some(o) = get("below_top") {
+        Ok(height - 1 + min_y - o)
+    } else {
+        Err("неизвестный якорь высоты".into())
     }
 }

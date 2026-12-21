@@ -69,3 +69,33 @@ pub fn clamped_map(value: f64, from_min: f64, from_max: f64, to_min: f64, to_max
 pub fn floor(d: f64) -> i32 {
     d.floor() as i32
 }
+
+fn sin_table() -> &'static [f32; 65536] {
+    static TABLE: std::sync::OnceLock<Box<[f32; 65536]>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut t = Box::new([0f32; 65536]);
+        for (i, v) in t.iter_mut().enumerate() {
+            *v = (i as f64 / 10430.378350470453).sin() as f32;
+        }
+        t
+    })
+}
+
+/// `Mth.sin`: значение из таблицы на 65536 отсчётов.
+pub fn mth_sin(x: f64) -> f32 {
+    sin_table()[((x * 10430.378350470453) as i64 & 65535) as usize]
+}
+
+/// `Mth.cos`.
+pub fn mth_cos(x: f64) -> f32 {
+    sin_table()[((x * 10430.378350470453 + 16384.0) as i64 & 65535) as usize]
+}
+
+/// Хеш таблицы синусов (для сверки с ванилью): сумма `биты * (индекс*2+1)`.
+pub fn sin_table_hash() -> i64 {
+    let mut h = 0i64;
+    for (i, v) in sin_table().iter().enumerate() {
+        h = h.wrapping_add((v.to_bits() as i32 as i64).wrapping_mul(i as i64 * 2 + 1));
+    }
+    h
+}

@@ -53,3 +53,57 @@ impl DataDir {
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))
     }
 }
+
+impl DataDir {
+    /// Блоки тега `tags/block/<id>.json` с раскрытием вложенных тегов (`#ns:имя`).
+    pub fn block_tag(&self, id: &str) -> Result<std::collections::BTreeSet<String>> {
+        let mut out = std::collections::BTreeSet::new();
+        let mut seen = std::collections::BTreeSet::new();
+        self.collect_tag(id.trim_start_matches('#'), &mut out, &mut seen)?;
+        Ok(out)
+    }
+
+    fn collect_tag(
+        &self,
+        id: &str,
+        out: &mut std::collections::BTreeSet<String>,
+        seen: &mut std::collections::BTreeSet<String>,
+    ) -> Result<()> {
+        let id = full_id(id);
+        if !seen.insert(id.clone()) {
+            return Ok(());
+        }
+        let (ns, path) = split_id(&id);
+        let file = self
+            .root
+            .join("data")
+            .join(ns)
+            .join("tags")
+            .join("block")
+            .join(format!("{path}.json"));
+        let text =
+            std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let json: Value =
+            serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+        let values = json
+            .get("values")
+            .and_then(Value::as_array)
+            .ok_or_else(|| format!("{}: нет values", file.display()))?;
+        for v in values {
+            let entry = match v {
+                Value::String(s) => s.as_str(),
+                Value::Object(o) => o
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .ok_or("запись тега без id")?,
+                _ => return Err("неизвестная запись тега".into()),
+            };
+            if let Some(nested) = entry.strip_prefix('#') {
+                self.collect_tag(nested, out, seen)?;
+            } else {
+                out.insert(full_id(entry));
+            }
+        }
+        Ok(())
+    }
+}

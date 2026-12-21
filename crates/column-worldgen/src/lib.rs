@@ -5,6 +5,7 @@
 //! дифф-тестами против эталонного ванильного сервера.
 
 pub mod biome_source;
+pub mod carver;
 pub mod climate;
 pub mod data;
 pub mod density;

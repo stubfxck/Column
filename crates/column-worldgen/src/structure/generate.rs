@@ -42,6 +42,7 @@ pub struct Generator<'a> {
     processor_cache:
         RefCell<HashMap<(usize, bool), Arc<Vec<crate::features::template::Processor>>>>,
     placed_cache: RefCell<HashMap<String, Arc<crate::features::placement::PlacedFeature>>>,
+    mineshaft_blocking: RefCell<Option<Arc<std::collections::HashSet<String>>>>,
 }
 
 impl<'a> Generator<'a> {
@@ -71,6 +72,7 @@ impl<'a> Generator<'a> {
             pools: super::jigsaw::Pools::default(),
             processor_cache: RefCell::new(HashMap::new()),
             placed_cache: RefCell::new(HashMap::new()),
+            mineshaft_blocking: RefCell::new(None),
         }
     }
 
@@ -127,6 +129,20 @@ impl<'a> Generator<'a> {
 
     pub fn blocks(&self) -> &'a BlockData {
         self.blocks
+    }
+
+    /// Биомы тега `minecraft:mineshaft_blocking` (полные идентификаторы).
+    pub fn mineshaft_blocking(&self) -> Arc<std::collections::HashSet<String>> {
+        let mut cache = self.mineshaft_blocking.borrow_mut();
+        cache
+            .get_or_insert_with(|| {
+                let list = self
+                    .data
+                    .biome_tag("minecraft:mineshaft_blocking")
+                    .expect("тег mineshaft_blocking");
+                Arc::new(list.iter().map(|b| crate::data::full_id(b)).collect())
+            })
+            .clone()
     }
 
     pub fn data(&self) -> &'a DataDir {

@@ -170,19 +170,44 @@ final class StructureOracle {
          return net.minecraft.world.level.levelgen.structure.StructureStart.INVALID_START;
       }
 
+      private java.util.Map<Long, java.util.List<net.minecraft.world.level.levelgen.structure.StructureStart>> byChunk;
+
       @Override
       public java.util.List<net.minecraft.world.level.levelgen.structure.StructureStart> startsForStructure(net.minecraft.core.SectionPos pos,
             net.minecraft.world.level.levelgen.structure.Structure structure) {
          return startsForStructure(pos.chunk(), s -> s == structure);
       }
 
+      /**
+       * Как в игре: ссылки на старты чанка собирает `createReferences` (x снаружи, z внутри) в
+       * `LongOpenHashSet` по структуре, а старты отдаются в порядке обхода этого множества.
+       */
       @Override
       public java.util.List<net.minecraft.world.level.levelgen.structure.StructureStart> startsForStructure(ChunkPos pos,
             java.util.function.Predicate<net.minecraft.world.level.levelgen.structure.Structure> matcher) {
+         if (byChunk == null) {
+            byChunk = new java.util.HashMap<>();
+            for (var start : all) byChunk.computeIfAbsent(start.getChunkPos().pack(), k -> new ArrayList<>()).add(start);
+         }
+         var refs = new java.util.LinkedHashMap<net.minecraft.world.level.levelgen.structure.Structure, it.unimi.dsi.fastutil.longs.LongOpenHashSet>();
+         for (int x = pos.x() - 8; x <= pos.x() + 8; x++) {
+            for (int z = pos.z() - 8; z <= pos.z() + 8; z++) {
+               long key = ChunkPos.pack(x, z);
+               for (var start : byChunk.getOrDefault(key, java.util.List.of())) {
+                  if (start.isValid() && matcher.test(start.getStructure())
+                     && start.getBoundingBox().intersects(pos.getMinBlockX(), pos.getMinBlockZ(), pos.getMinBlockX() + 15, pos.getMinBlockZ() + 15)) {
+                     refs.computeIfAbsent(start.getStructure(), k -> new it.unimi.dsi.fastutil.longs.LongOpenHashSet()).add(key);
+                  }
+               }
+            }
+         }
          var out = new ArrayList<net.minecraft.world.level.levelgen.structure.StructureStart>();
-         for (var start : all) {
-            if (start.isValid() && matcher.test(start.getStructure())
-               && start.getBoundingBox().intersects(pos.getMinBlockX(), pos.getMinBlockZ(), pos.getMinBlockX() + 15, pos.getMinBlockZ() + 15)) out.add(start);
+         for (var e : refs.entrySet()) {
+            var it = e.getValue().iterator();
+            while (it.hasNext()) {
+               long key = it.nextLong();
+               for (var start : byChunk.get(key)) if (start.getStructure() == e.getKey() && start.isValid()) out.add(start);
+            }
          }
          return out;
       }

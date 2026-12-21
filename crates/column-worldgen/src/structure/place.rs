@@ -77,6 +77,9 @@ fn post_process(
         "tejp" => super::scattered::jungle_temple(piece, level, random, chunk_bb),
         "tesh" => super::scattered::swamp_hut(piece, level, random, chunk_bb),
         "rupo" => ruined_portal(piece, env, level, random, chunk_bb, reference),
+        "msroom" | "mscorridor" | "mscrossing" | "msstairs" => {
+            super::mineshaft_place::post_process(piece, env, level, random, chunk_bb)
+        }
         "jigsaw" => jigsaw(piece, env, level, random, chunk_bb, reference),
         // Остальные части ещё не портированы: пока они ничего не строят.
         _ => {}

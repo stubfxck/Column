@@ -162,19 +162,36 @@ impl StructureWorld {
     /// Все старты, ссылающиеся на чанк (без разбора подгонки рельефа), по чанкам-источникам.
     pub fn all_references(&self, generator: &Generator, cx: i32, cz: i32) -> Vec<Arc<StartEntry>> {
         let (min_x, min_z) = (cx * 16, cz * 16);
-        let mut out = Vec::new();
-        for sz in cz - REFERENCE_RANGE..=cz + REFERENCE_RANGE {
-            for sx in cx - REFERENCE_RANGE..=cx + REFERENCE_RANGE {
+        // `createReferences`: x снаружи, z внутри; ссылки каждой структуры копятся в
+        // `LongOpenHashSet`, и старты отдаются в порядке обхода этого множества.
+        let mut by_structure: Vec<(Vec<(i32, i32)>, Vec<Arc<StartEntry>>)> = Vec::new();
+        let mut index: HashMap<String, usize> = HashMap::new();
+        for sx in cx - REFERENCE_RANGE..=cx + REFERENCE_RANGE {
+            for sz in cz - REFERENCE_RANGE..=cz + REFERENCE_RANGE {
                 for entry in self.starts_in(generator, sx, sz).iter() {
-                    if entry.start.bounding_box().intersects_xz(
+                    if !entry.start.bounding_box().intersects_xz(
                         min_x,
                         min_z,
                         min_x + 15,
                         min_z + 15,
                     ) {
-                        out.push(entry.clone());
+                        continue;
                     }
+                    let slot = *index
+                        .entry(entry.start.structure.clone())
+                        .or_insert_with(|| {
+                            by_structure.push((Vec::new(), Vec::new()));
+                            by_structure.len() - 1
+                        });
+                    by_structure[slot].0.push((sx, sz));
+                    by_structure[slot].1.push(entry.clone());
                 }
+            }
+        }
+        let mut out = Vec::new();
+        for (keys, entries) in by_structure {
+            for i in long_open_hash_set_order(&keys) {
+                out.push(entries[i].clone());
             }
         }
         out
@@ -270,4 +287,87 @@ fn registry_order(data: &DataDir) -> Result<Vec<Vec<String>>> {
         order[index].push(id);
     }
     Ok(order)
+}
+
+/// Порядок обхода `it.unimi.dsi.fastutil.longs.LongOpenHashSet` после добавления ключей
+/// `ChunkPos.pack` в заданном порядке: индексы ключей в порядке итератора.
+///
+/// Таблица открытой адресации с линейным пробированием: начальный размер 32, коэффициент 0,75,
+/// при заполнении удвоение с переносом ключей от конца таблицы; итератор идёт с конца.
+fn long_open_hash_set_order(keys: &[(i32, i32)]) -> Vec<usize> {
+    fn mix(x: u64) -> u64 {
+        let h = x.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let h = h ^ (h >> 32);
+        h ^ (h >> 16)
+    }
+    fn array_size(expected: usize) -> usize {
+        let need = (expected as f64 / 0.75).ceil() as usize;
+        need.next_power_of_two().max(2)
+    }
+    let pack = |(x, z): (i32, i32)| (x as u32 as u64) | ((z as u32 as u64) << 32);
+    let mut n = array_size(16);
+    let mut max_fill = ((n as f64 * 0.75).ceil() as usize).min(n - 1);
+    // Ячейка: индекс ключа + 1 (0 — пусто), чтобы помнить исходный порядок.
+    let mut table: Vec<usize> = vec![0; n];
+    let mut raw: Vec<u64> = vec![0; n];
+    let mut has_null = None;
+    let mut size = 0usize;
+    for (i, &k) in keys.iter().enumerate() {
+        let key = pack(k);
+        if key == 0 {
+            if has_null.is_none() {
+                has_null = Some(i);
+                size += 1;
+            }
+            continue;
+        }
+        let mask = n - 1;
+        let mut pos = (mix(key) as usize) & mask;
+        let mut present = false;
+        while table[pos] != 0 {
+            if raw[pos] == key {
+                present = true;
+                break;
+            }
+            pos = (pos + 1) & mask;
+        }
+        if present {
+            continue;
+        }
+        table[pos] = i + 1;
+        raw[pos] = key;
+        let before = size;
+        size += 1;
+        if before >= max_fill {
+            let new_n = array_size(size + 1);
+            let mut new_table = vec![0usize; new_n];
+            let mut new_raw = vec![0u64; new_n];
+            let new_mask = new_n - 1;
+            for old in (0..n).rev() {
+                if table[old] == 0 {
+                    continue;
+                }
+                let mut p = (mix(raw[old]) as usize) & new_mask;
+                while new_table[p] != 0 {
+                    p = (p + 1) & new_mask;
+                }
+                new_table[p] = table[old];
+                new_raw[p] = raw[old];
+            }
+            n = new_n;
+            max_fill = ((n as f64 * 0.75).ceil() as usize).min(n - 1);
+            table = new_table;
+            raw = new_raw;
+        }
+    }
+    let mut order = Vec::with_capacity(size);
+    if let Some(i) = has_null {
+        order.push(i);
+    }
+    for pos in (0..n).rev() {
+        if table[pos] != 0 {
+            order.push(table[pos] - 1);
+        }
+    }
+    order
 }

@@ -137,6 +137,7 @@ fn create_random_piece(
             MineshaftPart::Corridor {
                 has_rails,
                 spider,
+                placed_spider: false,
                 num_sections,
             },
         ))

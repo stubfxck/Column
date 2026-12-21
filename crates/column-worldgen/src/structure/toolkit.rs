@@ -98,6 +98,8 @@ pub struct Toolkit<'a, 'l> {
     pub level: &'a mut FeatureLevel<'l>,
     pub chunk_bb: &'a BoundingBox,
     pub frame: Frame,
+    /// `canBeReplaced`: индексы блоков, которые `placeBlock` не перезаписывает.
+    pub blocked: Vec<u32>,
 }
 
 impl<'a, 'l> Toolkit<'a, 'l> {
@@ -106,6 +108,7 @@ impl<'a, 'l> Toolkit<'a, 'l> {
             level,
             chunk_bb,
             frame,
+            blocked: Vec::new(),
         }
     }
 
@@ -131,6 +134,12 @@ impl<'a, 'l> Toolkit<'a, 'l> {
             return;
         }
         let data = self.level.data;
+        if !self.blocked.is_empty() {
+            let current = self.level.get(pos.0, pos.1, pos.2);
+            if self.blocked.contains(&data.reg.block_index_of(current)) {
+                return;
+            }
+        }
         let mut state = state;
         if self.frame.mirror != Mirror::None {
             state = mirror_state(data, state, self.frame.mirror);
@@ -315,7 +324,7 @@ impl<'a, 'l> Toolkit<'a, 'l> {
     }
 
     /// `isReplaceableByStructures`.
-    fn replaceable(&self, state: StateId) -> bool {
+    pub fn replaceable(&self, state: StateId) -> bool {
         let data = self.level.data;
         data.is_air_state(state)
             || matches!(

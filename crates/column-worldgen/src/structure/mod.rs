@@ -11,5 +11,6 @@ pub mod place;
 pub mod placement;
 pub mod scattered;
 pub mod stronghold;
+pub mod mineshaft_place;
 pub mod toolkit;
 pub mod world;

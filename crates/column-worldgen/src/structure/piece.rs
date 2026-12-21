@@ -88,6 +88,8 @@ pub enum MineshaftPart {
     Corridor {
         has_rails: bool,
         spider: bool,
+        /// `hasPlacedSpider`: меняется при постановке и держится между чанками.
+        placed_spider: bool,
         num_sections: i32,
     },
     Crossing {
@@ -154,6 +156,20 @@ pub struct PortalProperties {
 }
 
 impl Piece {
+    /// `StructurePiece.move`: рамка и (у комнаты шахты) рамки входов.
+    pub fn move_by(&mut self, dx: i32, dy: i32, dz: i32) {
+        self.bbox.move_by(dx, dy, dz);
+        if let PieceData::Mineshaft {
+            part: MineshaftPart::Room { entrances },
+            ..
+        } = &mut self.data
+        {
+            for b in entrances {
+                b.move_by(dx, dy, dz);
+            }
+        }
+    }
+
     /// `StructurePiece.makeBoundingBox`.
     pub fn make_bounding_box(
         x: i32,
@@ -261,7 +277,7 @@ impl PiecesBuilder {
 
     pub fn offset_vertically(&mut self, dy: i32) {
         for p in &mut self.pieces {
-            p.bbox.move_by(0, dy, 0);
+            p.move_by(0, dy, 0);
         }
     }
 

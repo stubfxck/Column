@@ -66,10 +66,25 @@ fn smoothstep(x: f64) -> f64 {
     x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
 }
 
+/// Градиенты уже в `f64`: так не нужны три преобразования целых на каждое скалярное произведение.
+const GRADIENT_F: [[f64; 3]; 16] = {
+    let mut t = [[0.0; 3]; 16];
+    let mut i = 0;
+    while i < 16 {
+        t[i] = [
+            GRADIENT[i][0] as f64,
+            GRADIENT[i][1] as f64,
+            GRADIENT[i][2] as f64,
+        ];
+        i += 1;
+    }
+    t
+};
+
 #[inline]
 fn grad_dot(hash: i32, x: f64, y: f64, z: f64) -> f64 {
-    let g = &GRADIENT[(hash & 15) as usize];
-    g[0] as f64 * x + g[1] as f64 * y + g[2] as f64 * z
+    let g = &GRADIENT_F[(hash & 15) as usize];
+    g[0] * x + g[1] * y + g[2] * z
 }
 
 /// Один октавный слой шума Перлина.
@@ -105,6 +120,19 @@ impl ImprovedNoise {
     #[inline]
     pub fn noise(&self, x: f64, y: f64, z: f64) -> f64 {
         self.noise_scaled(x, y, z, 0.0, 0.0)
+    }
+
+    /// `noise_scaled` при `yScale = 0` (обычные шумы): подгонки по высоте нет, `yr - 0.0 == yr`.
+    #[inline]
+    pub fn noise_plain(&self, x: f64, y: f64, z: f64) -> f64 {
+        let x = x + self.xo;
+        let y = y + self.yo;
+        let z = z + self.zo;
+        let xf = floor_i32(x);
+        let yf = floor_i32(y);
+        let zf = floor_i32(z);
+        let yr = y - yf as f64;
+        self.sample_and_lerp(xf, yf, zf, x - xf as f64, yr, z - zf as f64, yr)
     }
 
     /// Вариант с `yScale`/`yFudge` (устаревший, нужен для BlendedNoise).
@@ -337,13 +365,7 @@ impl PerlinNoise {
         let mut value_factor = self.lowest_freq_value_factor;
         for (level, &amp) in self.levels.iter().zip(&self.amplitudes) {
             if let Some(noise) = level {
-                let v = noise.noise_scaled(
-                    wrap(x * factor),
-                    wrap(y * factor),
-                    wrap(z * factor),
-                    0.0 * factor,
-                    0.0 * factor,
-                );
+                let v = noise.noise_plain(wrap(x * factor), wrap(y * factor), wrap(z * factor));
                 value += amp * v * value_factor;
             }
             factor *= 2.0;

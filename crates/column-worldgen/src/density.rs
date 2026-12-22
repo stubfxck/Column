@@ -281,6 +281,7 @@ impl<'a> Builder<'a> {
                     | Node::Shift { .. }
                     | Node::ShiftedNoise { .. }
                     | Node::Spline(_)
+                    | Node::BlendedNoise(_)
                     | Node::Reference(_)
             ));
         }
@@ -986,6 +987,38 @@ pub struct PointMemo {
 }
 
 impl PointMemo {
+    /// Переход к точке: память точки сбрасывается, память колонки — при смене `(x, z)`.
+    pub fn advance(&mut self, x: i32, y: i32, z: i32) {
+        let cur = (x, y, z);
+        if self.point != Some(cur) {
+            if self.point.is_none_or(|(px, _, pz)| (px, pz) != (x, z)) {
+                self.epoch_column = self.epoch_column.wrapping_add(1);
+            }
+            self.epoch_point = self.epoch_point.wrapping_add(1);
+            self.point = Some(cur);
+        }
+    }
+
+    pub fn recall(&self, id: NodeId, y_free: bool) -> Option<f64> {
+        let i = id as usize;
+        if y_free {
+            (self.stamp_column[i] == self.epoch_column).then(|| self.values[i * 2 + 1])
+        } else {
+            (self.stamp_point[i] == self.epoch_point).then(|| self.values[i * 2])
+        }
+    }
+
+    pub fn remember(&mut self, id: NodeId, y_free: bool, value: f64) {
+        let i = id as usize;
+        if y_free {
+            self.stamp_column[i] = self.epoch_column;
+            self.values[i * 2 + 1] = value;
+        } else {
+            self.stamp_point[i] = self.epoch_point;
+            self.values[i * 2] = value;
+        }
+    }
+
     pub fn new(graph: &Graph) -> Self {
         let n = graph.len();
         Self {
@@ -1081,7 +1114,21 @@ impl Graph {
         self.eval(&mut PointEnv(noises), id, Cx::point(x, y, z))
     }
 
-    pub fn eval<E: Env>(&self, env: &mut E, id: NodeId, cx: Cx) -> f64 {
+    /// Константы и ссылки (около трети всех вызовов) разбираются на месте, без входа в большую
+    /// функцию с тяжёлым прологом; значения те же.
+    #[inline(always)]
+    pub fn eval<E: Env>(&self, env: &mut E, mut id: NodeId, cx: Cx) -> f64 {
+        loop {
+            match &self.nodes[id as usize] {
+                Node::Constant(c) => return *c,
+                Node::Reference(inner) => id = *inner,
+                _ => return self.eval_full(env, id, cx),
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn eval_full<E: Env>(&self, env: &mut E, id: NodeId, cx: Cx) -> f64 {
         if E::MEMO && self.memoize[id as usize] {
             let y_free = self.y_free[id as usize];
             if let Some(v) = env.recall(id, y_free, &cx) {

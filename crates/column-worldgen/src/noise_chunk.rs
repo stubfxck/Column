@@ -9,7 +9,9 @@ use serde_json::Value;
 
 use crate::blocks::BlockRegistry;
 use crate::data::{DataDir, Result, full_id};
-use crate::density::{Builder, Cx, Env, Graph, MarkerKind, Node, NodeId, Noises, Router};
+use crate::density::{
+    Builder, Cx, Env, Graph, MarkerKind, Node, NodeId, Noises, PointMemo, Router,
+};
 use crate::jmath::{clamped_map, floor, lerp};
 use crate::noise::NormalNoise;
 use crate::random::{
@@ -338,13 +340,24 @@ struct Interpolator {
     n011: f64,
     n110: f64,
     n111: f64,
-    value_xz00: f64,
-    value_xz10: f64,
-    value_xz01: f64,
-    value_xz11: f64,
-    value_z0: f64,
-    value_z1: f64,
-    value: f64,
+    /// Заготовка для заполнения ячейки: ступени по x и y при `key = (x, y)` внутри ячейки.
+    key: (i32, i32),
+    p: f64,
+    q: f64,
+}
+
+impl Interpolator {
+    /// Три ступени линейной интерполяции по y, x и z, как `updateForY/X/Z` ванили.
+    #[inline]
+    fn value_at(&self, fx: f64, fy: f64, fz: f64) -> f64 {
+        let xz00 = lerp(fy, self.n000, self.n010);
+        let xz10 = lerp(fy, self.n100, self.n110);
+        let xz01 = lerp(fy, self.n001, self.n011);
+        let xz11 = lerp(fy, self.n101, self.n111);
+        let z0 = lerp(fx, xz00, xz10);
+        let z1 = lerp(fx, xz01, xz11);
+        lerp(fz, z0, z1)
+    }
 }
 
 struct FlatCache {
@@ -396,6 +409,14 @@ pub struct NoiseChunk<'a> {
     in_cell_x: i32,
     in_cell_y: i32,
     in_cell_z: i32,
+    factor_x: f64,
+    factor_y: f64,
+    factor_z: f64,
+    /// Память общих подвыражений: включена только при заполнении срезов, где восемь
+    /// интерполяторов считаются в одних и тех же точках.
+    memo: PointMemo,
+    memo_on: bool,
+    memo_cur: (i32, i32, i32),
     interpolating: bool,
     filling_cell: bool,
     preliminary: crate::fxhash::FxHashMap<(i32, i32), i32>,
@@ -456,6 +477,12 @@ impl<'a> NoiseChunk<'a> {
             in_cell_x: 0,
             in_cell_y: 0,
             in_cell_z: 0,
+            factor_x: 0.0,
+            factor_y: 0.0,
+            factor_z: 0.0,
+            memo: PointMemo::new(&world.graph),
+            memo_on: false,
+            memo_cur: (0, 0, 0),
             interpolating: false,
             filling_cell: false,
             preliminary: Default::default(),
@@ -599,13 +626,9 @@ impl<'a> NoiseChunk<'a> {
                 n011: 0.0,
                 n110: 0.0,
                 n111: 0.0,
-                value_xz00: 0.0,
-                value_xz10: 0.0,
-                value_xz01: 0.0,
-                value_xz11: 0.0,
-                value_z0: 0.0,
-                value_z1: 0.0,
-                value: 0.0,
+                key: (-1, -1),
+                p: 0.0,
+                q: 0.0,
             });
         }
     }
@@ -663,15 +686,20 @@ impl<'a> NoiseChunk<'a> {
     fn fill_slice(&mut self, slice0: bool, cell_x: i32) {
         self.cell_start_x = cell_x * self.cell_width;
         self.in_cell_x = 0;
+        self.memo_on = true;
         for cell_z_index in 0..=self.cell_count_xz {
             self.cell_start_z = (self.first_cell_z + cell_z_index) * self.cell_width;
             self.in_cell_z = 0;
-            for i in 0..self.interpolators.len() {
-                let wrapped = self.interpolators[i].wrapped;
-                for cell_y_index in 0..=self.cell_count_y {
-                    self.cell_start_y = (cell_y_index + self.cell_noise_min_y) * self.cell_height;
-                    self.in_cell_y = 0;
-                    let v = self.eval(wrapped, self.here());
+            // Сначала точка, потом интерполяторы: общие узлы считаются один раз на точку.
+            for cell_y_index in 0..=self.cell_count_y {
+                self.cell_start_y = (cell_y_index + self.cell_noise_min_y) * self.cell_height;
+                self.in_cell_y = 0;
+                let here = self.here();
+                self.memo.advance(here.x, here.y, here.z);
+                self.memo_cur = (here.x, here.y, here.z);
+                for i in 0..self.interpolators.len() {
+                    let wrapped = self.interpolators[i].wrapped;
+                    let v = self.eval(wrapped, here);
                     let at = (cell_z_index * (self.cell_count_y + 1) + cell_y_index) as usize;
                     let it = &mut self.interpolators[i];
                     if slice0 {
@@ -682,6 +710,7 @@ impl<'a> NoiseChunk<'a> {
                 }
             }
         }
+        self.memo_on = false;
     }
 
     pub fn initialize_for_first_cell_x(&mut self) {
@@ -718,6 +747,7 @@ impl<'a> NoiseChunk<'a> {
             it.n011 = it.slice0[(z + 1) * row + y + 1];
             it.n110 = it.slice1[z * row + y + 1];
             it.n111 = it.slice1[(z + 1) * row + y + 1];
+            it.key = (-1, -1);
         }
         self.filling_cell = true;
         self.cell_start_y = (cell_y_index + self.cell_noise_min_y) * self.cell_height;
@@ -746,29 +776,21 @@ impl<'a> NoiseChunk<'a> {
         self.filling_cell = false;
     }
 
+    /// Следующие три метода только запоминают долю по оси: значение интерполятора считается,
+    /// когда его читают (`Interpolator::value_at`), а читают его немногие функции (жилы руды).
     pub fn update_for_y(&mut self, pos_y: i32, factor_y: f64) {
         self.in_cell_y = pos_y - self.cell_start_y;
-        for it in &mut self.interpolators {
-            it.value_xz00 = lerp(factor_y, it.n000, it.n010);
-            it.value_xz10 = lerp(factor_y, it.n100, it.n110);
-            it.value_xz01 = lerp(factor_y, it.n001, it.n011);
-            it.value_xz11 = lerp(factor_y, it.n101, it.n111);
-        }
+        self.factor_y = factor_y;
     }
 
     pub fn update_for_x(&mut self, pos_x: i32, factor_x: f64) {
         self.in_cell_x = pos_x - self.cell_start_x;
-        for it in &mut self.interpolators {
-            it.value_z0 = lerp(factor_x, it.value_xz00, it.value_xz10);
-            it.value_z1 = lerp(factor_x, it.value_xz01, it.value_xz11);
-        }
+        self.factor_x = factor_x;
     }
 
     pub fn update_for_z(&mut self, pos_z: i32, factor_z: f64) {
         self.in_cell_z = pos_z - self.cell_start_z;
-        for it in &mut self.interpolators {
-            it.value = lerp(factor_z, it.value_z0, it.value_z1);
-        }
+        self.factor_z = factor_z;
     }
 
     // ---- состояние блока ------------------------------------------------------
@@ -1343,8 +1365,23 @@ impl<'a> NoiseChunk<'a> {
 }
 
 impl Env for NoiseChunk<'_> {
+    const MEMO: bool = true;
+
     fn noises(&self) -> &Noises {
         &self.world.noises
+    }
+
+    fn recall(&mut self, id: NodeId, y_free: bool, cx: &Cx) -> Option<f64> {
+        if !self.memo_on || (cx.x, cx.y, cx.z) != self.memo_cur {
+            return None;
+        }
+        self.memo.recall(id, y_free)
+    }
+
+    fn remember(&mut self, id: NodeId, y_free: bool, cx: &Cx, value: f64) {
+        if self.memo_on && (cx.x, cx.y, cx.z) == self.memo_cur {
+            self.memo.remember(id, y_free, value);
+        }
     }
 
     fn marker(
@@ -1361,18 +1398,23 @@ impl Env for NoiseChunk<'_> {
                 if !cx.chunk || i == NONE {
                     return graph.eval(self, wrapped, cx);
                 }
-                let it = &self.interpolators[i as usize];
                 if self.filling_cell {
-                    lerp3(
-                        self.in_cell_x as f64 / self.cell_width as f64,
-                        self.in_cell_y as f64 / self.cell_height as f64,
-                        self.in_cell_z as f64 / self.cell_width as f64,
-                        [
-                            it.n000, it.n100, it.n010, it.n110, it.n001, it.n101, it.n011, it.n111,
-                        ],
-                    )
+                    // `lerp3` ванили идёт по x, затем по y, затем по z: первые две ступени одни
+                    // для всех `z` внутри ячейки, поэтому считаются раз на пару (x, y).
+                    let key = (self.in_cell_x, self.in_cell_y);
+                    let a3 = self.in_cell_z as f64 / self.cell_width as f64;
+                    let it = &mut self.interpolators[i as usize];
+                    if it.key != key {
+                        let a1 = key.0 as f64 / self.cell_width as f64;
+                        let a2 = key.1 as f64 / self.cell_height as f64;
+                        it.p = lerp(a2, lerp(a1, it.n000, it.n100), lerp(a1, it.n010, it.n110));
+                        it.q = lerp(a2, lerp(a1, it.n001, it.n101), lerp(a1, it.n011, it.n111));
+                        it.key = key;
+                    }
+                    lerp(a3, it.p, it.q)
                 } else {
-                    it.value
+                    let it = &self.interpolators[i as usize];
+                    it.value_at(self.factor_x, self.factor_y, self.factor_z)
                 }
             }
             MarkerKind::FlatCache => {
@@ -1408,17 +1450,6 @@ impl Env for NoiseChunk<'_> {
             }
         }
     }
-}
-
-fn lerp3(a1: f64, a2: f64, a3: f64, x: [f64; 8]) -> f64 {
-    // Порядок: x000, x100, x010, x110, x001, x101, x011, x111.
-    let lerp2 =
-        |x00: f64, x10: f64, x01: f64, x11: f64| lerp(a2, lerp(a1, x00, x10), lerp(a1, x01, x11));
-    lerp(
-        a3,
-        lerp2(x[0], x[1], x[2], x[3]),
-        lerp2(x[4], x[5], x[6], x[7]),
-    )
 }
 
 /// `Mth.map(double, ...)`.

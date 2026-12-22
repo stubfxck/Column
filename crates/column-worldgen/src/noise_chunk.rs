@@ -174,6 +174,7 @@ pub(crate) enum Factory {
     Xoroshiro(XoroshiroPositional),
 }
 
+#[derive(Clone)]
 pub(crate) enum AnyRandom {
     Legacy(LegacyRandom),
     Xoroshiro(XoroshiroRandom),

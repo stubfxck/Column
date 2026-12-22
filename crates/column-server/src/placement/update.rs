@@ -1,0 +1,740 @@
+//! Опора блоков (`canSurvive`) и обновление соседей после изменения (`updateShape`): по классам
+//! блоков, с теми же сторонами, что у ванили.
+
+use column_worldgen::blocks::StateId;
+use column_worldgen::features::block_shape;
+use column_worldgen::features::level::{BlockData, BlockView, flag};
+use column_worldgen::features::survival::{self, DIRECTIONS, face_name};
+use column_worldgen::features::tree::shape as tree_shape;
+use column_worldgen::random::Random;
+
+use super::{
+    DOWN, Pos, UP, at, attached_side, bool_text, emptied, facing, flagged, get, kind,
+    multiface_holds, offset, opposite, same_block, set, sturdy, tagged, wire_connects,
+};
+
+/// `BlockBehaviour.UPDATE_SHAPE_ORDER`: запад, восток, север, юг, вниз, вверх.
+const UPDATE_ORDER: [Pos; 6] = [
+    DIRECTIONS[4],
+    DIRECTIONS[5],
+    DIRECTIONS[2],
+    DIRECTIONS[3],
+    DIRECTIONS[0],
+    DIRECTIONS[1],
+];
+/// Не глубже стольких обновлений подряд (`Block.UPDATE_LIMIT`).
+const UPDATE_LIMIT: u32 = 512;
+/// Больше стольких изменений одно действие не тянет за собой.
+const CASCADE_LIMIT: u32 = 4096;
+
+/// Обновляет соседей изменившегося блока. Как в ванили, изменившийся сосед обновляет своих соседей
+/// сразу, до следующей стороны.
+pub(super) fn update_around(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    random: &mut impl Random,
+) {
+    let mut left = CASCADE_LIMIT;
+    cascade(data, view, pos, UPDATE_LIMIT, &mut left, random);
+}
+
+fn cascade(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    depth: u32,
+    left: &mut u32,
+    random: &mut impl Random,
+) {
+    if depth == 0 {
+        return;
+    }
+    let source = at(view, pos);
+    for d in UPDATE_ORDER {
+        let next = offset(pos, d);
+        let state = at(view, next);
+        let new = updated(data, view, state, next, opposite(d), source, random);
+        if new != state && *left > 0 && view.set(next.0, next.1, next.2, new) {
+            *left -= 1;
+            cascade(data, view, next, depth - 1, left, random);
+        }
+    }
+}
+
+/// Держится ли блок на своем месте (`canSurvive`).
+pub(super) fn survives(data: &BlockData, view: &impl BlockView, state: StateId, pos: Pos) -> bool {
+    let below = offset(pos, DOWN);
+    let above = offset(pos, UP);
+    let under = at(view, below);
+    let on = |tag: &str| tagged(data, tag, under);
+    let lit = || view.brightness(pos.0, pos.1, pos.2) >= 8;
+    let upper = || get(data, state, "half") == Some("upper");
+    match kind(data, state) {
+        "torch" | "redstone_torch" | "candle" => data.has(under, flag::STURDY_UP_CENTER),
+        "wall_torch"
+        | "redstone_wall_torch"
+        | "ladder"
+        | "trip_wire_hook"
+        | "amethyst_cluster"
+        | "base_coral_wall_fan"
+        | "coral_wall_fan" => {
+            let f = facing(data, state);
+            sturdy(data, view, offset(pos, opposite(f)), f)
+        }
+        "base_coral_plant" | "base_coral_fan" | "coral_plant" | "coral_fan" => {
+            data.has(under, flag::STURDY_UP)
+        }
+        "wall_sign" | "wall_banner" => flagged(
+            data,
+            view,
+            offset(pos, opposite(facing(data, state))),
+            flag::SOLID,
+        ),
+        "standing_sign" | "banner" | "cake" | "candle_cake" => data.has(under, flag::SOLID),
+        "lever" | "button" => {
+            let side = attached_side(data, state);
+            sturdy(data, view, offset(pos, opposite(side)), side)
+        }
+        "bell" => match get(data, state, "attachment") {
+            Some("floor") => data.has(under, flag::STURDY_UP),
+            Some("ceiling") => flagged(data, view, above, flag::STURDY_DOWN_CENTER),
+            _ => {
+                let f = facing(data, state);
+                sturdy(data, view, offset(pos, f), opposite(f))
+            }
+        },
+        "lantern" | "weathering_lantern" => {
+            if get(data, state, "hanging") == Some("true") {
+                flagged(data, view, above, flag::STURDY_DOWN_CENTER)
+            } else {
+                data.has(under, flag::STURDY_UP_CENTER)
+            }
+        }
+        "ceiling_hanging_sign" => flagged(data, view, above, flag::STURDY_DOWN_CENTER),
+        "rail" | "powered_rail" | "detector_rail" | "repeater" | "comparator" => {
+            data.has(under, flag::STURDY_UP_RIGID)
+        }
+        "redstone_wire" => data.has(under, flag::STURDY_UP) || kind(data, under) == "hopper",
+        "pressure_plate" | "weighted_pressure_plate" => {
+            data.has(under, flag::STURDY_UP_RIGID | flag::STURDY_UP_CENTER)
+        }
+        "wool_carpet" => !data.is_air_state(under),
+        "cocoa" => tagged(
+            data,
+            "minecraft:supports_cocoa",
+            at(view, offset(pos, facing(data, state))),
+        ),
+        "door" | "weathering_copper_door" => {
+            if upper() {
+                same_block(data, under, state)
+            } else {
+                data.has(under, flag::STURDY_UP)
+            }
+        }
+        "nether_wart" => on("minecraft:supports_nether_wart"),
+        "wither_rose" => on("minecraft:supports_wither_rose"),
+        "bamboo_sapling" => on("minecraft:supports_bamboo"),
+        "crop" | "beetroot" | "carrot" | "potato" | "torchflower_crop" => {
+            lit() && on("minecraft:supports_crops")
+        }
+        "stem" | "attached_stem" => {
+            if data.reg.name(state).contains("pumpkin") {
+                on("minecraft:supports_pumpkin_stem")
+            } else {
+                on("minecraft:supports_melon_stem")
+            }
+        }
+        "pitcher_crop" => {
+            if upper() {
+                same_block(data, under, state) && get(data, under, "half") == Some("lower")
+            } else {
+                lit() && on("minecraft:supports_crops")
+            }
+        }
+        "farmland" => {
+            !flagged(data, view, above, flag::SOLID)
+                || tagged(data, "minecraft:maintains_farmland", at(view, above))
+        }
+        "dirt_path" => {
+            !flagged(data, view, above, flag::SOLID) || kind(data, at(view, above)) == "fence_gate"
+        }
+        "chorus_flower" => chorus_flower_holds(data, view, pos),
+        "chorus_plant" => chorus_plant_holds(data, view, state, pos),
+        "weeping_vines" | "weeping_vines_plant" | "twisting_vines" | "twisting_vines_plant" => {
+            let behind = offset(pos, opposite(growth(data, state)));
+            family(data, state, at(view, behind)) || sturdy(data, view, behind, growth(data, state))
+        }
+        "hanging_moss" => {
+            flagged(data, view, above, flag::FACE_FULL[0])
+                || same_block(data, at(view, above), state)
+        }
+        "glow_lichen" | "multiface" | "sculk_vein" => {
+            let mut faces = DIRECTIONS
+                .iter()
+                .filter(|&&d| get(data, state, face_name(d)) == Some("true"))
+                .peekable();
+            faces.peek().is_some() && faces.all(|&d| multiface_holds(data, view, pos, d))
+        }
+        "vine" => {
+            tree_shape::vine_has_faces(view, tree_shape::vine_updated_state(view, state, pos))
+        }
+        "pointed_dripstone" | "sulfur_spike" => tree_shape::speleothem_survives(view, state, pos),
+        _ if survival::is_supported(data, state) => {
+            survival::can_survive(view, state, pos.0, pos.1, pos.2)
+        }
+        _ => true,
+    }
+}
+
+/// Куда растет лоза или водоросль.
+pub(super) fn growth(data: &BlockData, state: StateId) -> Pos {
+    match kind(data, state) {
+        "weeping_vines" | "weeping_vines_plant" | "cave_vines" | "cave_vines_plant" => DOWN,
+        _ => UP,
+    }
+}
+
+/// Верхушка или тело того же растения (`weeping_vines` и `weeping_vines_plant`).
+pub(super) fn family(data: &BlockData, state: StateId, other: StateId) -> bool {
+    let root = |s: StateId| data.reg.name(s).trim_end_matches("_plant");
+    root(state) == root(other)
+}
+
+/// `ChorusFlowerBlock.canSurvive`.
+fn chorus_flower_holds(data: &BlockData, view: &impl BlockView, pos: Pos) -> bool {
+    let under = at(view, offset(pos, DOWN));
+    let plant = |s: StateId| data.reg.name(s) == "minecraft:chorus_plant";
+    if plant(under) || tagged(data, "minecraft:supports_chorus_flower", under) {
+        return true;
+    }
+    if !data.is_air_state(under) {
+        return false;
+    }
+    let mut found = false;
+    for d in &DIRECTIONS[2..] {
+        let neighbour = at(view, offset(pos, *d));
+        if plant(neighbour) {
+            if found {
+                return false;
+            }
+            found = true;
+        } else if !data.is_air_state(neighbour) {
+            return false;
+        }
+    }
+    found
+}
+
+/// `ChorusPlantBlock.canSurvive`.
+fn chorus_plant_holds(data: &BlockData, view: &impl BlockView, state: StateId, pos: Pos) -> bool {
+    let under = at(view, offset(pos, DOWN));
+    let ground = |s: StateId| tagged(data, "minecraft:supports_chorus_plant", s);
+    let squeezed = !data.is_air_state(at(view, offset(pos, UP))) && !data.is_air_state(under);
+    for d in &DIRECTIONS[2..] {
+        let next = offset(pos, *d);
+        if same_block(data, at(view, next), state) {
+            if squeezed {
+                return false;
+            }
+            let below = at(view, offset(next, DOWN));
+            if same_block(data, below, state) || ground(below) {
+                return true;
+            }
+        }
+    }
+    same_block(data, under, state) || ground(under)
+}
+
+/// Есть ли вода рядом с бетонным порошком (`ConcretePowderBlock.touchesLiquid`).
+pub(super) fn touches_water(data: &BlockData, view: &impl BlockView, pos: Pos) -> bool {
+    DIRECTIONS.into_iter().any(|d| {
+        // Снизу вода считается, только когда ею залита сама клетка порошка.
+        if d == DOWN && !flagged(data, view, pos, flag::WATER) {
+            return false;
+        }
+        let neighbour = at(view, offset(pos, d));
+        data.has(neighbour, flag::WATER) && !data.has(neighbour, flag::sturdy_face(opposite(d)))
+    })
+}
+
+/// Инструмент нотного блока по блокам над и под ним (`NoteBlock.setInstrument`).
+pub(super) fn tuned(data: &BlockData, view: &impl BlockView, state: StateId, pos: Pos) -> StateId {
+    let (above, heard) = data.instrument(at(view, offset(pos, UP)));
+    let index = if heard {
+        above
+    } else {
+        match data.instrument(at(view, offset(pos, DOWN))) {
+            (_, true) => 0,
+            (below, false) => below,
+        }
+    };
+    let info = data.reg.block_of(state);
+    let name = info
+        .properties
+        .iter()
+        .find(|p| p.name == "instrument")
+        .and_then(|p| p.values.get(index));
+    match name {
+        Some(name) => set(data, state, "instrument", name),
+        None => state,
+    }
+}
+
+/// Медный сундук любой степени окисления: такие срастаются друг с другом.
+pub(super) fn copper_chest(data: &BlockData, state: StateId) -> bool {
+    matches!(
+        kind(data, state),
+        "copper_chest" | "weathering_copper_chest"
+    )
+}
+
+/// Сторона, с которой у сундука вторая половина.
+pub(super) fn chest_partner(data: &BlockData, state: StateId) -> Pos {
+    let f = facing(data, state);
+    if get(data, state, "type") == Some("left") {
+        super::clockwise(f)
+    } else {
+        super::counter_clockwise(f)
+    }
+}
+
+/// `CopperChestBlock.updateShape`: сросшийся медный сундук перенимает блок половины.
+fn copper_chest_updated(data: &BlockData, state: StateId, dir: Pos, neighbour: StateId) -> StateId {
+    let connects = copper_chest(data, neighbour) && dir.1 == 0;
+    let mut new = state;
+    if connects {
+        let theirs = get(data, neighbour, "type");
+        if get(data, state, "type") == Some("single")
+            && theirs != Some("single")
+            && facing(data, state) == facing(data, neighbour)
+            && chest_partner(data, neighbour) == opposite(dir)
+        {
+            let flipped = if theirs == Some("left") {
+                "right"
+            } else {
+                "left"
+            };
+            new = set(data, new, "type", flipped);
+        }
+    } else if chest_partner(data, new) == dir {
+        new = set(data, new, "type", "single");
+    }
+    if copper_chest(data, neighbour)
+        && get(data, new, "type") != Some("single")
+        && chest_partner(data, new) == dir
+    {
+        let block = data.reg.block_of(neighbour).default_state;
+        return super::carry(data, new, block);
+    }
+    new
+}
+
+/// `GrowingPlantHeadBlock` и `GrowingPlantBodyBlock`: верхушка под новым звеном становится телом,
+/// тело без продолжения становится верхушкой случайного возраста.
+fn growing(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    state: StateId,
+    pos: Pos,
+    dir: Pos,
+    neighbour: StateId,
+    random: &mut impl Random,
+) -> StateId {
+    let growth = growth(data, state);
+    let name = data.reg.name(state);
+    let head = !name.ends_with("_plant");
+    if dir == opposite(growth) && !survives(data, view, state, pos) {
+        schedule(data, view, state, pos);
+        return state;
+    }
+    let extended = family(data, state, neighbour);
+    let other = |wanted: String| data.reg.default_state(&wanted).unwrap_or(state);
+    let new = if head {
+        let ahead = family(data, state, at(view, offset(pos, growth)));
+        let buried = dir == opposite(growth) && ahead;
+        if !buried && (dir != growth || !extended) {
+            return state;
+        }
+        other(format!("{name}_plant"))
+    } else {
+        if dir != growth || extended {
+            return state;
+        }
+        let head = other(name.trim_end_matches("_plant").to_string());
+        let age = random.next_int_bounded(25).to_string();
+        set(data, head, "age", &age)
+    };
+    // Светящиеся ягоды переезжают вместе с блоком.
+    match get(data, state, "berries") {
+        Some(berries) => set(data, new, "berries", berries),
+        None => new,
+    }
+}
+
+fn schedule(data: &BlockData, view: &mut impl BlockView, state: StateId, pos: Pos) {
+    let block = data.reg.block_index_of(state);
+    view.schedule_block_tick(pos.0, pos.1, pos.2, block);
+}
+
+/// Живой коралл без воды рядом планирует свою гибель, расходуя случайное число.
+fn coral_dies(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    state: StateId,
+    pos: Pos,
+    random: &mut impl Random,
+) {
+    let wet = data.has(state, flag::WATER)
+        || DIRECTIONS
+            .iter()
+            .any(|&d| flagged(data, view, offset(pos, d), flag::WATER));
+    if !wet {
+        random.next_int_bounded(40);
+        schedule(data, view, state, pos);
+    }
+}
+
+/// `BlockState.updateShape`: что станет с блоком в `pos` после изменения соседа со стороны `dir`;
+/// `neighbour`: новое состояние этого соседа.
+fn updated(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    state: StateId,
+    pos: Pos,
+    dir: Pos,
+    neighbour: StateId,
+    random: &mut impl Random,
+) -> StateId {
+    if data.is_air_state(state) {
+        return state;
+    }
+    // Ответ `AIR` значит убрать блок: на его месте остается жидкость.
+    let gone = emptied(data, state);
+    let checked = |view: &mut _| {
+        if survives(data, view, state, pos) {
+            state
+        } else {
+            gone
+        }
+    };
+    match kind(data, state) {
+        // Растения, ковры и снег пропадают без опоры, с какой бы стороны ни пришло изменение;
+        // рельсы и механизмы так убирает `neighborChanged`.
+        "flower" | "tall_grass" | "bush" | "sapling" | "sweet_berry_bush" | "firefly_bush"
+        | "eyeblossom" | "flower_bed" | "leaf_litter" | "dry_vegetation" | "short_dry_grass"
+        | "tall_dry_grass" | "azalea" | "mushroom" | "cactus_flower" | "lily_pad"
+        | "wither_rose" | "nether_roots" | "nether_fungus" | "nether_sprouts" | "nether_wart"
+        | "seagrass" | "sea_pickle" | "stem" | "crop" | "beetroot" | "carrot" | "potato"
+        | "torchflower_crop" | "mangrove_propagule" | "carpet" | "wool_carpet" | "snow_layer"
+        | "frogspawn" | "fire" | "soul_fire" | "rail" | "powered_rail" | "detector_rail"
+        | "redstone_wire" | "repeater" | "comparator" => checked(view),
+        // Остальным опора нужна только с одной стороны.
+        "torch"
+        | "redstone_torch"
+        | "banner"
+        | "standing_sign"
+        | "cake"
+        | "candle_cake"
+        | "pressure_plate"
+        | "weighted_pressure_plate"
+        | "base_coral_plant"
+        | "base_coral_fan" => {
+            if dir == DOWN {
+                checked(view)
+            } else {
+                state
+            }
+        }
+        "ceiling_hanging_sign" | "spore_blossom" | "hanging_roots" => {
+            if dir == UP {
+                checked(view)
+            } else {
+                state
+            }
+        }
+        "wall_torch"
+        | "redstone_wall_torch"
+        | "ladder"
+        | "trip_wire_hook"
+        | "wall_sign"
+        | "wall_banner"
+        | "base_coral_wall_fan"
+        | "amethyst_cluster" => {
+            if opposite(dir) == facing(data, state) {
+                checked(view)
+            } else {
+                state
+            }
+        }
+        "cocoa" => {
+            if dir == facing(data, state) {
+                checked(view)
+            } else {
+                state
+            }
+        }
+        "lantern" | "weathering_lantern" => {
+            let hanging = get(data, state, "hanging") == Some("true");
+            if dir == if hanging { UP } else { DOWN } {
+                checked(view)
+            } else {
+                state
+            }
+        }
+        "lever" | "button" | "grindstone" => {
+            if opposite(dir) == attached_side(data, state) {
+                checked(view)
+            } else {
+                state
+            }
+        }
+        "coral" => {
+            coral_dies(data, view, state, pos, random);
+            state
+        }
+        "coral_plant" | "coral_fan" => {
+            if dir == DOWN && !survives(data, view, state, pos) {
+                return gone;
+            }
+            coral_dies(data, view, state, pos, random);
+            state
+        }
+        "coral_wall_fan" => {
+            if opposite(dir) == facing(data, state) && !survives(data, view, state, pos) {
+                return gone;
+            }
+            coral_dies(data, view, state, pos, random);
+            state
+        }
+        "bell" => {
+            let f = facing(data, state);
+            let attachment = get(data, state, "attachment");
+            let support = match attachment {
+                Some("floor") => DOWN,
+                Some("ceiling") => UP,
+                _ => f,
+            };
+            if dir == support
+                && attachment != Some("double_wall")
+                && !survives(data, view, state, pos)
+            {
+                gone
+            } else if attachment == Some("double_wall")
+                && (dir == f || dir == opposite(f))
+                && !data.has(neighbour, flag::sturdy_face(dir))
+            {
+                let single = set(data, state, "attachment", "single_wall");
+                set(data, single, "facing", face_name(opposite(dir)))
+            } else if attachment == Some("single_wall")
+                && dir == opposite(f)
+                && data.has(neighbour, flag::sturdy_face(f))
+            {
+                set(data, state, "attachment", "double_wall")
+            } else {
+                state
+            }
+        }
+        "bed" => {
+            let other_half = if get(data, state, "part") == Some("foot") {
+                facing(data, state)
+            } else {
+                opposite(facing(data, state))
+            };
+            if dir != other_half {
+                state
+            } else if same_block(data, neighbour, state)
+                && get(data, neighbour, "part") != get(data, state, "part")
+            {
+                match get(data, neighbour, "occupied") {
+                    Some(occupied) => set(data, state, "occupied", occupied),
+                    None => state,
+                }
+            } else {
+                gone
+            }
+        }
+        "double_plant" | "tall_flower" | "tall_seagrass" | "small_dripleaf" | "pitcher_crop" => {
+            let age: u8 = get(data, state, "age")
+                .and_then(|a| a.parse().ok())
+                .unwrap_or(0);
+            if kind(data, state) == "pitcher_crop" && age < 3 {
+                return checked(view);
+            }
+            let lower = get(data, state, "half") == Some("lower");
+            let toward_other = dir.1 != 0 && lower == (dir == UP);
+            let paired = same_block(data, neighbour, state)
+                && get(data, neighbour, "half") != get(data, state, "half");
+            if toward_other && !paired {
+                gone
+            } else {
+                checked(view)
+            }
+        }
+        "big_dripleaf" => {
+            if dir == DOWN && !survives(data, view, state, pos) {
+                gone
+            } else if dir == UP && same_block(data, neighbour, state) {
+                let stem = data.reg.default_state("minecraft:big_dripleaf_stem");
+                super::carry(data, state, stem.unwrap_or(state))
+            } else {
+                state
+            }
+        }
+        "bamboo_stalk" => {
+            let age = |s: StateId| get(data, s, "age").unwrap_or("0");
+            if !survives(data, view, state, pos) {
+                schedule(data, view, state, pos);
+            }
+            if dir == UP && same_block(data, neighbour, state) && age(neighbour) > age(state) {
+                set(
+                    data,
+                    state,
+                    "age",
+                    if age(state) == "0" { "1" } else { "0" },
+                )
+            } else {
+                state
+            }
+        }
+        "bamboo_sapling" => {
+            if !survives(data, view, state, pos) {
+                gone
+            } else if dir == UP && kind(data, neighbour) == "bamboo_stalk" {
+                data.reg.default_state("minecraft:bamboo").unwrap_or(state)
+            } else {
+                state
+            }
+        }
+        // Эти ломаются запланированным тиком.
+        "cactus" | "sugar_cane" => {
+            if !survives(data, view, state, pos) {
+                schedule(data, view, state, pos);
+            }
+            state
+        }
+        "dirt_path" | "farmland" => {
+            if dir == UP && !survives(data, view, state, pos) {
+                schedule(data, view, state, pos);
+            }
+            state
+        }
+        "big_dripleaf_stem" => {
+            if dir.1 != 0 && !survives(data, view, state, pos) {
+                schedule(data, view, state, pos);
+            }
+            state
+        }
+        "chorus_flower" => {
+            if dir != UP && !survives(data, view, state, pos) {
+                schedule(data, view, state, pos);
+            }
+            state
+        }
+        "chorus_plant" => {
+            if !survives(data, view, state, pos) {
+                schedule(data, view, state, pos);
+                return state;
+            }
+            let joined = same_block(data, neighbour, state)
+                || data.reg.name(neighbour) == "minecraft:chorus_flower"
+                || dir == DOWN && tagged(data, "minecraft:supports_chorus_plant", neighbour);
+            set(data, state, face_name(dir), bool_text(joined))
+        }
+        "kelp"
+        | "kelp_plant"
+        | "weeping_vines"
+        | "weeping_vines_plant"
+        | "twisting_vines"
+        | "twisting_vines_plant"
+        | "cave_vines"
+        | "cave_vines_plant" => growing(data, view, state, pos, dir, neighbour, random),
+        "campfire" => {
+            if dir == DOWN {
+                let hay = data.reg.name(neighbour) == "minecraft:hay_block";
+                set(data, state, "signal_fire", bool_text(hay))
+            } else {
+                state
+            }
+        }
+        "grass" | "snowy_dirt" | "mycelium" => {
+            if dir == UP {
+                let snow = tagged(data, "minecraft:snow", neighbour);
+                set(data, state, "snowy", bool_text(snow))
+            } else {
+                state
+            }
+        }
+        "huge_mushroom" => {
+            if same_block(data, neighbour, state) {
+                set(data, state, face_name(dir), "false")
+            } else {
+                state
+            }
+        }
+        "glow_lichen" | "multiface" | "sculk_vein" => {
+            let has = |s: StateId, d: Pos| get(data, s, face_name(d)) == Some("true");
+            if !DIRECTIONS.iter().any(|&d| has(state, d)) {
+                return gone;
+            }
+            let full = flag::FACE_FULL[survival::face_index(opposite(dir))];
+            if !has(state, dir) || data.has(neighbour, full) {
+                return state;
+            }
+            let trimmed = set(data, state, face_name(dir), "false");
+            if DIRECTIONS.iter().any(|&d| has(trimmed, d)) {
+                trimmed
+            } else {
+                gone
+            }
+        }
+        "tripwire" => {
+            if dir.1 == 0 {
+                let joined = wire_connects(data, neighbour, dir);
+                set(data, state, face_name(dir), bool_text(joined))
+            } else {
+                state
+            }
+        }
+        "concrete_powder" => {
+            if touches_water(data, view, pos) {
+                let hard = data.reg.name(state).trim_end_matches("_powder");
+                data.reg.default_state(hard).unwrap_or(state)
+            } else {
+                state
+            }
+        }
+        "note" => {
+            if dir.1 != 0 {
+                tuned(data, view, state, pos)
+            } else {
+                state
+            }
+        }
+        "copper_chest" | "weathering_copper_chest" => {
+            copper_chest_updated(data, state, dir, neighbour)
+        }
+        "stair"
+        | "weathering_copper_stair"
+        | "fence"
+        | "fence_gate"
+        | "wall"
+        | "iron_bars"
+        | "stained_glass_pane"
+        | "weathering_copper_bar"
+        | "chest"
+        | "trapped_chest"
+        | "door"
+        | "weathering_copper_door"
+        | "attached_stem" => {
+            let kind = data.reg.block_of(state).kind.clone();
+            block_shape::update_shape(view, state, &kind, pos, dir, neighbour).unwrap_or(state)
+        }
+        "vine" | "mossy_carpet" | "hanging_moss" | "potent_sulfur" | "pointed_dripstone"
+        | "sulfur_spike" => {
+            let next = offset(pos, dir);
+            tree_shape::update_shape(view, state, pos, dir, next, neighbour)
+        }
+        _ => state,
+    }
+}

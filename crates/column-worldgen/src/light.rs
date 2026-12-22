@@ -9,6 +9,10 @@
 //! Область расчета: 3x3 чанка вокруг центрального. Свет не уходит дальше 15 клеток, так что
 //! центральный чанк зависит только от соседей по кольцу. Результат: 26 световых секций центра
 //! (от секции под миром до секции над ним), по клетке на байт, порядок `y, z, x`.
+//!
+//! После изменения блоков свет готовых чанков не считается заново, а обновляется ([`update`]).
+
+use std::sync::Arc;
 
 use crate::blocks::StateId;
 use crate::features::level::BlockData;
@@ -327,5 +331,282 @@ fn propagate(
             }
         }
         buckets[l].clear();
+    }
+}
+
+// Обновление после изменения блоков.
+
+/// Свет и блоки области 3x3 готовых чанков (`[dz * 3 + dx]`).
+pub struct Window<'a> {
+    pub blocks: [&'a [StateId]; 9],
+    pub light: [Arc<ChunkLight>; 9],
+}
+
+/// Изменившиеся световые секции чанка: бит `i` это секция `i` (0 лежит под миром).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Sections {
+    pub sky: u64,
+    pub block: u64,
+}
+
+impl Sections {
+    pub fn is_empty(self) -> bool {
+        self.sky == 0 && self.block == 0
+    }
+}
+
+/// Изменение блока в окне: `x`, `z` в окне 0..48, `y` от низа мира; `old` это прежнее состояние.
+#[derive(Debug, Clone, Copy)]
+pub struct Change {
+    pub x: usize,
+    pub y: usize,
+    pub z: usize,
+    pub old: StateId,
+}
+
+/// Пересчитывает свет окна после изменения блоков (в окне они уже новые). Изменения должны лежать
+/// не дальше блока от центрального чанка: тогда все задетые клетки и их соседи внутри окна, и
+/// результат тот же, что у расчета заново. Возвращает изменившиеся секции по чанкам.
+///
+/// Как и в ванили, сначала гаснет все, что могло получать свет через измененные клетки, затем свет
+/// заново расходится от уцелевших соседей и источников.
+pub fn update(data: &BlockData, window: &mut Window, changes: &[Change]) -> [Sections; 9] {
+    let before = window.light.clone();
+    let height = window.blocks[0].len() / 256;
+    let mut relight = Relight {
+        tables: data.light(),
+        air: data.air,
+        height,
+        ry: height + 32,
+        window,
+        sky: false,
+        lowest: vec![UNKNOWN; W * W],
+        touched: [Sections::default(); 9],
+    };
+    relight.block_light(changes);
+    relight.sky = true;
+    relight.sky_light(changes);
+    let touched = relight.touched;
+    std::array::from_fn(|c| {
+        let (old, new) = (&before[c], &window.light[c]);
+        let differing = |mask: u64, old: &[u8], new: &[u8]| {
+            (0..64)
+                .filter(|s| mask >> s & 1 == 1)
+                .filter(|&s| old[s * 4096..(s + 1) * 4096] != new[s * 4096..(s + 1) * 4096])
+                .fold(0u64, |m, s| m | 1 << s)
+        };
+        Sections {
+            sky: differing(touched[c].sky, &old.sky, &new.sky),
+            block: differing(touched[c].block, &old.block, &new.block),
+        }
+    })
+}
+
+const UNKNOWN: u16 = u16::MAX;
+
+/// Клетка окна `(y * W + z) * W + x`, `y` от низа нижней световой секции.
+struct Relight<'w, 'a> {
+    tables: &'w LightTables,
+    air: StateId,
+    height: usize,
+    ry: usize,
+    window: &'w mut Window<'a>,
+    /// Какой свет сейчас считается.
+    sky: bool,
+    /// Нижняя клетка колонки, с которой небо светит без затухания; считается по требованию.
+    lowest: Vec<u16>,
+    touched: [Sections; 9],
+}
+
+/// Чанк окна и место клетки в его массивах света.
+fn locate(cell: usize) -> (usize, usize) {
+    let (x, z, y) = (cell % W, cell / W % W, cell / (W * W));
+    ((z / 16) * 3 + x / 16, (y << 8) | ((z % 16) << 4) | (x % 16))
+}
+
+fn index(x: usize, y: usize, z: usize) -> usize {
+    (y * W + z) * W + x
+}
+
+impl Relight<'_, '_> {
+    fn state(&self, cell: usize) -> StateId {
+        let y = cell / (W * W);
+        if y < 16 || y >= 16 + self.height {
+            return self.air;
+        }
+        let (chunk, local) = locate(cell);
+        self.window.blocks[chunk][local - 16 * 256]
+    }
+
+    fn level(&self, cell: usize) -> u8 {
+        let (chunk, local) = locate(cell);
+        let light = &self.window.light[chunk];
+        if self.sky {
+            light.sky[local]
+        } else {
+            light.block[local]
+        }
+    }
+
+    fn set_level(&mut self, cell: usize, value: u8) {
+        let (chunk, local) = locate(cell);
+        if self.level(cell) == value {
+            return;
+        }
+        let light = Arc::make_mut(&mut self.window.light[chunk]);
+        if self.sky {
+            light.sky[local] = value;
+            self.touched[chunk].sky |= 1 << (local >> 12);
+        } else {
+            light.block[local] = value;
+            self.touched[chunk].block |= 1 << (local >> 12);
+        }
+    }
+
+    fn neighbours(&self, cell: usize) -> impl Iterator<Item = (usize, usize)> + use<> {
+        let ry = self.ry as i32;
+        let (x, z, y) = (
+            (cell % W) as i32,
+            (cell / W % W) as i32,
+            (cell / (W * W)) as i32,
+        );
+        let side = W as i32;
+        STEPS
+            .iter()
+            .enumerate()
+            .filter_map(move |(dir, &(dx, dy, dz))| {
+                let (nx, ny, nz) = (x + dx, y + dy, z + dz);
+                (nx >= 0 && nz >= 0 && ny >= 0 && nx < side && nz < side && ny < ry)
+                    .then(|| (dir, index(nx as usize, ny as usize, nz as usize)))
+            })
+    }
+
+    /// Нижняя клетка неба колонки; `old` подменяет состояния прежними.
+    fn scan_lowest(&self, x: usize, z: usize, old: &[Change]) -> u16 {
+        let mut above = self.air;
+        for y in (0..16 + self.height).rev() {
+            let bottom = old
+                .iter()
+                .find(|c| c.x == x && c.z == z && c.y + 16 == y)
+                .map_or_else(|| self.state(index(x, y, z)), |c| c.old);
+            if self.tables.edge_occluded(above, bottom) {
+                return y as u16 + 1;
+            }
+            above = bottom;
+        }
+        0
+    }
+
+    fn lowest(&mut self, x: usize, z: usize) -> u16 {
+        if self.lowest[z * W + x] == UNKNOWN {
+            self.lowest[z * W + x] = self.scan_lowest(x, z, &[]);
+        }
+        self.lowest[z * W + x]
+    }
+
+    /// Свой свет клетки: излучение блока или небо.
+    fn source(&mut self, cell: usize) -> u8 {
+        if self.sky {
+            let (x, z, y) = (cell % W, cell / W % W, cell / (W * W));
+            if y >= usize::from(self.lowest(x, z)) {
+                15
+            } else {
+                0
+            }
+        } else {
+            self.tables.emit[self.state(cell) as usize]
+        }
+    }
+
+    fn block_light(&mut self, changes: &[Change]) {
+        let changed: Vec<usize> = changes.iter().map(|c| index(c.x, c.y + 16, c.z)).collect();
+        self.settle(&changed, &changed, &[]);
+    }
+
+    fn sky_light(&mut self, changes: &[Change]) {
+        let changed: Vec<usize> = changes.iter().map(|c| index(c.x, c.y + 16, c.z)).collect();
+        let mut dark = changed.clone();
+        let mut lit = Vec::new();
+        for (i, c) in changes.iter().enumerate() {
+            if changes[..i].iter().any(|p| (p.x, p.z) == (c.x, c.z)) {
+                continue;
+            }
+            let was = usize::from(self.scan_lowest(c.x, c.z, changes));
+            let now = usize::from(self.lowest(c.x, c.z));
+            // Клетки, переставшие быть небом, гаснут; новые клетки неба загораются.
+            dark.extend((was..now).map(|y| index(c.x, y, c.z)));
+            lit.extend((now..was).map(|y| index(c.x, y, c.z)));
+        }
+        self.settle(&changed, &dark, &lit);
+    }
+
+    /// `changed` клетки с новыми блоками, `dark` клетки, свет которых надо снять, `lit` новые
+    /// источники.
+    fn settle(&mut self, changed: &[usize], dark: &[usize], lit: &[usize]) {
+        let mut queue: Vec<(usize, u8)> = Vec::new();
+        for &cell in dark {
+            queue.push((cell, self.level(cell)));
+            self.set_level(cell, 0);
+        }
+        let mut front = Vec::new();
+        let mut i = 0;
+        while i < queue.len() {
+            let (cell, level) = queue[i];
+            i += 1;
+            for (_, next) in self.neighbours(cell) {
+                let other = self.level(next);
+                if other == 0 {
+                    continue;
+                }
+                if other < level {
+                    self.set_level(next, 0);
+                    queue.push((next, other));
+                } else {
+                    front.push(next);
+                }
+            }
+        }
+        for cell in queue.iter().map(|&(c, _)| c).chain(lit.iter().copied()) {
+            let own = self.source(cell);
+            if own > self.level(cell) {
+                self.set_level(cell, own);
+                front.push(cell);
+            }
+        }
+        for &cell in changed {
+            front.extend(self.neighbours(cell).map(|(_, next)| next));
+        }
+        self.spread(front);
+    }
+
+    /// Волна от клеток `front` по уровням от 15 к 2.
+    fn spread(&mut self, front: Vec<usize>) {
+        let mut buckets: [Vec<usize>; 16] = Default::default();
+        for cell in front {
+            buckets[usize::from(self.level(cell))].push(cell);
+        }
+        for level in (2..=15u8).rev() {
+            let mut i = 0;
+            while i < buckets[usize::from(level)].len() {
+                let cell = buckets[usize::from(level)][i];
+                i += 1;
+                if self.level(cell) != level {
+                    continue;
+                }
+                let from = self.state(cell);
+                for (dir, next) in self.neighbours(cell) {
+                    let have = i32::from(self.level(next));
+                    if i32::from(level) - 1 <= have {
+                        continue;
+                    }
+                    let to = self.state(next);
+                    let new = i32::from(level) - self.tables.opacity(to);
+                    if new > have && !self.tables.occludes(from, to, dir) {
+                        self.set_level(next, new as u8);
+                        buckets[new as usize].push(next);
+                    }
+                }
+            }
+        }
     }
 }

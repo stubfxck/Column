@@ -3,7 +3,7 @@
 use super::Bounds;
 use crate::blocks::StateId;
 use crate::features::jset::Pos;
-use crate::features::level::FeatureLevel;
+use crate::features::level::BlockView;
 use crate::features::survival;
 
 /// Грани формы в порядке `DiscreteVoxelShape.forAllFaces`: (направление к соседу, позиция клетки).
@@ -60,7 +60,7 @@ fn for_all_faces(shape: &[bool], size: (i32, i32, i32), mut f: impl FnMut((i32, 
     }
 }
 
-pub fn update_shape_at_edge(level: &mut FeatureLevel, shape: &[bool], bounds: &Bounds) {
+pub fn update_shape_at_edge(level: &mut impl BlockView, shape: &[bool], bounds: &Bounds) {
     let size = bounds.span();
     let min = bounds.min;
     let mut faces = Vec::new();
@@ -84,7 +84,11 @@ pub fn update_shape_at_edge(level: &mut FeatureLevel, shape: &[bool], bounds: &B
 
 /// `Block.updateFromNeighbourShapes`: состояние после обхода шести соседей в порядке
 /// `UPDATE_SHAPE_ORDER` (запад, восток, север, юг, вниз, вверх).
-pub fn update_from_neighbour_shapes(level: &mut FeatureLevel, state: StateId, pos: Pos) -> StateId {
+pub fn update_from_neighbour_shapes(
+    level: &mut impl BlockView,
+    state: StateId,
+    pos: Pos,
+) -> StateId {
     let mut new_state = state;
     for d in [
         (-1, 0, 0),
@@ -103,15 +107,15 @@ pub fn update_from_neighbour_shapes(level: &mut FeatureLevel, state: StateId, po
 
 /// `BlockState.updateShape` для блоков, чье поведение влияет на результат рядом с деревьями.
 /// Остальные блоки возвращают состояние без изменений.
-fn update_shape(
-    level: &mut FeatureLevel,
+pub fn update_shape(
+    level: &mut impl BlockView,
     state: StateId,
     pos: Pos,
     dir: (i32, i32, i32),
     _npos: Pos,
     nstate: StateId,
 ) -> StateId {
-    let data = level.data;
+    let data = level.data();
     let kind = data.reg.block_of(state).kind.as_str();
     match kind {
         // Растения: не выжившее без опоры превращается в воздух.
@@ -125,19 +129,12 @@ fn update_shape(
         | "minecraft:flower_bed"
         | "minecraft:dry_vegetation"
         | "minecraft:azalea"
+        | "minecraft:mangrove_propagule"
         | "minecraft:mushroom" => {
             if survival::can_survive(level, state, pos.0, pos.1, pos.2) {
                 state
             } else {
                 data.air
-            }
-        }
-        // `MangrovePropaguleBlock.updateShape`: висячий росток без опоры сверху исчезает.
-        "minecraft:mangrove_propagule" => {
-            if dir == (0, 1, 0) && !survival::can_survive(level, state, pos.0, pos.1, pos.2) {
-                data.air
-            } else {
-                state
             }
         }
         // `HangingMossBlock.updateShape`: это кончик, если снизу не такой же блок.
@@ -207,15 +204,15 @@ fn update_shape(
         "minecraft:pointed_dripstone" | "minecraft:sulfur_spike" => {
             speleothem_update_shape(level, state, pos, dir)
         }
-        _ => crate::features::block_shape::update_shape(level, state, kind, pos, dir)
+        _ => crate::features::block_shape::update_shape(level, state, kind, pos, dir, nstate)
             .unwrap_or(state),
     }
 }
 
 /// `PotentSulfurBlock.validBlockState`: состояние по воде сверху и блоку снизу.
-fn potent_sulfur_state(level: &FeatureLevel, state: StateId, pos: Pos) -> StateId {
+fn potent_sulfur_state(level: &impl BlockView, state: StateId, pos: Pos) -> StateId {
     use crate::features::level::flag;
-    let data = level.data;
+    let data = level.data();
     let set = |value: &str| {
         data.reg
             .with_property(state, "potent_sulfur_state", value)
@@ -245,8 +242,8 @@ fn potent_sulfur_state(level: &FeatureLevel, state: StateId, pos: Pos) -> StateI
 }
 
 /// Направление острия: `vertical_direction` (1 вверх, -1 вниз).
-fn tip_of(level: &FeatureLevel, state: StateId) -> i32 {
-    if level.data.reg.property(state, "vertical_direction") == Some("up") {
+fn tip_of(level: &impl BlockView, state: StateId) -> i32 {
+    if level.data().reg.property(state, "vertical_direction") == Some("up") {
         1
     } else {
         -1
@@ -254,9 +251,9 @@ fn tip_of(level: &FeatureLevel, state: StateId) -> i32 {
 }
 
 /// `isSpeleothemWithDirection`: блок из тега `speleothems` с таким острием.
-fn speleothem_with_direction(level: &FeatureLevel, state: StateId, tip: i32) -> bool {
+fn speleothem_with_direction(level: &impl BlockView, state: StateId, tip: i32) -> bool {
     let tagged = level
-        .data
+        .data()
         .tag("minecraft:speleothems")
         .map(|t| t[state as usize])
         .unwrap_or(false);
@@ -264,18 +261,24 @@ fn speleothem_with_direction(level: &FeatureLevel, state: StateId, tip: i32) -> 
 }
 
 /// `SpeleothemBlock.canSurvive` (`isValidSpeleothemPlacement`).
-fn speleothem_can_survive(level: &FeatureLevel, pos: Pos, tip: i32, block: u32) -> bool {
+fn speleothem_can_survive(level: &impl BlockView, pos: Pos, tip: i32, block: u32) -> bool {
     let behind = level.get(pos.0, pos.1 - tip, pos.2);
-    level.data.has(
+    level.data().has(
         behind,
         crate::features::level::flag::sturdy_face((0, tip, 0)),
     ) || (speleothem_with_direction(level, behind, tip)
-        && level.data.reg.block_index_of(behind) == block)
+        && level.data().reg.block_index_of(behind) == block)
+}
+
+/// `SpeleothemBlock.canSurvive` для стоящего в `pos` состояния.
+pub fn speleothem_survives(level: &impl BlockView, state: StateId, pos: Pos) -> bool {
+    let block = level.data().reg.block_index_of(state);
+    speleothem_can_survive(level, pos, tip_of(level, state), block)
 }
 
 /// `SpeleothemBlock.updateShape`: толщина по соседям и отложенный тик, если опоры нет.
 fn speleothem_update_shape(
-    level: &mut FeatureLevel,
+    level: &mut impl BlockView,
     state: StateId,
     pos: Pos,
     dir: (i32, i32, i32),
@@ -283,7 +286,7 @@ fn speleothem_update_shape(
     if dir.0 != 0 || dir.2 != 0 {
         return state;
     }
-    let data = level.data;
+    let data = level.data();
     let block = data.reg.block_index_of(state);
     let tip = tip_of(level, state);
     if tip == -1 && level.has_block_tick(pos.0, pos.1, pos.2, block) {
@@ -331,21 +334,21 @@ const HORIZONTAL_FACES: [(&str, (i32, i32, i32)); 4] = [
     ("west", (-1, 0, 0)),
 ];
 
-fn is_vine_with(level: &FeatureLevel, p: Pos, prop: &str) -> bool {
+fn is_vine_with(level: &impl BlockView, p: Pos, prop: &str) -> bool {
     let s = level.get(p.0, p.1, p.2);
-    level.data.reg.block_of(s).kind == "minecraft:vine"
-        && level.data.reg.property(s, prop) == Some("true")
+    level.data().reg.block_of(s).kind == "minecraft:vine"
+        && level.data().reg.property(s, prop) == Some("true")
 }
 
 /// `VineBlock.canSupportAtFace` для горизонтального направления.
-fn vine_can_support(level: &FeatureLevel, pos: Pos, name: &str, d: (i32, i32, i32)) -> bool {
+fn vine_can_support(level: &impl BlockView, pos: Pos, name: &str, d: (i32, i32, i32)) -> bool {
     survival::vine_acceptable(level, (pos.0 + d.0, pos.1, pos.2 + d.2), d)
         || is_vine_with(level, (pos.0, pos.1 + 1, pos.2), name)
 }
 
 /// `VineBlock.getUpdatedState`.
-fn vine_updated_state(level: &FeatureLevel, mut state: StateId, pos: Pos) -> StateId {
-    let reg = &level.data.reg;
+pub fn vine_updated_state(level: &impl BlockView, mut state: StateId, pos: Pos) -> StateId {
+    let reg = &level.data().reg;
     if reg.property(state, "up") == Some("true") {
         let ok = survival::vine_acceptable(level, (pos.0, pos.1 + 1, pos.2), (0, -1, 0));
         state = reg
@@ -363,8 +366,8 @@ fn vine_updated_state(level: &FeatureLevel, mut state: StateId, pos: Pos) -> Sta
     state
 }
 
-fn vine_has_faces(level: &FeatureLevel, state: StateId) -> bool {
-    let reg = &level.data.reg;
+pub fn vine_has_faces(level: &impl BlockView, state: StateId) -> bool {
+    let reg = &level.data().reg;
     ["up", "north", "east", "south", "west"]
         .iter()
         .any(|p| reg.property(state, p) == Some("true"))

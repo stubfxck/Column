@@ -19,7 +19,8 @@ final class BlockFlagsDump {
     * 31 полная верхняя грань коллизии, 32 и 33 опорная грань по центру сверху и снизу (`SupportType.CENTER`),
     * 34..39 окклюзионная форма грани занимает весь блок (вниз, вверх, север, юг, запад, восток),
     * 40..44 нижняя грань коллизии закрывает тестовую форму стены (`WallBlock.isCovered`): столб, север, восток, юг, запад,
-    * 45 на этом блоке может гореть огонь (`FireBlock.canBurn`).
+    * 45 на этом блоке может гореть огонь (`FireBlock.canBurn`), 46 опорная верхняя грань по краям
+    * (`SupportType.RIGID`), 47..51 номер инструмента нотного блока, 52 инструмент слышен сверху.
     */
    /** Грань формы окклюзии как 256 клеток 16x16 (шестнадцатеричная строка); координаты обязаны лежать на сетке 1/16. */
    private static String faceBits(net.minecraft.world.phys.shapes.VoxelShape shape, Direction d) {
@@ -122,6 +123,9 @@ final class BlockFlagsDump {
             }
          }
          if (igniteOdds(igniteOdds, state) > 0) f |= 1L << 45;
+         if (state.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.UP, SupportType.RIGID)) f |= 1L << 46;
+         f |= (long) state.instrument().ordinal() << 47;
+         if (state.instrument().worksAboveNoteBlock()) f |= 1L << 52;
          {
             var above = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).getFaceShape(Direction.DOWN);
             var tests = new net.minecraft.world.phys.shapes.VoxelShape[]{(net.minecraft.world.phys.shapes.VoxelShape) wallPost, wallSides.get(Direction.NORTH), wallSides.get(Direction.EAST), wallSides.get(Direction.SOUTH), wallSides.get(Direction.WEST)};
@@ -160,6 +164,51 @@ final class BlockFlagsDump {
       Files.writeString(file.resolveSibling("light_data.txt"), lightData.toString());
       Files.writeString(file.resolveSibling("light_shapes.txt"), String.join("\n", lightShapes.keySet()) + "\n");
       blockEntities(file.resolveSibling("block_entities.txt"));
+      blockItems(file.resolveSibling("block_items.txt"));
+      collision(file.resolveSibling("collision.txt"));
+   }
+
+   /** Коробки коллизии каждого состояния в шестнадцатых долях блока: `x0 y0 z0 x1 y1 z1`, по шесть чисел на коробку. */
+   private static void collision(Path file) throws IOException {
+      StringBuilder out = new StringBuilder();
+      for (var state : Block.BLOCK_STATE_REGISTRY) {
+         var shape = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+         StringBuilder line = new StringBuilder();
+         for (var box : shape.toAabbs()) {
+            for (double v : new double[] {box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ}) {
+               if (line.length() > 0) line.append(' ');
+               double sixteenths = v * 16.0;
+               line.append(sixteenths == Math.rint(sixteenths) ? Long.toString((long) sixteenths) : Double.toString(sixteenths));
+            }
+         }
+         out.append(line).append('\n');
+      }
+      Files.writeString(file, out.toString());
+   }
+
+   /** Предметы, ставящие блок: `предмет блок`, у настенных еще `настенный_блок направление` крепления. */
+   private static void blockItems(Path file) throws IOException {
+      var blocks = net.minecraft.core.registries.BuiltInRegistries.BLOCK;
+      var items = net.minecraft.core.registries.BuiltInRegistries.ITEM;
+      StringBuilder out = new StringBuilder();
+      for (var item : items) {
+         if (!(item instanceof net.minecraft.world.item.BlockItem block)) continue;
+         out.append(items.getKey(item)).append(' ').append(blocks.getKey(block.getBlock()));
+         if (item instanceof net.minecraft.world.item.StandingAndWallBlockItem) {
+            try {
+               var wall = net.minecraft.world.item.StandingAndWallBlockItem.class.getDeclaredField("wallBlock");
+               var direction = net.minecraft.world.item.StandingAndWallBlockItem.class.getDeclaredField("attachmentDirection");
+               wall.setAccessible(true);
+               direction.setAccessible(true);
+               out.append(' ').append(blocks.getKey((Block) wall.get(item)));
+               out.append(' ').append(((Direction) direction.get(item)).getName());
+            } catch (ReflectiveOperationException e) {
+               throw new IllegalStateException(e);
+            }
+         }
+         out.append('\n');
+      }
+      Files.writeString(file, out.toString());
    }
 
    /** Блоки с блок-сущностью и номер ее типа в реестре: строки `имя номер`. */

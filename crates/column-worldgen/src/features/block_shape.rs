@@ -3,7 +3,7 @@
 //! После размещения шаблона без `knownShape` ванила пересчитывает состояния блоков по соседям;
 //! здесь собраны блоки, чье состояние при этом может измениться.
 
-use super::level::{FeatureLevel, flag};
+use super::level::{BlockView, flag};
 use crate::blocks::StateId;
 
 type Pos = (i32, i32, i32);
@@ -16,31 +16,38 @@ const HORIZONTAL: [(&str, Pos); 4] = [
     ("west", (-1, 0, 0)),
 ];
 
-fn facing_index(level: &FeatureLevel, state: StateId) -> usize {
-    let f = level.data.reg.property(state, "facing").unwrap_or("north");
+fn facing_index(level: &impl BlockView, state: StateId) -> usize {
+    let f = level
+        .data()
+        .reg
+        .property(state, "facing")
+        .unwrap_or("north");
     HORIZONTAL.iter().position(|(n, _)| *n == f).unwrap_or(0)
 }
 
-fn is_stairs(level: &FeatureLevel, state: StateId) -> bool {
-    level.data.reg.block_of(state).kind == "minecraft:stair"
+fn is_stairs(level: &impl BlockView, state: StateId) -> bool {
+    matches!(
+        level.data().reg.block_of(state).kind.as_str(),
+        "minecraft:stair" | "minecraft:weathering_copper_stair"
+    )
 }
 
 /// `StairBlock.canTakeShape`: сосед не ступенька с тем же поворотом и половиной.
-fn can_take_shape(level: &FeatureLevel, state: StateId, pos: Pos, neighbour: Pos) -> bool {
+fn can_take_shape(level: &impl BlockView, state: StateId, pos: Pos, neighbour: Pos) -> bool {
     let n = level.get(
         pos.0 + neighbour.0,
         pos.1 + neighbour.1,
         pos.2 + neighbour.2,
     );
-    let reg = &level.data.reg;
+    let reg = &level.data().reg;
     !is_stairs(level, n)
         || reg.property(n, "facing") != reg.property(state, "facing")
         || reg.property(n, "half") != reg.property(state, "half")
 }
 
 /// `StairBlock.getStairsShape`.
-fn stairs_shape(level: &FeatureLevel, state: StateId, pos: Pos) -> &'static str {
-    let reg = &level.data.reg;
+fn stairs_shape(level: &impl BlockView, state: StateId, pos: Pos) -> &'static str {
+    let reg = &level.data().reg;
     let facing = facing_index(level, state);
     let half = reg.property(state, "half");
     let dir_of = |i: usize| HORIZONTAL[i % 4].1;
@@ -74,17 +81,17 @@ fn stairs_shape(level: &FeatureLevel, state: StateId, pos: Pos) -> &'static str 
     "straight"
 }
 
-fn tag(level: &FeatureLevel, name: &str, state: StateId) -> bool {
-    level.data.tag(name).expect("тег блоков")[state as usize]
+fn tag(level: &impl BlockView, name: &str, state: StateId) -> bool {
+    level.data().tag(name).expect("тег блоков")[state as usize]
 }
 
-fn is_named(level: &FeatureLevel, state: StateId, name: &str) -> bool {
-    level.data.reg.name(state) == name
+fn is_named(level: &impl BlockView, state: StateId, name: &str) -> bool {
+    level.data().reg.name(state) == name
 }
 
 /// `Block.isExceptionForConnection`.
-fn is_exception_for_connection(level: &FeatureLevel, state: StateId) -> bool {
-    level.data.is_leaves(state)
+fn is_exception_for_connection(level: &impl BlockView, state: StateId) -> bool {
+    level.data().is_leaves(state)
         || [
             "barrier",
             "carved_pumpkin",
@@ -122,12 +129,18 @@ fn bool_text(v: bool) -> &'static str {
 }
 
 /// `FenceBlock.connectsTo`.
-fn fence_connects(level: &FeatureLevel, fence: StateId, n: StateId, sturdy: bool, d: Pos) -> bool {
+fn fence_connects(
+    level: &impl BlockView,
+    fence: StateId,
+    n: StateId,
+    sturdy: bool,
+    d: Pos,
+) -> bool {
     let same_fence = tag(level, "minecraft:fences", n)
         && tag(level, "minecraft:wooden_fences", n) == tag(level, "minecraft:wooden_fences", fence);
-    let gate = level.data.reg.block_of(n).kind == "minecraft:fence_gate"
+    let gate = level.data().reg.block_of(n).kind == "minecraft:fence_gate"
         && level
-            .data
+            .data()
             .reg
             .property(n, "facing")
             .and_then(|f| HORIZONTAL.iter().find(|(name, _)| *name == f))
@@ -136,10 +149,10 @@ fn fence_connects(level: &FeatureLevel, fence: StateId, n: StateId, sturdy: bool
 }
 
 /// `WallBlock.connectsTo`: стена, опорная грань, решетка или калитка вдоль оси.
-fn wall_connects(level: &FeatureLevel, n: StateId, sturdy: bool, d: Pos) -> bool {
-    let gate = level.data.reg.block_of(n).kind == "minecraft:fence_gate"
+fn wall_connects(level: &impl BlockView, n: StateId, sturdy: bool, d: Pos) -> bool {
+    let gate = level.data().reg.block_of(n).kind == "minecraft:fence_gate"
         && level
-            .data
+            .data()
             .reg
             .property(n, "facing")
             .and_then(|f| HORIZONTAL.iter().find(|(name, _)| *name == f))
@@ -147,16 +160,18 @@ fn wall_connects(level: &FeatureLevel, n: StateId, sturdy: bool, d: Pos) -> bool
     tag(level, "minecraft:walls", n)
         || (!is_exception_for_connection(level, n) && sturdy)
         || matches!(
-            level.data.reg.block_of(n).kind.as_str(),
-            "minecraft:iron_bars" | "minecraft:stained_glass_pane"
+            level.data().reg.block_of(n).kind.as_str(),
+            "minecraft:iron_bars"
+                | "minecraft:weathering_copper_bar"
+                | "minecraft:stained_glass_pane"
         )
         || gate
 }
 
 /// `WallBlock.updateShape` (после выбора соединений): стороны low/tall/none и столб.
-fn wall_update(level: &FeatureLevel, state: StateId, above: StateId, conn: [bool; 4]) -> StateId {
+fn wall_update(level: &impl BlockView, state: StateId, above: StateId, conn: [bool; 4]) -> StateId {
     const SIDES: [&str; 4] = ["north", "east", "south", "west"];
-    let data = level.data;
+    let data = level.data();
     let mut sides = [""; 4];
     let mut s = state;
     for i in 0..4 {
@@ -194,9 +209,9 @@ fn wall_update(level: &FeatureLevel, state: StateId, above: StateId, conn: [bool
 }
 
 /// `ChestBlock.getConnectedDirection`.
-fn chest_connected_direction(level: &FeatureLevel, state: StateId) -> Pos {
+fn chest_connected_direction(level: &impl BlockView, state: StateId) -> Pos {
     let facing = facing_index(level, state);
-    if level.data.reg.property(state, "type") == Some("left") {
+    if level.data().reg.property(state, "type") == Some("left") {
         HORIZONTAL[(facing + 1) % 4].1
     } else {
         HORIZONTAL[(facing + 3) % 4].1
@@ -204,22 +219,25 @@ fn chest_connected_direction(level: &FeatureLevel, state: StateId) -> Pos {
 }
 
 /// Результат `updateShape` для блоков построек; `None`, если эта функция такой блок не обрабатывает.
+/// `neighbour`: состояние соседа со стороны `dir`, каким его передала цепочка обновлений; оно
+/// может отставать от того, что уже стоит в мире.
 pub fn update_shape(
-    level: &mut FeatureLevel,
+    level: &impl BlockView,
     state: StateId,
     kind: &str,
     pos: Pos,
     dir: Pos,
+    neighbour: StateId,
 ) -> Option<StateId> {
     match kind {
-        "minecraft:stair" => {
+        "minecraft:stair" | "minecraft:weathering_copper_stair" => {
             if dir.1 != 0 {
                 return Some(state);
             }
             let shape = stairs_shape(level, state, pos);
             Some(
                 level
-                    .data
+                    .data()
                     .reg
                     .with_property(state, "shape", shape)
                     .unwrap_or(state),
@@ -229,32 +247,36 @@ pub fn update_shape(
             if dir.1 != 0 {
                 return Some(state);
             }
-            let n = level.get(pos.0 + dir.0, pos.1, pos.2 + dir.2);
-            let sturdy = level.data.has(n, flag::sturdy_face(opposite(dir)));
+            let n = neighbour;
+            let sturdy = level.data().has(n, flag::sturdy_face(opposite(dir)));
             let connects = fence_connects(level, state, n, sturdy, opposite(dir));
             Some(
                 level
-                    .data
+                    .data()
                     .reg
                     .with_property(state, side_name(dir), bool_text(connects))
                     .unwrap_or(state),
             )
         }
-        "minecraft:iron_bars" | "minecraft:stained_glass_pane" => {
+        "minecraft:iron_bars"
+        | "minecraft:weathering_copper_bar"
+        | "minecraft:stained_glass_pane" => {
             if dir.1 != 0 {
                 return Some(state);
             }
-            let n = level.get(pos.0 + dir.0, pos.1, pos.2 + dir.2);
-            let sturdy = level.data.has(n, flag::sturdy_face(opposite(dir)));
+            let n = neighbour;
+            let sturdy = level.data().has(n, flag::sturdy_face(opposite(dir)));
             let attaches = (!is_exception_for_connection(level, n) && sturdy)
                 || matches!(
-                    level.data.reg.block_of(n).kind.as_str(),
-                    "minecraft:iron_bars" | "minecraft:stained_glass_pane"
+                    level.data().reg.block_of(n).kind.as_str(),
+                    "minecraft:iron_bars"
+                        | "minecraft:weathering_copper_bar"
+                        | "minecraft:stained_glass_pane"
                 )
                 || tag(level, "minecraft:walls", n);
             Some(
                 level
-                    .data
+                    .data()
                     .reg
                     .with_property(state, side_name(dir), bool_text(attaches))
                     .unwrap_or(state),
@@ -265,16 +287,20 @@ pub fn update_shape(
                 return Some(state);
             }
             const SIDES: [Pos; 4] = [(0, 0, -1), (1, 0, 0), (0, 0, 1), (-1, 0, 0)];
-            let above = level.get(pos.0, pos.1 + 1, pos.2);
+            let above = if dir.1 > 0 {
+                neighbour
+            } else {
+                level.get(pos.0, pos.1 + 1, pos.2)
+            };
             let mut conn = [false; 4];
             for (i, d) in SIDES.iter().enumerate() {
                 conn[i] = if dir.1 == 0 && *d == dir {
-                    let n = level.get(pos.0 + dir.0, pos.1, pos.2 + dir.2);
-                    let sturdy = level.data.has(n, flag::sturdy_face(opposite(dir)));
+                    let n = neighbour;
+                    let sturdy = level.data().has(n, flag::sturdy_face(opposite(dir)));
                     wall_connects(level, n, sturdy, opposite(dir))
                 } else {
                     level
-                        .data
+                        .data()
                         .reg
                         .property(state, side_name(*d))
                         .is_some_and(|v| v != "none")
@@ -288,10 +314,11 @@ pub fn update_shape(
         | "minecraft:beetroot"
         | "minecraft:carrot"
         | "minecraft:potato"
-        | "minecraft:torchflower_crop" => Some(level.data.air),
+        | "minecraft:torchflower_crop" => Some(level.data().air),
         // `FaceAttachedHorizontalDirectionalBlock.updateShape`: без прочной опоры исчезает.
-        "minecraft:lever" | "minecraft:button" | "minecraft:grindstone" => {
-            let reg = &level.data.reg;
+        // Точильному камню опора не нужна (`GrindstoneBlock.canSurvive`).
+        "minecraft:lever" | "minecraft:button" => {
+            let reg = &level.data().reg;
             let connected = match reg.property(state, "face") {
                 Some("ceiling") => (0, -1, 0),
                 Some("floor") => (0, 1, 0),
@@ -299,8 +326,8 @@ pub fn update_shape(
             };
             if dir == opposite(connected) {
                 let n = level.get(pos.0 + dir.0, pos.1 + dir.1, pos.2 + dir.2);
-                if !level.data.has(n, flag::sturdy_face(connected)) {
-                    return Some(level.data.air);
+                if !level.data().has(n, flag::sturdy_face(connected)) {
+                    return Some(level.data().air);
                 }
             }
             Some(state)
@@ -308,14 +335,14 @@ pub fn update_shape(
         // `AttachedStemBlock.updateShape`: без плода в стороне взгляда становится стеблем (возраст 7),
         // затем обычное правило `BushBlock` (опора по тегу).
         "minecraft:attached_stem" => {
-            let reg = &level.data.reg;
+            let reg = &level.data().reg;
             let crop = if reg.name(state).contains("pumpkin") {
                 "pumpkin"
             } else {
                 "melon"
             };
             let facing = HORIZONTAL[facing_index(level, state)].1;
-            let n = level.get(pos.0 + dir.0, pos.1 + dir.1, pos.2 + dir.2);
+            let n = neighbour;
             let fruit = reg.block_index(&format!("minecraft:{crop}"));
             if dir == facing && Some(reg.block_index_of(n)) != fruit {
                 let stem = reg.default_state(&format!("minecraft:{crop}_stem"));
@@ -325,7 +352,7 @@ pub fn update_shape(
             }
             let below = level.get(pos.0, pos.1 - 1, pos.2);
             if !tag(level, &format!("minecraft:supports_{crop}_stem"), below) {
-                return Some(level.data.air);
+                return Some(level.data().air);
             }
             Some(state)
         }
@@ -333,8 +360,8 @@ pub fn update_shape(
             let facing = HORIZONTAL[facing_index(level, state)].1;
             if dir == opposite(facing) {
                 let n = level.get(pos.0 + dir.0, pos.1, pos.2 + dir.2);
-                if !level.data.has(n, flag::SOLID) {
-                    return Some(level.data.air);
+                if !level.data().has(n, flag::SOLID) {
+                    return Some(level.data().air);
                 }
             }
             Some(state)
@@ -346,23 +373,26 @@ pub fn update_shape(
                 return Some(state);
             }
             let behind = level.get(pos.0 - dir.0, pos.1, pos.2 - dir.2);
-            let ahead = level.get(pos.0 + dir.0, pos.1, pos.2 + dir.2);
+            let ahead = neighbour;
             let in_wall =
                 tag(level, "minecraft:walls", ahead) || tag(level, "minecraft:walls", behind);
             Some(
                 level
-                    .data
+                    .data()
                     .reg
                     .with_property(state, "in_wall", bool_text(in_wall))
                     .unwrap_or(state),
             )
         }
-        "minecraft:chest" | "minecraft:trapped_chest" => {
+        "minecraft:chest"
+        | "minecraft:trapped_chest"
+        | "minecraft:copper_chest"
+        | "minecraft:weathering_copper_chest" => {
             if dir.1 != 0 {
                 return Some(state);
             }
-            let n = level.get(pos.0 + dir.0, pos.1, pos.2 + dir.2);
-            let reg = &level.data.reg;
+            let n = neighbour;
+            let reg = &level.data().reg;
             if reg.block_index_of(n) == reg.block_index_of(state) {
                 let n_type = reg.property(n, "type").unwrap_or("single");
                 if reg.property(state, "type") == Some("single")
@@ -380,33 +410,35 @@ pub fn update_shape(
             }
             Some(state)
         }
-        "minecraft:door" => {
-            let reg = &level.data.reg;
+        "minecraft:door" | "minecraft:weathering_copper_door" => {
+            let reg = &level.data().reg;
             let lower = reg.property(state, "half") == Some("lower");
             if dir.1 == 0 || lower != (dir.1 > 0) {
                 if lower && dir.1 < 0 {
                     let below = level.get(pos.0, pos.1 - 1, pos.2);
-                    if !level.data.has(below, flag::STURDY_UP) {
-                        return Some(level.data.air);
+                    if !level.data().has(below, flag::STURDY_UP) {
+                        return Some(level.data().air);
                     }
                 }
                 return Some(state);
             }
-            let n = level.get(pos.0, pos.1 + dir.1, pos.2);
-            if reg.block_of(n).kind == "minecraft:door"
-                && reg.property(n, "half") != reg.property(state, "half")
+            let n = neighbour;
+            if matches!(
+                reg.block_of(n).kind.as_str(),
+                "minecraft:door" | "minecraft:weathering_copper_door"
+            ) && reg.property(n, "half") != reg.property(state, "half")
             {
                 let half = if lower { "lower" } else { "upper" };
                 return Some(reg.with_property(n, "half", half).unwrap_or(n));
             }
-            Some(level.data.air)
+            Some(level.data().air)
         }
         "minecraft:ladder" => {
             let facing = HORIZONTAL[facing_index(level, state)].1;
             if opposite(dir) == facing {
                 let support = level.get(pos.0 - facing.0, pos.1, pos.2 - facing.2);
-                if !level.data.has(support, flag::sturdy_face(facing)) {
-                    return Some(level.data.air);
+                if !level.data().has(support, flag::sturdy_face(facing)) {
+                    return Some(level.data().air);
                 }
             }
             Some(state)
@@ -414,8 +446,8 @@ pub fn update_shape(
         "minecraft:torch" | "minecraft:redstone_torch" => {
             if dir == (0, -1, 0) {
                 let below = level.get(pos.0, pos.1 - 1, pos.2);
-                if !level.data.has(below, flag::STURDY_UP_CENTER) {
-                    return Some(level.data.air);
+                if !level.data().has(below, flag::STURDY_UP_CENTER) {
+                    return Some(level.data().air);
                 }
             }
             Some(state)
@@ -424,8 +456,8 @@ pub fn update_shape(
             let facing = HORIZONTAL[facing_index(level, state)].1;
             if opposite(dir) == facing {
                 let support = level.get(pos.0 - facing.0, pos.1, pos.2 - facing.2);
-                if !level.data.has(support, flag::sturdy_face(facing)) {
-                    return Some(level.data.air);
+                if !level.data().has(support, flag::sturdy_face(facing)) {
+                    return Some(level.data().air);
                 }
             }
             Some(state)

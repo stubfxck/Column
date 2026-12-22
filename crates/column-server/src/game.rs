@@ -1,11 +1,13 @@
 //! Тик-цикл: игроки, их чанки и движение, выгрузка и сохранение мира. Все изменяемое состояние
 //! сервера живет в этом потоке.
 
+mod actions;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use column_protocol::clientbound::play;
 use column_protocol::serverbound::Play;
@@ -13,6 +15,7 @@ use column_storage::LevelInfo;
 use column_worldgen::biome_source::obfuscate_seed;
 use column_worldgen::features::level::Heightmap;
 use column_worldgen::fxhash::{FxBuild, FxHashMap};
+use column_worldgen::random::LegacyRandom;
 use column_worldgen::service::{ChunkPos, ChunkService, ChunkStore, FullChunk};
 
 use crate::chunk::CachedChunk;
@@ -56,6 +59,18 @@ struct Player {
     teleport: Option<i32>,
     keep_alive_at: Instant,
     keep_alive_pending: Option<i64>,
+    /// Инвентарь в номерах `InventoryMenu`: номер предмета и количество.
+    inventory: [Option<(i32, i32)>; 46],
+    /// Выбранная ячейка пояса, 0..9.
+    held: usize,
+    sneaking: bool,
+}
+
+/// Зерно случайных чисел мира: ваниль берет его из часов.
+fn seed_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as i64)
 }
 
 fn chunk_of(position: [f64; 3]) -> ChunkPos {
@@ -82,6 +97,8 @@ pub struct Game<'a> {
     saved: Option<&'a Saved>,
     /// Идет автосохранение: еще остались измененные чанки.
     autosaving: bool,
+    /// Случайные числа мира: возраст посаженных лоз, пятна мшистого ковра.
+    random: LegacyRandom,
 }
 
 impl<'a> Game<'a> {
@@ -120,6 +137,7 @@ impl<'a> Game<'a> {
             focus_changed: false,
             saved,
             autosaving: false,
+            random: LegacyRandom::new(seed_now()),
         }
     }
 
@@ -168,7 +186,7 @@ impl<'a> Game<'a> {
                 }
                 match events.recv_timeout(next - now) {
                     Ok(Event::Shutdown) | Err(RecvTimeoutError::Disconnected) => return,
-                    Ok(event) => self.handle(event),
+                    Ok(event) => self.handle(event, service),
                     Err(RecvTimeoutError::Timeout) => break,
                 }
             }
@@ -181,10 +199,10 @@ impl<'a> Game<'a> {
         }
     }
 
-    fn handle(&mut self, event: Event) {
+    fn handle(&mut self, event: Event, service: &ChunkService) {
         match event {
             Event::Join(joined) => self.join(joined),
-            Event::Play(id, packet) => self.packet(id, packet),
+            Event::Play(id, packet) => self.packet(id, packet, service),
             Event::Left(id) => self.leave(id),
             Event::Shutdown => {}
         }
@@ -370,6 +388,9 @@ impl<'a> Game<'a> {
             teleport: Some(teleport),
             keep_alive_at: Instant::now(),
             keep_alive_pending: None,
+            inventory: [None; 46],
+            held: 0,
+            sneaking: false,
         };
         let spawn_block = self.spawn_block();
         let config = &self.shared.config;
@@ -474,7 +495,7 @@ impl<'a> Game<'a> {
         }
     }
 
-    fn packet(&mut self, id: u64, packet: Play) {
+    fn packet(&mut self, id: u64, packet: Play, service: &ChunkService) {
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
@@ -531,11 +552,20 @@ impl<'a> Game<'a> {
                 let text = format!("Неизвестная команда: {command}");
                 player.out.packet(play::system_chat(&text, false));
             }
-            Play::Action(action) => {
-                // Изменения блоков пока не поддержаны: подтверждение без изменения возвращает
-                // клиенту прежний блок.
-                player.out.packet(play::block_changed_ack(action.sequence));
+            Play::Action(action) => self.dig(id, action, service),
+            Play::UseItemOn(click) => self.use_item_on(id, click, service),
+            Play::SetCarriedItem(slot) => {
+                if let Ok(slot @ 0..9) = usize::try_from(slot) {
+                    player.held = slot;
+                }
             }
+            Play::SetCreativeSlot { slot, item } => {
+                // Ячейка 0 это результат крафта, отрицательные выбрасывают предмет.
+                if let Ok(slot @ 1..=actions::OFFHAND) = usize::try_from(slot) {
+                    player.inventory[slot] = item;
+                }
+            }
+            Play::PlayerInput(keys) => player.sneaking = keys & 32 != 0,
             Play::PlayerLoaded | Play::TickEnd | Play::Other(_) => {}
         }
     }

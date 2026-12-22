@@ -62,6 +62,12 @@ pub mod flag {
     pub const COVERS_WALL_TEST: [u64; 5] = [1 << 40, 1 << 41, 1 << 42, 1 << 43, 1 << 44];
     /// Огонь может гореть на блоке соседа (`FireBlock.canBurn`: шанс возгорания больше нуля).
     pub const FLAMMABLE: u64 = 1 << 45;
+    /// `isFaceSturdy(UP, RIGID)`: края верхней грани (рельсы, повторители, плиты нажима).
+    pub const STURDY_UP_RIGID: u64 = 1 << 46;
+    /// Номер инструмента нотного блока в порядке `NoteBlockInstrument` (пять бит).
+    pub const INSTRUMENT_SHIFT: u32 = 47;
+    /// Инструмент слышен, когда блок стоит над нотным (`worksAboveNoteBlock`).
+    pub const ABOVE_NOTE: u64 = 1 << 52;
 }
 
 /// Общие данные блоков для фич: реестр, флаги и кэш тегов.
@@ -332,6 +338,45 @@ impl ChunkData {
         }
     }
 
+    /// Меняет блок готового чанка, `(x, y, z)` мировые координаты внутри него. Карты высот колонки
+    /// пересчитаются при обращении, данные прежнего блока (добыча, NBT, отложенный тик) уходят.
+    pub fn replace(
+        &mut self,
+        data: &BlockData,
+        min_y: i32,
+        x: i32,
+        y: i32,
+        z: i32,
+        state: StateId,
+    ) -> StateId {
+        let col = (((z & 15) << 4) | (x & 15)) as usize;
+        let at = (((y - min_y) as usize) << 8) | col;
+        let old = self.swap(at, state, data);
+        for m in [1, 3, 4, 5] {
+            self.heights[m][col] = UNKNOWN;
+        }
+        if data.reg.block_index_of(old) != data.reg.block_index_of(state) {
+            self.loot.remove(&(x, y, z));
+            self.block_entity_nbt.remove(&(x, y, z));
+            self.block_ticks
+                .retain(|&(tx, ty, tz, _)| (tx, ty, tz) != (x, y, z));
+        }
+        old
+    }
+
+    /// Записывает блок и ведет счетчик не-воздушных блоков секции.
+    fn swap(&mut self, at: usize, state: StateId, data: &BlockData) -> StateId {
+        let old = std::mem::replace(&mut self.blocks[at], state);
+        let section = at >> 12;
+        if !data.has(old, flag::AIR) {
+            self.non_air[section] -= 1;
+        }
+        if !data.has(state, flag::AIR) {
+            self.non_air[section] += 1;
+        }
+        old
+    }
+
     /// Высоты колонок (`x + z * 16`) по окончательным блокам: первое свободное место над верхним
     /// подходящим блоком, считая от низа мира. Так карты высот передаются клиенту.
     pub fn surface_heights(&self, map: Heightmap, data: &BlockData) -> [u16; 256] {
@@ -371,6 +416,56 @@ impl BlockData {
     /// Индекс блока воды.
     pub fn water_block(&self) -> u32 {
         self.water_block
+    }
+
+    /// Инструмент нотного блока рядом с этим состоянием: номер в порядке `NoteBlockInstrument` и
+    /// слышен ли он сверху.
+    pub fn instrument(&self, state: StateId) -> (usize, bool) {
+        let flags = self.flags[state as usize];
+        let index = (flags >> flag::INSTRUMENT_SHIFT) & 31;
+        (index as usize, flags & flag::ABOVE_NOTE != 0)
+    }
+}
+
+/// Блоки вокруг позиции для правил блоков (`updateShape`, `canSurvive`): область генерации или
+/// готовые чанки сервера.
+pub trait BlockView {
+    fn data(&self) -> &BlockData;
+    fn get(&self, x: i32, y: i32, z: i32) -> StateId;
+    /// Пишет блок; `false`, если позиция вне области записи.
+    fn set(&mut self, x: i32, y: i32, z: i32, state: StateId) -> bool;
+    /// `getRawBrightness(pos, 0)`: освещенность клетки, от нее зависят грибы и посевы.
+    fn brightness(&self, x: i32, y: i32, z: i32) -> u8;
+    /// `getBlockTicks().hasScheduledTick(pos, block)`.
+    fn has_block_tick(&self, x: i32, y: i32, z: i32, block: u32) -> bool;
+    /// `scheduleTick` блока.
+    fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, block: u32);
+}
+
+impl BlockView for FeatureLevel<'_> {
+    fn data(&self) -> &BlockData {
+        self.data
+    }
+
+    fn get(&self, x: i32, y: i32, z: i32) -> StateId {
+        FeatureLevel::get(self, x, y, z)
+    }
+
+    fn set(&mut self, x: i32, y: i32, z: i32, state: StateId) -> bool {
+        FeatureLevel::set(self, x, y, z, state)
+    }
+
+    /// Свет чанка в стадии FEATURES еще не посчитан.
+    fn brightness(&self, _: i32, _: i32, _: i32) -> u8 {
+        0
+    }
+
+    fn has_block_tick(&self, x: i32, y: i32, z: i32, block: u32) -> bool {
+        FeatureLevel::has_block_tick(self, x, y, z, block)
+    }
+
+    fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, block: u32) {
+        FeatureLevel::schedule_block_tick(self, x, y, z, block)
     }
 }
 
@@ -500,7 +595,7 @@ impl<'a> FeatureLevel<'a> {
         let c = &mut self.chunks[idx];
         let col = ((z & 15) << 4) | (x & 15);
         let at = (((y - min_y) as usize) << 8) | col as usize;
-        Self::swap_counted(c, at, state, self.data);
+        c.swap(at, state, self.data);
         for m in [1usize, 3, 4, 5] {
             c.heights[m][col as usize] = UNKNOWN;
         }
@@ -516,19 +611,7 @@ impl<'a> FeatureLevel<'a> {
         let idx = self.chunk_index(x >> 4, z >> 4);
         let c = &mut self.chunks[idx];
         let at = (((y - min_y) as usize) << 8) | (((z & 15) << 4) | (x & 15)) as usize;
-        Self::swap_counted(c, at, state, self.data);
-    }
-
-    /// Записывает блок и ведет счетчик не-воздушных блоков секции.
-    fn swap_counted(c: &mut ChunkData, at: usize, state: StateId, data: &BlockData) {
-        let old = std::mem::replace(&mut c.blocks[at], state);
-        let section = at >> 12;
-        if !data.has(old, flag::AIR) {
-            c.non_air[section] -= 1;
-        }
-        if !data.has(state, flag::AIR) {
-            c.non_air[section] += 1;
-        }
+        c.swap(at, state, self.data);
     }
 
     /// `WorldGenLevel.getHeight`: первое свободное `y` над верхним подходящим блоком.

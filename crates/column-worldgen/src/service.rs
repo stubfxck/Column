@@ -15,14 +15,18 @@
 //! сохраненный чанк не строится заново. Ненужные чанки выгружает [`ChunkService::unload`],
 //! измененные уходят в хранилище, в том числе недостроенные: FEATURES соседей уже могли в них
 //! писать. Без хранилища ничего не выгружается.
+//!
+//! Изменения блоков идут через [`ChunkService::edit`]: правка готовых чанков 3x3 вместе с
+//! пересчетом их света.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-use crate::features::level::ChunkData;
+use crate::blocks::StateId;
+use crate::features::level::{BlockData, BlockView, ChunkData};
 use crate::fxhash::FxHashMap;
-use crate::light::ChunkLight;
+use crate::light::{self, Change, ChunkLight, Sections, Window};
 use crate::pipeline::{Pipeline, footprint};
 
 /// Координаты чанка `(x, z)`.
@@ -544,6 +548,119 @@ impl State {
     }
 }
 
+/// Правка готовых чанков области 3x3: читать можно всю область, писать не дальше блока от
+/// центрального чанка (так свет пересчитывается без соседей за краем области).
+pub struct EditView<'d> {
+    data: &'d BlockData,
+    min_y: i32,
+    center: ChunkPos,
+    chunks: [Arc<ChunkData>; 9],
+    /// Свет тех же чанков до правки.
+    light: [Arc<ChunkLight>; 9],
+    /// Измененные позиции и состояния, что были там до правки.
+    changes: Vec<((i32, i32, i32), StateId)>,
+}
+
+impl EditView<'_> {
+    /// Номер чанка в окне 3x3.
+    fn slot(&self, x: i32, z: i32) -> Option<usize> {
+        let (dx, dz) = ((x >> 4) - self.center.0, (z >> 4) - self.center.1);
+        (dx.abs() <= 1 && dz.abs() <= 1).then(|| ((dz + 1) * 3 + dx + 1) as usize)
+    }
+
+    fn inside(&self, y: i32) -> bool {
+        y >= self.min_y && ((y - self.min_y) as usize) < self.chunks[4].blocks.len() >> 8
+    }
+}
+
+impl BlockView for EditView<'_> {
+    fn data(&self) -> &BlockData {
+        self.data
+    }
+
+    fn get(&self, x: i32, y: i32, z: i32) -> StateId {
+        match self.slot(x, z) {
+            Some(i) if self.inside(y) => {
+                let at = (((y - self.min_y) as usize) << 8) | (((z & 15) << 4) | (x & 15)) as usize;
+                self.chunks[i].blocks[at]
+            }
+            _ => self.data.air,
+        }
+    }
+
+    fn set(&mut self, x: i32, y: i32, z: i32, state: StateId) -> bool {
+        let (lx, lz) = (x - self.center.0 * 16, z - self.center.1 * 16);
+        if !(-1..=16).contains(&lx) || !(-1..=16).contains(&lz) || !self.inside(y) {
+            return false;
+        }
+        let i = self.slot(x, z).expect("внутри окна");
+        if self.get(x, y, z) == state {
+            return true;
+        }
+        let old = Arc::make_mut(&mut self.chunks[i]).replace(self.data, self.min_y, x, y, z, state);
+        if !self.changes.iter().any(|(p, _)| *p == (x, y, z)) {
+            self.changes.push(((x, y, z), old));
+        }
+        true
+    }
+
+    /// Без затемнения временем суток (`getRawBrightness(pos, 0)`); свет самой правки еще не
+    /// пересчитан.
+    fn brightness(&self, x: i32, y: i32, z: i32) -> u8 {
+        let below = y - self.min_y + 16;
+        match self.slot(x, z) {
+            Some(i) if below >= 0 => {
+                let at = ((below as usize) << 8) | (((z & 15) << 4) | (x & 15)) as usize;
+                let light = &self.light[i];
+                match (light.sky.get(at), light.block.get(at)) {
+                    (Some(&sky), Some(&block)) => sky.max(block),
+                    _ => 15,
+                }
+            }
+            _ => 15,
+        }
+    }
+
+    fn has_block_tick(&self, x: i32, y: i32, z: i32, block: u32) -> bool {
+        self.slot(x, z)
+            .is_some_and(|i| self.chunks[i].block_ticks.contains(&(x, y, z, block)))
+    }
+
+    fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, block: u32) {
+        if let Some(i) = self.slot(x, z) {
+            Arc::make_mut(&mut self.chunks[i])
+                .block_ticks
+                .insert((x, y, z, block));
+        }
+    }
+}
+
+/// Что изменила правка.
+#[derive(Default)]
+pub struct Edited {
+    /// Новые снимки чанков, где изменились блоки или свет.
+    pub chunks: Vec<FullChunk>,
+    /// Изменившиеся световые секции.
+    pub light: Vec<(ChunkPos, Sections)>,
+    /// Изменившиеся блоки в порядке изменения.
+    pub blocks: Vec<((i32, i32, i32), StateId)>,
+}
+
+impl State {
+    /// Готовые чанки 3x3 вокруг `center`, если все они есть.
+    fn window(&self, center: ChunkPos) -> Option<[(Arc<ChunkData>, Arc<ChunkLight>); 9]> {
+        let mut found = Vec::with_capacity(9);
+        for p in footprint(center.0, center.1) {
+            let cell = self.cells.get(&p)?;
+            if cell.light != Stage::Done {
+                return None;
+            }
+            found.push((cell.chunk.clone()?, cell.full_light.clone()?));
+        }
+        found.try_into().ok()
+    }
+}
+
 #[derive(Default)]
 struct Shared {
     state: Mutex<State>,
@@ -586,6 +703,8 @@ impl Drop for FailOnPanic<'_> {
 pub struct ChunkService<'s> {
     shared: &'s Shared,
     store: Option<&'s dyn ChunkStore>,
+    blocks: &'s BlockData,
+    min_y: i32,
 }
 
 impl ChunkService<'_> {
@@ -660,6 +779,80 @@ impl ChunkService<'_> {
         st.outstanding = 0;
     }
 
+    /// Правит блоки готовых чанков 3x3 вокруг `center` (см. [`EditView`]) и обновляет их свет.
+    /// `None`, если не все девять чанков готовы. Задачи генерации в эти чанки уже не пишут: свет
+    /// чанка считается, когда его окрестность окончательна.
+    pub fn edit<R>(
+        &self,
+        center: ChunkPos,
+        f: impl FnOnce(&mut EditView) -> R,
+    ) -> Option<(R, Edited)> {
+        let mut st = self.shared.lock();
+        let window = st.window(center)?;
+        let mut view = EditView {
+            data: self.blocks,
+            min_y: self.min_y,
+            center,
+            chunks: std::array::from_fn(|i| window[i].0.clone()),
+            light: std::array::from_fn(|i| window[i].1.clone()),
+            changes: Vec::new(),
+        };
+        let result = f(&mut view);
+        if view.changes.is_empty() {
+            return Some((result, Edited::default()));
+        }
+        let changes: Vec<Change> = view
+            .changes
+            .iter()
+            .map(|&((x, y, z), old)| Change {
+                x: (x - (center.0 - 1) * 16) as usize,
+                y: (y - self.min_y) as usize,
+                z: (z - (center.1 - 1) * 16) as usize,
+                old,
+            })
+            .collect();
+        let mut light = Window {
+            blocks: std::array::from_fn(|i| view.chunks[i].blocks.as_slice()),
+            light: std::array::from_fn(|i| window[i].1.clone()),
+        };
+        let sections = light::update(self.blocks, &mut light, &changes);
+        let relit = light.light;
+
+        let mut edited = Edited {
+            blocks: view
+                .changes
+                .iter()
+                .map(|&((x, y, z), _)| ((x, y, z), view.get(x, y, z)))
+                .collect(),
+            ..Edited::default()
+        };
+        for (i, pos) in footprint(center.0, center.1).into_iter().enumerate() {
+            let blocks_changed = !Arc::ptr_eq(&view.chunks[i], &window[i].0);
+            let light_changed = !sections[i].is_empty();
+            if light_changed {
+                edited.light.push((pos, sections[i]));
+            }
+            if !blocks_changed && !light_changed {
+                continue;
+            }
+            let cell = st.cell(pos);
+            cell.dirty = true;
+            cell.chunk = Some(view.chunks[i].clone());
+            cell.full_light = Some(relit[i].clone());
+            let full = FullChunk {
+                pos,
+                chunk: view.chunks[i].clone(),
+                light: relit[i].clone(),
+            };
+            // Еще не забранный готовый снимок не должен вернуть прежние блоки.
+            if let Some(waiting) = st.full.iter_mut().find(|c| c.pos == pos) {
+                *waiting = full.clone();
+            }
+            edited.chunks.push(full);
+        }
+        Some((result, edited))
+    }
+
     /// Чанки, в которых стоят игроки: от них считается приоритет задач.
     pub fn set_focus(&self, players: &[ChunkPos]) {
         self.shared.lock().refocus(players);
@@ -725,6 +918,8 @@ impl Pipeline<'_> {
             f(&ChunkService {
                 shared: &shared,
                 store,
+                blocks: self.blocks,
+                min_y: self.vert.min_y,
             })
         })
     }

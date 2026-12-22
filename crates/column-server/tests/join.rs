@@ -1,12 +1,13 @@
 //! Клиент-бот проходит весь путь настоящего клиента по сети: статус, вход, настройка, чанки,
-//! движение, чат. После перезапуска сервер отдает тот же мир с диска.
+//! движение, чат, постройка и копание на глазах у второго игрока. После перезапуска сервер отдает
+//! тот же мир с диска, вместе с изменениями.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufReader, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
-use column_protocol::wire::{Reader, Writer};
+use column_protocol::wire::{Reader, Writer, unpack_position};
 use column_protocol::{PROTOCOL_VERSION, frame, ids};
 use column_server::{Config, GAME_VERSION, Server};
 
@@ -220,6 +221,14 @@ struct World {
     in_batch: i32,
     /// Последний присланный пакет каждого чанка.
     packets: BTreeMap<(i32, i32), Vec<u8>>,
+    /// Последнее присланное состояние изменявшихся клеток.
+    blocks: BTreeMap<(i32, i32, i32), i32>,
+    /// Подтвержденные номера действий.
+    acks: Vec<i32>,
+    /// Чанки, для которых приходило обновление света.
+    relit: BTreeSet<(i32, i32)>,
+    /// События мира: номер, место, данные.
+    events: Vec<(i32, (i32, i32, i32), i32)>,
 }
 
 /// Читает пакеты игры, отвечая на них как клиент, пока `done` не станет истинным.
@@ -273,6 +282,19 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 world.chat.push(text);
             }
             cb::PLAYER_INFO_UPDATE => world.info_updates += 1,
+            cb::BLOCK_UPDATE => {
+                let pos = unpack_position(r.i64().unwrap());
+                world.blocks.insert(pos, r.varint().unwrap());
+            }
+            cb::BLOCK_CHANGED_ACK => world.acks.push(r.varint().unwrap()),
+            cb::LIGHT_UPDATE => {
+                world.relit.insert(parse_light(&body));
+            }
+            cb::LEVEL_EVENT => {
+                let event = r.i32().unwrap();
+                let pos = unpack_position(r.i64().unwrap());
+                world.events.push((event, pos, r.i32().unwrap()));
+            }
             cb::DISCONNECT => panic!("сервер отключил"),
             _ => {}
         }
@@ -288,7 +310,178 @@ fn new_world() -> World {
         info_updates: 0,
         in_batch: 0,
         packets: BTreeMap::new(),
+        blocks: BTreeMap::new(),
+        acks: Vec::new(),
+        relit: BTreeSet::new(),
+        events: Vec::new(),
     }
+}
+
+/// Разбирает обновление света целиком и возвращает чанк.
+fn parse_light(body: &[u8]) -> (i32, i32) {
+    let mut r = Reader::new(body);
+    let pos = (r.varint().unwrap(), r.varint().unwrap());
+    let mut layers = 0;
+    for i in 0..4 {
+        let n = r.varint().unwrap() as usize;
+        for _ in 0..n {
+            let mask = r.i64().unwrap();
+            if i < 2 {
+                layers += mask.count_ones();
+            }
+        }
+    }
+    let mut sent = 0;
+    for _ in 0..2 {
+        for _ in 0..r.varint().unwrap() {
+            assert_eq!(r.varint().unwrap(), 2048);
+            r.take(2048).unwrap();
+            sent += 1;
+        }
+    }
+    assert_eq!(sent, layers, "слоев света не столько, сколько в масках");
+    assert_eq!(r.remaining(), 0);
+    pos
+}
+
+/// Состояние блока из пакета чанка: `x`, `z` внутри чанка.
+fn block_in_chunk(body: &[u8], x: usize, y: i32, z: usize) -> i32 {
+    let mut r = Reader::new(body);
+    r.i32().unwrap();
+    r.i32().unwrap();
+    for _ in 0..r.varint().unwrap() {
+        r.varint().unwrap();
+        let n = r.varint().unwrap() as usize;
+        r.take(n * 8).unwrap();
+    }
+    let len = r.varint().unwrap() as usize;
+    let mut sections = Reader::new(r.take(len).unwrap());
+    let wanted = ((y + 64) / 16) as usize;
+    let index = (((y + 64) % 16) as usize) << 8 | z << 4 | x;
+    let container = |r: &mut Reader, entries: usize, indirect_up_to: u8, at: usize| -> i32 {
+        let bits = r.u8().unwrap();
+        if bits == 0 {
+            return r.varint().unwrap();
+        }
+        let mut palette = Vec::new();
+        if bits <= indirect_up_to {
+            for _ in 0..r.varint().unwrap() {
+                palette.push(r.varint().unwrap());
+            }
+        }
+        let per_long = 64 / usize::from(bits);
+        let longs: Vec<u64> = (0..entries.div_ceil(per_long))
+            .map(|_| r.i64().unwrap() as u64)
+            .collect();
+        let shift = (at % per_long) * usize::from(bits);
+        let value = (longs[at / per_long] >> shift) & ((1 << bits) - 1);
+        match palette.get(value as usize) {
+            Some(&state) => state,
+            None => value as i32,
+        }
+    };
+    for s in 0..24 {
+        sections.i16().unwrap();
+        sections.i16().unwrap();
+        let state = container(&mut sections, 4096, 8, if s == wanted { index } else { 0 });
+        if s == wanted {
+            return state;
+        }
+        container(&mut sections, 64, 3, 0);
+    }
+    panic!("высота {y} вне мира");
+}
+
+/// Первая свободная клетка над колонкой по карте `MOTION_BLOCKING` из пакета чанка.
+fn free_above(body: &[u8], x: usize, z: usize) -> i32 {
+    let mut r = Reader::new(body);
+    r.i32().unwrap();
+    r.i32().unwrap();
+    for _ in 0..r.varint().unwrap() {
+        let kind = r.varint().unwrap();
+        let longs: Vec<u64> = (0..r.varint().unwrap())
+            .map(|_| r.i64().unwrap() as u64)
+            .collect();
+        if kind == 4 {
+            let at = z * 16 + x;
+            let value = (longs[at / 7] >> ((at % 7) * 9)) & 511;
+            return value as i32 - 64;
+        }
+    }
+    panic!("нет карты MOTION_BLOCKING");
+}
+
+/// Номера состояний блока и номер предмета из отчетов ванили.
+struct Ids {
+    stone: i32,
+    stone_item: i32,
+    door: std::ops::RangeInclusive<i32>,
+    door_item: i32,
+}
+
+fn ids_from_reports(data_dir: &str) -> Ids {
+    let report = |name: &str| -> serde_json::Value {
+        let path = std::path::Path::new(data_dir).join("reports").join(name);
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    };
+    let blocks = report("blocks.json");
+    let states = |name: &str| -> Vec<i32> {
+        blocks[name]["states"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["id"].as_i64().unwrap() as i32)
+            .collect()
+    };
+    let registries = report("registries.json");
+    let item = |name: &str| {
+        registries["minecraft:item"]["entries"][name]["protocol_id"]
+            .as_i64()
+            .unwrap() as i32
+    };
+    let door = states("minecraft:oak_door");
+    Ids {
+        stone: states("minecraft:stone")[0],
+        stone_item: item("minecraft:stone"),
+        door: door[0]..=door[door.len() - 1],
+        door_item: item("minecraft:oak_door"),
+    }
+}
+
+/// Кладет предмет в выбранную ячейку пояса.
+fn hold(bot: &mut Bot, item: i32) {
+    let mut w = Writer::packet(ids::play_sb::SET_CREATIVE_MODE_SLOT);
+    w.i16(36);
+    w.varint(1);
+    w.varint(item);
+    w.varint(0);
+    w.varint(0);
+    bot.send(w);
+}
+
+/// Щелчок правой кнопкой по верхней грани блока.
+fn click_top(bot: &mut Bot, (x, y, z): (i32, i32, i32), sequence: i32) {
+    let mut w = Writer::packet(ids::play_sb::USE_ITEM_ON);
+    w.varint(0);
+    w.position(x, y, z);
+    w.varint(1);
+    w.f32(0.5);
+    w.f32(1.0);
+    w.f32(0.5);
+    w.bool(false);
+    w.bool(false);
+    w.varint(sequence);
+    bot.send(w);
+}
+
+/// Ломает блок: в творческом режиме сразу.
+fn dig(bot: &mut Bot, (x, y, z): (i32, i32, i32), sequence: i32) {
+    let mut w = Writer::packet(ids::play_sb::PLAYER_ACTION);
+    w.varint(0);
+    w.position(x, y, z);
+    w.u8(1);
+    w.varint(sequence);
+    bot.send(w);
 }
 
 #[test]
@@ -368,6 +561,55 @@ fn client_joins_loads_chunks_moves_and_chats() {
     assert!(world.chat.iter().any(|line| line.starts_with("Friend")));
     assert!(world.info_updates >= 2);
 
+    // постройка: первый игрок возвращается ко второму и строит рядом с ним
+    let mut w = Writer::packet(ids::play_sb::MOVE_PLAYER_POS);
+    w.f64(spawn[0]);
+    w.f64(spawn[1]);
+    w.f64(spawn[2]);
+    w.u8(0);
+    first.send(w);
+    play_until(&mut first, &mut world, |w| w.loaded == spawn_view);
+    let ids_ = ids_from_reports(data_dir);
+    let free = free_above(&seen[&(0, 0)], 10, 8);
+    let base = (10, free + 2, 8);
+    let above = (10, free + 3, 8);
+    hold(&mut first, ids_.stone_item);
+    click_top(&mut first, base, 1);
+    play_until(&mut first, &mut world, |w| w.acks.contains(&1));
+    assert_eq!(world.blocks[&base], ids_.stone);
+    assert!(world.relit.contains(&(0, 0)), "тень под блоком не пришла");
+    click_top(&mut first, base, 2);
+    play_until(&mut first, &mut world, |w| w.acks.contains(&2));
+    assert_eq!(world.blocks[&above], ids_.stone);
+    play_until(&mut second, &mut other, |w| {
+        w.blocks.get(&above) == Some(&ids_.stone)
+    });
+    assert_eq!(other.blocks[&base], ids_.stone);
+    assert!(other.relit.contains(&(0, 0)));
+
+    dig(&mut first, above, 3);
+    play_until(&mut first, &mut world, |w| w.acks.contains(&3));
+    assert_eq!(world.blocks[&above], 0);
+    play_until(&mut second, &mut other, |w| !w.events.is_empty());
+    assert_eq!(other.events, [(2001, above, ids_.stone)]);
+    assert_eq!(other.blocks[&above], 0);
+    assert!(world.events.is_empty(), "копавшему событие не нужно");
+
+    // дверь: две половины, щелчок открывает, без нижней пропадает верхняя
+    let top = (10, free + 4, 8);
+    hold(&mut first, ids_.door_item);
+    click_top(&mut first, base, 4);
+    play_until(&mut first, &mut world, |w| w.acks.contains(&4));
+    let (lower, upper) = (world.blocks[&above], world.blocks[&top]);
+    assert!(ids_.door.contains(&lower) && ids_.door.contains(&upper) && lower != upper);
+    click_top(&mut first, above, 5);
+    play_until(&mut first, &mut world, |w| w.acks.contains(&5));
+    assert!(ids_.door.contains(&world.blocks[&above]) && world.blocks[&above] != lower);
+    assert!(ids_.door.contains(&world.blocks[&top]) && world.blocks[&top] != upper);
+    dig(&mut first, above, 6);
+    play_until(&mut first, &mut world, |w| w.acks.contains(&6));
+    assert_eq!((world.blocks[&above], world.blocks[&top]), (0, 0));
+
     drop(first);
     play_until(&mut second, &mut other, |w| {
         w.chat.iter().any(|line| line == "Bot выходит")
@@ -400,10 +642,13 @@ fn client_joins_loads_chunks_moves_and_chats() {
     assert_eq!(reloaded.spawn, spawn);
     for (pos, packet) in &reloaded.packets {
         assert!(
-            seen[pos] == *packet,
+            *pos == (0, 0) || seen[pos] == *packet,
             "чанк {pos:?} изменился после перезапуска"
         );
     }
+    let built = &reloaded.packets[&(0, 0)];
+    assert_eq!(block_in_chunk(built, 10, base.1, 8), ids_.stone);
+    assert_eq!(block_in_chunk(built, 10, above.1, 8), 0);
     drop(again);
     stopper.stop();
     running.join().unwrap().unwrap();

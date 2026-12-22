@@ -3,7 +3,7 @@
 //! Блок поддержан, если его класс (`kind` из отчета) разобран здесь; для остальных
 //! размещенные фичи отключаются при разборе, чтобы не выдавать молча неверный результат.
 
-use super::level::{BlockData, FeatureLevel, flag};
+use super::level::{BlockData, BlockView, flag};
 use crate::blocks::StateId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,31 +131,31 @@ pub fn face_index(d: (i32, i32, i32)) -> usize {
 }
 
 /// `VineBlock.isAcceptableNeighbour`: у соседа в направлении `d` полная противоположная грань.
-pub fn vine_acceptable(level: &FeatureLevel, p: (i32, i32, i32), d: (i32, i32, i32)) -> bool {
+pub fn vine_acceptable(level: &impl BlockView, p: (i32, i32, i32), d: (i32, i32, i32)) -> bool {
     let opposite = (-d.0, -d.1, -d.2);
     let s = level.get(p.0, p.1, p.2);
-    level.data.has(s, flag::FACE_FULL[face_index(opposite)])
+    level.data().has(s, flag::FACE_FULL[face_index(opposite)])
 }
 
-fn tag_has(level: &FeatureLevel, tag: &str, state: StateId) -> bool {
-    level.data.tag(tag).expect("тег блоков")[state as usize]
+fn tag_has(level: &impl BlockView, tag: &str, state: StateId) -> bool {
+    level.data().tag(tag).expect("тег блоков")[state as usize]
 }
 
-fn same_block(level: &FeatureLevel, a: StateId, b: StateId) -> bool {
-    level.data.reg.block_index_of(a) == level.data.reg.block_index_of(b)
+fn same_block(level: &impl BlockView, a: StateId, b: StateId) -> bool {
+    level.data().reg.block_index_of(a) == level.data().reg.block_index_of(b)
 }
 
-fn is_lower_half(level: &FeatureLevel, state: StateId) -> bool {
-    level.data.reg.property(state, "half") == Some("lower")
+fn is_lower_half(level: &impl BlockView, state: StateId) -> bool {
+    level.data().reg.property(state, "half") == Some("lower")
 }
 
-fn seagrass_may_place_on(level: &FeatureLevel, below: StateId) -> bool {
-    level.data.has(below, flag::STURDY_UP)
+fn seagrass_may_place_on(level: &impl BlockView, below: StateId) -> bool {
+    level.data().has(below, flag::STURDY_UP)
         && !tag_has(level, "minecraft:cannot_support_seagrass", below)
 }
 
-pub fn can_survive(level: &mut FeatureLevel, state: StateId, x: i32, y: i32, z: i32) -> bool {
-    let kind = &level.data.reg.block_of(state).kind;
+pub fn can_survive(level: &impl BlockView, state: StateId, x: i32, y: i32, z: i32) -> bool {
+    let kind = &level.data().reg.block_of(state).kind;
     let rule = rule_of(kind).unwrap_or_else(|| panic!("canSurvive не разобран для {kind}"));
     let below_state = level.get(x, y - 1, z);
     match rule {
@@ -177,23 +177,23 @@ pub fn can_survive(level: &mut FeatureLevel, state: StateId, x: i32, y: i32, z: 
             } else {
                 let here = level.get(x, y, z);
                 seagrass_may_place_on(level, below_state)
-                    && level.data.has(here, flag::WATER)
-                    && level.data.has(here, flag::FLUID_FULL)
+                    && level.data().has(here, flag::WATER)
+                    && level.data().has(here, flag::FLUID_FULL)
             }
         }
         Rule::Kelp => {
-            let reg = &level.data.reg;
+            let reg = &level.data().reg;
             let kelp = reg.block_index("minecraft:kelp").unwrap();
             let plant = reg.block_index("minecraft:kelp_plant").unwrap();
             let b = reg.block_index_of(below_state);
             if tag_has(level, "minecraft:cannot_support_kelp", below_state) {
                 return false;
             }
-            b == kelp || b == plant || level.data.has(below_state, flag::STURDY_UP)
+            b == kelp || b == plant || level.data().has(below_state, flag::STURDY_UP)
         }
         Rule::SeaPickle => {
-            level.data.has(below_state, flag::COLLISION_UP)
-                || level.data.has(below_state, flag::STURDY_UP)
+            level.data().has(below_state, flag::COLLISION_UP)
+                || level.data().has(below_state, flag::STURDY_UP)
         }
         Rule::SugarCane => {
             if same_block(level, below_state, state) {
@@ -204,24 +204,23 @@ pub fn can_survive(level: &mut FeatureLevel, state: StateId, x: i32, y: i32, z: 
             }
             [(0, 1), (0, -1), (-1, 0), (1, 0)].iter().any(|&(dx, dz)| {
                 let n = level.get(x + dx, y - 1, z + dz);
-                level.data.has(n, flag::WATER)
+                level.data().has(n, flag::WATER)
                     || tag_has(level, "minecraft:supports_sugar_cane_adjacently", n)
             })
         }
         Rule::LilyPad => {
             let here = level.get(x, y, z);
-            (level.data.has(below_state, flag::WATER)
+            (level.data().has(below_state, flag::WATER)
                 || tag_has(level, "minecraft:supports_lily_pad", below_state))
-                && !level.data.has(here, flag::FLUID)
+                && !level.data().has(here, flag::FLUID)
         }
-        // Освещенность в стадии FEATURES считается нулевой: свет чанка еще не посчитан,
-        // поэтому остается условие на опору (`mayPlaceOn`: solidRender).
+        // `MushroomBlock.canSurvive`: на обычном блоке гриб живет только в полумраке.
         Rule::Mushroom => {
             tag_has(
                 level,
                 "minecraft:overrides_mushroom_light_requirement",
                 below_state,
-            ) || level.data.has(below_state, flag::SOLID_RENDER)
+            ) || level.brightness(x, y, z) < 13 && level.data().has(below_state, flag::SOLID_RENDER)
         }
         Rule::SnowLayer => {
             if tag_has(level, "minecraft:cannot_support_snow_layer", below_state) {
@@ -229,9 +228,9 @@ pub fn can_survive(level: &mut FeatureLevel, state: StateId, x: i32, y: i32, z: 
             } else if tag_has(level, "minecraft:support_override_snow_layer", below_state) {
                 true
             } else {
-                level.data.has(below_state, flag::COLLISION_FULL_UP)
+                level.data().has(below_state, flag::COLLISION_FULL_UP)
                     || same_block(level, below_state, state)
-                        && level.data.reg.property(below_state, "layers") == Some("8")
+                        && level.data().reg.property(below_state, "layers") == Some("8")
             }
         }
         Rule::Bamboo => tag_has(level, "minecraft:supports_bamboo", below_state),
@@ -240,32 +239,32 @@ pub fn can_survive(level: &mut FeatureLevel, state: StateId, x: i32, y: i32, z: 
                 level,
                 "minecraft:support_override_cactus_flower",
                 below_state,
-            ) || level.data.has(below_state, flag::STURDY_UP_CENTER)
+            ) || level.data().has(below_state, flag::STURDY_UP_CENTER)
         }
-        Rule::LeafLitter => level.data.has(below_state, flag::STURDY_UP),
+        Rule::LeafLitter => level.data().has(below_state, flag::STURDY_UP),
         Rule::SporeBlossom => {
             let above = level.get(x, y + 1, z);
             let here = level.get(x, y, z);
             !tag_has(level, "minecraft:unstable_bottom_center", above)
-                && level.data.has(above, flag::STURDY_DOWN_CENTER)
-                && !level.data.has(here, flag::WATER)
+                && level.data().has(above, flag::STURDY_DOWN_CENTER)
+                && !level.data().has(here, flag::WATER)
         }
         Rule::CaveVines => {
             // `GrowingPlantBlock.canSurvive` для роста вниз: держится на блоке сверху.
             let above = level.get(x, y + 1, z);
-            let reg = &level.data.reg;
+            let reg = &level.data().reg;
             let ab = reg.block_index_of(above);
             let vines = reg.block_index("minecraft:cave_vines").unwrap();
             let plant = reg.block_index("minecraft:cave_vines_plant").unwrap();
-            ab == vines || ab == plant || level.data.has(above, flag::STURDY_DOWN)
+            ab == vines || ab == plant || level.data().has(above, flag::STURDY_DOWN)
         }
-        Rule::Carpet => !level.data.has(below_state, flag::AIR),
+        Rule::Carpet => !level.data().has(below_state, flag::AIR),
         Rule::MossyCarpet => {
-            if level.data.reg.property(state, "bottom") == Some("true") {
-                !level.data.has(below_state, flag::AIR)
+            if level.data().reg.property(state, "bottom") == Some("true") {
+                !level.data().has(below_state, flag::AIR)
             } else {
                 same_block(level, below_state, state)
-                    && level.data.reg.property(below_state, "bottom") == Some("true")
+                    && level.data().reg.property(below_state, "bottom") == Some("true")
             }
         }
         Rule::SmallDripleaf => {
@@ -274,29 +273,29 @@ pub fn can_survive(level: &mut FeatureLevel, state: StateId, x: i32, y: i32, z: 
             } else {
                 let here = level.get(x, y, z);
                 tag_has(level, "minecraft:supports_small_dripleaf", below_state)
-                    || level.data.has(here, flag::WATER)
-                        && level.data.has(here, flag::SOURCE)
+                    || level.data().has(here, flag::WATER)
+                        && level.data().has(here, flag::SOURCE)
                         && tag_has(level, "minecraft:supports_vegetation", below_state)
             }
         }
         Rule::BigDripleaf => {
             same_block(level, below_state, state)
-                || level.data.reg.block_of(below_state).kind == "minecraft:big_dripleaf_stem"
+                || level.data().reg.block_of(below_state).kind == "minecraft:big_dripleaf_stem"
                 || tag_has(level, "minecraft:supports_big_dripleaf", below_state)
         }
         Rule::BigDripleafStem => {
             let above = level.get(x, y + 1, z);
-            let above_kind = &level.data.reg.block_of(above).kind;
+            let above_kind = &level.data().reg.block_of(above).kind;
             (same_block(level, below_state, state)
                 || tag_has(level, "minecraft:supports_big_dripleaf", below_state))
                 && (same_block(level, above, state) || above_kind == "minecraft:big_dripleaf")
         }
         Rule::HangingRoots => {
             let above = level.get(x, y + 1, z);
-            level.data.has(above, flag::STURDY_DOWN)
+            level.data().has(above, flag::STURDY_DOWN)
         }
         Rule::Propagule => {
-            if level.data.reg.property(state, "hanging") == Some("true") {
+            if level.data().reg.property(state, "hanging") == Some("true") {
                 let above = level.get(x, y + 1, z);
                 tag_has(
                     level,
@@ -309,7 +308,7 @@ pub fn can_survive(level: &mut FeatureLevel, state: StateId, x: i32, y: i32, z: 
         }
         Rule::SupportBlocks => {
             let tag = level
-                .data
+                .data()
                 .reg
                 .block_of(state)
                 .support_blocks
@@ -321,21 +320,21 @@ pub fn can_survive(level: &mut FeatureLevel, state: StateId, x: i32, y: i32, z: 
         Rule::SoulFire => tag_has(level, "minecraft:soul_fire_base_blocks", below_state),
         // `FireBlock.canSurvive`: опора снизу или рядом горючий блок.
         Rule::Fire => {
-            level.data.has(below_state, flag::STURDY_UP)
+            level.data().has(below_state, flag::STURDY_UP)
                 || super::survival::DIRECTIONS.iter().any(|d| {
                     let n = level.get(x + d.0, y + d.1, z + d.2);
-                    level.data.has(n, flag::FLAMMABLE)
+                    level.data().has(n, flag::FLAMMABLE)
                 })
         }
         Rule::Cactus => {
             for (dx, dz) in [(0, -1), (0, 1), (-1, 0), (1, 0)] {
                 let n = level.get(x + dx, y, z + dz);
-                if level.data.has(n, flag::SOLID) || level.data.has(n, flag::LAVA) {
+                if level.data().has(n, flag::SOLID) || level.data().has(n, flag::LAVA) {
                     return false;
                 }
             }
             let above = level.get(x, y + 1, z);
-            let above_kind = &level.data.reg.block_of(above).kind;
+            let above_kind = &level.data().reg.block_of(above).kind;
             (same_block(level, below_state, state)
                 || tag_has(level, "minecraft:supports_cactus", below_state))
                 && above_kind != "minecraft:liquid"

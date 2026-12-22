@@ -444,6 +444,25 @@ pub mod play {
         w.into_vec()
     }
 
+    /// Свет изменившихся секций чанка.
+    pub fn light_update(x: i32, z: i32, light: &Light) -> Vec<u8> {
+        let mut w = Writer::packet(id::LIGHT_UPDATE);
+        w.varint(x);
+        w.varint(z);
+        light.write(&mut w);
+        w.into_vec()
+    }
+
+    /// Звук и частицы события мира (`LevelEvent`); 2001: разрушение блока, `data` его состояние.
+    pub fn level_event(event: i32, position: (i32, i32, i32), data: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::LEVEL_EVENT);
+        w.i32(event);
+        w.position(position.0, position.1, position.2);
+        w.i32(data);
+        w.bool(false);
+        w.into_vec()
+    }
+
     pub fn block_update(position: (i32, i32, i32), state: u32) -> Vec<u8> {
         let mut w = Writer::packet(id::BLOCK_UPDATE);
         w.position(position.0, position.1, position.2);

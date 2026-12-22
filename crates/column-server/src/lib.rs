@@ -4,6 +4,7 @@
 mod chunk;
 mod connection;
 mod game;
+mod placement;
 mod registries;
 mod tracking;
 mod world;
@@ -17,9 +18,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use column_storage::{LevelInfo, WorldDir, WorldStore};
 use column_worldgen::data::DataDir;
+use column_worldgen::fxhash::FxHashMap;
 
 use crate::chunk::ChunkEncoder;
 use crate::connection::Event;
+use crate::placement::{BlockItem, Shapes};
 use crate::registries::Registries;
 use crate::world::World;
 
@@ -73,6 +76,9 @@ struct Shared {
     world: World,
     registries: Registries,
     encoder: ChunkEncoder,
+    /// Предметы, ставящие блоки, по номерам.
+    items: FxHashMap<i32, BlockItem>,
+    shapes: Shapes,
     online: AtomicUsize,
     connections: AtomicUsize,
 }
@@ -148,6 +154,10 @@ impl Server {
             None => None,
         };
         let encoder = ChunkEncoder::new(&world, &registries)?;
+        let items = placement::block_items(&world.data, &world.blocks, |name| {
+            registries.id("item", name)
+        })?;
+        let shapes = Shapes::load(&world.data, &world.blocks)?;
         let fail = |e: std::io::Error| format!("{}: {e}", config.address);
         let listener = TcpListener::bind(&config.address).map_err(fail)?;
         let address = listener.local_addr().map_err(fail)?;
@@ -162,6 +172,8 @@ impl Server {
                 world,
                 registries,
                 encoder,
+                items,
+                shapes,
                 online: AtomicUsize::new(0),
                 connections: AtomicUsize::new(0),
             }),

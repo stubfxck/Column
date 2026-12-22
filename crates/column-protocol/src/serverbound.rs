@@ -132,6 +132,19 @@ pub struct PlayerAction {
     pub sequence: i32,
 }
 
+/// Щелчок по блоку предметом (`ServerboundUseItemOnPacket`).
+pub struct UseItemOn {
+    /// 0: основная рука, 1: вторая.
+    pub hand: i32,
+    pub position: (i32, i32, i32),
+    /// Грань: down, up, north, south, west, east.
+    pub face: i32,
+    /// Точка щелчка относительно `position`.
+    pub cursor: [f32; 3],
+    pub inside: bool,
+    pub sequence: i32,
+}
+
 pub enum Play {
     AcceptTeleportation(i32),
     ChunkBatchReceived(f32),
@@ -148,6 +161,17 @@ pub enum Play {
     Chat(String),
     Command(String),
     Action(PlayerAction),
+    UseItemOn(UseItemOn),
+    /// Выбранная ячейка пояса.
+    SetCarriedItem(i16),
+    /// Предмет в ячейку инвентаря в творческом режиме; `None` очищает ячейку. Компоненты предмета
+    /// не разбираются.
+    SetCreativeSlot {
+        slot: i16,
+        item: Option<(i32, i32)>,
+    },
+    /// Нажатые клавиши (`Input`), бит 32: приседание.
+    PlayerInput(u8),
     Other(i32),
 }
 
@@ -191,6 +215,34 @@ pub fn play(packet: &[u8]) -> Result<Play> {
             face: r.u8()?,
             sequence: r.varint()?,
         }),
+        sb::USE_ITEM_ON => {
+            let hand = r.varint()?;
+            let position = r.position()?;
+            let face = r.varint()?;
+            let cursor = [r.f32()?, r.f32()?, r.f32()?];
+            let inside = r.bool()?;
+            let _world_border = r.bool()?;
+            Play::UseItemOn(UseItemOn {
+                hand,
+                position,
+                face,
+                cursor,
+                inside,
+                sequence: r.varint()?,
+            })
+        }
+        sb::SET_CARRIED_ITEM => Play::SetCarriedItem(r.i16()?),
+        sb::SET_CREATIVE_MODE_SLOT => {
+            let slot = r.i16()?;
+            let count = r.varint()?;
+            let item = if count > 0 {
+                Some((r.varint()?, count))
+            } else {
+                None
+            };
+            Play::SetCreativeSlot { slot, item }
+        }
+        sb::PLAYER_INPUT => Play::PlayerInput(r.u8()?),
         other => Play::Other(other),
     })
 }

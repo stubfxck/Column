@@ -119,6 +119,35 @@ impl Light {
         light
     }
 
+    /// Только секции из масок `sky_sections` и `block_sections` (бит i: секция i) для пакета
+    /// обновления света.
+    pub fn from_sections(sky: &[u8], block: &[u8], sky_sections: u64, block_sections: u64) -> Self {
+        let mut light = Self::default();
+        for (i, section) in sky.as_chunks::<4096>().0.iter().enumerate() {
+            if sky_sections >> i & 1 == 0 {
+                continue;
+            }
+            if section.iter().all(|&v| v == 0) {
+                set_bit(&mut light.empty_sky_mask, i);
+            } else {
+                set_bit(&mut light.sky_mask, i);
+                light.sky.push(light_layer(section));
+            }
+        }
+        for (i, section) in block.as_chunks::<4096>().0.iter().enumerate() {
+            if block_sections >> i & 1 == 0 {
+                continue;
+            }
+            if section.iter().all(|&v| v == 0) {
+                set_bit(&mut light.empty_block_mask, i);
+            } else {
+                set_bit(&mut light.block_mask, i);
+                light.block.push(light_layer(section));
+            }
+        }
+        light
+    }
+
     pub fn write(&self, w: &mut Writer) {
         w.long_array(&self.sky_mask);
         w.long_array(&self.block_mask);

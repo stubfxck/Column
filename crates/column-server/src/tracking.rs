@@ -92,6 +92,11 @@ impl Tracker {
         change
     }
 
+    /// Отправлен ли чанк клиенту.
+    pub fn has_sent(&self, pos: ChunkPos) -> bool {
+        self.sent.contains(&pos)
+    }
+
     /// Чанк построен: если игрок его видит и еще не получил, он встает в очередь.
     pub fn chunk_ready(&mut self, pos: ChunkPos) {
         if self.tracked.contains(&pos) && !self.sent.contains(&pos) {

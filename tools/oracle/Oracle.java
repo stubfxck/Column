@@ -565,6 +565,16 @@ public class Oracle {
          PacketCheck.run(Path.of(System.getenv("PACKETS")));
          return;
       }
+      if ("serverbound".equals(System.getenv("ORACLE_ONLY"))) {
+         ServerboundDump.run(dir.resolve("../../../column-protocol/tests/golden/serverbound.txt").normalize());
+         return;
+      }
+      if ("clicks".equals(System.getenv("ORACLE_ONLY"))) {
+         int cases = Integer.parseInt(System.getenv().getOrDefault("CASES", "20000"));
+         Path golden = dir.resolve("../../../column-server/tests/golden/clicks.txt").normalize();
+         ClickOracle.run(System.getenv("OUT") == null ? golden : Path.of(System.getenv("OUT")), cases);
+         return;
+      }
       if ("world".equals(System.getenv("ORACLE_ONLY"))) {
          WorldCheck.run(Path.of(System.getenv("WORLD")));
          return;

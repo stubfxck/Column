@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use super::FRandom;
-use super::level::{BlockData, FeatureLevel, Heightmap, flag};
+use super::level::{BlockData, BlockView, FeatureLevel, Heightmap, flag};
 use super::predicate::{BlockPredicate, block_table};
 use super::providers::IntProvider;
 use super::state_provider::StateProvider;
@@ -73,18 +73,18 @@ const HORIZONTAL: [(&str, (i32, i32, i32)); 4] = [
     ("west", (-1, 0, 0)),
 ];
 
-fn is_pale_carpet(level: &FeatureLevel, s: StateId) -> bool {
-    level.data.reg.block_of(s).kind == "minecraft:mossy_carpet"
+fn is_pale_carpet(level: &impl BlockView, s: StateId) -> bool {
+    level.data().reg.block_of(s).kind == "minecraft:mossy_carpet"
 }
 
 /// `MossyCarpetBlock.getUpdatedState`.
-pub(crate) fn mossy_updated_state(
-    level: &FeatureLevel,
+pub fn mossy_updated_state(
+    level: &impl BlockView,
     mut state: StateId,
     (x, y, z): Pos,
     create_sides: bool,
 ) -> StateId {
-    let reg = &level.data.reg;
+    let reg = &level.data().reg;
     let base = reg.property(state, "bottom") == Some("true");
     let create_sides = create_sides || base;
     let above = level.get(x, y + 1, z);
@@ -114,29 +114,34 @@ pub(crate) fn mossy_updated_state(
     state
 }
 
-pub(crate) fn mossy_has_faces(level: &FeatureLevel, s: StateId) -> bool {
-    let reg = &level.data.reg;
+pub fn mossy_has_faces(level: &impl BlockView, s: StateId) -> bool {
+    let reg = &level.data().reg;
     reg.property(s, "bottom") == Some("true")
         || HORIZONTAL
             .iter()
             .any(|(name, _)| reg.property(s, name) != Some("none"))
 }
 
-/// `MossyCarpetBlock.createTopperWithSideChance`; используется общий ГСЧ области.
-fn mossy_topper(level: &mut FeatureLevel, (x, y, z): Pos) -> StateId {
+/// `MossyCarpetBlock.createTopperWithSideChance`: верхняя часть над ковром у `(x, y, z)`, каждая
+/// сторона остается по броску `coin`. Воздух, если верхней части не нужно.
+pub fn mossy_topper(
+    level: &impl BlockView,
+    (x, y, z): Pos,
+    mut coin: impl FnMut() -> bool,
+) -> StateId {
     let above_pos = (x, y + 1, z);
     let previous = level.get(above_pos.0, above_pos.1, above_pos.2);
     let is_carpet = is_pale_carpet(level, previous);
-    let previous_base = level.data.reg.property(previous, "bottom") == Some("true");
-    let replaceable = level.data.has(previous, flag::REPLACEABLE);
+    let data = level.data();
+    let previous_base = data.reg.property(previous, "bottom") == Some("true");
+    let replaceable = data.has(previous, flag::REPLACEABLE);
     if (!is_carpet || !previous_base) && (is_carpet || replaceable) {
-        let reg = level.data.reg.clone();
+        let reg = &data.reg;
         let carpet = reg.default_state("minecraft:pale_moss_carpet").unwrap();
         let no_base = reg.with_property(carpet, "bottom", "false").unwrap();
         let mut above_state = mossy_updated_state(level, no_base, above_pos, true);
         for (name, _) in HORIZONTAL {
-            if reg.property(above_state, name) != Some("none") && !level.region_random().next_bool()
-            {
+            if reg.property(above_state, name) != Some("none") && !coin() {
                 above_state = reg.with_property(above_state, name, "none").unwrap();
             }
         }
@@ -144,7 +149,7 @@ fn mossy_topper(level: &mut FeatureLevel, (x, y, z): Pos) -> StateId {
             return above_state;
         }
     }
-    level.data.air
+    data.air
 }
 
 /// `MossyCarpetBlock.placeAt`.
@@ -156,7 +161,9 @@ fn place_mossy_carpet(level: &mut FeatureLevel, pos: Pos) {
         .unwrap();
     let adjusted = mossy_updated_state(level, carpet, pos, true);
     level.set(pos.0, pos.1, pos.2, adjusted);
-    let topper = mossy_topper(level, pos);
+    let mut random = level.region_random().clone();
+    let topper = mossy_topper(level, pos, || random.next_bool());
+    *level.region_random() = random;
     if !level.data.has(topper, flag::AIR) {
         level.set(pos.0, pos.1 + 1, pos.2, topper);
         let bottom = mossy_updated_state(level, adjusted, pos, true);

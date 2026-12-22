@@ -1,0 +1,208 @@
+//! Действия игрока с блоками: копание и установка в творческом режиме, рассылка изменений блоков и
+//! света тем, кто видит чанк.
+
+use std::sync::Arc;
+
+use column_protocol::chunk::Light;
+use column_protocol::clientbound::play;
+use column_protocol::serverbound::{PlayerAction, UseItemOn};
+use column_worldgen::blocks::StateId;
+use column_worldgen::features::survival::DIRECTIONS;
+use column_worldgen::service::{ChunkPos, ChunkService, Edited};
+
+use super::{Game, Player};
+use crate::chunk::CachedChunk;
+use crate::placement::{self, Pos};
+use crate::world::VERTICAL;
+
+/// Дальность действия в творческом режиме с запасом, как проверяет ваниль.
+const REACH: f64 = 5.0 + 1.0;
+const EYE_HEIGHT: f64 = 1.62;
+const SNEAK_EYE_HEIGHT: f64 = 1.27;
+/// Ячейки инвентаря: пояс и вторая рука.
+pub(super) const HOTBAR: usize = 36;
+pub(super) const OFFHAND: usize = 45;
+/// `LevelEvent`: звук и частицы разрушения блока.
+const BLOCK_BROKEN: i32 = 2001;
+
+fn chunk_of_block(pos: Pos) -> ChunkPos {
+    (pos.0 >> 4, pos.2 >> 4)
+}
+
+fn in_height(pos: Pos) -> bool {
+    pos.1 >= VERTICAL.min_y && pos.1 < VERTICAL.min_y + VERTICAL.height
+}
+
+/// Дотягивается ли игрок до клетки: расстояние от глаз до куба блока.
+fn in_reach(player: &Player, pos: Pos) -> bool {
+    let [x, y, z] = player.position;
+    let eye_height = if player.sneaking {
+        SNEAK_EYE_HEIGHT
+    } else {
+        EYE_HEIGHT
+    };
+    let distance: f64 = [(x, pos.0), (y + eye_height, pos.1), (z, pos.2)]
+        .into_iter()
+        .map(|(eye, block)| {
+            let low = f64::from(block);
+            let gap = (low - eye).max(eye - low - 1.0).max(0.0);
+            gap * gap
+        })
+        .sum();
+    distance < REACH * REACH
+}
+
+impl Game<'_> {
+    pub(super) fn dig(&mut self, id: u64, action: PlayerAction, service: &ChunkService) {
+        let pos = action.position;
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        // 0: начал копать (в творческом блок ломается сразу), 2: закончил.
+        let breaking = action.action == 0 || action.action == 2;
+        if breaking && player.teleport.is_none() && in_height(pos) && in_reach(player, pos) {
+            let data = &self.shared.world.blocks;
+            let random = &mut self.random;
+            let result = service.edit(chunk_of_block(pos), |view| {
+                placement::dig(data, view, pos, random)
+            });
+            if let Some((Some(old), edited)) = result {
+                self.publish(edited);
+                let event = play::level_event(BLOCK_BROKEN, pos, i32::from(old));
+                self.send_to_viewers(chunk_of_block(pos), &event, Some(id));
+            }
+        }
+        if breaking {
+            self.resend(id, pos);
+        }
+        if let Some(player) = self.players.get(&id) {
+            player.out.packet(play::block_changed_ack(action.sequence));
+        }
+    }
+
+    pub(super) fn use_item_on(&mut self, id: u64, click: UseItemOn, service: &ChunkService) {
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        let pos = click.position;
+        let face = usize::try_from(click.face)
+            .ok()
+            .and_then(|f| DIRECTIONS.get(f).copied());
+        let valid = face.is_some()
+            && click
+                .cursor
+                .iter()
+                .all(|&c| (f64::from(c) - 0.5).abs() < 1.000_000_1)
+            && player.teleport.is_none()
+            && in_height(pos)
+            && in_reach(player, pos);
+        if let Some(face) = face {
+            if valid {
+                self.click(id, &click, face, service);
+            }
+            // Клиент уже нарисовал результат по своему предсказанию: вернуть ему настоящее.
+            self.resend(id, pos);
+            self.resend(id, placement::offset(pos, face));
+        }
+        if let Some(player) = self.players.get(&id) {
+            player.out.packet(play::block_changed_ack(click.sequence));
+        }
+    }
+
+    /// Щелчок по блоку руками игрока: собирает, что в них, и правит чанки.
+    fn click(&mut self, id: u64, click: &UseItemOn, face: Pos, service: &ChunkService) {
+        let player = &self.players[&id];
+        let slot = match click.hand {
+            0 => HOTBAR + player.held,
+            _ => OFFHAND,
+        };
+        let item =
+            player.inventory[slot].and_then(|(item, _)| self.shared.items.get(&item).copied());
+        let use_ = placement::Click {
+            pos: click.position,
+            face,
+            cursor: click.cursor,
+            yaw: player.rotation.0,
+            pitch: player.rotation.1,
+            sneaking: player.sneaking,
+            holding: player.inventory[HOTBAR + player.held].is_some()
+                || player.inventory[OFFHAND].is_some(),
+        };
+        let data = &self.shared.world.blocks;
+        let shapes = &self.shared.shapes;
+        let players = &self.players;
+        let random = &mut self.random;
+        // Блоку мешает любой игрок, чья коробка пересекает его коллизию.
+        let blocked = |state: StateId, at: Pos| {
+            players.values().any(|p| {
+                let [x, y, z] = p.position;
+                let height = if p.sneaking { 1.5 } else { 1.8 };
+                shapes.intersects(
+                    state,
+                    at,
+                    [x - 0.3, y, z - 0.3],
+                    [x + 0.3, y + height, z + 0.3],
+                )
+            })
+        };
+        let center = chunk_of_block(placement::offset(click.position, face));
+        let result = service.edit(center, |view| {
+            placement::use_on(data, view, item, &use_, blocked, random);
+        });
+        if let Some(((), edited)) = result {
+            self.publish(edited);
+        }
+    }
+
+    /// Рассылает изменения тем, кто видит чанки, и обновляет кадры чанков.
+    fn publish(&mut self, edited: Edited) {
+        for full in edited.chunks {
+            if let Some(slot) = self.slots.get_mut(&full.pos)
+                && slot.chunk.is_some()
+            {
+                slot.chunk = Some(Arc::new(CachedChunk::new(full)));
+            }
+        }
+        for (pos, state) in edited.blocks {
+            let packet = play::block_update(pos, u32::from(state));
+            self.send_to_viewers(chunk_of_block(pos), &packet, None);
+        }
+        for (pos, sections) in edited.light {
+            let Some(chunk) = self.slots.get(&pos).and_then(|s| s.chunk.clone()) else {
+                continue;
+            };
+            let light = &chunk.full.light;
+            let part = Light::from_sections(&light.sky, &light.block, sections.sky, sections.block);
+            let packet = play::light_update(pos.0, pos.1, &part);
+            self.send_to_viewers(pos, &packet, None);
+        }
+    }
+
+    /// Пакет всем, кто уже получил этот чанк, кроме `except`.
+    fn send_to_viewers(&self, chunk: ChunkPos, packet: &[u8], except: Option<u64>) {
+        for (&id, player) in &self.players {
+            if Some(id) != except && player.tracker.has_sent(chunk) {
+                player.out.packet(packet.to_vec());
+            }
+        }
+    }
+
+    /// Отправляет игроку блок, что стоит сейчас в клетке.
+    fn resend(&self, id: u64, pos: Pos) {
+        let chunk = chunk_of_block(pos);
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        if !in_height(pos) || !player.tracker.has_sent(chunk) {
+            return;
+        }
+        let Some(cached) = self.slots.get(&chunk).and_then(|s| s.chunk.as_ref()) else {
+            return;
+        };
+        let index = (((pos.1 - VERTICAL.min_y) as usize) << 8)
+            | (((pos.2 & 15) as usize) << 4)
+            | (pos.0 & 15) as usize;
+        let state = cached.full.chunk.blocks[index];
+        player.out.packet(play::block_update(pos, u32::from(state)));
+    }
+}

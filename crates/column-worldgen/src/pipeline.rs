@@ -167,7 +167,7 @@ impl<'a> Pipeline<'a> {
         chunks
     }
 
-    fn gather_light<'c>(&self, chunks: impl Iterator<Item = &'c ChunkData>) -> Region {
+    pub(crate) fn gather_light<'c>(&self, chunks: impl Iterator<Item = &'c ChunkData>) -> Region {
         let blocks: Vec<&[u16]> = chunks.map(|c| c.blocks.as_slice()).collect();
         Region::gather(self.blocks, &blocks, self.vert.height)
     }
@@ -294,7 +294,7 @@ impl<'a> Pipeline<'a> {
 }
 
 /// 3×3 вокруг центра в порядке `FeatureLevel` (z снаружи, x внутри).
-fn footprint(cx: i32, cz: i32) -> Vec<(i32, i32)> {
+pub(crate) fn footprint(cx: i32, cz: i32) -> Vec<(i32, i32)> {
     (-1..=1)
         .flat_map(|dz| (-1..=1).map(move |dx| (cx + dx, cz + dz)))
         .collect()

@@ -22,6 +22,7 @@ pub mod noise_chunk;
 pub mod overworld_biomes;
 pub mod pipeline;
 pub mod random;
+pub mod service;
 mod sha256;
 pub mod simplex;
 pub mod spline;

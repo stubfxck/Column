@@ -86,7 +86,7 @@ impl<'a> Pipeline<'a> {
 
     pub fn pre_features_with(&self, generator: Option<&Generator>, x: i32, z: i32) -> ChunkData {
         let started = Instant::now();
-        let mut blocks = vec![0u16; 384 * 256];
+        let mut blocks = vec![0u16; self.vert.height as usize * 256];
         let mut noise = NoiseChunk::new(self.world, x, z);
         if let (Some((world, _)), Some(generator)) = (self.structures, generator) {
             noise = noise.with_beardifier(world.beardifier(generator, x, z));

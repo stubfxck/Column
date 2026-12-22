@@ -9,7 +9,7 @@ use column_worldgen::biome_source::MultiNoiseBiomes;
 use column_worldgen::carver::Carvers;
 use column_worldgen::data::DataDir;
 use column_worldgen::features::Decorator;
-use column_worldgen::features::level::{BlockData, ChunkData};
+use column_worldgen::features::level::{BlockData, ChunkData, flag};
 use column_worldgen::features::providers::Vertical;
 use column_worldgen::noise_chunk::WorldNoise;
 use column_worldgen::pipeline::Pipeline;
@@ -18,15 +18,21 @@ use column_worldgen::structure::world::StructureWorld;
 use column_worldgen::surface::SurfaceWorld;
 
 fn hashes(data: &BlockData, blocks: &[u16], names: &mut [i64]) -> Vec<i64> {
+    let air = data.reg.default_state("minecraft:air").unwrap();
     let mut out = vec![0i64; blocks.len() >> 12];
-    for (idx, &b) in blocks.iter().enumerate() {
-        if names[b as usize] == 0 {
-            names[b as usize] = java_string_hash(&data.reg.format_state(b)) as i64;
+    for (section, cells) in blocks.chunks(4096).enumerate() {
+        // `ProtoChunk.getBlockState` отдает обычный воздух, пока в секции нет ничего кроме воздуха
+        let empty = cells.iter().all(|&b| data.has(b, flag::AIR));
+        for (idx, &b) in cells.iter().enumerate() {
+            let b = if empty { air } else { b };
+            if names[b as usize] == 0 {
+                names[b as usize] = java_string_hash(&data.reg.format_state(b)) as i64;
+            }
+            let term = names[b as usize]
+                .wrapping_mul((idx as i64) * 2 + 1)
+                .wrapping_mul(0x9E3779B97F4A7C15u64 as i64);
+            out[section] = out[section].wrapping_add(term);
         }
-        let term = names[b as usize]
-            .wrapping_mul(((idx & 0xFFF) as i64) * 2 + 1)
-            .wrapping_mul(0x9E3779B97F4A7C15u64 as i64);
-        out[idx >> 12] = out[idx >> 12].wrapping_add(term);
     }
     out
 }
@@ -65,7 +71,6 @@ fn placement_matches_vanilla() {
 }
 
 #[test]
-#[ignore = "расхождение до стадии features: разобрать (борода или рельеф у структур Нижнего мира)"]
 fn nether_placement_matches_vanilla() {
     check_placement(
         "minecraft:nether",

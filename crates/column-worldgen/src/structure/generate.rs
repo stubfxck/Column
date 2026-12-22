@@ -249,6 +249,20 @@ impl<'a> GenContext<'a> {
         self.chunk_z * 16
     }
 
+    /// `getLowestYIn5by5BoxOffset7Blocks`: начало особняка и города Края. Ниже 60 они не
+    /// ставятся.
+    pub fn start_on_five_by_five(&self, rotation: Rotation) -> Option<(i32, i32, i32)> {
+        let (size_x, size_z) = match rotation {
+            Rotation::None => (5, 5),
+            Rotation::Clockwise90 => (-5, 5),
+            Rotation::Clockwise180 => (-5, -5),
+            Rotation::Counterclockwise90 => (5, -5),
+        };
+        let (x, z) = (self.min_block_x() + 7, self.min_block_z() + 7);
+        let y = self.lowest_y_at(x, z, size_x, size_z);
+        (y >= 60).then_some((x, y, z))
+    }
+
     /// `Structure.getLowestY` от угла чанка.
     pub fn lowest_y(&self, size_x: i32, size_z: i32) -> i32 {
         self.lowest_y_at(self.min_block_x(), self.min_block_z(), size_x, size_z)
@@ -346,6 +360,7 @@ pub enum Kind {
     OceanMonument(BTreeSet<String>),
     Jigsaw(Box<super::jigsaw::Params>),
     WoodlandMansion,
+    EndCity,
     Stronghold,
     Mineshaft {
         mesa: bool,
@@ -388,6 +403,7 @@ impl Structure {
             "minecraft:swamp_hut" => Kind::SwampHut,
             "minecraft:igloo" => Kind::Igloo,
             "minecraft:woodland_mansion" => Kind::WoodlandMansion,
+            "minecraft:end_city" => Kind::EndCity,
             "minecraft:ocean_monument" => Kind::OceanMonument(biome_set(
                 data,
                 &Value::String("#minecraft:required_ocean_monument_surrounding".into()),
@@ -532,6 +548,7 @@ impl Structure {
             Kind::RuinedPortal { setups } => find_ruined_portal(ctx, setups),
             Kind::Mineshaft { mesa } => Some(find_mineshaft(ctx, *mesa)),
             Kind::WoodlandMansion => super::mansion::find_generation_point(ctx),
+            Kind::EndCity => super::end_city::find_generation_point(ctx),
             Kind::Jigsaw(params) => super::jigsaw::find_generation_point(ctx, params),
             Kind::Stronghold => Some(Stub {
                 position: (ctx.min_block_x(), 0, ctx.min_block_z()),

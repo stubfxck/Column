@@ -72,8 +72,13 @@ impl Rotation {
         }
     }
 
+    /// Сначала этот поворот, потом `other` (`Rotation.getRotated`).
+    pub fn turned(self, other: Rotation) -> Rotation {
+        Self::ALL[(self.steps() + other.steps()) % 4]
+    }
+
     /// `StructureTemplate.transform` с пивотом в нуле и без зеркала.
-    fn transform(self, p: Pos) -> Pos {
+    pub(crate) fn transform(self, p: Pos) -> Pos {
         let (x, z) = self.rotate_xz((p.0, p.2));
         (x, p.1, z)
     }

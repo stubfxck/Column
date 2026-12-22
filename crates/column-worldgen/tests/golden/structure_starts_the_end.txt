@@ -1,0 +1,144 @@
+radius : 128
+fgrid 0 minecraft:ancient_city : 36 6
+fgrid 0 minecraft:bastion_remnant : 36 6
+fgrid 0 minecraft:buried_treasure : 36 2
+fgrid 0 minecraft:desert_pyramid : 36 2
+fgrid 0 minecraft:end_city : 36 6
+fgrid 0 minecraft:fortress : 36 6
+fgrid 0 minecraft:igloo : 36 2
+fgrid 0 minecraft:jungle_pyramid : 36 2
+fgrid 0 minecraft:mansion : 36 2
+fgrid 0 minecraft:mineshaft : 36 6
+fgrid 0 minecraft:mineshaft_mesa : 36 6
+fgrid 0 minecraft:monument : 36 2
+fgrid 0 minecraft:nether_fossil : 36 2
+fgrid 0 minecraft:ocean_ruin_cold : 36 2
+fgrid 0 minecraft:ocean_ruin_warm : 36 2
+fgrid 0 minecraft:pillager_outpost : 36 6
+fgrid 0 minecraft:ruined_portal : 36 2
+fgrid 0 minecraft:ruined_portal_desert : 36 2
+fgrid 0 minecraft:ruined_portal_jungle : 36 2
+fgrid 0 minecraft:ruined_portal_mountain : 36 2
+fgrid 0 minecraft:ruined_portal_nether : 36 2
+fgrid 0 minecraft:ruined_portal_ocean : 36 2
+fgrid 0 minecraft:ruined_portal_swamp : 36 2
+fgrid 0 minecraft:shipwreck : 36 2
+fgrid 0 minecraft:shipwreck_beached : 36 2
+fgrid 0 minecraft:stronghold : 36 6
+fgrid 0 minecraft:swamp_hut : 36 2
+fgrid 0 minecraft:trail_ruins : 36 6
+fgrid 0 minecraft:trial_chambers : 36 6
+fgrid 0 minecraft:village_desert : 36 6
+fgrid 0 minecraft:village_plains : 36 6
+fgrid 0 minecraft:village_savanna : 36 6
+fgrid 0 minecraft:village_snowy : 36 6
+fgrid 0 minecraft:village_taiga : 36 6
+start 0 -94 -100 minecraft:end_city : -1539 62 -1609 -1493 170 -1547 62 -6465738997772107285
+start 0 -77 -79 minecraft:end_city : -1237 64 -1269 -1220 109 -1253 11 7313905904987224814
+start 0 -76 -37 minecraft:end_city : -1212 60 -597 -1158 101 -582 19 -6205385006565511833
+start 0 26 -120 minecraft:end_city : 396 62 -2036 426 148 -1910 48 -5050991843172517788
+start 0 61 121 minecraft:end_city : 950 60 1884 1048 168 1985 127 4929798357060576561
+start 0 84 100 minecraft:end_city : 1347 60 1602 1363 101 1619 10 8052729638507144975
+start 0 86 64 minecraft:end_city : 1379 61 1019 1395 110 1036 12 504931453051148367
+start 0 101 -59 minecraft:end_city : 1620 60 -950 1664 129 -934 27 -5669120745958142731
+start 0 106 127 minecraft:end_city : 1676 62 1992 1737 158 2131 74 -8059591584258116598
+start 0 107 -74 minecraft:end_city : 1687 60 -1218 1749 136 -1172 43 5624172422325343868
+start 0 124 -118 minecraft:end_city : 1962 60 -1917 2084 140 -1852 47 4565627969241708035
+fgrid 12345 minecraft:ancient_city : 36 6
+fgrid 12345 minecraft:bastion_remnant : 36 6
+fgrid 12345 minecraft:buried_treasure : 36 2
+fgrid 12345 minecraft:desert_pyramid : 36 2
+fgrid 12345 minecraft:end_city : 36 6
+fgrid 12345 minecraft:fortress : 36 6
+fgrid 12345 minecraft:igloo : 36 2
+fgrid 12345 minecraft:jungle_pyramid : 36 2
+fgrid 12345 minecraft:mansion : 36 2
+fgrid 12345 minecraft:mineshaft : 36 6
+fgrid 12345 minecraft:mineshaft_mesa : 36 6
+fgrid 12345 minecraft:monument : 36 2
+fgrid 12345 minecraft:nether_fossil : 36 2
+fgrid 12345 minecraft:ocean_ruin_cold : 36 2
+fgrid 12345 minecraft:ocean_ruin_warm : 36 2
+fgrid 12345 minecraft:pillager_outpost : 36 6
+fgrid 12345 minecraft:ruined_portal : 36 2
+fgrid 12345 minecraft:ruined_portal_desert : 36 2
+fgrid 12345 minecraft:ruined_portal_jungle : 36 2
+fgrid 12345 minecraft:ruined_portal_mountain : 36 2
+fgrid 12345 minecraft:ruined_portal_nether : 36 2
+fgrid 12345 minecraft:ruined_portal_ocean : 36 2
+fgrid 12345 minecraft:ruined_portal_swamp : 36 2
+fgrid 12345 minecraft:shipwreck : 36 2
+fgrid 12345 minecraft:shipwreck_beached : 36 2
+fgrid 12345 minecraft:stronghold : 36 6
+fgrid 12345 minecraft:swamp_hut : 36 2
+fgrid 12345 minecraft:trail_ruins : 36 6
+fgrid 12345 minecraft:trial_chambers : 36 6
+fgrid 12345 minecraft:village_desert : 36 6
+fgrid 12345 minecraft:village_plains : 36 6
+fgrid 12345 minecraft:village_savanna : 36 6
+fgrid 12345 minecraft:village_snowy : 36 6
+fgrid 12345 minecraft:village_taiga : 36 6
+start 12345 -117 -78 minecraft:end_city : -1906 60 -1322 -1833 168 -1204 126 1882055141311468229
+start 12345 -117 -35 minecraft:end_city : -1869 63 -556 -1853 124 -516 23 8482041061022086944
+start 12345 -117 103 minecraft:end_city : -1870 60 1609 -1790 172 1691 98 -589927361516665018
+start 12345 -100 8 minecraft:end_city : -1628 61 129 -1472 159 179 97 4491704844807244906
+start 12345 -98 -94 minecraft:end_city : -1564 62 -1500 -1531 90 -1485 14 -627909381190025791
+start 12345 -98 41 minecraft:end_city : -1679 61 630 -1549 147 676 58 -5149492618626649405
+start 12345 -34 125 minecraft:end_city : -549 61 1995 -534 97 2010 10 -5876259753547463128
+start 12345 -16 83 minecraft:end_city : -300 62 1276 -157 160 1374 129 2037728333613194198
+start 12345 -15 -76 minecraft:end_city : -245 61 -1221 -228 110 -1204 12 572151517790882495
+start 12345 25 123 minecraft:end_city : 316 60 1933 411 160 1998 68 4782345561865876835
+start 12345 44 -76 minecraft:end_city : 670 64 -1290 746 138 -1204 37 -6148443130379139880
+start 12345 62 24 minecraft:end_city : 994 61 386 1011 106 403 11 -2532995539875653756
+start 12345 67 44 minecraft:end_city : 1000 61 666 1109 169 746 91 1997147025366667003
+start 12345 83 61 minecraft:end_city : 1323 61 980 1338 97 995 10 -5052362549720578128
+start 12345 122 64 minecraft:end_city : 1953 60 915 2001 158 1063 53 8335496850170347284
+start 12345 122 101 minecraft:end_city : 1955 62 1611 1971 103 1627 10 1292712877990679103
+start 12345 127 -17 minecraft:end_city : 1997 62 -327 2078 156 -212 99 -2042924721125971515
+fgrid -987654321 minecraft:ancient_city : 36 6
+fgrid -987654321 minecraft:bastion_remnant : 36 6
+fgrid -987654321 minecraft:buried_treasure : 36 2
+fgrid -987654321 minecraft:desert_pyramid : 36 2
+fgrid -987654321 minecraft:end_city : 36 6
+fgrid -987654321 minecraft:fortress : 36 6
+fgrid -987654321 minecraft:igloo : 36 2
+fgrid -987654321 minecraft:jungle_pyramid : 36 2
+fgrid -987654321 minecraft:mansion : 36 2
+fgrid -987654321 minecraft:mineshaft : 36 6
+fgrid -987654321 minecraft:mineshaft_mesa : 36 6
+fgrid -987654321 minecraft:monument : 36 2
+fgrid -987654321 minecraft:nether_fossil : 36 2
+fgrid -987654321 minecraft:ocean_ruin_cold : 36 2
+fgrid -987654321 minecraft:ocean_ruin_warm : 36 2
+fgrid -987654321 minecraft:pillager_outpost : 36 6
+fgrid -987654321 minecraft:ruined_portal : 36 2
+fgrid -987654321 minecraft:ruined_portal_desert : 36 2
+fgrid -987654321 minecraft:ruined_portal_jungle : 36 2
+fgrid -987654321 minecraft:ruined_portal_mountain : 36 2
+fgrid -987654321 minecraft:ruined_portal_nether : 36 2
+fgrid -987654321 minecraft:ruined_portal_ocean : 36 2
+fgrid -987654321 minecraft:ruined_portal_swamp : 36 2
+fgrid -987654321 minecraft:shipwreck : 36 2
+fgrid -987654321 minecraft:shipwreck_beached : 36 2
+fgrid -987654321 minecraft:stronghold : 36 6
+fgrid -987654321 minecraft:swamp_hut : 36 2
+fgrid -987654321 minecraft:trail_ruins : 36 6
+fgrid -987654321 minecraft:trial_chambers : 36 6
+fgrid -987654321 minecraft:village_desert : 36 6
+fgrid -987654321 minecraft:village_plains : 36 6
+fgrid -987654321 minecraft:village_savanna : 36 6
+fgrid -987654321 minecraft:village_snowy : 36 6
+fgrid -987654321 minecraft:village_taiga : 36 6
+start -987654321 -96 -96 minecraft:end_city : -1565 63 -1560 -1506 131 -1493 66 -1617308925684948067
+start -987654321 -95 125 minecraft:end_city : -1517 62 2003 -1501 103 2019 10 -7777663181988828065
+start -987654321 -77 -57 minecraft:end_city : -1313 60 -936 -1172 156 -841 81 3823371636543824540
+start -987654321 -19 -93 minecraft:end_city : -309 61 -1493 -292 102 -1476 10 7063625144115353151
+start -987654321 2 85 minecraft:end_city : -16 61 1285 51 149 1379 60 1356232051946328464
+start -987654321 22 -113 minecraft:end_city : 331 61 -1843 393 147 -1699 105 -1241188705702709486
+start -987654321 23 68 minecraft:end_city : 363 60 1083 378 88 1098 8 1996145303870789704
+start -987654321 25 105 minecraft:end_city : 404 60 1667 419 92 1699 15 6594507613728208620
+start -987654321 42 -113 minecraft:end_city : 667 61 -1805 776 111 -1789 17 7869633634474113309
+start -987654321 47 -56 minecraft:end_city : 728 61 -892 763 113 -797 28 2752686133695603493
+start -987654321 65 7 minecraft:end_city : 1013 60 70 1091 160 168 102 633948150449686905
+start -987654321 86 -96 minecraft:end_city : 1378 61 -1533 1395 102 -1517 10 9128281650588197739
+start -987654321 125 -55 minecraft:end_city : 1976 60 -885 2042 96 -870 27 -647519298773377976

@@ -115,6 +115,10 @@ pub enum TemplateExtra {
     None,
     Igloo,
     NetherFossil,
+    /// Часть города Края: пишет ли она воздух из шаблона поверх мира.
+    EndCity {
+        overwrite: bool,
+    },
     Shipwreck {
         beached: bool,
         height_adjusted: bool,

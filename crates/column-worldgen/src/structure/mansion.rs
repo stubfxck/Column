@@ -1078,22 +1078,7 @@ impl<R: Random> Placer<'_, R> {
 /// `WoodlandMansionStructure.findGenerationPoint`.
 pub fn find_generation_point(ctx: &mut GenContext) -> Option<Stub> {
     let rotation = Rotation::random(&mut ctx.random);
-    let (mut offset_x, mut offset_z) = (5, 5);
-    match rotation {
-        Rotation::Clockwise90 => offset_x = -5,
-        Rotation::Clockwise180 => {
-            offset_x = -5;
-            offset_z = -5;
-        }
-        Rotation::Counterclockwise90 => offset_z = -5,
-        Rotation::None => {}
-    }
-    let (block_x, block_z) = (ctx.min_block_x() + 7, ctx.min_block_z() + 7);
-    let y = ctx.lowest_y_at(block_x, block_z, offset_x, offset_z);
-    if y < 60 {
-        return None;
-    }
-    let start = (block_x, y, block_z);
+    let start = ctx.start_on_five_by_five(rotation)?;
     Some(Stub {
         position: start,
         build: Box::new(move |ctx, out| {

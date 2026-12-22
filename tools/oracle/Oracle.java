@@ -523,7 +523,8 @@ public class Oracle {
 
    /** Только эталон структур (`ORACLE_ONLY=structures`). */
    static void structuresOnly(Path dir) throws IOException {
-      boolean skipPlacement = System.getenv("STRUCT_ONLY") != null;
+      // structures.txt только по верхнему миру: другие измерения дают лишь старты
+      boolean skipPlacement = System.getenv("STRUCT_ONLY") != null || System.getenv("STRUCT_DIM") != null;
       if (!skipPlacement) {
          StructureOracle.placements((head, values) -> {
             List<Long> list = new ArrayList<>();

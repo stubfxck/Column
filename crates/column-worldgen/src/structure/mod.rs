@@ -2,6 +2,7 @@
 
 pub mod bbox;
 pub mod beardifier;
+pub mod end_city;
 pub mod generate;
 pub mod jigsaw;
 pub mod mansion;

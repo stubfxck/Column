@@ -1,0 +1,10 @@
+[package]
+name = "column-nbt"
+description = "Column: чтение и запись NBT"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }

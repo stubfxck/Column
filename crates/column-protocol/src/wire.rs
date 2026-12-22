@@ -1,0 +1,289 @@
+//! Примитивы провода: целые в big-endian, `VarInt`, строки, `UUID`, позиции блоков, NBT.
+
+use column_nbt::Tag;
+
+use crate::Result;
+
+/// Пишет один пакет: номер и тело.
+#[derive(Default)]
+pub struct Writer {
+    buf: Vec<u8>,
+}
+
+impl Writer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Пакет с номером `id`.
+    pub fn packet(id: i32) -> Self {
+        let mut w = Self::new();
+        w.varint(id);
+        w
+    }
+
+    pub fn into_vec(self) -> Vec<u8> {
+        self.buf
+    }
+
+    pub fn len(&self) -> usize {
+        self.buf.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.buf.is_empty()
+    }
+
+    pub fn u8(&mut self, v: u8) {
+        self.buf.push(v);
+    }
+
+    pub fn i8(&mut self, v: i8) {
+        self.buf.push(v as u8);
+    }
+
+    pub fn bool(&mut self, v: bool) {
+        self.buf.push(u8::from(v));
+    }
+
+    pub fn u16(&mut self, v: u16) {
+        self.bytes(&v.to_be_bytes());
+    }
+
+    pub fn i16(&mut self, v: i16) {
+        self.bytes(&v.to_be_bytes());
+    }
+
+    pub fn i32(&mut self, v: i32) {
+        self.bytes(&v.to_be_bytes());
+    }
+
+    pub fn i64(&mut self, v: i64) {
+        self.bytes(&v.to_be_bytes());
+    }
+
+    pub fn f32(&mut self, v: f32) {
+        self.bytes(&v.to_bits().to_be_bytes());
+    }
+
+    pub fn f64(&mut self, v: f64) {
+        self.bytes(&v.to_bits().to_be_bytes());
+    }
+
+    pub fn bytes(&mut self, v: &[u8]) {
+        self.buf.extend_from_slice(v);
+    }
+
+    pub fn varint(&mut self, v: i32) {
+        write_varint(&mut self.buf, v);
+    }
+
+    pub fn varlong(&mut self, v: i64) {
+        let mut v = v as u64;
+        loop {
+            if v < 0x80 {
+                self.buf.push(v as u8);
+                return;
+            }
+            self.buf.push(v as u8 | 0x80);
+            v >>= 7;
+        }
+    }
+
+    /// Длина и байты.
+    pub fn byte_array(&mut self, v: &[u8]) {
+        self.varint(v.len() as i32);
+        self.bytes(v);
+    }
+
+    pub fn string(&mut self, v: &str) {
+        self.byte_array(v.as_bytes());
+    }
+
+    pub fn uuid(&mut self, v: u128) {
+        self.bytes(&v.to_be_bytes());
+    }
+
+    /// Длина и длинные целые (`writeLongArray`, `writeBitSet`).
+    pub fn long_array(&mut self, v: &[i64]) {
+        self.varint(v.len() as i32);
+        for &x in v {
+            self.i64(x);
+        }
+    }
+
+    pub fn position(&mut self, x: i32, y: i32, z: i32) {
+        self.i64(pack_position(x, y, z));
+    }
+
+    pub fn nbt(&mut self, tag: &Tag) {
+        column_nbt::write_network(tag, &mut self.buf);
+    }
+
+    /// Текст компонента чата: строка NBT читается клиентом как обычный текст.
+    pub fn text(&mut self, text: &str) {
+        self.nbt(&Tag::String(text.to_string()));
+    }
+}
+
+pub fn write_varint(buf: &mut Vec<u8>, v: i32) {
+    let mut v = v as u32;
+    loop {
+        if v < 0x80 {
+            buf.push(v as u8);
+            return;
+        }
+        buf.push(v as u8 | 0x80);
+        v >>= 7;
+    }
+}
+
+/// Позиция блока одним числом: `x` 26 бит, `z` 26 бит, `y` 12 бит.
+pub fn pack_position(x: i32, y: i32, z: i32) -> i64 {
+    ((i64::from(x) & 0x3FF_FFFF) << 38)
+        | ((i64::from(z) & 0x3FF_FFFF) << 12)
+        | (i64::from(y) & 0xFFF)
+}
+
+pub fn unpack_position(v: i64) -> (i32, i32, i32) {
+    let x = (v >> 38) as i32;
+    let y = (v << 52 >> 52) as i32;
+    let z = (v << 26 >> 38) as i32;
+    (x, y, z)
+}
+
+/// Читает тело пакета.
+pub struct Reader<'a> {
+    data: &'a [u8],
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(data: &'a [u8]) -> Self {
+        Self { data }
+    }
+
+    pub fn remaining(&self) -> usize {
+        self.data.len()
+    }
+
+    pub fn take(&mut self, n: usize) -> Result<&'a [u8]> {
+        if n > self.data.len() {
+            return Err(format!(
+                "пакет оборван: нужно {n} байт, есть {}",
+                self.data.len()
+            ));
+        }
+        let (head, tail) = self.data.split_at(n);
+        self.data = tail;
+        Ok(head)
+    }
+
+    fn array<const N: usize>(&mut self) -> Result<[u8; N]> {
+        Ok(self.take(N)?.try_into().expect("длина проверена"))
+    }
+
+    pub fn u8(&mut self) -> Result<u8> {
+        Ok(self.array::<1>()?[0])
+    }
+
+    pub fn i8(&mut self) -> Result<i8> {
+        Ok(self.u8()? as i8)
+    }
+
+    pub fn bool(&mut self) -> Result<bool> {
+        Ok(self.u8()? != 0)
+    }
+
+    pub fn u16(&mut self) -> Result<u16> {
+        Ok(u16::from_be_bytes(self.array()?))
+    }
+
+    pub fn i16(&mut self) -> Result<i16> {
+        Ok(i16::from_be_bytes(self.array()?))
+    }
+
+    pub fn i32(&mut self) -> Result<i32> {
+        Ok(i32::from_be_bytes(self.array()?))
+    }
+
+    pub fn i64(&mut self) -> Result<i64> {
+        Ok(i64::from_be_bytes(self.array()?))
+    }
+
+    pub fn f32(&mut self) -> Result<f32> {
+        Ok(f32::from_bits(u32::from_be_bytes(self.array()?)))
+    }
+
+    pub fn f64(&mut self) -> Result<f64> {
+        Ok(f64::from_bits(u64::from_be_bytes(self.array()?)))
+    }
+
+    pub fn varint(&mut self) -> Result<i32> {
+        let mut v = 0u32;
+        for i in 0..5 {
+            let b = self.u8()?;
+            v |= u32::from(b & 0x7F) << (7 * i);
+            if b & 0x80 == 0 {
+                return Ok(v as i32);
+            }
+        }
+        Err("VarInt длиннее пяти байт".into())
+    }
+
+    /// Строка не длиннее `max` символов.
+    pub fn string(&mut self, max: usize) -> Result<String> {
+        let len = usize::try_from(self.varint()?).map_err(|_| "отрицательная длина строки")?;
+        if len > max * 3 {
+            return Err(format!("строка длиннее {max} символов"));
+        }
+        let s = std::str::from_utf8(self.take(len)?).map_err(|_| "строка не в UTF-8")?;
+        if s.encode_utf16().count() > max {
+            return Err(format!("строка длиннее {max} символов"));
+        }
+        Ok(s.to_string())
+    }
+
+    pub fn uuid(&mut self) -> Result<u128> {
+        Ok(u128::from_be_bytes(self.array()?))
+    }
+
+    pub fn position(&mut self) -> Result<(i32, i32, i32)> {
+        Ok(unpack_position(self.i64()?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn varint_round_trip() {
+        for v in [
+            0,
+            1,
+            127,
+            128,
+            255,
+            25565,
+            2_097_151,
+            i32::MAX,
+            -1,
+            i32::MIN,
+        ] {
+            let mut w = Writer::new();
+            w.varint(v);
+            let bytes = w.into_vec();
+            assert_eq!(Reader::new(&bytes).varint().unwrap(), v, "{bytes:02x?}");
+        }
+        let mut w = Writer::new();
+        w.varint(-1);
+        assert_eq!(w.into_vec(), [0xFF, 0xFF, 0xFF, 0xFF, 0x0F]);
+    }
+
+    #[test]
+    fn position_round_trip() {
+        for p in [(0, 0, 0), (1, -64, -1), (-30_000_000, 319, 29_999_999)] {
+            assert_eq!(unpack_position(pack_position(p.0, p.1, p.2)), p);
+        }
+    }
+}

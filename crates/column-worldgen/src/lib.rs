@@ -1,8 +1,7 @@
 //! Column worldgen: генерация мира, битово идентичная ванильной для заданного seed.
 //!
-//! Этап 1 проекта. Реализация пишется по спецификациям из `specs/`, а не по
-//! декомпилированному коду (см. `docs/CLEAN_ROOM.md`). Корректность проверяется
-//! дифф-тестами против эталонного ванильного сервера.
+//! Реализация пишется по спецификациям из `specs/` (см. `docs/CLEAN_ROOM.md`) и проверяется
+//! дифф-тестами против эталона ванили.
 
 pub mod biome_source;
 pub mod blocks;
@@ -16,7 +15,8 @@ pub mod jmath;
 pub mod light;
 mod math;
 mod md5;
-pub mod nbt;
+pub use md5::md5;
+pub use column_nbt as nbt;
 pub mod noise;
 pub mod noise_chunk;
 pub mod overworld_biomes;

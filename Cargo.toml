@@ -1,6 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["crates/column-worldgen"]
+members = [
+    "crates/column-nbt",
+    "crates/column-protocol",
+    "crates/column-worldgen",
+]
 
 [workspace.package]
 version = "0.0.1"

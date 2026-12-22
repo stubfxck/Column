@@ -1,0 +1,456 @@
+//! Исходящие пакеты. Каждая функция возвращает готовый пакет (номер и тело) без кадра.
+
+use column_nbt::Tag;
+
+use crate::wire::Writer;
+
+pub mod status {
+    use super::Writer;
+    use crate::ids::status_cb as id;
+
+    pub fn response(json: &str) -> Vec<u8> {
+        let mut w = Writer::packet(id::STATUS_RESPONSE);
+        w.string(json);
+        w.into_vec()
+    }
+
+    pub fn pong(time: i64) -> Vec<u8> {
+        let mut w = Writer::packet(id::PONG_RESPONSE);
+        w.i64(time);
+        w.into_vec()
+    }
+}
+
+pub mod login {
+    use super::Writer;
+    use crate::ids::login_cb as id;
+
+    /// Отказ во входе, `reason` в виде JSON текстового компонента.
+    pub fn disconnect(reason: &str) -> Vec<u8> {
+        let mut w = Writer::packet(id::LOGIN_DISCONNECT);
+        w.string(reason);
+        w.into_vec()
+    }
+
+    pub fn compression(threshold: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::LOGIN_COMPRESSION);
+        w.varint(threshold);
+        w.into_vec()
+    }
+
+    /// Вход принят: профиль без свойств (скинов) и номер сессии.
+    pub fn finished(uuid: u128, name: &str, session: u128) -> Vec<u8> {
+        let mut w = Writer::packet(id::LOGIN_FINISHED);
+        w.uuid(uuid);
+        w.string(name);
+        w.varint(0);
+        w.uuid(session);
+        w.into_vec()
+    }
+}
+
+pub mod configuration {
+    use super::{Tag, Writer};
+    use crate::ids::configuration_cb as id;
+
+    pub fn brand(name: &str) -> Vec<u8> {
+        let mut w = Writer::packet(id::CUSTOM_PAYLOAD);
+        w.string("minecraft:brand");
+        w.string(name);
+        w.into_vec()
+    }
+
+    pub fn disconnect(reason: &str) -> Vec<u8> {
+        let mut w = Writer::packet(id::DISCONNECT);
+        w.text(reason);
+        w.into_vec()
+    }
+
+    pub fn finish() -> Vec<u8> {
+        Writer::packet(id::FINISH_CONFIGURATION).into_vec()
+    }
+
+    pub fn keep_alive(value: i64) -> Vec<u8> {
+        let mut w = Writer::packet(id::KEEP_ALIVE);
+        w.i64(value);
+        w.into_vec()
+    }
+
+    pub fn enabled_features(features: &[&str]) -> Vec<u8> {
+        let mut w = Writer::packet(id::UPDATE_ENABLED_FEATURES);
+        w.varint(features.len() as i32);
+        for f in features {
+            w.string(f);
+        }
+        w.into_vec()
+    }
+
+    pub fn select_known_packs(packs: &[(&str, &str, &str)]) -> Vec<u8> {
+        let mut w = Writer::packet(id::SELECT_KNOWN_PACKS);
+        w.varint(packs.len() as i32);
+        for (namespace, pack, version) in packs {
+            w.string(namespace);
+            w.string(pack);
+            w.string(version);
+        }
+        w.into_vec()
+    }
+
+    /// Содержимое реестра; записи без данных клиент берет из своего набора.
+    pub fn registry_data(registry: &str, entries: &[(String, Option<Tag>)]) -> Vec<u8> {
+        let mut w = Writer::packet(id::REGISTRY_DATA);
+        w.string(registry);
+        w.varint(entries.len() as i32);
+        for (name, data) in entries {
+            w.string(name);
+            w.bool(data.is_some());
+            if let Some(tag) = data {
+                w.nbt(tag);
+            }
+        }
+        w.into_vec()
+    }
+
+    /// Теги: по реестрам, для каждого тега номера его записей.
+    pub fn update_tags(registries: &[(String, Vec<(String, Vec<i32>)>)]) -> Vec<u8> {
+        let mut w = Writer::packet(id::UPDATE_TAGS);
+        super::write_tags(&mut w, registries);
+        w.into_vec()
+    }
+}
+
+fn write_tags(w: &mut Writer, registries: &[(String, Vec<(String, Vec<i32>)>)]) {
+    w.varint(registries.len() as i32);
+    for (registry, tags) in registries {
+        w.string(registry);
+        w.varint(tags.len() as i32);
+        for (name, ids) in tags {
+            w.string(name);
+            w.varint(ids.len() as i32);
+            for &v in ids {
+                w.varint(v);
+            }
+        }
+    }
+}
+
+pub mod play {
+    use super::{Tag, Writer};
+    use crate::chunk::Light;
+    use crate::ids::play_cb as id;
+
+    pub struct SpawnInfo<'a> {
+        /// Номер в реестре типов измерений.
+        pub dimension_type: i32,
+        pub dimension: &'a str,
+        /// Первые восемь байт SHA-256 зерна (по ним клиент сглаживает биомы).
+        pub hashed_seed: i64,
+        pub game_mode: u8,
+        /// `-1`, если не было.
+        pub previous_game_mode: i8,
+        pub debug: bool,
+        pub flat: bool,
+        pub portal_cooldown: i32,
+        pub sea_level: i32,
+    }
+
+    pub struct Login<'a> {
+        pub entity_id: i32,
+        pub hardcore: bool,
+        pub dimensions: &'a [&'a str],
+        pub max_players: i32,
+        pub view_distance: i32,
+        pub simulation_distance: i32,
+        pub reduced_debug_info: bool,
+        pub show_death_screen: bool,
+        pub limited_crafting: bool,
+        pub spawn: SpawnInfo<'a>,
+        pub online_mode: bool,
+        pub enforces_secure_chat: bool,
+    }
+
+    fn spawn_info(w: &mut Writer, s: &SpawnInfo) {
+        w.varint(s.dimension_type);
+        w.string(s.dimension);
+        w.i64(s.hashed_seed);
+        w.u8(s.game_mode);
+        w.i8(s.previous_game_mode);
+        w.bool(s.debug);
+        w.bool(s.flat);
+        w.bool(false); // место смерти
+        w.varint(s.portal_cooldown);
+        w.varint(s.sea_level);
+    }
+
+    pub fn login(l: &Login) -> Vec<u8> {
+        let mut w = Writer::packet(id::LOGIN);
+        w.i32(l.entity_id);
+        w.bool(l.hardcore);
+        w.varint(l.dimensions.len() as i32);
+        for d in l.dimensions {
+            w.string(d);
+        }
+        w.varint(l.max_players);
+        w.varint(l.view_distance);
+        w.varint(l.simulation_distance);
+        w.bool(l.reduced_debug_info);
+        w.bool(l.show_death_screen);
+        w.bool(l.limited_crafting);
+        spawn_info(&mut w, &l.spawn);
+        w.bool(l.online_mode);
+        w.bool(l.enforces_secure_chat);
+        w.into_vec()
+    }
+
+    pub fn change_difficulty(difficulty: i32, locked: bool) -> Vec<u8> {
+        let mut w = Writer::packet(id::CHANGE_DIFFICULTY);
+        w.varint(difficulty);
+        w.bool(locked);
+        w.into_vec()
+    }
+
+    /// `flags`: 1 неуязвимость, 2 в полете, 4 можно летать, 8 мгновенная постройка.
+    pub fn player_abilities(flags: u8, flying_speed: f32, walking_speed: f32) -> Vec<u8> {
+        let mut w = Writer::packet(id::PLAYER_ABILITIES);
+        w.u8(flags);
+        w.f32(flying_speed);
+        w.f32(walking_speed);
+        w.into_vec()
+    }
+
+    pub fn set_held_slot(slot: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_HELD_SLOT);
+        w.varint(slot);
+        w.into_vec()
+    }
+
+    pub fn entity_event(entity_id: i32, event: u8) -> Vec<u8> {
+        let mut w = Writer::packet(id::ENTITY_EVENT);
+        w.i32(entity_id);
+        w.u8(event);
+        w.into_vec()
+    }
+
+    /// Событие игры 13: клиент ждет чанки, прежде чем убрать экран загрузки.
+    pub const LEVEL_CHUNKS_LOAD_START: u8 = 13;
+
+    pub fn game_event(event: u8, value: f32) -> Vec<u8> {
+        let mut w = Writer::packet(id::GAME_EVENT);
+        w.u8(event);
+        w.f32(value);
+        w.into_vec()
+    }
+
+    pub fn set_chunk_cache_center(x: i32, z: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_CHUNK_CACHE_CENTER);
+        w.varint(x);
+        w.varint(z);
+        w.into_vec()
+    }
+
+    pub fn set_chunk_cache_radius(radius: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_CHUNK_CACHE_RADIUS);
+        w.varint(radius);
+        w.into_vec()
+    }
+
+    pub fn set_simulation_distance(distance: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_SIMULATION_DISTANCE);
+        w.varint(distance);
+        w.into_vec()
+    }
+
+    pub fn chunk_batch_start() -> Vec<u8> {
+        Writer::packet(id::CHUNK_BATCH_START).into_vec()
+    }
+
+    pub fn chunk_batch_finished(count: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::CHUNK_BATCH_FINISHED);
+        w.varint(count);
+        w.into_vec()
+    }
+
+    pub fn forget_level_chunk(x: i32, z: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::FORGET_LEVEL_CHUNK);
+        w.i64(i64::from(x as u32) | (i64::from(z as u32) << 32));
+        w.into_vec()
+    }
+
+    pub struct BlockEntity {
+        /// Координаты внутри чанка (0..16).
+        pub x: u8,
+        pub z: u8,
+        pub y: i16,
+        /// Номер в реестре типов блок-сущностей.
+        pub kind: i32,
+        pub data: Option<Tag>,
+    }
+
+    /// Пакет чанка: координаты, карты высот (номер типа и упакованные значения), секции, блок-сущности
+    /// и свет.
+    pub fn level_chunk_with_light(
+        x: i32,
+        z: i32,
+        heightmaps: &[(i32, Vec<i64>)],
+        sections: &[u8],
+        block_entities: &[BlockEntity],
+        light: &Light,
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(id::LEVEL_CHUNK_WITH_LIGHT);
+        w.i32(x);
+        w.i32(z);
+        w.varint(heightmaps.len() as i32);
+        for (kind, data) in heightmaps {
+            w.varint(*kind);
+            w.long_array(data);
+        }
+        w.byte_array(sections);
+        w.varint(block_entities.len() as i32);
+        for e in block_entities {
+            w.u8((e.x << 4) | (e.z & 15));
+            w.i16(e.y);
+            w.varint(e.kind);
+            match &e.data {
+                Some(tag) => w.nbt(tag),
+                None => w.u8(0),
+            }
+        }
+        light.write(&mut w);
+        w.into_vec()
+    }
+
+    /// Поза игрока: сервер переставляет клиента, клиент подтверждает номер `teleport_id`.
+    pub fn player_position(
+        teleport_id: i32,
+        position: [f64; 3],
+        velocity: [f64; 3],
+        yaw: f32,
+        pitch: f32,
+        relative: i32,
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(id::PLAYER_POSITION);
+        w.varint(teleport_id);
+        for v in position.into_iter().chain(velocity) {
+            w.f64(v);
+        }
+        w.f32(yaw);
+        w.f32(pitch);
+        w.i32(relative);
+        w.into_vec()
+    }
+
+    pub fn set_default_spawn_position(
+        dimension: &str,
+        position: (i32, i32, i32),
+        yaw: f32,
+        pitch: f32,
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_DEFAULT_SPAWN_POSITION);
+        w.string(dimension);
+        w.position(position.0, position.1, position.2);
+        w.f32(yaw);
+        w.f32(pitch);
+        w.into_vec()
+    }
+
+    /// Граница мира без движения.
+    pub fn initialize_border(
+        size: f64,
+        max_size: i32,
+        warning_blocks: i32,
+        warning_time: i32,
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(id::INITIALIZE_BORDER);
+        w.f64(0.0);
+        w.f64(0.0);
+        w.f64(size);
+        w.f64(size);
+        w.varlong(0);
+        w.varint(max_size);
+        w.varint(warning_blocks);
+        w.varint(warning_time);
+        w.into_vec()
+    }
+
+    /// Игровое время и часы измерений: (номер в реестре часов, тики, скорость).
+    pub fn set_time(game_time: i64, clocks: &[(i32, i64, f32)]) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_TIME);
+        w.i64(game_time);
+        w.varint(clocks.len() as i32);
+        for &(clock, ticks, rate) in clocks {
+            w.varint(clock);
+            w.varlong(ticks);
+            w.f32(0.0);
+            w.f32(rate);
+        }
+        w.into_vec()
+    }
+
+    pub fn keep_alive(value: i64) -> Vec<u8> {
+        let mut w = Writer::packet(id::KEEP_ALIVE);
+        w.i64(value);
+        w.into_vec()
+    }
+
+    pub fn disconnect(reason: &str) -> Vec<u8> {
+        let mut w = Writer::packet(id::DISCONNECT);
+        w.text(reason);
+        w.into_vec()
+    }
+
+    pub fn system_chat(text: &str, overlay: bool) -> Vec<u8> {
+        let mut w = Writer::packet(id::SYSTEM_CHAT);
+        w.text(text);
+        w.bool(overlay);
+        w.into_vec()
+    }
+
+    pub struct PlayerInfo<'a> {
+        pub uuid: u128,
+        pub name: &'a str,
+        pub game_mode: i32,
+        pub latency: i32,
+    }
+
+    /// Добавление игроков в список: профиль, режим, видимость, пинг (все действия сразу).
+    pub fn player_info_add(players: &[PlayerInfo]) -> Vec<u8> {
+        let mut w = Writer::packet(id::PLAYER_INFO_UPDATE);
+        w.u8(0xFF);
+        w.varint(players.len() as i32);
+        for p in players {
+            w.uuid(p.uuid);
+            w.string(p.name);
+            w.varint(0); // свойства профиля
+            w.bool(false); // сессия чата
+            w.varint(p.game_mode);
+            w.bool(true); // в списке
+            w.varint(p.latency);
+            w.bool(false); // отображаемое имя
+            w.varint(0); // порядок
+            w.bool(true); // шляпа
+        }
+        w.into_vec()
+    }
+
+    pub fn player_info_remove(uuids: &[u128]) -> Vec<u8> {
+        let mut w = Writer::packet(id::PLAYER_INFO_REMOVE);
+        w.varint(uuids.len() as i32);
+        for &u in uuids {
+            w.uuid(u);
+        }
+        w.into_vec()
+    }
+
+    pub fn block_update(position: (i32, i32, i32), state: u32) -> Vec<u8> {
+        let mut w = Writer::packet(id::BLOCK_UPDATE);
+        w.position(position.0, position.1, position.2);
+        w.varint(state as i32);
+        w.into_vec()
+    }
+
+    pub fn block_changed_ack(sequence: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::BLOCK_CHANGED_ACK);
+        w.varint(sequence);
+        w.into_vec()
+    }
+}

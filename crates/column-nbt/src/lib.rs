@@ -1,8 +1,12 @@
-//! Чтение NBT (в том числе сжатого gzip): шаблоны построек и данные чанков.
+//! NBT: двоичный формат тегов Minecraft. Читается с диска (в том числе сжатый gzip), пишется
+//! на диск (корень с именем) и в сеть (корень без имени, как с протокола 1.20.2).
+//!
+//! Строки в NBT это "модифицированный UTF-8" Java: нулевой символ кодируется двумя байтами,
+//! символы вне основной плоскости идут парой суррогатов по три байта.
 
 use std::io::Read;
 
-use crate::data::Result;
+pub type Result<T> = std::result::Result<T, String>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Tag {
@@ -51,6 +55,31 @@ impl Tag {
             _ => None,
         }
     }
+
+    pub fn as_long(&self) -> Option<i64> {
+        match self {
+            Tag::Long(v) => Some(*v),
+            other => other.as_int().map(i64::from),
+        }
+    }
+
+    /// Номер типа тега в двоичном формате.
+    pub fn kind(&self) -> u8 {
+        match self {
+            Tag::Byte(_) => 1,
+            Tag::Short(_) => 2,
+            Tag::Int(_) => 3,
+            Tag::Long(_) => 4,
+            Tag::Float(_) => 5,
+            Tag::Double(_) => 6,
+            Tag::ByteArray(_) => 7,
+            Tag::String(_) => 8,
+            Tag::List(_) => 9,
+            Tag::Compound(_) => 10,
+            Tag::IntArray(_) => 11,
+            Tag::LongArray(_) => 12,
+        }
+    }
 }
 
 struct Reader<'a> {
@@ -90,8 +119,7 @@ impl Reader<'_> {
 
     fn string(&mut self) -> Result<String> {
         let n = self.i16()? as u16 as usize;
-        let bytes = self.take(n)?;
-        Ok(String::from_utf8_lossy(bytes).into_owned())
+        Ok(decode_modified_utf8(self.take(n)?))
     }
 
     fn payload(&mut self, kind: u8, depth: u32) -> Result<Tag> {
@@ -144,6 +172,106 @@ impl Reader<'_> {
     }
 }
 
+fn decode_modified_utf8(bytes: &[u8]) -> String {
+    if bytes.is_ascii() {
+        return String::from_utf8_lossy(bytes).into_owned();
+    }
+    let mut units = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i] as u16;
+        let tail = |k: usize| bytes.get(i + k).map_or(0, |&c| u16::from(c) & 0x3F);
+        let (unit, len) = if b < 0x80 {
+            (b, 1)
+        } else if b & 0xE0 == 0xC0 {
+            (((b & 0x1F) << 6) | tail(1), 2)
+        } else {
+            (((b & 0x0F) << 12) | (tail(1) << 6) | tail(2), 3)
+        };
+        units.push(unit);
+        i += len;
+    }
+    String::from_utf16_lossy(&units)
+}
+
+fn write_string(s: &str, out: &mut Vec<u8>) {
+    let at = out.len();
+    out.extend_from_slice(&[0, 0]);
+    for unit in s.encode_utf16() {
+        match unit {
+            0x0001..=0x007F => out.push(unit as u8),
+            0 | 0x0080..=0x07FF => {
+                out.push(0xC0 | (unit >> 6) as u8);
+                out.push(0x80 | (unit & 0x3F) as u8);
+            }
+            _ => {
+                out.push(0xE0 | (unit >> 12) as u8);
+                out.push(0x80 | ((unit >> 6) & 0x3F) as u8);
+                out.push(0x80 | (unit & 0x3F) as u8);
+            }
+        }
+    }
+    let len = (out.len() - at - 2) as u16;
+    out[at..at + 2].copy_from_slice(&len.to_be_bytes());
+}
+
+fn write_payload(tag: &Tag, out: &mut Vec<u8>) {
+    let length = |n: usize, out: &mut Vec<u8>| out.extend_from_slice(&(n as i32).to_be_bytes());
+    match tag {
+        Tag::Byte(v) => out.push(*v as u8),
+        Tag::Short(v) => out.extend_from_slice(&v.to_be_bytes()),
+        Tag::Int(v) => out.extend_from_slice(&v.to_be_bytes()),
+        Tag::Long(v) => out.extend_from_slice(&v.to_be_bytes()),
+        Tag::Float(v) => out.extend_from_slice(&v.to_bits().to_be_bytes()),
+        Tag::Double(v) => out.extend_from_slice(&v.to_bits().to_be_bytes()),
+        Tag::ByteArray(v) => {
+            length(v.len(), out);
+            out.extend_from_slice(v);
+        }
+        Tag::String(v) => write_string(v, out),
+        Tag::List(v) => {
+            out.push(v.first().map_or(0, Tag::kind));
+            length(v.len(), out);
+            for item in v {
+                write_payload(item, out);
+            }
+        }
+        Tag::Compound(entries) => {
+            for (name, value) in entries {
+                out.push(value.kind());
+                write_string(name, out);
+                write_payload(value, out);
+            }
+            out.push(0);
+        }
+        Tag::IntArray(v) => {
+            length(v.len(), out);
+            for x in v {
+                out.extend_from_slice(&x.to_be_bytes());
+            }
+        }
+        Tag::LongArray(v) => {
+            length(v.len(), out);
+            for x in v {
+                out.extend_from_slice(&x.to_be_bytes());
+            }
+        }
+    }
+}
+
+/// Сетевая форма: номер типа и содержимое, без имени корня.
+pub fn write_network(tag: &Tag, out: &mut Vec<u8>) {
+    out.push(tag.kind());
+    write_payload(tag, out);
+}
+
+/// Дисковая форма: корень с пустым именем.
+pub fn write_named(tag: &Tag, out: &mut Vec<u8>) {
+    out.push(tag.kind());
+    write_string("", out);
+    write_payload(tag, out);
+}
+
 /// Корневой тег несжатого NBT (имя корня отбрасывается).
 pub fn parse(data: &[u8]) -> Result<Tag> {
     let mut r = Reader { data, at: 0 };
@@ -183,5 +311,23 @@ mod tests {
             Some(&[Tag::Int(1), Tag::Int(2)][..])
         );
         assert_eq!(t.get("s").and_then(Tag::as_str), Some("hi"));
+        let mut out = Vec::new();
+        write_named(&t, &mut out);
+        assert_eq!(out, b);
+    }
+
+    #[test]
+    fn writes_java_strings() {
+        // Нулевой символ дает C0 80, эмодзи два суррогата по три байта.
+        let tag = Tag::String("a\0\u{1F600}".into());
+        let mut out = Vec::new();
+        write_network(&tag, &mut out);
+        assert_eq!(
+            out,
+            [
+                8, 0, 9, b'a', 0xC0, 0x80, 0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80
+            ]
+        );
+        assert_eq!(decode_modified_utf8(&out[3..]), "a\0\u{1F600}");
     }
 }

@@ -1,0 +1,196 @@
+//! Входящие пакеты: разбор по состоянию соединения. Неизвестные серверу пакеты не ошибка.
+
+use crate::Result;
+use crate::ids;
+use crate::wire::Reader;
+
+fn split(packet: &[u8]) -> Result<(i32, Reader<'_>)> {
+    let mut r = Reader::new(packet);
+    let id = r.varint()?;
+    Ok((id, r))
+}
+
+/// Первый пакет соединения.
+pub struct Intention {
+    pub protocol: i32,
+    pub host: String,
+    pub port: u16,
+    /// 1: статус, 2: вход, 3: переход с другого сервера.
+    pub next: i32,
+}
+
+pub fn handshake(packet: &[u8]) -> Result<Intention> {
+    let (id, mut r) = split(packet)?;
+    if id != ids::handshake_sb::INTENTION {
+        return Err(format!("ожидалось рукопожатие, пришёл пакет {id}"));
+    }
+    Ok(Intention {
+        protocol: r.varint()?,
+        host: r.string(255)?,
+        port: r.u16()?,
+        next: r.varint()?,
+    })
+}
+
+pub enum Status {
+    Request,
+    Ping(i64),
+}
+
+pub fn status(packet: &[u8]) -> Result<Status> {
+    let (id, mut r) = split(packet)?;
+    use ids::status_sb as sb;
+    match id {
+        sb::STATUS_REQUEST => Ok(Status::Request),
+        sb::PING_REQUEST => Ok(Status::Ping(r.i64()?)),
+        other => Err(format!("неизвестный пакет статуса {other}")),
+    }
+}
+
+pub enum Login {
+    Hello { name: String, uuid: u128 },
+    Acknowledged,
+    Other(i32),
+}
+
+pub fn login(packet: &[u8]) -> Result<Login> {
+    let (id, mut r) = split(packet)?;
+    use ids::login_sb as sb;
+    Ok(match id {
+        sb::HELLO => Login::Hello {
+            name: r.string(16)?,
+            uuid: r.uuid()?,
+        },
+        sb::LOGIN_ACKNOWLEDGED => Login::Acknowledged,
+        other => Login::Other(other),
+    })
+}
+
+/// Настройки клиента (`ClientInformation`).
+#[derive(Debug, Clone)]
+pub struct ClientInformation {
+    pub locale: String,
+    pub view_distance: i8,
+    pub chat_mode: i32,
+    pub chat_colors: bool,
+    pub skin_parts: u8,
+    pub main_hand: i32,
+    pub text_filtering: bool,
+    pub allow_listing: bool,
+    pub particles: i32,
+}
+
+fn client_information(r: &mut Reader) -> Result<ClientInformation> {
+    Ok(ClientInformation {
+        locale: r.string(16)?,
+        view_distance: r.i8()?,
+        chat_mode: r.varint()?,
+        chat_colors: r.bool()?,
+        skin_parts: r.u8()?,
+        main_hand: r.varint()?,
+        text_filtering: r.bool()?,
+        allow_listing: r.bool()?,
+        particles: r.varint()?,
+    })
+}
+
+pub enum Configuration {
+    ClientInformation(ClientInformation),
+    SelectKnownPacks(Vec<(String, String, String)>),
+    Finish,
+    KeepAlive(i64),
+    Other(i32),
+}
+
+pub fn configuration(packet: &[u8]) -> Result<Configuration> {
+    let (id, mut r) = split(packet)?;
+    use ids::configuration_sb as sb;
+    Ok(match id {
+        sb::CLIENT_INFORMATION => Configuration::ClientInformation(client_information(&mut r)?),
+        sb::SELECT_KNOWN_PACKS => {
+            let n = r.varint()?;
+            if !(0..=64).contains(&n) {
+                return Err("слишком много наборов".into());
+            }
+            let packs = (0..n)
+                .map(|_| Ok((r.string(32767)?, r.string(32767)?, r.string(32767)?)))
+                .collect::<Result<_>>()?;
+            Configuration::SelectKnownPacks(packs)
+        }
+        sb::FINISH_CONFIGURATION => Configuration::Finish,
+        sb::KEEP_ALIVE => Configuration::KeepAlive(r.i64()?),
+        other => Configuration::Other(other),
+    })
+}
+
+/// Действие игрока с блоком (`ServerboundPlayerActionPacket`).
+pub struct PlayerAction {
+    /// 0 начал копать, 1 прервал, 2 закончил.
+    pub action: i32,
+    pub position: (i32, i32, i32),
+    pub face: u8,
+    pub sequence: i32,
+}
+
+pub enum Play {
+    AcceptTeleportation(i32),
+    ChunkBatchReceived(f32),
+    ClientInformation(ClientInformation),
+    KeepAlive(i64),
+    /// Поза: координаты и поворот, если клиент их прислал; флаги: 1 на земле, 2 уперся в стену.
+    Move {
+        position: Option<[f64; 3]>,
+        rotation: Option<(f32, f32)>,
+        flags: u8,
+    },
+    PlayerLoaded,
+    TickEnd,
+    Chat(String),
+    Command(String),
+    Action(PlayerAction),
+    Other(i32),
+}
+
+pub fn play(packet: &[u8]) -> Result<Play> {
+    let (id, mut r) = split(packet)?;
+    use ids::play_sb as sb;
+    let position = |r: &mut Reader| -> Result<[f64; 3]> { Ok([r.f64()?, r.f64()?, r.f64()?]) };
+    let rotation = |r: &mut Reader| -> Result<(f32, f32)> { Ok((r.f32()?, r.f32()?)) };
+    Ok(match id {
+        sb::ACCEPT_TELEPORTATION => Play::AcceptTeleportation(r.varint()?),
+        sb::CHUNK_BATCH_RECEIVED => Play::ChunkBatchReceived(r.f32()?),
+        sb::CLIENT_INFORMATION => Play::ClientInformation(client_information(&mut r)?),
+        sb::KEEP_ALIVE => Play::KeepAlive(r.i64()?),
+        sb::MOVE_PLAYER_POS => Play::Move {
+            position: Some(position(&mut r)?),
+            rotation: None,
+            flags: r.u8()?,
+        },
+        sb::MOVE_PLAYER_POS_ROT => Play::Move {
+            position: Some(position(&mut r)?),
+            rotation: Some(rotation(&mut r)?),
+            flags: r.u8()?,
+        },
+        sb::MOVE_PLAYER_ROT => Play::Move {
+            position: None,
+            rotation: Some(rotation(&mut r)?),
+            flags: r.u8()?,
+        },
+        sb::MOVE_PLAYER_STATUS_ONLY => Play::Move {
+            position: None,
+            rotation: None,
+            flags: r.u8()?,
+        },
+        sb::PLAYER_LOADED => Play::PlayerLoaded,
+        sb::CLIENT_TICK_END => Play::TickEnd,
+        sb::CHAT => Play::Chat(r.string(256)?),
+        sb::CHAT_COMMAND => Play::Command(r.string(32767)?),
+        sb::PLAYER_ACTION => Play::Action(PlayerAction {
+            action: r.varint()?,
+            position: r.position()?,
+            face: r.u8()?,
+            sequence: r.varint()?,
+        }),
+        other => Play::Other(other),
+    })
+}

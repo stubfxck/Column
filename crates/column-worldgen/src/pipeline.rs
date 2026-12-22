@@ -1,11 +1,11 @@
 //! Конвейер чанков: чистые стадии (шум, поверхность, карверы) и стадия FEATURES с каноническим порядком.
 //!
 //! Чистые стадии зависят только от зерна и координат, поэтому идут параллельно как угодно.
-//! FEATURES читает и пишет 3×3 чанка, и итог зависит от порядка соседей. Здесь порядок задаёт
+//! FEATURES читает и пишет 3x3 чанка, и итог зависит от порядка соседей. Здесь порядок задает
 //! вызывающий: `order` — последовательность запросов, как очередь тикетов в ванили. Результат
 //! определяется только этой последовательностью и не зависит от числа потоков: задача `i`
-//! стартует, когда завершены все более ранние задачи, область записи которых (3×3) пересекается
-//! с её областью, то есть чанки на расстоянии Чебышёва не больше 2. Независимые области мира
+//! стартует, когда завершены все более ранние задачи, область записи которых (3x3) пересекается
+//! с ее областью, то есть чанки на расстоянии Чебышева не больше 2. Независимые области мира
 //! декорируются одновременно.
 
 use std::collections::HashMap;
@@ -72,7 +72,7 @@ struct State {
 }
 
 impl<'a> Pipeline<'a> {
-    /// Чанк после шума, поверхности и карверов — всё, что нужно до FEATURES.
+    /// Чанк после шума, поверхности и карверов — все, что нужно до FEATURES.
     pub fn pre_features(&self, x: i32, z: i32) -> ChunkData {
         let generator = self.generator();
         self.pre_features_with(generator.as_ref(), x, z)
@@ -96,14 +96,31 @@ impl<'a> Pipeline<'a> {
             .build_surface(self.world, self.biomes, x, z, &mut blocks);
         self.carvers
             .carve_chunk(self.world, self.surface, self.biomes, x, z, &mut blocks);
-        let chunk = ChunkData::new(x, z, blocks, self.blocks, self.vert.min_y);
+        let mut chunk = ChunkData::new(x, z, blocks, self.blocks, self.vert.min_y);
+        chunk.biomes = self.chunk_biomes(x, z);
         self.timing
             .pre_features
             .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
         chunk
     }
 
-    /// FEATURES центра `center`: `chunks` — 3×3 в порядке z снаружи, x внутри (центр — пятый).
+    /// Биомы чанка по четвертям (`ChunkData::biomes`), как стадия BIOMES ванили.
+    fn chunk_biomes(&self, x: i32, z: i32) -> Vec<&'static str> {
+        let mut lookup = self.surface.biome_lookup(self.world, self.biomes);
+        let (qx0, qz0, qy0) = (x << 2, z << 2, self.vert.min_y >> 2);
+        let height = self.vert.height >> 2;
+        let mut out = Vec::with_capacity(height as usize * 16);
+        for qy in 0..height {
+            for qz in 0..4 {
+                for qx in 0..4 {
+                    out.push(lookup.noise_biome(qx0 + qx, qy0 + qy, qz0 + qz));
+                }
+            }
+        }
+        out
+    }
+
+    /// FEATURES центра `center`: `chunks` — 3x3 в порядке z снаружи, x внутри (центр — пятый).
     pub fn decorate(
         &self,
         generator: Option<&Generator>,
@@ -293,7 +310,7 @@ impl<'a> Pipeline<'a> {
     }
 }
 
-/// 3×3 вокруг центра в порядке `FeatureLevel` (z снаружи, x внутри).
+/// 3x3 вокруг центра в порядке `FeatureLevel` (z снаружи, x внутри).
 pub(crate) fn footprint(cx: i32, cz: i32) -> Vec<(i32, i32)> {
     (-1..=1)
         .flat_map(|dz| (-1..=1).map(move |dx| (cx + dx, cz + dz)))
@@ -329,8 +346,8 @@ fn ready_decoration(
     None
 }
 
-/// Первая по порядку задача LIGHT, которую можно начинать: блоки области 3×3 окончательны, когда
-/// завершены все FEATURES центров на расстоянии Чебышёва ≤ 2.
+/// Первая по порядку задача LIGHT, которую можно начинать: блоки области 3x3 окончательны, когда
+/// завершены все FEATURES центров на расстоянии Чебышева <= 2.
 fn ready_light(
     order: &[(i32, i32)],
     index: &HashMap<(i32, i32), usize>,

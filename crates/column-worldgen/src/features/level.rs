@@ -1,7 +1,7 @@
 //! Область генерации фич: чанки вокруг центрального и доступ к блокам, высотам и биомам.
 //!
 //! Повторяет поведение `WorldGenRegion` на стадии FEATURES: запись разрешена в радиусе одного
-//! чанка от центра, карты высот `*_WG` замораживаются после карверов, «живые» карты
+//! чанка от центра, карты высот `*_WG` замораживаются после карверов, "живые" карты
 //! (`OCEAN_FLOOR`, `WORLD_SURFACE`, `MOTION_BLOCKING*`) всегда соответствуют текущим блокам.
 
 use std::collections::{BTreeSet, HashMap};
@@ -242,20 +242,23 @@ pub struct ChunkData {
     pub z: i32,
     /// Индекс `((y - min_y) << 8) | (z << 4) | x`.
     pub blocks: Vec<StateId>,
+    /// Биомы по четвертям, индекс `(qy << 4) | (qz << 2) | qx` от низа мира (стадия BIOMES). Пусто,
+    /// пока не заполнено.
+    pub biomes: Vec<&'static str>,
     heights: [[i16; 256]; 6],
     /// Число не-воздушных блоков в каждой секции (`LevelChunkSection.nonEmptyBlockCount`):
-    /// в секции без них любое чтение даёт воздух, даже если там лежит `cave_air`.
+    /// в секции без них любое чтение дает воздух, даже если там лежит `cave_air`.
     non_air: Vec<u16>,
     /// Позиции для постобработки по секциям (`markPosForPostProcessing`).
     pub post_process: Vec<Vec<u16>>,
     /// Отложенные тики блоков (`ProtoChunk.getBlockTicks`): позиция и номер блока.
     pub block_ticks: std::collections::HashSet<(i32, i32, i32, u32)>,
-    /// Таблицы добычи блоков-сущностей: позиция → (таблица, зерно).
+    /// Таблицы добычи блоков-сущностей: позиция -> (таблица, зерно).
     pub loot: std::collections::HashMap<(i32, i32, i32), (String, i64)>,
-    /// Данные блоков-сущностей из шаблонов построек: позиция → NBT.
+    /// Данные блоков-сущностей из шаблонов построек: позиция -> NBT.
     pub block_entity_nbt:
         std::collections::HashMap<(i32, i32, i32), std::sync::Arc<crate::nbt::Tag>>,
-    /// Свет чанка: появляется, когда все блоки области 3×3 окончательны (стадия LIGHT).
+    /// Свет чанка: появляется, когда все блоки области 3x3 окончательны (стадия LIGHT).
     pub light: Option<Box<crate::light::ChunkLight>>,
 }
 
@@ -271,6 +274,7 @@ impl ChunkData {
             x,
             z,
             blocks,
+            biomes: Vec::new(),
             heights: [[UNKNOWN; 256]; 6],
             non_air,
             post_process: vec![Vec::new(); blocks_len >> 12],
@@ -296,6 +300,18 @@ impl ChunkData {
                 f & (flag::BLOCKS_MOTION | flag::FLUID) != 0 && !data.is_leaves(state)
             }
         }
+    }
+
+    /// Высоты колонок (`x + z * 16`) по окончательным блокам: первое свободное место над верхним
+    /// подходящим блоком, считая от низа мира. Так карты высот передаются клиенту.
+    pub fn surface_heights(&self, map: Heightmap, data: &BlockData) -> [u16; 256] {
+        let height = self.blocks.len() >> 8;
+        std::array::from_fn(|col| {
+            (0..height)
+                .rev()
+                .find(|&y| Self::matches(map, self.blocks[(y << 8) | col], data))
+                .map_or(0, |y| y as u16 + 1)
+        })
     }
 
     fn scan(&self, map: Heightmap, col: usize, data: &BlockData, min_y: i32) -> i16 {
@@ -328,7 +344,7 @@ impl BlockData {
     }
 }
 
-/// Область генерации: чанки `centre ± radius`, всё записывается через неё.
+/// Область генерации: чанки `centre +- radius`, все записывается через нее.
 pub struct FeatureLevel<'a> {
     pub data: &'a BlockData,
     pub vert: Vertical,
@@ -379,7 +395,7 @@ impl<'a> FeatureLevel<'a> {
         (self.center_x, self.center_z)
     }
 
-    /// Чанки как их видит чтение: в секциях без не-воздушных блоков остаётся обычный воздух.
+    /// Чанки как их видит чтение: в секциях без не-воздушных блоков остается обычный воздух.
     pub fn into_chunks(mut self) -> Vec<ChunkData> {
         let air = self.data.air;
         for c in &mut self.chunks {
@@ -441,7 +457,7 @@ impl<'a> FeatureLevel<'a> {
         c.blocks[(local << 8) | ((z & 15) << 4) as usize | (x & 15) as usize]
     }
 
-    /// Запись через чанк: карты высот «живых» типов пересчитаются при обращении.
+    /// Запись через чанк: карты высот "живых" типов пересчитаются при обращении.
     pub fn set(&mut self, x: i32, y: i32, z: i32, state: StateId) -> bool {
         if !self.can_write(x, z) {
             return false;
@@ -473,7 +489,7 @@ impl<'a> FeatureLevel<'a> {
         Self::swap_counted(c, at, state, self.data);
     }
 
-    /// Записывает блок и ведёт счётчик не-воздушных блоков секции.
+    /// Записывает блок и ведет счетчик не-воздушных блоков секции.
     fn swap_counted(c: &mut ChunkData, at: usize, state: StateId, data: &BlockData) {
         let old = std::mem::replace(&mut c.blocks[at], state);
         let section = at >> 12;

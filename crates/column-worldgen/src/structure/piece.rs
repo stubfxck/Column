@@ -114,6 +114,7 @@ pub enum MineshaftPart {
 pub enum TemplateExtra {
     None,
     Igloo,
+    NetherFossil,
     Shipwreck {
         beached: bool,
         height_adjusted: bool,

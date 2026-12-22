@@ -145,14 +145,41 @@ fn piece_hash(start: &column_worldgen::structure::generate::Start) -> i64 {
 /// Старты структур совпадают с `ChunkGenerator.createStructures` ванили (только портированные наборы).
 #[test]
 fn starts_match_vanilla() {
+    check_starts(
+        "minecraft:overworld",
+        MultiNoiseBiomes::overworld(),
+        "structure_starts.txt",
+    );
+}
+
+#[test]
+fn nether_starts_match_vanilla() {
+    check_starts(
+        "minecraft:nether",
+        MultiNoiseBiomes::nether(),
+        "structure_starts_nether.txt",
+    );
+}
+
+#[test]
+fn the_end_starts_match_vanilla() {
+    check_starts(
+        "minecraft:end",
+        MultiNoiseBiomes::the_end(),
+        "structure_starts_the_end.txt",
+    );
+}
+
+fn check_starts(settings_id: &str, biomes: MultiNoiseBiomes, file: &str) {
     use column_worldgen::structure::generate::{Generator, Structures};
     let Some(data) = DataDir::vanilla() else {
         return;
     };
-    let path = format!(
-        "{}/tests/golden/structure_starts.txt",
-        env!("CARGO_MANIFEST_DIR")
-    );
+    let path = format!("{}/tests/golden/{file}", env!("CARGO_MANIFEST_DIR"));
+    if !std::path::Path::new(&path).exists() {
+        eprintln!("нет эталона {file}, пропуск");
+        return;
+    }
     let text = std::fs::read_to_string(path).unwrap();
     let radius: i32 = text
         .lines()
@@ -163,7 +190,6 @@ fn starts_match_vanilla() {
         .parse()
         .unwrap();
     let block_data = BlockData::load(&data).unwrap();
-    let biomes = MultiNoiseBiomes::overworld();
     let possible: BTreeSet<String> = biomes
         .list()
         .values()
@@ -180,7 +206,7 @@ fn starts_match_vanilla() {
     let mut bad = Vec::new();
     let mut checked = 0;
     for seed in seeds {
-        let world = WorldNoise::new(&data, "minecraft:overworld", seed).unwrap();
+        let world = WorldNoise::new(&data, settings_id, seed).unwrap();
         let generator = Generator::new(&world, &biomes, seed, &data, &block_data);
         let mut sets = StructureSets::load(&data, seed, &possible).unwrap();
         {
@@ -274,17 +300,58 @@ fn starts_match_vanilla() {
 /// Прямой `Structure.generate` по сетке чанков для каждой портированной структуры.
 #[test]
 fn forced_starts_match_vanilla() {
+    check_forced(
+        "minecraft:overworld",
+        MultiNoiseBiomes::overworld(),
+        "structure_starts.txt",
+        "structure_forced",
+    );
+}
+
+#[test]
+fn nether_forced_starts_match_vanilla() {
+    check_forced(
+        "minecraft:nether",
+        MultiNoiseBiomes::nether(),
+        "structure_starts_nether.txt",
+        "structure_forced_nether",
+    );
+}
+
+#[test]
+fn the_end_forced_starts_match_vanilla() {
+    check_forced(
+        "minecraft:end",
+        MultiNoiseBiomes::the_end(),
+        "structure_starts_the_end.txt",
+        "structure_forced_the_end",
+    );
+}
+
+fn check_forced(settings_id: &str, biomes: MultiNoiseBiomes, main: &str, prefix: &str) {
     use column_worldgen::structure::generate::{Generator, Structure};
     let Some(data) = DataDir::vanilla() else {
         return;
     };
-    // Основной файл и дополнительные `structure_forced*.txt` (по группам структур).
+    // Основной файл и дополнительные файлы группы (по группам структур).
     let golden = format!("{}/tests/golden", env!("CARGO_MANIFEST_DIR"));
-    let mut text = std::fs::read_to_string(format!("{golden}/structure_starts.txt")).unwrap();
+    let Ok(mut text) = std::fs::read_to_string(format!("{golden}/{main}")) else {
+        eprintln!("нет эталона {main}, пропуск");
+        return;
+    };
+    // Файлы других измерений делят префикс `structure_forced`: берём лишь свои.
+    let others = ["_nether", "_the_end"];
     let mut extra: Vec<_> = std::fs::read_dir(&golden)
         .unwrap()
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| n.starts_with("structure_forced") && n.ends_with(".txt"))
+        .filter(|n| n.starts_with(prefix) && n.ends_with(".txt"))
+        .filter(|n| {
+            prefix.ends_with("_nether")
+                || prefix.ends_with("_the_end")
+                || !others
+                    .iter()
+                    .any(|o| n.starts_with(&format!("structure_forced{o}")))
+        })
         .collect();
     extra.sort();
     for name in extra {
@@ -292,7 +359,6 @@ fn forced_starts_match_vanilla() {
         text.push_str(&std::fs::read_to_string(format!("{golden}/{name}")).unwrap());
     }
     let block_data = BlockData::load(&data).unwrap();
-    let biomes = MultiNoiseBiomes::overworld();
     let mut seeds: Vec<i64> = Vec::new();
     // Сетка по структуре: `fgrid <зерно> <id> : радиус шаг`.
     let mut grids = std::collections::HashMap::new();
@@ -333,7 +399,7 @@ fn forced_starts_match_vanilla() {
     let mut bad = Vec::new();
     let mut checked = 0;
     for seed in seeds {
-        let world = WorldNoise::new(&data, "minecraft:overworld", seed).unwrap();
+        let world = WorldNoise::new(&data, settings_id, seed).unwrap();
         let generator = Generator::new(&world, &biomes, seed, &data, &block_data);
         let mut want = std::collections::BTreeMap::new();
         for line in text.lines().filter(|l| l.starts_with("fstart ")) {

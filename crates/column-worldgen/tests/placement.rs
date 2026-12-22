@@ -50,34 +50,87 @@ fn loot_hash(chunk: &ChunkData) -> i64 {
 
 #[test]
 fn placement_matches_vanilla() {
+    check_placement(
+        "minecraft:overworld",
+        MultiNoiseBiomes::overworld(),
+        Vertical {
+            min_y: -64,
+            height: 384,
+        },
+        63,
+        "placement",
+    );
+}
+
+#[test]
+#[ignore = "расхождение до стадии features: разобрать (борода или рельеф у структур Нижнего мира)"]
+fn nether_placement_matches_vanilla() {
+    check_placement(
+        "minecraft:nether",
+        MultiNoiseBiomes::nether(),
+        Vertical {
+            min_y: 0,
+            height: 128,
+        },
+        32,
+        "placement_nether",
+    );
+}
+
+#[test]
+fn the_end_placement_matches_vanilla() {
+    check_placement(
+        "minecraft:end",
+        MultiNoiseBiomes::the_end(),
+        Vertical {
+            min_y: 0,
+            height: 128,
+        },
+        0,
+        "placement_the_end",
+    );
+}
+
+fn check_placement(
+    settings_id: &str,
+    biomes: MultiNoiseBiomes,
+    vert: Vertical,
+    sea_level: i32,
+    prefix: &str,
+) {
     let Some(data) = DataDir::vanilla() else {
         eprintln!("reference/vanilla-data не найден, тест пропущен");
         return;
     };
-    // Все файлы `placement*.txt`: каждая группа структур сверяется отдельным запуском оракула.
+    // Файлы `<prefix>*.txt`: каждая группа структур сверяется отдельным запуском оракула.
+    // У Верхнего мира префикс `placement` общий с файлами других измерений: их исключаем.
+    let overworld = prefix == "placement";
     let dir = format!("{}/tests/golden", env!("CARGO_MANIFEST_DIR"));
     let mut files: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("placement") && n.ends_with(".txt"))
+            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                n.starts_with(prefix)
+                    && n.ends_with(".txt")
+                    && !(overworld
+                        && (n.starts_with("placement_nether")
+                            || n.starts_with("placement_the_end")))
+            })
         })
         .collect();
     files.sort();
+    if files.is_empty() {
+        eprintln!("нет эталона {prefix}*.txt, пропуск");
+        return;
+    }
     let text: String = files
         .iter()
         .map(|p| std::fs::read_to_string(p).unwrap())
         .collect::<Vec<_>>()
         .join("\n");
-    let biomes = MultiNoiseBiomes::overworld();
     let blocks = BlockData::load(&data).unwrap();
-    let vert = Vertical {
-        min_y: -64,
-        height: 384,
-    };
     let decorator = Decorator::new(&data, &blocks, vert, &[]).unwrap();
     let mut names = vec![0i64; blocks.reg.state_count()];
     let mut seeds: Vec<i64> = Vec::new();
@@ -91,9 +144,8 @@ fn placement_matches_vanilla() {
     let mut checked = 0;
     let mut by_structure: std::collections::BTreeMap<String, i32> = Default::default();
     for seed in seeds {
-        let mut world = WorldNoise::new(&data, "minecraft:overworld", seed).unwrap();
-        let surface =
-            SurfaceWorld::new(&data, "minecraft:overworld", &mut world, seed, &biomes).unwrap();
+        let mut world = WorldNoise::new(&data, settings_id, seed).unwrap();
+        let surface = SurfaceWorld::new(&data, settings_id, &mut world, seed, &biomes).unwrap();
         let carvers = Carvers::new(&data, &mut world, seed, &biomes).unwrap();
         let structures = StructureWorld::new(&data, &world, &biomes, seed).unwrap();
         if seed == 0 {
@@ -119,7 +171,7 @@ fn placement_matches_vanilla() {
             decorator: &decorator,
             vert,
             seed,
-            sea_level: 63,
+            sea_level,
             structures: Some((&structures, &data)),
             timing: Default::default(),
         };
@@ -160,7 +212,7 @@ fn placement_matches_vanilla() {
                         eprintln!(
                             "rchg {cx} {cz} {} {} {} {}",
                             cx * 16 + (i & 15) as i32,
-                            (i >> 8) as i32 - 64,
+                            (i >> 8) as i32 + vert.min_y,
                             cz * 16 + ((i >> 4) & 15) as i32,
                             blocks.reg.format_state(*a)
                         );

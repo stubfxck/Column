@@ -79,6 +79,7 @@ fn post_process(
         "tedp" => super::scattered::desert_pyramid(piece, level, random, chunk_bb),
         "tejp" => super::scattered::jungle_temple(piece, level, random, chunk_bb),
         "tesh" => super::scattered::swamp_hut(piece, level, random, chunk_bb),
+        "nefos" => nether_fossil(piece, env, level, random, chunk_bb, reference),
         "rupo" => ruined_portal(piece, env, level, random, chunk_bb, reference),
         "msroom" | "mscorridor" | "mscrossing" | "msstairs" => {
             super::mineshaft_place::post_process(piece, env, level, random, chunk_bb)
@@ -579,6 +580,62 @@ fn ocean_ruin(
 }
 
 /// `IglooPieces.IglooPiece.postProcess`.
+/// `NetherFossilPieces.NetherFossilPiece.postProcess`: окаменелость целиком, затем сушёный гаст.
+fn nether_fossil(
+    piece: &mut Piece,
+    env: &PlaceEnv,
+    level: &mut FeatureLevel,
+    random: &mut FRandom,
+    chunk_bb: &BoundingBox,
+    reference: Pos,
+) {
+    use crate::random::{PositionalRandom, Random};
+    let (position, rotation, id) = {
+        let p = template_parts(piece);
+        (p.position, p.rotation, p.id.to_string())
+    };
+    let ignore =
+        Processor::block_ignore(env.blocks, &["minecraft:air", "minecraft:structure_block"])
+            .expect("в данных нет блока-структуры");
+    let processors = [ignore];
+    let mut settings = PlaceSettings::new(rotation);
+    settings.processors = &processors;
+    let template = env.generator.template(&id);
+    let fossil = bounding_box_of(&template, position, &settings);
+    // `chunkBB.encapsulate(fossilBB)`: окаменелость пишется целиком.
+    let mut whole = *chunk_bb;
+    whole.encapsulate(&fossil);
+    settings.bounding_box = Some(bounds_of(&whole));
+    place_template(
+        piece,
+        env,
+        level,
+        random,
+        &whole,
+        reference,
+        &settings,
+        |_, _, _, _| {},
+    );
+    let mut seeded = crate::random::LegacyRandom::new(level.seed);
+    let center = fossil.center();
+    let mut positional = seeded.fork_positional().at(center.0, center.1, center.2);
+    if positional.next_float() < 0.5 {
+        let x = fossil.min_x + positional.next_int_bounded(fossil.x_span());
+        let y = fossil.min_y;
+        let z = fossil.min_z + positional.next_int_bounded(fossil.z_span());
+        if level.is_air(x, y, z) && whole.is_inside(x, y, z) {
+            let ghast = env
+                .blocks
+                .reg
+                .default_state("minecraft:dried_ghast")
+                .expect("в данных нет сушёного гаста");
+            let turn = Rotation::random(&mut positional);
+            let state = crate::features::template::rotate_state(env.blocks, ghast, turn);
+            set_block(level, (x, y, z), state, 2);
+        }
+    }
+}
+
 fn igloo(
     piece: &mut Piece,
     env: &PlaceEnv,

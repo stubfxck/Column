@@ -361,9 +361,10 @@ pub enum Kind {
         large_probability: f32,
         cluster_probability: f32,
     },
-    /// Структура только Нижнего мира (портал в Нижнем мире): в Верхнем мире биом не подходит,
-    /// старт не возникает, а общий набор структур остаётся пригодным.
-    NetherOnly,
+    /// `NetherFossilStructure`: высота старта (провайдер высоты, разбирается при создании старта).
+    NetherFossil {
+        height: Value,
+    },
     /// Тип, который ещё не портирован.
     Unsupported(String),
 }
@@ -404,16 +405,11 @@ impl Structure {
                     .iter()
                     .map(PortalSetup::parse)
                     .collect::<Result<Vec<_>>>()?;
-                if setups
-                    .iter()
-                    .any(|s| s.placement == VerticalPlacement::InNether)
-                {
-                    // Нужен генератор Нижнего мира.
-                    Kind::NetherOnly
-                } else {
-                    Kind::RuinedPortal { setups }
-                }
+                Kind::RuinedPortal { setups }
             }
+            "minecraft:nether_fossil" => Kind::NetherFossil {
+                height: json.get("height").cloned().ok_or("height")?,
+            },
             "minecraft:shipwreck" => Kind::Shipwreck {
                 beached: json["is_beached"].as_bool().ok_or("is_beached")?,
             },
@@ -570,7 +566,7 @@ impl Structure {
                     }),
                 })
             }
-            Kind::NetherOnly => None,
+            Kind::NetherFossil { height } => find_nether_fossil(ctx, height),
             Kind::Unsupported(t) => panic!("структура типа {t} не портирована"),
         }
     }
@@ -891,7 +887,86 @@ fn find_ruined_portal(ctx: &mut GenContext, setups: &[PortalSetup]) -> Option<St
     })
 }
 
-/// `RuinedPortalStructure.findSuitableY` (без Нижнего мира).
+/// `NetherFossilStructure.findGenerationPoint`.
+fn find_nether_fossil(ctx: &mut GenContext, height: &Value) -> Option<Stub> {
+    use crate::features::level::flag;
+    use crate::features::providers::{HeightProvider, Vertical};
+    const FOSSILS: [&str; 14] = [
+        "fossil_1",
+        "fossil_2",
+        "fossil_3",
+        "fossil_4",
+        "fossil_5",
+        "fossil_6",
+        "fossil_7",
+        "fossil_8",
+        "fossil_9",
+        "fossil_10",
+        "fossil_11",
+        "fossil_12",
+        "fossil_13",
+        "fossil_14",
+    ];
+    let block_x = ctx.min_block_x() + ctx.random.next_int_bounded(16);
+    let block_z = ctx.min_block_z() + ctx.random.next_int_bounded(16);
+    let sea_level = ctx.generator.sea_level();
+    let min_y = ctx.generator.min_y();
+    let vert = Vertical {
+        min_y,
+        height: ctx.generator.height(),
+    };
+    let provider = HeightProvider::parse(height, vert).expect("высота окаменелости");
+    let mut y = provider.sample(&mut ctx.random);
+    let column = ctx.generator.base_column(block_x, block_z);
+    let blocks = ctx.generator.blocks();
+    let air = ctx.generator.fluid_ids().0;
+    // `NoiseColumn.getBlock`: вне столбца воздух.
+    let at = |y: i32| -> u16 {
+        let i = y - min_y;
+        if i >= 0 && (i as usize) < column.len() {
+            column[i as usize]
+        } else {
+            air
+        }
+    };
+    while y > sea_level {
+        let current = at(y);
+        y -= 1;
+        let below = at(y);
+        if blocks.has(current, flag::AIR)
+            && (blocks.reg.name(below) == "minecraft:soul_sand"
+                || blocks.has(below, flag::STURDY_UP))
+        {
+            break;
+        }
+    }
+    if y <= sea_level {
+        return None;
+    }
+    let position = (block_x, y, block_z);
+    Some(Stub {
+        position,
+        build: Box::new(move |ctx, builder| {
+            let rotation = Rotation::random(&mut ctx.random);
+            let name = *pick(&FOSSILS, &mut ctx.random);
+            let id = format!("minecraft:nether_fossils/{name}");
+            let template = ctx.generator.template(&id);
+            builder.add(Piece::template(
+                "nefos",
+                0,
+                &template,
+                &id,
+                position,
+                rotation,
+                Mirror::None,
+                (0, 0, 0),
+                TemplateExtra::NetherFossil,
+            ));
+        }),
+    })
+}
+
+/// `RuinedPortalStructure.findSuitableY`.
 fn find_suitable_y(
     ctx: &mut GenContext,
     placement: VerticalPlacement,
@@ -915,7 +990,15 @@ fn find_suitable_y(
         VerticalPlacement::PartlyBuried => {
             surface_y - y_span + next_int_between(&mut ctx.random, 2, 8)
         }
-        VerticalPlacement::InNether => unreachable!("ruined_portal в Нижнем мире не поддержан"),
+        VerticalPlacement::InNether => {
+            if _air_pocket {
+                next_int_between(&mut ctx.random, 32, 100)
+            } else if ctx.random.next_float() < 0.5 {
+                next_int_between(&mut ctx.random, 27, 29)
+            } else {
+                next_int_between(&mut ctx.random, 29, 100)
+            }
+        }
         _ => surface_y,
     };
     let corners = [

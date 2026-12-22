@@ -38,8 +38,9 @@ final class PlacementOracle {
       emit.accept("radius", new long[]{radius});
       for (long seed : seedList) {
          var s = StructureOracle.setup(seed);
+         int sections = StructureOracle.heightAccessor().getHeight() >> 4;
          var factory = net.minecraft.world.level.chunk.PalettedContainerFactory.create(s.reg());
-         var height = net.minecraft.world.level.LevelHeightAccessor.create(-64, 384);
+         var height = StructureOracle.heightAccessor();
          var plain = new net.minecraft.world.level.StructureManager(null, new net.minecraft.world.level.levelgen.WorldOptions(seed, true, false), null);
          var all = new ArrayList<StructureStart>();
          for (int cx = -radius; cx <= radius; cx++) {
@@ -50,13 +51,13 @@ final class PlacementOracle {
                }
                if (!any) continue;
                var chunk = new net.minecraft.world.level.chunk.ProtoChunk(new ChunkPos(cx, cz), net.minecraft.world.level.chunk.UpgradeData.EMPTY, height, factory, null);
-               s.generator().createStructures(s.reg(), s.state(), plain, chunk, templates, net.minecraft.world.level.Level.OVERWORLD);
+               s.generator().createStructures(s.reg(), s.state(), plain, chunk, templates, StructureOracle.levelKey());
                all.addAll(chunk.getAllStarts().values());
             }
          }
          var listed = new StructureOracle.ListedStructures(all, seed);
          var registry = s.reg().lookupOrThrow(Registries.STRUCTURE);
-         var w = new OracleWorld(seed);
+         var w = new OracleWorld(seed, StructureOracle.DIM);
          w.beardSource = listed;
          // Порядок реестра структур по шагам: от него зависит `index` в `setFeatureSeed`.
          var byStep = new java.util.TreeMap<Integer, List<Structure>>();
@@ -174,15 +175,15 @@ final class PlacementOracle {
                   if (now != beforeF[(y << 8) | (z << 4) | x]) System.err.println("chg " + cx + " " + cz + " " + (cx * 16 + x) + " " + (w.ns.minY() + y) + " " + (cz * 16 + z) + " " + now);
                }
             }
-            long[] hashes = new long[9 + 24 + 1 + 9];
+            long[] hashes = new long[9 + sections + 1 + 9];
             int n = 0;
             for (int dz = -1; dz <= 1; dz++) {
                for (int dx = -1; dx <= 1; dx++) {
-                  long[] sections = FeatureOracle.hashSectionsFull(region.chunk(cx + dx, cz + dz), w.ns.minY(), w.ns.height());
+                  long[] sectionHashes = FeatureOracle.hashSectionsFull(region.chunk(cx + dx, cz + dz), w.ns.minY(), w.ns.height());
                   long sum = 0;
-                  for (long h : sections) sum += h;
+                  for (long h : sectionHashes) sum += h;
                   hashes[n++] = sum;
-                  if (dx == 0 && dz == 0) System.arraycopy(sections, 0, hashes, 9, 24);
+                  if (dx == 0 && dz == 0) System.arraycopy(sectionHashes, 0, hashes, 9, sections);
                }
             }
             long beHash = 0;
@@ -211,8 +212,8 @@ final class PlacementOracle {
                   }
                }
             }
-            hashes[33] = beHash;
-            System.arraycopy(pre, 0, hashes, 34, 9);
+            hashes[9 + sections] = beHash;
+            System.arraycopy(pre, 0, hashes, 10 + sections, 9);
             emit.accept("place " + seed + " " + cx + " " + cz + " " + covered.get(key), hashes);
          }
       }

@@ -49,15 +49,45 @@ final class StructureOracle {
 
    record Setup(RandomState rs, NoiseBasedChunkGenerator generator, ChunkGeneratorStructureState state, RegistryAccess.Frozen reg) {}
 
+   /** Измерение эталона: overworld (по умолчанию), nether или the_end (`STRUCT_DIM`). */
+   static final String DIM = System.getenv().getOrDefault("STRUCT_DIM", "overworld");
+
+   static net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> levelKey() {
+      return switch (DIM) {
+         case "nether" -> net.minecraft.world.level.Level.NETHER;
+         case "the_end" -> net.minecraft.world.level.Level.END;
+         default -> net.minecraft.world.level.Level.OVERWORLD;
+      };
+   }
+
+   static net.minecraft.resources.ResourceKey<NoiseGeneratorSettings> settingsKey() {
+      return switch (DIM) {
+         case "nether" -> NoiseGeneratorSettings.NETHER;
+         case "the_end" -> NoiseGeneratorSettings.END;
+         default -> NoiseGeneratorSettings.OVERWORLD;
+      };
+   }
+
+   /** Границы по высоте мира измерения. */
+   static net.minecraft.world.level.LevelHeightAccessor heightAccessor() {
+      return DIM.equals("overworld") ? net.minecraft.world.level.LevelHeightAccessor.create(-64, 384) : net.minecraft.world.level.LevelHeightAccessor.create(0, 128);
+   }
+
    static Setup setup(long seed) {
       var reg = registries();
       var biomes = reg.lookupOrThrow(Registries.BIOME);
-      var keys = MultiNoiseBiomeSourceParameterList.knownPresets().get(MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD);
-      List<com.mojang.datafixers.util.Pair<net.minecraft.world.level.biome.Climate.ParameterPoint, Holder<Biome>>> mapped = new ArrayList<>();
-      for (var p : keys.values()) mapped.add(com.mojang.datafixers.util.Pair.of(p.getFirst(), (Holder<Biome>)biomes.getOrThrow(p.getSecond())));
-      var params = new net.minecraft.world.level.biome.Climate.ParameterList<>(mapped);
-      var source = MultiNoiseBiomeSource.createFromList(params);
-      var settings = reg.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD);
+      net.minecraft.world.level.biome.BiomeSource source;
+      if (DIM.equals("the_end")) {
+         source = net.minecraft.world.level.biome.TheEndBiomeSource.create(biomes);
+      } else {
+         var preset = DIM.equals("nether") ? MultiNoiseBiomeSourceParameterList.Preset.NETHER : MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD;
+         var keys = MultiNoiseBiomeSourceParameterList.knownPresets().get(preset);
+         List<com.mojang.datafixers.util.Pair<net.minecraft.world.level.biome.Climate.ParameterPoint, Holder<Biome>>> mapped = new ArrayList<>();
+         for (var p : keys.values()) mapped.add(com.mojang.datafixers.util.Pair.of(p.getFirst(), (Holder<Biome>)biomes.getOrThrow(p.getSecond())));
+         var params = new net.minecraft.world.level.biome.Climate.ParameterList<>(mapped);
+         source = MultiNoiseBiomeSource.createFromList(params);
+      }
+      var settings = reg.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(settingsKey());
       var generator = new NoiseBasedChunkGenerator(source, settings);
       var rs = RandomState.create(settings.value(), reg.lookupOrThrow(Registries.NOISE), seed);
       var state = generator.createState(reg.lookupOrThrow(Registries.STRUCTURE_SET), rs, seed);
@@ -113,7 +143,7 @@ final class StructureOracle {
       for (long seed : seeds) {
          var s = setup(seed);
          var factory = net.minecraft.world.level.chunk.PalettedContainerFactory.create(s.reg());
-         var height = net.minecraft.world.level.LevelHeightAccessor.create(-64, 384);
+         var height = heightAccessor();
          forcedStarts(s, seed, templates, forcedRadius, forcedStep, emit);
          var manager = new net.minecraft.world.level.StructureManager(null, new net.minecraft.world.level.levelgen.WorldOptions(seed, true, false), null);
          boolean forcedOnly = "forced".equals(System.getenv("STRUCT_ONLY"));
@@ -125,7 +155,7 @@ final class StructureOracle {
                }
                if (!any) continue;
                var chunk = new net.minecraft.world.level.chunk.ProtoChunk(new ChunkPos(cx, cz), net.minecraft.world.level.chunk.UpgradeData.EMPTY, height, factory, null);
-               s.generator().createStructures(s.reg(), s.state(), manager, chunk, templates, net.minecraft.world.level.Level.OVERWORLD);
+               s.generator().createStructures(s.reg(), s.state(), manager, chunk, templates, levelKey());
                var entries = new ArrayList<>(chunk.getAllStarts().entrySet());
                entries.sort((a, b) -> s.reg().lookupOrThrow(Registries.STRUCTURE).getKey(a.getKey()).toString().compareTo(s.reg().lookupOrThrow(Registries.STRUCTURE).getKey(b.getKey()).toString()));
                for (var e : entries) {
@@ -226,7 +256,7 @@ final class StructureOracle {
       for (long seed : new long[]{0L, 12345L, -987654321L}) {
          var s = setup(seed);
          var factory = net.minecraft.world.level.chunk.PalettedContainerFactory.create(s.reg());
-         var height = net.minecraft.world.level.LevelHeightAccessor.create(-64, 384);
+         var height = heightAccessor();
          var manager = new net.minecraft.world.level.StructureManager(null, new net.minecraft.world.level.levelgen.WorldOptions(seed, true, false), null);
          var all = new ArrayList<net.minecraft.world.level.levelgen.structure.StructureStart>();
          for (int cx = -radius; cx <= radius; cx++) {
@@ -237,12 +267,12 @@ final class StructureOracle {
                }
                if (!any) continue;
                var chunk = new net.minecraft.world.level.chunk.ProtoChunk(new ChunkPos(cx, cz), net.minecraft.world.level.chunk.UpgradeData.EMPTY, height, factory, null);
-               s.generator().createStructures(s.reg(), s.state(), manager, chunk, templates, net.minecraft.world.level.Level.OVERWORLD);
+               s.generator().createStructures(s.reg(), s.state(), manager, chunk, templates, levelKey());
                all.addAll(chunk.getAllStarts().values());
             }
          }
          var listed = new ListedStructures(all, seed);
-         var settings = s.reg().lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
+         var settings = s.reg().lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(settingsKey()).value();
          var ns = settings.noiseSettings();
          var lava = net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState();
          int seaLevel = settings.seaLevel();
@@ -276,7 +306,7 @@ final class StructureOracle {
    static void forcedStarts(Setup s, long seed, net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager templates,
          int radius, int step, BiConsumer<String, long[]> emit) {
       var registry = s.reg().lookupOrThrow(Registries.STRUCTURE);
-      var height = net.minecraft.world.level.LevelHeightAccessor.create(-64, 384);
+      var height = heightAccessor();
       var only = System.getenv("FORCED_IDS");
       var ids = new ArrayList<String>();
       registry.listElements().forEach(h -> ids.add(h.key().identifier().toString()));
@@ -291,7 +321,7 @@ final class StructureOracle {
          for (int cx = -radius; cx <= radius; cx += stepHere) {
             for (int cz = -radius; cz <= radius; cz += stepHere) {
                if (at != null && !at.equals(seed + "," + cx + "," + cz)) continue;
-               var start = holder.value().generate(holder, net.minecraft.world.level.Level.OVERWORLD, s.reg(), s.generator(), s.generator().getBiomeSource(), s.rs(), templates, seed,
+               var start = holder.value().generate(holder, levelKey(), s.reg(), s.generator(), s.generator().getBiomeSource(), s.rs(), templates, seed,
                   new ChunkPos(cx, cz), 0, height, b -> holder.value().biomes().contains(b));
                if (!start.isValid()) continue;
                var bb = start.getBoundingBox();

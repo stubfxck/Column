@@ -17,8 +17,8 @@ use column_worldgen::fluid::{self, Fluid};
 use column_worldgen::random::{LegacyRandom, XoroshiroRandom};
 
 use super::{
-    Bucket, Click, Eyes, Pos, Poured, at, block_items, dig, fluid_tick, grow_tree, post_process,
-    random_tick, shape_rules, tick, use_bucket, use_on,
+    Bucket, Click, Eyes, Pos, Poured, at, block_items, bone_meal, dig, fluid_tick, grow_tree,
+    post_process, random_tick, shape_rules, tick, use_bucket, use_on,
 };
 
 const Y: i32 = 64;
@@ -467,6 +467,53 @@ fn random_ticks_match_vanilla() {
             failures.push(format!(
                 "случай {case}: случайный тик {at} {pos:?} время {day_time} свет {sky}/{block}\n{wrong}"
             ));
+        }
+    }
+    report(checked, &failures);
+}
+
+#[test]
+fn bone_meal_matches_vanilla() {
+    let Some((_, data)) = vanilla_data() else {
+        return;
+    };
+    let (palette, lines) = golden(&data, "BONE", "bone_meal.txt");
+    let filter = std::env::var("BONE_CASE").ok();
+    let (mut checked, mut failures) = (0, Vec::new());
+    for line in lines.lines() {
+        // `случай x y z зерно принята | клетки поверх окрестности | изменения | тики`
+        let parts: Vec<&str> = line.split(" |").collect();
+        let [head, cells, changes, ticks] = parts[..] else {
+            panic!("строка эталона: {line}");
+        };
+        let f: Vec<i64> = head.split(' ').map(|s| s.parse().unwrap()).collect();
+        let [case, x, y, z, seed, applied] = f[..] else {
+            panic!("строка эталона: {line}");
+        };
+        if filter.as_deref().is_some_and(|c| c != case.to_string()) {
+            continue;
+        }
+        let mut start = neighbourhood(&data, &mut SplitMix(case as u64), &palette);
+        overlay(&mut start, cells);
+        let pos = (x as i32, y as i32, z as i32);
+        let mut view = Patch {
+            data: &data,
+            blocks: start.clone(),
+            ticks: Vec::new(),
+            day_time: 0,
+            light: Some(case as u64),
+        };
+        let fed = bone_meal(&data, &mut view, pos, &mut LegacyRandom::new(seed));
+        checked += 1;
+        let at = data.reg.format_state(start[&pos]);
+        if fed.is_some() != (applied == 1) {
+            failures.push(format!(
+                "случай {case}: мука на {at} {pos:?}: ваниль приняла {}, сервер {}",
+                applied == 1,
+                fed.is_some()
+            ));
+        } else if let Some(wrong) = difference(&data, &start, &view, changes, ticks) {
+            failures.push(format!("случай {case}: мука на {at} {pos:?}\n{wrong}"));
         }
     }
     report(checked, &failures);

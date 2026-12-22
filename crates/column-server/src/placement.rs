@@ -29,7 +29,7 @@ use crate::Result;
 pub use bucket::{Bucket, Eyes, Poured, use_bucket};
 pub use fluid::fluid_tick;
 pub use grow::{grow_tree, shape_rules};
-pub use random_tick::{Effect, random_tick};
+pub use random_tick::{Effect, bone_meal, random_tick};
 use state::state_for;
 pub use tick::{post_process, tick};
 use update::{notify, notify_attached, replace, set_block, survives, update_around};
@@ -685,7 +685,7 @@ pub struct Click {
 }
 
 /// Щелчок по блоку: блок реагирует сам (дверь, рычаг) или ставится `item` из руки, и соседи
-/// приходят в соответствие. `blocked` сообщает, мешает ли блоку в этой клетке кто-то из существ,
+/// приходят в соответствие. `true`, если щелчок забрал себе блок. `blocked` сообщает, мешает ли блоку в этой клетке кто-то из существ,
 /// `random` служит случайными числами мира.
 pub fn use_on(
     data: &BlockData,
@@ -694,7 +694,7 @@ pub fn use_on(
     click: &Click,
     blocked: impl Fn(StateId, Pos) -> bool,
     random: &mut impl Random,
-) {
+) -> bool {
     let state = at(view, click.pos);
     let mut context = Context {
         pos: click.pos,
@@ -708,17 +708,17 @@ pub fn use_on(
     };
     if !(click.sneaking && click.holding) && takes_click(data, state) {
         interact(data, view, click.pos, &context, random);
-        return;
+        return true;
     }
     let Some(item) = item else {
-        return;
+        return false;
     };
     // Кувшинку и икру лягушек ставит только щелчок по воде (`PlaceOnWaterBlockItem`).
     if matches!(
         data.reg.name(item.block),
         "minecraft:lily_pad" | "minecraft:frogspawn"
     ) {
-        return;
+        return false;
     }
     if !replaceable(data, state, item.block, &context, true) {
         context.pos = offset(click.pos, click.face);
@@ -731,12 +731,13 @@ pub fn use_on(
         let there = at(view, context.pos);
         context.occupant = there;
         if !replaceable(data, there, item.block, &context, false) {
-            return;
+            return false;
         }
     }
     let pos = context.pos;
     let blocked = |state| blocked(state, pos);
     place(data, view, item, &context, blocked, random);
+    false
 }
 
 /// Пересекает ли коллизия блока `state` в `pos` коробку от `min` до `max`. Касание не в счет.

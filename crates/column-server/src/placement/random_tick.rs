@@ -3,13 +3,17 @@
 //!
 //! Пока нет: огня от лавы, спауна из портала и черепах из яиц.
 
+mod bone_meal;
+
+pub use bone_meal::bone_meal;
+
 use column_worldgen::blocks::StateId;
 use column_worldgen::features::level::{BlockData, BlockView, Weathering, flag};
 use column_worldgen::features::survival::{self, DIRECTIONS, face_name};
 use column_worldgen::random::Random;
 
 use super::state::chorus_connections;
-use super::update::{replace, replace_quietly, schedule, survives};
+use super::update::{replace, replace_quietly, schedule, set_block, survives};
 use super::{
     DOWN, EAST, NORTH, Pos, SOUTH, UP, WEST, at, bool_text, clockwise, counter_clockwise, emptied,
     facing, get, kind, offset, opposite, set, tagged, vine_holds,
@@ -244,6 +248,11 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
         replace_quietly(self.data, self.view, pos, state, self.random);
     }
 
+    /// Запись без перестройки соседей (`setBlock` с флагами 2 и 16).
+    fn put_unshaped(&mut self, pos: Pos, state: StateId) {
+        set_block(self.data, self.view, pos, state, false, self.random);
+    }
+
     fn default_of(&self, name: &str) -> StateId {
         self.data.reg.default_state(name).unwrap_or(self.data.air)
     }
@@ -432,9 +441,14 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
         while height <= 16 && self.same((pos.0, pos.1 - height, pos.2), state) {
             height += 1;
         }
-        if height >= 16 {
-            return;
+        if height < 16 {
+            self.grow_bamboo(state, pos, height);
         }
+    }
+
+    /// `BambooStalkBlock.growBamboo`: новая верхушка над `pos`, где в стебле уже `height` блоков.
+    fn grow_bamboo(&mut self, state: StateId, pos: Pos, height: i32) {
+        let above = offset(pos, UP);
         let below = offset(pos, DOWN);
         let under = self.at(below);
         let two_below = offset(below, DOWN);

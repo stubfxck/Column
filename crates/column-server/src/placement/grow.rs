@@ -120,6 +120,18 @@ fn grower(sapling: &str) -> Option<Grower> {
     })
 }
 
+/// Высота ствола обычного дерева саженца (`base_height` из настроенной фичи, 0, если растет только
+/// квадратом): мука не берет саженец, над которым столько не помещается.
+pub(super) fn trunk_height(sapling: &str) -> i32 {
+    match grower(sapling).and_then(|g| g.tree) {
+        Some("oak" | "jungle_tree_no_vine") => 4,
+        Some("spruce" | "birch" | "acacia") => 5,
+        Some("cherry") => 7,
+        Some("mangrove") => 2,
+        _ => 0,
+    }
+}
+
 /// Убирает саженец и ставит на его месте дерево; если дереву не хватило места, саженец остается.
 pub fn grow_tree(
     data: &BlockData,

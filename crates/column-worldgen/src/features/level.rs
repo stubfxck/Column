@@ -56,6 +56,8 @@ pub mod flag {
     pub const BLOCKS_DRIP: u64 = 1 << 54;
     /// Проводит сигнал редстоуна (`isRedstoneConductor`).
     pub const CONDUCTOR: u64 = 1 << 55;
+    /// Пропускает небесный свет вниз (`propagatesSkylightDown`).
+    pub const PROPAGATES_SKYLIGHT: u64 = 1 << 56;
     /// Опорная (`SupportType.FULL`) грань блока в направлении `d`.
     pub fn sturdy_face(d: (i32, i32, i32)) -> u64 {
         match d {

@@ -8,6 +8,7 @@ use column_protocol::clientbound::play;
 use column_protocol::serverbound::{PlayerAction, UseItem, UseItemOn};
 use column_worldgen::blocks::StateId;
 use column_worldgen::features::FRandom;
+use column_worldgen::features::level::BlockView;
 use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::random::{Random, XoroshiroRandom};
 use column_worldgen::service::{ChunkPos, ChunkService, Edited};
@@ -28,6 +29,8 @@ pub(super) const HOTBAR: usize = 36;
 pub(super) const OFFHAND: usize = 45;
 /// `LevelEvent`: звук и частицы разрушения блока.
 const BLOCK_BROKEN: i32 = 2001;
+/// Частицы роста от костной муки.
+const BONE_MEAL_USED: i32 = 1505;
 /// Больше стольких тиков блоков за тик не выполняется.
 const MAX_BLOCK_TICKS: usize = 65_536;
 
@@ -215,8 +218,12 @@ impl Game<'_> {
             0 => HOTBAR + player.held,
             _ => OFFHAND,
         };
-        let item =
-            player.inventory[slot].and_then(|(item, _)| self.shared.items.get(&item).copied());
+        let held = player.inventory[slot].map(|(item, _)| item);
+        let item = held.and_then(|item| self.shared.items.get(&item).copied());
+        let fertilizer = held.is_some_and(|item| {
+            let bone_meal = self.shared.registries.id("item", "minecraft:bone_meal");
+            bone_meal.is_ok_and(|id| id == item)
+        });
         let use_ = placement::Click {
             pos: click.position,
             face,
@@ -246,10 +253,21 @@ impl Game<'_> {
         };
         let center = chunk_of_block(placement::offset(click.position, face));
         let result = service.edit(center, |view| {
-            placement::use_on(data, view, item, &use_, blocked, random);
+            if placement::use_on(data, view, item, &use_, blocked, random) || !fertilizer {
+                return false;
+            }
+            let Some(fed) = placement::bone_meal(data, view, use_.pos, random) else {
+                return false;
+            };
+            let (x, y, z) = use_.pos;
+            view.level_event((x, y, z), BONE_MEAL_USED, 15);
+            matches!(fed.0, Some(Effect::Grow))
         });
-        if let Some(((), edited)) = result {
+        if let Some((sapling, edited)) = result {
             self.publish(edited);
+            if sapling {
+                self.grow(service, click.position);
+            }
         }
     }
 

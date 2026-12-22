@@ -1048,6 +1048,219 @@ final class ClickOracle {
       Files.writeString(file, out.toString());
    }
 
+   /** Блоки, что принимают костную муку и растут без генерации фич. */
+   static final String[] BONEMEALED = {
+      "wheat", "carrots", "potatoes", "beetroots", "torchflower_crop", "pitcher_crop", "pumpkin_stem", "melon_stem",
+      "cocoa", "sweet_berry_bush", "oak_sapling", "mangrove_propagule", "mangrove_leaves", "bamboo_sapling", "bamboo",
+      "cave_vines", "cave_vines_plant", "kelp", "kelp_plant", "weeping_vines", "weeping_vines_plant", "twisting_vines",
+      "twisting_vines_plant", "bush", "firefly_bush", "short_dry_grass", "tall_dry_grass", "short_grass", "fern",
+      "pink_petals", "wildflowers", "sunflower", "rose_bush", "rooted_dirt", "pale_hanging_moss", "pale_moss_carpet",
+      "seagrass", "sea_pickle", "netherrack", "big_dripleaf", "big_dripleaf_stem", "small_dripleaf",
+   };
+
+   /** Соседи удобряемых блоков сверх опор случайных тиков. */
+   static final String[] BONE_SUPPORTS = {
+      "grass_block", "farmland", "clay", "tube_coral_block", "crimson_nylium", "warped_nylium", "oak_fence",
+      "oak_stairs", "snow",
+   };
+
+   /**
+    * Костная мука: настоящий {@code BoneMealItem.growCrop} по одному блоку окрестности. Строка
+    * `случай x y z зерно принята | клетки, заданные поверх окрестности | изменения | тики`.
+    */
+   static void runBoneMeal(Path file, int cases) throws IOException {
+      OracleWorld.boot();
+      List<Block> palette = new ArrayList<>();
+      for (String name : RANDOM_SUPPORTS) palette.add(block(name));
+      for (String name : BONE_SUPPORTS) palette.add(block(name));
+      int first = palette.size();
+      for (String name : BONEMEALED) palette.add(block(name));
+      noDrops();
+      MockLevel level = allocate(MockLevel.class);
+      level.random = true;
+      level.server = allocate(net.minecraft.server.dedicated.DedicatedServer.class);
+      // саженцу нужна настроенная фича дерева
+      level.registries = StructureOracle.registries();
+      defaults(level);
+      StringBuilder out = new StringBuilder("palette");
+      for (Block block : palette) out.append(' ').append(BuiltInRegistries.BLOCK.getKey(block));
+      out.append('\n');
+      Map<String, Integer> errors = new TreeMap<>();
+      for (int n = 0; n < cases; n++) {
+         SplitMix random = new SplitMix(n);
+         Map<BlockPos, BlockState> start = neighbourhood(random, palette);
+         level.blocks = new HashMap<>(start);
+         level.queues = setTicks(level, "blockTicks");
+         level.fluidQueues = setTicks(level, "fluidTicks");
+         level.lightCase = n;
+         BlockPos at = tickedCell(random, palette, first, level.blocks);
+         prepareFed(random, level, at);
+         long seed = n + 1_000_003L * random.below(1000);
+         Map<BlockPos, BlockState> before = new HashMap<>(level.blocks);
+         level.mockRandom = RandomSource.create(seed);
+         boolean applied;
+         try {
+            applied = net.minecraft.world.item.BoneMealItem.growCrop(new ItemStack(Items.BONE_MEAL), level, at);
+         } catch (RuntimeException e) {
+            fail(errors, e);
+            continue;
+         }
+         out.append(n).append(' ').append(at.getX()).append(' ').append(at.getY()).append(' ').append(at.getZ())
+            .append(' ').append(seed).append(' ').append(applied ? 1 : 0).append(" |");
+         changes(out, before, start);
+         out.append(" |");
+         changes(out, level.blocks, before);
+         ticks(out, level);
+      }
+      errors.forEach((what, count) -> System.out.println("не выполнено " + count + ": " + what));
+      Files.createDirectories(file.getParent());
+      Files.writeString(file, out.toString());
+   }
+
+   /** Обстановка, в которой удобряемому блоку есть куда расти. */
+   static void prepareFed(SplitMix random, MockLevel level, BlockPos at) {
+      // Каждый четвертый случай остается со случайной окрестностью.
+      if (random.below(4) == 0) return;
+      Map<BlockPos, BlockState> blocks = level.blocks;
+      BlockState state = blocks.get(at);
+      BlockPos below = at.below(), above = at.above();
+      BlockState air = Blocks.AIR.defaultBlockState();
+      BlockState water = Blocks.WATER.defaultBlockState();
+      String name = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
+      switch (name) {
+         case "wheat", "carrots", "potatoes", "beetroots", "torchflower_crop", "pumpkin_stem", "melon_stem" -> {
+            blocks.put(below, any(random, Blocks.FARMLAND));
+            for (Direction d : Direction.Plane.HORIZONTAL) {
+               if (random.below(2) == 0) continue;
+               blocks.put(at.relative(d), air);
+               blocks.put(below.relative(d), random.below(2) == 0 ? Blocks.DIRT.defaultBlockState() : any(random, Blocks.FARMLAND));
+            }
+         }
+         case "pitcher_crop" -> {
+            blocks.put(below, any(random, Blocks.FARMLAND));
+            blocks.put(above, random.below(3) == 0 ? any(random, state.getBlock()) : air);
+         }
+         case "oak_sapling", "mangrove_propagule", "sweet_berry_bush" -> {
+            blocks.put(below, Blocks.GRASS_BLOCK.defaultBlockState());
+            blocks.put(above, air);
+         }
+         case "bamboo_sapling", "bamboo" -> {
+            blocks.put(below, Blocks.GRASS_BLOCK.defaultBlockState());
+            if (name.equals("bamboo")) {
+               for (int i = 1; i <= random.below(4); i++) blocks.put(at.below(i), any(random, state.getBlock()));
+               int up = random.below(3);
+               for (int i = 1; i <= up; i++) blocks.put(at.above(i), any(random, state.getBlock()));
+               blocks.put(at.above(up + 1), air);
+               blocks.put(at.above(up + 2), air);
+            } else {
+               blocks.put(above, air);
+            }
+         }
+         case "mangrove_leaves", "rooted_dirt" -> blocks.put(below, air);
+         case "cave_vines", "weeping_vines", "cave_vines_plant", "weeping_vines_plant" -> {
+            boolean cave = name.startsWith("cave");
+            Block head = cave ? Blocks.CAVE_VINES : Blocks.WEEPING_VINES;
+            blocks.put(above, Blocks.STONE.defaultBlockState());
+            int length = 0;
+            if (name.endsWith("plant")) {
+               length = 1 + random.below(2);
+               for (int i = 1; i < length; i++) blocks.put(at.below(i), state);
+               blocks.put(at.below(length), random.below(5) == 0 ? air : any(random, head));
+            }
+            for (int i = 1; i <= 4; i++) blocks.put(at.below(length + i), air);
+         }
+         case "twisting_vines", "twisting_vines_plant", "kelp", "kelp_plant" -> {
+            boolean kelp = name.startsWith("kelp");
+            Block head = kelp ? Blocks.KELP : Blocks.TWISTING_VINES;
+            BlockState open = kelp ? water : air;
+            blocks.put(below, kelp ? Blocks.STONE.defaultBlockState() : Blocks.NETHERRACK.defaultBlockState());
+            int length = 0;
+            if (name.endsWith("plant")) {
+               length = 1 + random.below(2);
+               for (int i = 1; i < length; i++) blocks.put(at.above(i), state);
+               blocks.put(at.above(length), random.below(5) == 0 ? open : any(random, head));
+            }
+            for (int i = 1; i <= 4; i++) blocks.put(at.above(length + i), open);
+         }
+         case "bush", "firefly_bush", "short_dry_grass", "tall_dry_grass" -> {
+            Block soil = name.contains("dry") ? Blocks.SAND : Blocks.DIRT;
+            blocks.put(below, soil.defaultBlockState());
+            for (Direction d : Direction.Plane.HORIZONTAL) {
+               if (random.below(3) == 0) continue;
+               blocks.put(at.relative(d), air);
+               blocks.put(below.relative(d), soil.defaultBlockState());
+            }
+         }
+         case "short_grass", "fern", "pink_petals", "wildflowers", "sunflower", "rose_bush" -> {
+            blocks.put(below, Blocks.DIRT.defaultBlockState());
+            blocks.put(above, air);
+         }
+         case "pale_hanging_moss" -> {
+            blocks.put(above, Blocks.STONE.defaultBlockState());
+            int length = random.below(3);
+            for (int i = 1; i <= length; i++) blocks.put(at.below(i), any(random, state.getBlock()));
+            blocks.put(at.below(length + 1), air);
+         }
+         case "pale_moss_carpet" -> {
+            blocks.put(below, Blocks.STONE.defaultBlockState());
+            blocks.put(above, air);
+            for (Direction d : Direction.Plane.HORIZONTAL) {
+               if (random.below(2) == 0) continue;
+               blocks.put(at.relative(d), Blocks.STONE.defaultBlockState());
+               blocks.put(above.relative(d), Blocks.STONE.defaultBlockState());
+            }
+         }
+         case "seagrass" -> {
+            blocks.put(below, Blocks.STONE.defaultBlockState());
+            blocks.put(above, water);
+         }
+         case "sea_pickle" -> {
+            for (int x = -2; x <= 2; x++) {
+               for (int z = -2; z <= 2; z++) {
+                  for (int y = -2; y <= 0; y++) {
+                     BlockPos p = at.offset(x, y, z);
+                     if (p.equals(at)) continue;
+                     int roll = random.below(4);
+                     blocks.put(p, roll < 2 ? water : roll == 2 ? Blocks.TUBE_CORAL_BLOCK.defaultBlockState() : air);
+                  }
+               }
+            }
+            blocks.put(below, Blocks.TUBE_CORAL_BLOCK.defaultBlockState());
+            blocks.put(at, state.setValue(net.minecraft.world.level.block.SeaPickleBlock.WATERLOGGED, random.below(8) != 0));
+         }
+         case "netherrack" -> {
+            blocks.put(above, any(random, random.below(2) == 0 ? Blocks.GLASS : random.below(2) == 0 ? Blocks.OAK_SLAB : Blocks.AIR));
+            for (int i = 0; i < 3; i++) {
+               BlockPos p = at.offset(random.below(3) - 1, random.below(3) - 1, random.below(3) - 1);
+               if (!p.equals(at) && !p.equals(above)) {
+                  blocks.put(p, random.below(2) == 0 ? Blocks.CRIMSON_NYLIUM.defaultBlockState() : Blocks.WARPED_NYLIUM.defaultBlockState());
+               }
+            }
+         }
+         case "big_dripleaf", "big_dripleaf_stem", "small_dripleaf" -> {
+            blocks.put(below, Blocks.CLAY.defaultBlockState());
+            if (name.equals("big_dripleaf_stem")) {
+               int length = random.below(3);
+               for (int i = 1; i <= length; i++) blocks.put(at.above(i), state);
+               blocks.put(at.above(length + 1), any(random, Blocks.BIG_DRIPLEAF));
+               blocks.put(at.above(length + 2), random.below(2) == 0 ? water : air);
+            } else {
+               for (int i = 1; i <= 2 + random.below(4); i++) blocks.put(at.above(i), random.below(2) == 0 ? water : air);
+            }
+            if (name.equals("small_dripleaf") && random.below(4) != 0) {
+               var half = net.minecraft.world.level.block.DoublePlantBlock.HALF;
+               var lower = net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER;
+               var upper = net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER;
+               BlockState bottom = state.setValue(half, lower);
+               blocks.put(at, bottom);
+               blocks.put(above, bottom.setValue(half, upper));
+            }
+         }
+         default -> {
+         }
+      }
+   }
+
    /** Клетки, где `now` отличается от `before`, по порядку координат. */
    static void changes(StringBuilder out, Map<BlockPos, BlockState> now, Map<BlockPos, BlockState> before) {
       var cells = new java.util.TreeSet<BlockPos>(java.util.Comparator.<BlockPos>comparingInt(BlockPos::getY)

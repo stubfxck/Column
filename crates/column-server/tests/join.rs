@@ -545,6 +545,10 @@ struct Ids {
     water: std::ops::RangeInclusive<i32>,
     bucket: i32,
     water_bucket: i32,
+    dirt_item: i32,
+    short_grass_item: i32,
+    bone_meal: i32,
+    tall_grass: std::ops::RangeInclusive<i32>,
 }
 
 fn ids_from_reports(data_dir: &str) -> Ids {
@@ -569,6 +573,7 @@ fn ids_from_reports(data_dir: &str) -> Ids {
     };
     let door = states("minecraft:oak_door");
     let water = states("minecraft:water");
+    let tall_grass = states("minecraft:tall_grass");
     Ids {
         stone: states("minecraft:stone")[0],
         stone_item: item("minecraft:stone"),
@@ -586,6 +591,10 @@ fn ids_from_reports(data_dir: &str) -> Ids {
         water: water[0]..=water[water.len() - 1],
         bucket: item("minecraft:bucket"),
         water_bucket: item("minecraft:water_bucket"),
+        dirt_item: item("minecraft:dirt"),
+        short_grass_item: item("minecraft:short_grass"),
+        bone_meal: item("minecraft:bone_meal"),
+        tall_grass: tall_grass[0]..=tall_grass[tall_grass.len() - 1],
     }
 }
 
@@ -913,6 +922,24 @@ fn client_joins_loads_chunks_moves_and_chats() {
     hold(&mut first, ids_.bucket);
     use_at(&mut first, eye, side, 12);
     play_until(&mut first, &mut world, |w| w.acks.contains(&12) && !wet(w));
+
+    // костная мука: трава на земле вырастает в высокую, частицы видит и тот, кто удобрял
+    hold(&mut first, ids_.dirt_item);
+    click_top(&mut first, base, 13);
+    hold(&mut first, ids_.short_grass_item);
+    click_top(&mut first, above, 14);
+    hold(&mut first, ids_.bone_meal);
+    click_top(&mut first, top, 15);
+    play_until(&mut first, &mut world, |w| {
+        w.acks.contains(&15) && ids_.tall_grass.contains(&w.blocks[&tall])
+    });
+    assert!(ids_.tall_grass.contains(&world.blocks[&top]));
+    assert_eq!(world.events.last(), Some(&(1505, top, 15)));
+    dig(&mut first, top, 16);
+    dig(&mut first, above, 17);
+    play_until(&mut first, &mut world, |w| {
+        w.acks.contains(&17) && w.blocks[&above] == 0
+    });
     drop(first);
     play_until(&mut second, &mut other, |w| {
         w.chat.iter().any(|line| line == "Bot выходит") && !w.entities.contains_key(&first_id)

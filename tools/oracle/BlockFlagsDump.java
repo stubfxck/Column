@@ -140,6 +140,7 @@ final class BlockFlagsDump {
                if (!net.minecraft.world.phys.shapes.Shapes.joinIsNotEmpty(tests[i], above, net.minecraft.world.phys.shapes.BooleanOp.ONLY_FIRST)) f |= 1L << (40 + i);
             }
          }
+         if (state.propagatesSkylightDown()) f |= 1L << 56;
          sb.append(String.format("%x%n", f));
          // Свет: затухание и грани окклюзии (в клетках 1/16) для состояний, где форма учитывается.
          {

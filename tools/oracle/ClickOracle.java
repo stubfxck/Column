@@ -77,7 +77,7 @@ final class ClickOracle {
       "weeping_vines_plant", "twisting_vines", "twisting_vines_plant", "cave_vines", "cave_vines_plant",
       "big_dripleaf_stem", "chorus_flower", "chorus_plant", "pale_hanging_moss", "pointed_dripstone",
       "sulfur_spike", "tube_coral", "tube_coral_block", "tube_coral_fan", "tube_coral_wall_fan",
-      "fire_coral", "oak_leaves", "cherry_leaves", "observer",
+      "fire_coral", "oak_leaves", "cherry_leaves", "observer", "scaffolding",
    };
 
    /** Место первого блока с тиком в палитре. */

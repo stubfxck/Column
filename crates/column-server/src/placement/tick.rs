@@ -17,9 +17,30 @@ use super::update::{
     update_around, updated,
 };
 use super::{
-    DOWN, Pos, UP, at, destroy, emptied, face_name, facing, flagged, get, kind, offset, opposite,
-    set,
+    DOWN, EAST, NORTH, Pos, SOUTH, UP, WEST, at, bool_text, destroy, emptied, face_name, facing,
+    flagged, get, kind, offset, opposite, set, sturdy,
 };
+
+/// `ScaffoldingBlock.getDistance`: сколько шагов вбок до подмостков на опоре.
+pub(super) fn scaffolding_distance(data: &BlockData, view: &impl BlockView, pos: Pos) -> u8 {
+    let number = |state| {
+        (kind(data, state) == "scaffolding")
+            .then(|| get(data, state, "distance").and_then(|v| v.parse::<u8>().ok()))
+            .flatten()
+    };
+    let below = offset(pos, DOWN);
+    let mut distance = match number(at(view, below)) {
+        Some(under) => under,
+        None if sturdy(data, view, below, UP) => return 0,
+        None => 7,
+    };
+    for side in [NORTH, EAST, SOUTH, WEST] {
+        if let Some(next) = number(at(view, offset(pos, side))) {
+            distance = distance.min(next + 1);
+        }
+    }
+    distance
+}
 
 /// Выполняет тик блока с номером `block` в `pos`, если там все еще он. Возвращает состояние блока,
 /// который тик разрушил (`destroyBlock`): о нем игрокам сообщают звуком и частицами.
@@ -59,6 +80,22 @@ pub fn tick(
                 drop_stalactite(data, view, pos, random);
             } else if !survives(data, view, state, pos) {
                 return destroy(data, view, pos, random);
+            }
+        }
+        "scaffolding" => {
+            let distance = scaffolding_distance(data, view, pos);
+            let below = kind(data, at(view, offset(pos, DOWN)));
+            let bottom = distance > 0 && below != "scaffolding";
+            let new = set(data, state, "distance", &distance.to_string());
+            let new = set(data, new, "bottom", bool_text(bottom));
+            if distance == 7 {
+                if get(data, state, "distance") != Some("7") {
+                    return destroy(data, view, pos, random);
+                }
+                // стоявшие без опоры падают: сама падающая сущность появится вместе с сущностями
+                replace(data, view, pos, emptied(data, state), random);
+            } else if new != state {
+                replace(data, view, pos, new, random);
             }
         }
         "liquid" if is_water_source(data, state) => bubble(data, view, pos, random),

@@ -10,7 +10,7 @@ use column_worldgen::random::Random;
 
 use super::fluid;
 use super::state::leaf_distance;
-use super::tick::{is_water_source, wet};
+use super::tick::{is_water_source, scaffolding_distance, wet};
 use super::{
     DOWN, EAST, NORTH, Pos, SOUTH, UP, WEST, at, attached_side, bool_text, emptied, facing,
     fall_delay, flagged, get, kind, multiface_holds, offset, opposite, same_block, set, sturdy,
@@ -324,6 +324,7 @@ fn on_place(
         "lightning_rod" | "weathering_lightning_rod" if new_block && powered() => {
             schedule(data, view, state, pos, 8);
         }
+        "scaffolding" => schedule(data, view, state, pos, 1),
         "coral" | "coral_plant" | "coral_fan" | "coral_wall_fan"
             if !wet(data, view, state, pos) =>
         {
@@ -477,6 +478,7 @@ pub(super) fn survives(data: &BlockData, view: &impl BlockView, state: StateId, 
             tree_shape::vine_has_faces(view, tree_shape::vine_updated_state(view, state, pos))
         }
         "pointed_dripstone" | "sulfur_spike" => tree_shape::speleothem_survives(view, state, pos),
+        "scaffolding" => scaffolding_distance(data, view, pos) < 7,
         _ if survival::is_supported(data, state) => {
             survival::can_survive(view, state, pos.0, pos.1, pos.2)
         }
@@ -751,6 +753,11 @@ pub(super) fn updated(
         | "torchflower_crop" | "mangrove_propagule" | "carpet" | "wool_carpet" | "snow_layer"
         | "frogspawn" | "fire" | "soul_fire" | "rail" | "powered_rail" | "detector_rail"
         | "redstone_wire" | "repeater" | "comparator" => checked(view),
+        // расстояние до опоры подмостки пересчитывают тиком
+        "scaffolding" => {
+            schedule(data, view, state, pos, 1);
+            state
+        }
         // `SeagrassBlock.updateShape`: пока трава держится, ее вода тикает.
         "seagrass" => {
             if !survives(data, view, state, pos) {

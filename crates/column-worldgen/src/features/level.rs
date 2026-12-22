@@ -58,6 +58,8 @@ pub mod flag {
     pub const CONDUCTOR: u64 = 1 << 55;
     /// Пропускает небесный свет вниз (`propagatesSkylightDown`).
     pub const PROPAGATES_SKYLIGHT: u64 = 1 << 56;
+    /// Лава может поджечь блок (`ignitedByLava`).
+    pub const IGNITED_BY_LAVA: u64 = 1 << 57;
     /// Опорная (`SupportType.FULL`) грань блока в направлении `d`.
     pub fn sturdy_face(d: (i32, i32, i32)) -> u64 {
         match d {
@@ -93,6 +95,28 @@ pub struct Weathering {
     pub chance: f32,
     /// Номер блока следующей стадии.
     pub next: Option<u32>,
+}
+
+/// Строки `derived/fire.txt`: `block имя воспламенение выгорание` и `burnout биом`.
+type FireTables = (HashMap<u32, (i32, i32)>, Vec<String>);
+
+fn parse_fire(text: &str, reg: &BlockRegistry) -> Result<FireTables> {
+    let (mut blocks, mut burnout) = (HashMap::new(), Vec::new());
+    for line in text.lines() {
+        let bad = || format!("fire: {line}");
+        match line.split_whitespace().collect::<Vec<_>>()[..] {
+            ["block", name, ignite, burn] => {
+                let odds = (
+                    ignite.parse().map_err(|_| bad())?,
+                    burn.parse().map_err(|_| bad())?,
+                );
+                blocks.insert(reg.block_index(name).ok_or_else(bad)?, odds);
+            }
+            ["burnout", biome] => burnout.push(biome.to_string()),
+            _ => return Err(bad()),
+        }
+    }
+    Ok((blocks, burnout))
 }
 
 /// Строки `derived/weathering.txt`: `блок возраст множитель следующий`.
@@ -136,6 +160,10 @@ pub struct BlockData {
     /// Расстояние до ствола, известное соседним листьям; [`NO_DISTANCE`] у прочих блоков.
     leaf_distance: Vec<u8>,
     weathering: HashMap<u32, Weathering>,
+    /// Горючесть по номеру блока: охотно ли вспыхивает рядом и быстро ли сгорает.
+    fire: HashMap<u32, (i32, i32)>,
+    /// Биомы, где огонь выгорает быстрее.
+    burnout: Vec<String>,
     day: DayCycle,
     water_block: u32,
     lava_block: u32,
@@ -194,6 +222,7 @@ impl BlockData {
             .collect();
         let weathering = parse_weathering(&data.derived("weathering")?, &reg)?;
         let day = DayCycle::parse(&data.derived("day_cycle")?)?;
+        let (fire, burnout) = parse_fire(&data.derived("fire")?, &reg)?;
         // `postProcess` в `Blocks`: у грибов это сам блок, у песка душ и магмы блок над ним
         let marked = |name: &str, up: i32| -> Result<(u32, i32)> {
             Ok((
@@ -210,6 +239,8 @@ impl BlockData {
         let mut loaded = Self {
             leaf_distance: Vec::new(),
             weathering,
+            fire,
+            burnout,
             day,
             post_process,
             water_block: reg.block_index("minecraft:water").ok_or("нет water")?,
@@ -253,6 +284,19 @@ impl BlockData {
     /// Окисление блока с номером `block`, если это медь без воска.
     pub fn weathering(&self, block: u32) -> Option<Weathering> {
         self.weathering.get(&block).copied()
+    }
+
+    /// `(igniteOdds, burnOdds)` из `FireBlock`; залитое водой не горит.
+    pub fn fire_odds(&self, state: StateId) -> (i32, i32) {
+        match self.fire.get(&self.reg.block_index_of(state)) {
+            Some(&odds) if self.reg.property(state, "waterlogged") != Some("true") => odds,
+            _ => (0, 0),
+        }
+    }
+
+    /// `INCREASED_FIRE_BURNOUT` биома.
+    pub fn fire_burns_faster(&self, biome: &str) -> bool {
+        self.burnout.iter().any(|b| b == biome)
     }
 
     /// Значения по времени суток.
@@ -632,6 +676,14 @@ pub trait BlockView {
     /// Время суток по часам мира; по нему меняются скрипучие сердца.
     fn day_time(&self) -> i64 {
         0
+    }
+    /// Биом клетки (`getNoiseBiome`); пусто, если биомы неизвестны.
+    fn biome(&self, _x: i32, _y: i32, _z: i32) -> &str {
+        ""
+    }
+    /// `canSpreadFireAround`: огонь расходится только вблизи игроков.
+    fn fire_spreads(&self, _pos: (i32, i32, i32)) -> bool {
+        true
     }
 }
 

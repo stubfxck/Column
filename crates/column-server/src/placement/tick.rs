@@ -9,6 +9,7 @@ use column_worldgen::fluid::Fluid;
 use column_worldgen::random::Random;
 
 use super::falling;
+use super::fire;
 use super::fluid::fluid_tick;
 use super::random_tick::{change_eyeblossom, fill_cauldron};
 use super::state::creaking_state;
@@ -66,8 +67,13 @@ pub fn tick(
     if let Some(fallen) = falling::start(data, view, pos, state, random) {
         return Some(Ticked::Fall(fallen));
     }
-    if kind(data, state) == "scaffolding" {
-        return scaffolding(data, view, pos, state, random);
+    match kind(data, state) {
+        "scaffolding" => return scaffolding(data, view, pos, state, random),
+        "fire" => {
+            fire::tick(data, view, pos, state, random);
+            return None;
+        }
+        _ => {}
     }
     run(data, view, pos, state, random).map(Ticked::Broke)
 }

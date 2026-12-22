@@ -8,6 +8,7 @@ use column_worldgen::features::survival::{self, DIRECTIONS, face_name};
 use column_worldgen::features::tree::shape as tree_shape;
 use column_worldgen::random::Random;
 
+use super::fire;
 use super::fluid;
 use super::state::leaf_distance;
 use super::tick::{is_water_source, scaffolding_distance, wet};
@@ -119,7 +120,7 @@ pub(super) fn replace_quietly(
 
 /// Звук и частицы разрушенного блока; огонь гаснет без них.
 pub(super) fn crumble(data: &BlockData, view: &mut impl BlockView, pos: Pos, state: StateId) {
-    if !matches!(kind(data, state), "fire" | "soul_fire") {
+    if !fire::is_fire(data, state) {
         view.level_event(pos, 2001, i32::from(state));
     }
 }
@@ -325,6 +326,7 @@ fn on_place(
             schedule(data, view, state, pos, 8);
         }
         "scaffolding" => schedule(data, view, state, pos, 1),
+        "fire" | "soul_fire" => fire::placed(data, view, pos, new_block, state, random),
         "coral" | "coral_plant" | "coral_fan" | "coral_wall_fan"
             if !wet(data, view, state, pos) =>
         {
@@ -751,13 +753,19 @@ pub(super) fn updated(
         | "wither_rose" | "nether_roots" | "nether_fungus" | "nether_sprouts" | "nether_wart"
         | "sea_pickle" | "stem" | "crop" | "beetroot" | "carrot" | "potato"
         | "torchflower_crop" | "mangrove_propagule" | "carpet" | "wool_carpet" | "snow_layer"
-        | "frogspawn" | "fire" | "soul_fire" | "rail" | "powered_rail" | "detector_rail"
+        | "frogspawn" | "soul_fire" | "rail" | "powered_rail" | "detector_rail"
         | "redstone_wire" | "repeater" | "comparator" => checked(view),
         // расстояние до опоры подмостки пересчитывают тиком
         "scaffolding" => {
             schedule(data, view, state, pos, 1);
             state
         }
+        // огонь заодно решает заново, к каким соседям прижаться
+        "fire" if survives(data, view, state, pos) => {
+            let age = get(data, state, "age").and_then(|v| v.parse().ok());
+            fire::with_age(data, view, pos, age.unwrap_or(0))
+        }
+        "fire" => gone,
         // `SeagrassBlock.updateShape`: пока трава держится, ее вода тикает.
         "seagrass" => {
             if !survives(data, view, state, pos) {

@@ -607,9 +607,19 @@ pub struct EditView<'d> {
     fluids: &'d mut Ticks,
     day_time: i64,
     events: Vec<LevelEvent>,
+    /// Где стоят игроки, если огню разрешено расходиться только рядом с ними.
+    players: Option<Vec<[f64; 3]>>,
 }
 
+/// Дальность распространения огня от игрока (`fire_spread_radius_around_player`).
+const FIRE_RADIUS: f64 = 128.0;
+
 impl EditView<'_> {
+    /// Ограничивает распространение огня окрестностью игроков.
+    pub fn set_players(&mut self, players: Vec<[f64; 3]>) {
+        self.players = Some(players);
+    }
+
     /// Номер чанка в окне 3x3.
     fn slot(&self, x: i32, z: i32) -> Option<usize> {
         let (dx, dz) = ((x >> 4) - self.center.0, (z >> 4) - self.center.1);
@@ -654,6 +664,28 @@ impl BlockView for EditView<'_> {
 
     fn day_time(&self) -> i64 {
         self.day_time
+    }
+
+    fn biome(&self, x: i32, y: i32, z: i32) -> &str {
+        let Some(i) = self.slot(x, z) else {
+            return "";
+        };
+        let biomes = &self.chunks[i].biomes;
+        let top = (biomes.len() / 16).saturating_sub(1) as i32;
+        let quart = ((y - self.min_y) >> 2).clamp(0, top);
+        let at = (quart << 4) | (((z >> 2) & 3) << 2) | ((x >> 2) & 3);
+        biomes.get(at as usize).copied().unwrap_or("")
+    }
+
+    fn fire_spreads(&self, pos: (i32, i32, i32)) -> bool {
+        let Some(players) = &self.players else {
+            return true;
+        };
+        let corner = [pos.0, pos.1, pos.2].map(f64::from);
+        players.iter().any(|p| {
+            let distance: f64 = (0..3).map(|i| (p[i] - corner[i]).powi(2)).sum();
+            distance < FIRE_RADIUS * FIRE_RADIUS
+        })
     }
 
     fn level_event(&mut self, pos: (i32, i32, i32), event: i32, data: i32) {
@@ -893,6 +925,7 @@ impl ChunkService<'_> {
             fluids,
             day_time,
             events: Vec::new(),
+            players: None,
         };
         let result = f(&mut view);
         let events = std::mem::take(&mut view.events);

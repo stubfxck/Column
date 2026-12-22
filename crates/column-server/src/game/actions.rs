@@ -31,6 +31,8 @@ pub(super) const OFFHAND: usize = 45;
 const BLOCK_BROKEN: i32 = 2001;
 /// Частицы роста от костной муки.
 const BONE_MEAL_USED: i32 = 1505;
+/// `levelEvent` погашенного игроком огня.
+const FIRE_EXTINGUISHED: i32 = 1009;
 /// Больше стольких тиков блоков за тик не выполняется.
 const MAX_BLOCK_TICKS: usize = 65_536;
 
@@ -108,10 +110,16 @@ impl Game<'_> {
                 placement::dig(data, view, pos, random)
             });
             if let Some((broken, edited)) = result {
-                // копавший свои разрушения слышит сам, остальным они идут раньше изменений
+                // копавший свои разрушения слышит сам, остальным они идут раньше изменений, а
+                // шипение погасшего огня слышат все
                 for (at, old) in broken {
-                    let event = play::level_event(BLOCK_BROKEN, at, i32::from(old));
-                    self.send_to_viewers(chunk_of_block(at), &event, Some(id));
+                    let (event, except) = if placement::is_fire(data, old) {
+                        (play::level_event(FIRE_EXTINGUISHED, at, 0), None)
+                    } else {
+                        let event = play::level_event(BLOCK_BROKEN, at, i32::from(old));
+                        (event, Some(id))
+                    };
+                    self.send_to_viewers(chunk_of_block(at), &event, except);
                 }
                 self.publish(edited);
             }
@@ -220,10 +228,12 @@ impl Game<'_> {
         };
         let held = player.inventory[slot].map(|(item, _)| item);
         let item = held.and_then(|item| self.shared.items.get(&item).copied());
-        let fertilizer = held.is_some_and(|item| {
-            let bone_meal = self.shared.registries.id("item", "minecraft:bone_meal");
-            bone_meal.is_ok_and(|id| id == item)
-        });
+        let holds = |name: &str| {
+            let id = self.shared.registries.id("item", name);
+            held.is_some_and(|item| id.is_ok_and(|id| id == item))
+        };
+        let fertilizer = holds("minecraft:bone_meal");
+        let igniter = holds("minecraft:flint_and_steel") || holds("minecraft:fire_charge");
         let use_ = placement::Click {
             pos: click.position,
             face,
@@ -259,7 +269,14 @@ impl Game<'_> {
         };
         let center = chunk_of_block(placement::offset(click.position, face));
         let result = service.edit(center, |view| {
-            if placement::use_on(data, view, item, &use_, blocked, random) || !fertilizer {
+            if placement::use_on(data, view, item, &use_, blocked, random) {
+                return false;
+            }
+            if igniter {
+                placement::ignite(data, view, use_.pos, face, random);
+                return false;
+            }
+            if !fertilizer {
                 return false;
             }
             let Some(fed) = placement::bone_meal(data, view, use_.pos, random) else {
@@ -275,6 +292,10 @@ impl Game<'_> {
                 self.grow(service, click.position);
             }
         }
+    }
+
+    fn player_positions(&self) -> Vec<[f64; 3]> {
+        self.players.values().map(|p| p.position).collect()
     }
 
     /// Чанки игроков: вокруг них идут тики.
@@ -304,11 +325,13 @@ impl Game<'_> {
                 .any(|&(cx, cz)| (x - cx).abs().max((z - cz).abs()) <= range)
                 && ticking(&self.slots, (x, z))
         });
+        let players = self.player_positions();
         // подряд идущие тики одного чанка выполняются одной правкой
         for batch in due.chunk_by(|a, b| chunk_of_block(a.0) == chunk_of_block(b.0)) {
             let data = &self.shared.world.blocks;
             let random = &mut self.random;
             let result = service.edit(chunk_of_block(batch[0].0), |view| {
+                view.set_players(players.clone());
                 batch
                     .iter()
                     .filter_map(|&(pos, block)| {
@@ -386,10 +409,12 @@ impl Game<'_> {
             let value = *seed >> 2;
             (value & 15, value >> 16 & 15, value >> 8 & 15)
         });
+        let players = self.player_positions();
         for (chunk, cells) in cells {
             let data = &self.shared.world.blocks;
             let random = &mut self.random;
             let result = service.edit(chunk, |view| {
+                view.set_players(players.clone());
                 cells
                     .iter()
                     .filter_map(|&pos| {

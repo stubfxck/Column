@@ -14,11 +14,11 @@ use column_worldgen::features::level::{BlockData, BlockView, ChunkData, FeatureL
 use column_worldgen::features::providers::Vertical;
 use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::fluid::{self, Fluid};
-use column_worldgen::random::{LegacyRandom, XoroshiroRandom};
+use column_worldgen::random::{LegacyRandom, Random, XoroshiroRandom};
 
 use super::{
     Bucket, Click, Eyes, Falling, Pos, Poured, Ticked, at, block_items, bone_meal, dig, fluid_tick,
-    grow_tree, post_process, random_tick, shape_rules, tick, use_bucket, use_on,
+    grow_tree, ignite, post_process, random_tick, shape_rules, tick, use_bucket, use_on,
 };
 
 const Y: i32 = 64;
@@ -39,6 +39,9 @@ struct Patch<'a> {
     day_time: i64,
     /// Номер случая, по которому раздается свет; без него мир освещен полностью.
     light: Option<u64>,
+    /// Для огня: рядом ли игрок и какой биом вокруг.
+    spreads: bool,
+    biome: &'static str,
 }
 
 impl BlockView for Patch<'_> {
@@ -65,6 +68,14 @@ impl BlockView for Patch<'_> {
     fn light(&self, x: i32, y: i32, z: i32) -> (u8, u8) {
         self.light
             .map_or((15, 15), |case| case_light(case, x, y, z))
+    }
+
+    fn biome(&self, _x: i32, _y: i32, _z: i32) -> &str {
+        self.biome
+    }
+
+    fn fire_spreads(&self, _pos: Pos) -> bool {
+        self.spreads
     }
 
     fn has_block_tick(&self, x: i32, y: i32, z: i32, block: u32) -> bool {
@@ -326,6 +337,8 @@ fn clicks_match_vanilla() {
             ticks: Vec::new(),
             day_time: 0,
             light: None,
+            spreads: true,
+            biome: "",
         };
         let click = Click {
             pos,
@@ -412,6 +425,8 @@ fn block_ticks_match_vanilla() {
             ticks: Vec::new(),
             day_time: 0,
             light: None,
+            spreads: true,
+            biome: "",
         };
         let block = data.reg.block_index_of(start[&pos]);
         tick(
@@ -460,6 +475,8 @@ fn random_ticks_match_vanilla() {
             ticks: Vec::new(),
             day_time,
             light: Some(case as u64),
+            spreads: true,
+            biome: "",
         };
         random_tick(&data, &mut view, pos, &mut LegacyRandom::new(seed));
         checked += 1;
@@ -504,6 +521,8 @@ fn bone_meal_matches_vanilla() {
             ticks: Vec::new(),
             day_time: 0,
             light: Some(case as u64),
+            spreads: true,
+            biome: "",
         };
         let fed = bone_meal(&data, &mut view, pos, &mut LegacyRandom::new(seed));
         checked += 1;
@@ -516,6 +535,76 @@ fn bone_meal_matches_vanilla() {
             ));
         } else if let Some(wrong) = difference(&data, &start, &view, changes, ticks) {
             failures.push(format!("случай {case}: мука на {at} {pos:?}\n{wrong}"));
+        }
+    }
+    report(checked, &failures);
+}
+
+#[test]
+fn fire_matches_vanilla() {
+    let Some((_, data)) = vanilla_data() else {
+        return;
+    };
+    let (palette, lines) = golden(&data, "FIRE", "fire.txt");
+    let filter = std::env::var("FIRE_CASE").ok();
+    let (mut checked, mut failures) = (0, Vec::new());
+    for line in lines.lines() {
+        // `случай вид x y z грань игрок выгорание | клетки поверх окрестности | изменения | тики`
+        let parts: Vec<&str> = line.split(" |").collect();
+        let [head, cells, changes, ticks] = parts[..] else {
+            panic!("строка эталона: {line}");
+        };
+        let f: Vec<i32> = head.split(' ').map(|s| s.parse().unwrap()).collect();
+        let [case, kind, x, y, z, face, spreads, burnout] = f[..] else {
+            panic!("строка эталона: {line}");
+        };
+        if filter.as_deref().is_some_and(|c| c != case.to_string()) {
+            continue;
+        }
+        let mut start = neighbourhood(&data, &mut SplitMix(case as u64), &palette);
+        overlay(&mut start, cells);
+        let pos = (x, y, z);
+        let mut view = Patch {
+            data: &data,
+            blocks: start.clone(),
+            ticks: Vec::new(),
+            day_time: 0,
+            light: None,
+            spreads: spreads == 1,
+            biome: if burnout == 1 {
+                "minecraft:jungle"
+            } else {
+                "minecraft:plains"
+            },
+        };
+        let mut random = LegacyRandom::new(i64::from(case));
+        let state = start.get(&pos).copied().unwrap_or(data.air);
+        match kind {
+            0 => {
+                let block = data.reg.block_index_of(state);
+                tick(&data, &mut view, pos, block, &mut random);
+            }
+            1 => {
+                random_tick(&data, &mut view, pos, &mut random);
+            }
+            _ => {
+                let face = DIRECTIONS[face as usize];
+                // ваниль тратит число на высоту звука, только если поджигает
+                let mut trial = Patch {
+                    blocks: start.clone(),
+                    ticks: Vec::new(),
+                    ..view
+                };
+                if ignite(&data, &mut trial, pos, face, &mut LegacyRandom::new(0)) {
+                    random.next_float();
+                }
+                ignite(&data, &mut view, pos, face, &mut random);
+            }
+        }
+        checked += 1;
+        if let Some(wrong) = difference(&data, &start, &view, changes, ticks) {
+            let at = data.reg.format_state(state);
+            failures.push(format!("случай {case}: вид {kind}, {at} {pos:?}\n{wrong}"));
         }
     }
     report(checked, &failures);
@@ -553,6 +642,8 @@ fn falling_blocks_match_vanilla() {
             ticks: Vec::new(),
             day_time: 0,
             light: None,
+            spreads: true,
+            biome: "",
         };
         let block = data.reg.block_index_of(start[&pos]);
         let mut random = LegacyRandom::new(seed);
@@ -648,6 +739,8 @@ fn check_cells(
             ticks: Vec::new(),
             day_time: 0,
             light: None,
+            spreads: true,
+            biome: "",
         };
         act(&data, &mut view, pos, &mut LegacyRandom::new(case));
         checked += 1;
@@ -700,6 +793,8 @@ fn buckets_match_vanilla() {
             ticks: Vec::new(),
             day_time: 0,
             light: None,
+            spreads: true,
+            biome: "",
         };
         let mut random = LegacyRandom::new(case as i64);
         let got = match use_bucket(&data, &mut view, bucket, &eyes, &mut random) {
@@ -733,6 +828,8 @@ fn creaking_heart_wakes_at_night() {
             ticks: Vec::new(),
             day_time,
             light: None,
+            spreads: true,
+            biome: "",
         };
         let block = data.reg.block_index_of(heart);
         tick(

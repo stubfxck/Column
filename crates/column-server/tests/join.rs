@@ -568,6 +568,8 @@ struct Ids {
     short_grass_item: i32,
     bone_meal: i32,
     tall_grass: std::ops::RangeInclusive<i32>,
+    fire: std::ops::RangeInclusive<i32>,
+    flint: i32,
 }
 
 fn ids_from_reports(data_dir: &str) -> Ids {
@@ -593,6 +595,7 @@ fn ids_from_reports(data_dir: &str) -> Ids {
     let door = states("minecraft:oak_door");
     let water = states("minecraft:water");
     let tall_grass = states("minecraft:tall_grass");
+    let fire = states("minecraft:fire");
     Ids {
         stone: states("minecraft:stone")[0],
         stone_item: item("minecraft:stone"),
@@ -614,6 +617,8 @@ fn ids_from_reports(data_dir: &str) -> Ids {
         short_grass_item: item("minecraft:short_grass"),
         bone_meal: item("minecraft:bone_meal"),
         tall_grass: tall_grass[0]..=tall_grass[tall_grass.len() - 1],
+        fire: fire[0]..=fire[fire.len() - 1],
+        flint: item("minecraft:flint_and_steel"),
     }
 }
 
@@ -981,6 +986,19 @@ fn client_joins_loads_chunks_moves_and_chats() {
     dig(&mut first, top, 22);
     dig(&mut first, above, 23);
     play_until(&mut first, &mut world, |w| w.acks.contains(&23));
+
+    // огниво зажигает огонь над блоком, а потушенный рукой огонь шипит для всех, и для тушившего
+    hold(&mut first, ids_.flint);
+    click_top(&mut first, base, 24);
+    let lit = |w: &World| ids_.fire.contains(&w.blocks[&above]);
+    play_until(&mut first, &mut world, lit);
+    play_until(&mut second, &mut other, lit);
+    dig(&mut first, above, 25);
+    for (bot, seen) in [(&mut first, &mut world), (&mut second, &mut other)] {
+        play_until(bot, seen, |w| {
+            w.blocks[&above] == 0 && w.events.last() == Some(&(1009, above, 0))
+        });
+    }
     drop(first);
     play_until(&mut second, &mut other, |w| {
         w.chat.iter().any(|line| line == "Bot выходит") && !w.entities.contains_key(&first_id)

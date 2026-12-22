@@ -141,6 +141,7 @@ final class BlockFlagsDump {
             }
          }
          if (state.propagatesSkylightDown()) f |= 1L << 56;
+         if (state.ignitedByLava()) f |= 1L << 57;
          sb.append(String.format("%x%n", f));
          // Свет: затухание и грани окклюзии (в клетках 1/16) для состояний, где форма учитывается.
          {
@@ -177,6 +178,41 @@ final class BlockFlagsDump {
       shapes(file.resolveSibling("outline.txt"), (state, pos) -> state.getShape(EmptyBlockGetter.INSTANCE, pos));
       weathering(file.resolveSibling("weathering.txt"));
       dayCycle(file.resolveSibling("day_cycle.txt"));
+      fire(file.resolveSibling("fire.txt"));
+   }
+
+   /** Горючесть блоков `block имя воспламенение выгорание` и биомы с быстрым выгоранием `burnout имя`. */
+   private static void fire(Path file) throws IOException {
+      var fire = net.minecraft.world.level.block.Blocks.FIRE;
+      StringBuilder out = new StringBuilder();
+      try {
+         var ignite = net.minecraft.world.level.block.FireBlock.class.getDeclaredMethod("getIgniteOdds", net.minecraft.world.level.block.state.BlockState.class);
+         var burn = net.minecraft.world.level.block.FireBlock.class.getDeclaredMethod("getBurnOdds", net.minecraft.world.level.block.state.BlockState.class);
+         ignite.setAccessible(true);
+         burn.setAccessible(true);
+         for (var block : net.minecraft.core.registries.BuiltInRegistries.BLOCK) {
+            // залитое водой не горит, это учитывает сервер
+            var state = block.defaultBlockState();
+            var wet = net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED;
+            if (state.hasProperty(wet)) state = state.setValue(wet, false);
+            int catches = (int) ignite.invoke(fire, state);
+            int burns = (int) burn.invoke(fire, state);
+            if (catches > 0 || burns > 0) {
+               out.append("block ").append(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block))
+                  .append(' ').append(catches).append(' ').append(burns).append('\n');
+            }
+         }
+      } catch (ReflectiveOperationException e) {
+         throw new IllegalStateException(e);
+      }
+      var biomes = net.minecraft.data.registries.VanillaRegistries.createLookup()
+         .lookupOrThrow(net.minecraft.core.registries.Registries.BIOME);
+      biomes.listElements().forEach(biome -> {
+         boolean faster = biome.value().getAttributes()
+            .applyModifier(net.minecraft.world.attribute.EnvironmentAttributes.INCREASED_FIRE_BURNOUT, false);
+         if (faster) out.append("burnout ").append(biome.key().identifier()).append('\n');
+      });
+      Files.writeString(file, out.toString());
    }
 
    /** Медь: `блок возраст множитель_шанса следующий`, у самой старой следующего нет (`-`). */

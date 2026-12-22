@@ -487,6 +487,35 @@ final class ClickOracle {
          return true;
       }
 
+      /** Режим огня: рядом ли игрок и измерение с его вечными опорами. */
+      boolean fireSpreads = true;
+      net.minecraft.world.level.dimension.DimensionType dimension;
+
+      @Override
+      public boolean canSpreadFireAround(BlockPos pos) {
+         return fireSpreads;
+      }
+
+      @Override
+      public net.minecraft.world.level.dimension.DimensionType dimensionType() {
+         return dimension != null ? dimension : super.dimensionType();
+      }
+
+      @Override
+      public boolean isRaining() {
+         return false;
+      }
+
+      @Override
+      public net.minecraft.world.Difficulty getDifficulty() {
+         return net.minecraft.world.Difficulty.NORMAL;
+      }
+
+      @Override
+      public boolean isLoaded(BlockPos pos) {
+         return pos.getY() >= getMinY() && pos.getY() <= getMaxY();
+      }
+
       // Существ в подменном мире нет (дорожка и пашня вытолкнули бы их вверх).
       @Override
       public List<Entity> getEntities(Entity except, net.minecraft.world.phys.AABB box,
@@ -1072,6 +1101,99 @@ final class ClickOracle {
          out.append(" |");
          changes(out, level.blocks, before);
          ticks(out, level);
+      }
+      errors.forEach((what, count) -> System.out.println("не выполнено " + count + ": " + what));
+      Files.createDirectories(file.getParent());
+      Files.writeString(file, out.toString());
+   }
+
+   /** Горючее, негорючее, вечные опоры огня, свечи с кострами и жидкости. */
+   static final String[] FIRE_PALETTE = {
+      "stone", "netherrack", "magma_block", "soul_sand", "soul_soil", "obsidian", "glass", "oak_planks", "oak_log",
+      "oak_leaves", "white_wool", "hay_block", "bookshelf", "coal_block", "short_grass", "tall_grass", "white_carpet",
+      "oak_fence", "oak_slab", "oak_stairs", "oak_door", "vine", "scaffolding", "bamboo", "dried_kelp_block",
+      "campfire", "candle", "candle_cake", "sand", "cobweb", "fire", "soul_fire", "water", "lava",
+   };
+
+   /**
+    * Огонь: тик {@code FireBlock}, случайный тик лавы и огниво. Строка
+    * `случай вид x y z грань рядом_игрок быстрое_выгорание | клетки поверх окрестности | изменения | тики`.
+    */
+   static void runFire(Path file, int cases) throws IOException {
+      OracleWorld.boot();
+      List<Block> palette = new ArrayList<>();
+      for (String name : FIRE_PALETTE) palette.add(block(name));
+      noDrops();
+      MockLevel level = allocate(MockLevel.class);
+      defaults(level);
+      // из настроек измерения огню нужны только вечные опоры
+      level.dimension = new net.minecraft.world.level.dimension.DimensionType(false, true, false, false, 1.0, -64, 384, 384,
+         BuiltInRegistries.BLOCK.getOrThrow(net.minecraft.tags.BlockTags.INFINIBURN_OVERWORLD), 0.0F, null, null, null, null,
+         null, java.util.Optional.empty());
+      MockPlayer player = allocate(MockPlayer.class);
+      var abilities = new net.minecraft.world.entity.player.Abilities();
+      abilities.instabuild = true;
+      setFinal(Player.class, player, "abilities", abilities);
+      setField(player, "position", new Vec3(64.5, Y, 64.5));
+      setField(player, "blockPosition", new BlockPos(64, Y, 64));
+      StringBuilder out = new StringBuilder("palette");
+      for (Block block : palette) out.append(' ').append(BuiltInRegistries.BLOCK.getKey(block));
+      out.append('\n');
+      Map<String, Integer> errors = new TreeMap<>();
+      for (int n = 0; n < cases; n++) {
+         SplitMix random = new SplitMix(n);
+         Map<BlockPos, BlockState> start = neighbourhood(random, palette);
+         level.blocks = new HashMap<>(start);
+         level.queues = setTicks(level, "blockTicks");
+         level.fluidQueues = setTicks(level, "fluidTicks");
+         int kind = n % 4 == 3 ? 2 : n % 4 == 2 ? 1 : 0;
+         BlockPos at = new BlockPos(random.below(3) - 1, Y - random.below(2), random.below(3) - 1);
+         int face = random.below(6);
+         boolean spreads = random.below(8) != 0;
+         boolean burnout = random.below(4) == 0;
+         float yaw = random.below(3600) / 10.0F - 180.0F;
+         if (kind == 0) {
+            var states = Blocks.FIRE.getStateDefinition().getPossibleStates();
+            BlockState fire = states.get(random.below(states.size()));
+            if (random.below(4) == 0) fire = fire.setValue(net.minecraft.world.level.block.FireBlock.AGE, 15);
+            level.blocks.put(at, fire);
+         } else if (kind == 1) {
+            level.blocks.put(at, leveled(random, Blocks.LAVA));
+         } else if (level.getBlockState(at).isAir() && random.below(4) != 0) {
+            level.blocks.put(at, Blocks.STONE.defaultBlockState());
+         }
+         Map<BlockPos, BlockState> before = new HashMap<>(level.blocks);
+         level.mockRandom = RandomSource.create(n);
+         level.fireSpreads = spreads;
+         level.attributes = net.minecraft.world.attribute.EnvironmentAttributeSystem.builder()
+            .addConstantLayer(net.minecraft.world.attribute.EnvironmentAttributes.INCREASED_FIRE_BURNOUT, base -> burnout)
+            .build();
+         try {
+            BlockState state = level.getBlockState(at);
+            if (kind == 0) {
+               state.tick(level, at, level.mockRandom);
+            } else if (kind == 1) {
+               // как `ServerLevel.tickChunk`: тик блока и тик жидкости
+               state.randomTick(level, at, level.mockRandom);
+               state.getFluidState().randomTick(level, at, level.mockRandom);
+            } else {
+               player.stack = new ItemStack(Items.FLINT_AND_STEEL);
+               setRotation(player, "yRot", yaw);
+               setField(player, "level", level);
+               var hit = new BlockHitResult(Vec3.atCenterOf(at), Direction.from3DDataValue(face), at, false);
+               Items.FLINT_AND_STEEL.useOn(new net.minecraft.world.item.context.UseOnContext(
+                  level, player, InteractionHand.MAIN_HAND, player.stack, hit) {
+               });
+            }
+         } catch (RuntimeException e) {
+            fail(errors, e);
+            continue;
+         }
+         out.append(n).append(' ').append(kind).append(' ')
+            .append(at.getX()).append(' ').append(at.getY()).append(' ').append(at.getZ()).append(' ')
+            .append(face).append(' ').append(spreads ? 1 : 0).append(' ').append(burnout ? 1 : 0).append(" |");
+         changes(out, before, start);
+         result(out, level, before);
       }
       errors.forEach((what, count) -> System.out.println("не выполнено " + count + ": " + what));
       Files.createDirectories(file.getParent());

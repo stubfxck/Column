@@ -8,6 +8,7 @@
 
 mod bucket;
 mod falling;
+mod fire;
 mod fluid;
 mod grow;
 mod random_tick;
@@ -29,6 +30,7 @@ use column_worldgen::random::Random;
 use crate::Result;
 pub use bucket::{Bucket, Eyes, Poured, use_bucket};
 pub use falling::Falling;
+pub use fire::{ignite, is_fire};
 pub use fluid::fluid_tick;
 pub use grow::{grow_tree, shape_rules};
 pub use random_tick::{Effect, bone_meal, random_tick};

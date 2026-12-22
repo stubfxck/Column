@@ -12,6 +12,7 @@ use column_worldgen::features::level::{BlockData, BlockView, Weathering, flag};
 use column_worldgen::features::survival::{self, DIRECTIONS, face_name};
 use column_worldgen::random::Random;
 
+use super::fire;
 use super::state::chorus_connections;
 use super::update::{replace, replace_quietly, schedule, set_block, survives};
 use super::{
@@ -85,6 +86,12 @@ pub fn random_tick(
         return None;
     }
     match kind(data, state) {
+        // лаву ваниль тикает дважды: тиком блока и тиком жидкости
+        "liquid" if data.has(state, flag::LAVA) => {
+            for _ in 0..2 {
+                fire::lava_tick(data, tick.view, pos, tick.random);
+            }
+        }
         "bamboo_sapling" => tick.bamboo_shoot(pos),
         "bamboo_stalk" => tick.bamboo(state, pos),
         "beetroot" | "torchflower_crop" => {

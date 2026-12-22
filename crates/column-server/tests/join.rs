@@ -16,6 +16,8 @@ struct Bot {
     input: BufReader<TcpStream>,
     output: TcpStream,
     threshold: Option<usize>,
+    /// Стадия протокола: под ней пакет попадает в файл `PACKET_DUMP` для проверки кодеками ванили.
+    phase: &'static str,
 }
 
 impl Bot {
@@ -29,6 +31,7 @@ impl Bot {
             input,
             output,
             threshold: None,
+            phase: if next == 1 { "status" } else { "login" },
         };
         let mut w = Writer::packet(ids::handshake_sb::INTENTION);
         w.varint(PROTOCOL_VERSION);
@@ -46,6 +49,7 @@ impl Bot {
 
     fn recv(&mut self) -> (i32, Vec<u8>) {
         let packet = frame::read(&mut self.input, self.threshold).expect("прием");
+        dump(self.phase, &packet);
         let mut r = Reader::new(&packet);
         let id = r.varint().unwrap();
         let body = r.take(r.remaining()).unwrap().to_vec();
@@ -72,6 +76,7 @@ impl Bot {
         r.uuid().unwrap();
         assert_eq!(r.string(16).unwrap(), name);
         bot.send(Writer::packet(ids::login_sb::LOGIN_ACKNOWLEDGED));
+        bot.phase = "configuration";
 
         let mut registries = 0;
         let mut tags = false;
@@ -106,8 +111,23 @@ impl Bot {
         assert_eq!(registries, 29);
         assert!(tags);
         bot.send(Writer::packet(ids::configuration_sb::FINISH_CONFIGURATION));
+        bot.phase = "play";
         bot
     }
+}
+
+/// Дописывает пакет в файл из переменной `PACKET_DUMP`, если она задана.
+fn dump(phase: &str, packet: &[u8]) {
+    let Ok(path) = std::env::var("PACKET_DUMP") else {
+        return;
+    };
+    let hex: String = packet.iter().map(|b| format!("{b:02x}")).collect();
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .expect("файл пакетов");
+    writeln!(file, "{phase} {hex}").expect("запись пакета");
 }
 
 /// Чанки, видимые из `center` при дальности [`VIEW`].

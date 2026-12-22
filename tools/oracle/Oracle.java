@@ -561,6 +561,10 @@ public class Oracle {
          Files.writeString(dir.resolve("beard.txt"), OUT.toString());
          return;
       }
+      if ("packets".equals(System.getenv("ORACLE_ONLY"))) {
+         PacketCheck.run(Path.of(System.getenv("PACKETS")));
+         return;
+      }
       if ("flags".equals(System.getenv("ORACLE_ONLY"))) {
          BlockFlagsDump.dump(Path.of(args[1], "block_flags.txt"));
          return;

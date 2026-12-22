@@ -1,0 +1,187 @@
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.Unpooled;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.Registry;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.common.ClientboundUpdateTagsPacket;
+import net.minecraft.network.protocol.configuration.ClientboundRegistryDataPacket;
+import net.minecraft.network.protocol.configuration.ConfigurationProtocols;
+import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
+import net.minecraft.network.protocol.game.ClientboundLoginPacket;
+import net.minecraft.network.protocol.game.ClientboundSetTimePacket;
+import net.minecraft.network.protocol.game.GameProtocols;
+import net.minecraft.network.protocol.login.LoginProtocols;
+import net.minecraft.network.protocol.status.StatusProtocols;
+import net.minecraft.resources.RegistryDataLoader;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.tags.TagKey;
+import net.minecraft.util.SimpleBitStorage;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.PalettedContainerFactory;
+import net.minecraft.world.level.levelgen.Heightmap;
+
+/**
+ * Читает пакеты, которые прислал сервер (строки `протокол hex`), кодеками клиента ванили. Пакет обязан
+ * разобраться целиком, а реестры, теги и чанки совпасть с тем, что видит сама ваниль.
+ */
+final class PacketCheck {
+   private static final int MIN_Y = -64;
+   private static final int HEIGHT = 384;
+
+   static void run(Path file) throws IOException {
+      RegistryAccess.Frozen access = StructureOracle.registries();
+      var factory = PalettedContainerFactory.create(access);
+      var play = GameProtocols.CLIENTBOUND_TEMPLATE.bind(RegistryFriendlyByteBuf.decorator(access));
+      Map<String, Integer> seen = new TreeMap<>();
+      List<String> registries = new ArrayList<>();
+      int line = 0;
+      for (String text : Files.readAllLines(file)) {
+         line++;
+         String[] parts = text.split(" ");
+         ByteBuf buf = Unpooled.wrappedBuffer(HexFormat.of().parseHex(parts[1]));
+         Packet<?> packet;
+         try {
+            packet = switch (parts[0]) {
+               case "status" -> StatusProtocols.CLIENTBOUND.codec().decode(buf);
+               case "login" -> LoginProtocols.CLIENTBOUND.codec().decode(buf);
+               case "configuration" -> ConfigurationProtocols.CLIENTBOUND.codec().decode(buf);
+               case "play" -> play.codec().decode(buf);
+               default -> throw new IllegalStateException("неизвестный протокол " + parts[0]);
+            };
+            check(buf.readableBytes() == 0, "остались лишние байты: " + buf.readableBytes());
+            if (packet instanceof ClientboundRegistryDataPacket data) {
+               checkRegistry(access, data);
+               registries.add(data.registry().identifier().toString());
+            } else if (packet instanceof ClientboundUpdateTagsPacket tags) {
+               checkTags(access, tags);
+            } else if (packet instanceof ClientboundLoginPacket login) {
+               var spawn = login.commonPlayerSpawnInfo();
+               check(spawn.dimension() == Level.OVERWORLD, "измерение " + spawn.dimension());
+               check(spawn.dimensionType().unwrapKey().orElseThrow().identifier().getPath().equals("overworld"), "тип измерения " + spawn.dimensionType());
+            } else if (packet instanceof ClientboundSetTimePacket time) {
+               for (var clock : time.clockUpdates().keySet()) {
+                  check(clock.unwrapKey().orElseThrow().identifier().getPath().equals("overworld"), "часы " + clock);
+               }
+            } else if (packet instanceof ClientboundLevelChunkWithLightPacket chunk) {
+               checkChunk(factory, chunk);
+               seen.merge("чанки с проверенными секциями", 1, Integer::sum);
+            }
+         } catch (RuntimeException e) {
+            throw new IllegalStateException("строка " + line + " (" + parts[0] + "): " + e.getMessage(), e);
+         }
+         seen.merge(parts[0] + " " + packet.getClass().getSimpleName(), 1, Integer::sum);
+      }
+      if (!registries.isEmpty()) {
+         List<String> expected = RegistryDataLoader.SYNCHRONIZED_REGISTRIES.stream().map(r -> r.key().identifier().toString()).toList();
+         check(registries.subList(0, expected.size()).equals(expected), "порядок реестров " + registries);
+      }
+      seen.forEach((name, count) -> System.out.println(count + " " + name));
+      System.out.println("пакеты разобраны кодеками ванили: " + line);
+   }
+
+   private static void check(boolean ok, String what) {
+      if (!ok) throw new IllegalStateException(what);
+   }
+
+   /** Номера записей обязаны совпадать с номерами ванили: клиент знает записи по своему набору. */
+   @SuppressWarnings("unchecked")
+   private static void checkRegistry(RegistryAccess access, ClientboundRegistryDataPacket data) {
+      Registry<Object> registry = (Registry<Object>) access.lookupOrThrow((ResourceKey<? extends Registry<Object>>) (ResourceKey<?>) data.registry());
+      check(registry.size() == data.entries().size(), data.registry() + ": записей " + data.entries().size() + ", у ванили " + registry.size());
+      for (int i = 0; i < data.entries().size(); i++) {
+         var entry = data.entries().get(i);
+         var vanilla = registry.getKey(registry.byId(i));
+         check(entry.id().equals(vanilla), data.registry() + " номер " + i + ": " + entry.id() + ", у ванили " + vanilla);
+         check(entry.data().isEmpty(), "данные записи не ожидались");
+      }
+   }
+
+   @SuppressWarnings("unchecked")
+   private static void checkTags(RegistryAccess access, ClientboundUpdateTagsPacket packet) {
+      for (var e : packet.getTags().entrySet()) {
+         Registry<Object> registry = (Registry<Object>) access.lookupOrThrow((ResourceKey<? extends Registry<Object>>) (ResourceKey<?>) e.getKey());
+         var sent = e.getValue().resolve(registry).tags();
+         long vanillaCount = registry.getTags().count();
+         check(sent.size() == vanillaCount, e.getKey() + ": тегов " + sent.size() + ", у ванили " + vanillaCount);
+         for (Map.Entry<TagKey<Object>, List<Holder<Object>>> tag : sent.entrySet()) {
+            var vanilla = registry.get(tag.getKey()).orElseThrow(() -> new IllegalStateException("у ванили нет тега " + tag.getKey())).stream().map(h -> registry.getId(h.value())).toList();
+            var ours = tag.getValue().stream().map(h -> registry.getId(h.value())).toList();
+            check(ours.equals(vanilla), tag.getKey() + ": " + ours + ", у ванили " + vanilla);
+         }
+      }
+   }
+
+   private static void checkChunk(PalettedContainerFactory factory, ClientboundLevelChunkWithLightPacket packet) {
+      var data = packet.getChunkData();
+      var buf = data.getReadBuffer();
+      var sections = new LevelChunkSection[HEIGHT / 16];
+      int blockEntities = 0;
+      for (int s = 0; s < sections.length; s++) {
+         sections[s] = new LevelChunkSection(factory);
+         sections[s].read(buf);
+         int nonEmpty = count(sections[s], "nonEmptyBlockCount");
+         int fluid = count(sections[s], "fluidCount");
+         sections[s].recalcBlockCounts();
+         check(nonEmpty == count(sections[s], "nonEmptyBlockCount"), "секция " + s + ": число блоков " + nonEmpty);
+         check(fluid == count(sections[s], "fluidCount"), "секция " + s + ": число жидкостей " + fluid);
+         for (int i = 0; i < 4096; i++) {
+            if (sections[s].getBlockState(i & 15, i >> 8, (i >> 4) & 15).hasBlockEntity()) blockEntities++;
+         }
+      }
+      check(buf.readableBytes() == 0, "лишние байты после секций");
+
+      for (var map : data.getHeightmaps().entrySet()) {
+         var heights = new SimpleBitStorage(9, 256, map.getValue());
+         for (int x = 0; x < 16; x++) {
+            for (int z = 0; z < 16; z++) {
+               int top = 0;
+               for (int y = HEIGHT - 1; y >= 0; y--) {
+                  BlockState state = sections[y >> 4].getBlockState(x, y & 15, z);
+                  if (map.getKey().isOpaque().test(state)) {
+                     top = y + 1;
+                     break;
+                  }
+               }
+               check(heights.get(x + z * 16) == top, map.getKey() + " " + x + "," + z + ": " + heights.get(x + z * 16) + ", по блокам " + top);
+            }
+         }
+      }
+      check(data.getHeightmaps().keySet().stream().filter(Heightmap.Types::sendToClient).count() == 3, "карты высот " + data.getHeightmaps().keySet());
+
+      int[] listed = {0};
+      data.getBlockEntitiesTagsConsumer(packet.getX(), packet.getZ()).accept((pos, type, tag) -> {
+         int y = pos.getY() - MIN_Y;
+         BlockState state = sections[y >> 4].getBlockState(pos.getX() & 15, y & 15, pos.getZ() & 15);
+         check(type.isValid(state), "блок-сущность не того типа в " + new BlockPos(pos) + ": " + state);
+         listed[0]++;
+      });
+      check(listed[0] == blockEntities, "блок-сущностей " + listed[0] + ", блоков с ними " + blockEntities);
+
+      var light = packet.getLightData();
+      for (var layer : light.getSkyUpdates()) check(layer.length == 2048, "слой небесного света " + layer.length);
+      for (var layer : light.getBlockUpdates()) check(layer.length == 2048, "слой света блоков " + layer.length);
+   }
+
+   private static int count(LevelChunkSection section, String field) {
+      try {
+         var f = LevelChunkSection.class.getDeclaredField(field);
+         f.setAccessible(true);
+         return f.getShort(section);
+      } catch (ReflectiveOperationException e) {
+         throw new IllegalStateException(e);
+      }
+   }
+}

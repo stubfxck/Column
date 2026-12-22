@@ -126,6 +126,8 @@ pub struct BlockData {
     light: crate::light::LightTables,
     /// Коробки коллизии.
     pub collision: Collision,
+    /// Коробки контура: по ним попадает луч взгляда.
+    pub outline: Collision,
     data: DataDir,
     tags: Mutex<HashMap<String, Arc<Vec<bool>>>>,
     leaves: Vec<bool>,
@@ -184,6 +186,7 @@ impl BlockData {
             &flags,
         )?;
         let collision = Collision::parse(&data.derived("collision")?, reg.state_count())?;
+        let outline = Collision::parse(&data.derived("outline")?, reg.state_count())?;
         let leaves = (0..reg.state_count())
             .map(|s| reg.block_of(s as StateId).kind.ends_with("leaves"))
             .collect();
@@ -219,6 +222,7 @@ impl BlockData {
             transforms,
             light,
             collision,
+            outline,
             data: data.clone(),
             tags: Mutex::new(HashMap::new()),
         };

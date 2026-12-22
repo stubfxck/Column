@@ -45,6 +45,11 @@ fn vanilla_packets_parse() {
     assert_eq!(action.action, 6);
 
     assert!(matches!(parse("set_carried_item"), Play::SetCarriedItem(7)));
+    let Play::UseItem(used) = parse("use_item") else {
+        panic!("use_item");
+    };
+    assert_eq!((used.hand, used.sequence), (1, 300));
+    assert_eq!((used.yaw, used.pitch), (-91.5, 30.25));
     assert!(matches!(
         parse("set_creative_mode_slot"),
         Play::SetCreativeSlot {

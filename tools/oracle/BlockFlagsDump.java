@@ -172,7 +172,8 @@ final class BlockFlagsDump {
       Files.writeString(file.resolveSibling("light_shapes.txt"), String.join("\n", lightShapes.keySet()) + "\n");
       blockEntities(file.resolveSibling("block_entities.txt"));
       blockItems(file.resolveSibling("block_items.txt"));
-      collision(file.resolveSibling("collision.txt"));
+      shapes(file.resolveSibling("collision.txt"), (state, pos) -> state.getCollisionShape(EmptyBlockGetter.INSTANCE, pos));
+      shapes(file.resolveSibling("outline.txt"), (state, pos) -> state.getShape(EmptyBlockGetter.INSTANCE, pos));
       weathering(file.resolveSibling("weathering.txt"));
       dayCycle(file.resolveSibling("day_cycle.txt"));
    }
@@ -222,24 +223,33 @@ final class BlockFlagsDump {
    }
 
    /**
-    * Коробки коллизии каждого состояния в шестнадцатых долях блока: `x0 y0 z0 x1 y1 z1`, по шесть
-    * чисел на коробку. У форм, что сдвигаются по месту (бамбук, натеки), впереди `@` и наибольший
-    * сдвиг; сами коробки записаны без сдвига.
+    * Коробки формы каждого состояния (коллизии или контура, по которому щелкают) в шестнадцатых долях блока: `x0 y0 z0 x1 y1 z1`, по шесть
+    * чисел на коробку. У форм, что сдвигаются по месту (бамбук, натеки, цветы), впереди `@` и
+    * наибольший сдвиг по горизонтали, у травы после `/` еще и по высоте; сами коробки записаны без
+    * сдвига.
     */
-   private static void collision(Path file) throws IOException {
+   private static void shapes(Path file, java.util.function.BiFunction<net.minecraft.world.level.block.state.BlockState, BlockPos, net.minecraft.world.phys.shapes.VoxelShape> of) throws IOException {
       StringBuilder out = new StringBuilder();
       for (var state : Block.BLOCK_STATE_REGISTRY) {
-         var shape = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+         var shape = of.apply(state, BlockPos.ZERO);
          StringBuilder line = new StringBuilder();
-         var offset = state.getOffset(BlockPos.ZERO);
+         var offset = net.minecraft.world.phys.Vec3.ZERO;
+         // не всякий блок со сдвигом двигает свою форму: сравнить с клеткой, где сдвиг другой
          if (state.hasOffsetFunction() && !shape.isEmpty()) {
-            // в нулевой клетке сдвиг наибольший по обеим осям, вертикальных у таких форм нет
-            if (offset.y != 0 || offset.x >= 0 || offset.x != offset.z) throw new IllegalStateException("сдвиг " + state);
-            line.append('@').append((float) -offset.x);
+            var zero = state.getOffset(BlockPos.ZERO);
+            int x = 1;
+            while (state.getOffset(new BlockPos(x, 0, 0)).x == zero.x) x++;
+            if (!of.apply(state, new BlockPos(x, 0, 0)).toAabbs().equals(shape.toAabbs())) {
+               // в нулевой клетке сдвиг наибольший по всем осям
+               if (zero.y > 0 || zero.x >= 0 || zero.x != zero.z) throw new IllegalStateException("сдвиг " + state);
+               offset = zero;
+               line.append('@').append((float) -offset.x);
+               if (offset.y != 0) line.append('/').append((float) -offset.y);
+            }
          }
          for (var box : shape.toAabbs()) {
-            for (double v : new double[] {box.minX - offset.x, box.minY, box.minZ - offset.z, box.maxX - offset.x,
-                  box.maxY, box.maxZ - offset.z}) {
+            for (double v : new double[] {box.minX - offset.x, box.minY - offset.y, box.minZ - offset.z, box.maxX - offset.x,
+                  box.maxY - offset.y, box.maxZ - offset.z}) {
                if (line.length() > 0) line.append(' ');
                double sixteenths = v * 16.0;
                line.append(sixteenths == Math.rint(sixteenths) ? Long.toString((long) sixteenths) : Double.toString(sixteenths));

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use column_protocol::chunk::Light;
 use column_protocol::clientbound::play;
-use column_protocol::serverbound::{PlayerAction, UseItemOn};
+use column_protocol::serverbound::{PlayerAction, UseItem, UseItemOn};
 use column_worldgen::blocks::StateId;
 use column_worldgen::features::FRandom;
 use column_worldgen::features::survival::DIRECTIONS;
@@ -14,14 +14,16 @@ use column_worldgen::service::{ChunkPos, ChunkService, Edited};
 
 use super::{Game, Player, ticking};
 use crate::chunk::CachedChunk;
-use crate::placement::{self, Effect, Pos};
+use crate::placement::{self, Bucket, Effect, Eyes, Pos, Poured};
 use crate::world::VERTICAL;
 
 /// Дальность действия в творческом режиме с запасом, как проверяет ваниль.
 const REACH: f64 = 5.0 + 1.0;
 const EYE_HEIGHT: f64 = 1.62;
 const SNEAK_EYE_HEIGHT: f64 = 1.27;
-/// Ячейки инвентаря: пояс и вторая рука.
+/// Ячейки инвентаря: броня, основная часть, пояс и вторая рука.
+const ARMOR: usize = 5;
+const MAIN: usize = 9;
 pub(super) const HOTBAR: usize = 36;
 pub(super) const OFFHAND: usize = 45;
 /// `LevelEvent`: звук и частицы разрушения блока.
@@ -37,15 +39,47 @@ fn in_height(pos: Pos) -> bool {
     pos.1 >= VERTICAL.min_y && pos.1 < VERTICAL.min_y + VERTICAL.height
 }
 
-/// Дотягивается ли игрок до клетки: расстояние от глаз до куба блока.
-fn in_reach(player: &Player, pos: Pos) -> bool {
+/// Где у игрока глаза.
+fn eye_position(player: &Player) -> [f64; 3] {
     let [x, y, z] = player.position;
-    let eye_height = if player.sneaking {
+    let height = if player.sneaking {
         SNEAK_EYE_HEIGHT
     } else {
         EYE_HEIGHT
     };
-    let distance: f64 = [(x, pos.0), (y + eye_height, pos.1), (z, pos.2)]
+    [x, y + height, z]
+}
+
+/// `Mth.wrapDegrees`.
+fn wrap_degrees(angle: f32) -> f32 {
+    let wrapped = angle % 360.0;
+    if wrapped >= 180.0 {
+        wrapped - 360.0
+    } else if wrapped < -180.0 {
+        wrapped + 360.0
+    } else {
+        wrapped
+    }
+}
+
+/// `createFilledResult` в творческом режиме: то, что в руке, остается, а набранное ведро ложится
+/// в свободную ячейку, если такого у игрока еще нет.
+fn keep(inventory: &mut [Option<(i32, i32)>; 46], item: i32) {
+    if inventory[ARMOR..].iter().flatten().any(|&(i, _)| i == item) {
+        return;
+    }
+    let free = (HOTBAR..OFFHAND)
+        .chain(MAIN..HOTBAR)
+        .find(|&slot| inventory[slot].is_none());
+    if let Some(slot) = free {
+        inventory[slot] = Some((item, 1));
+    }
+}
+
+/// Дотягивается ли игрок до клетки: расстояние от глаз до куба блока.
+fn in_reach(player: &Player, pos: Pos) -> bool {
+    let [x, y, z] = eye_position(player);
+    let distance: f64 = [(x, pos.0), (y, pos.1), (z, pos.2)]
         .into_iter()
         .map(|(eye, block)| {
             let low = f64::from(block);
@@ -114,6 +148,64 @@ impl Game<'_> {
         if let Some(player) = self.players.get(&id) {
             player.out.packet(play::block_changed_ack(click.sequence));
         }
+    }
+
+    /// Щелчок предметом в воздух (`handleUseItem`): пока это ведра.
+    pub(super) fn use_item(&mut self, id: u64, used: UseItem, service: &ChunkService) {
+        self.use_bucket(id, &used, service);
+        if let Some(player) = self.players.get(&id) {
+            player.out.packet(play::block_changed_ack(used.sequence));
+        }
+    }
+
+    fn use_bucket(&mut self, id: u64, used: &UseItem, service: &ChunkService) {
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        let slot = match used.hand {
+            0 => HOTBAR + player.held,
+            _ => OFFHAND,
+        };
+        let Some((item, _)) = player.inventory[slot] else {
+            return;
+        };
+        if player.teleport.is_some() || !used.yaw.is_finite() || !used.pitch.is_finite() {
+            return;
+        }
+        player.rotation = (wrap_degrees(used.yaw), wrap_degrees(used.pitch));
+        let registries = &self.shared.registries;
+        let Some(&(_, bucket)) = Bucket::ITEMS
+            .iter()
+            .find(|(name, _)| registries.id("item", name).is_ok_and(|i| i == item))
+        else {
+            return;
+        };
+        let eyes = Eyes {
+            position: eye_position(player),
+            yaw: player.rotation.0,
+            pitch: player.rotation.1,
+            sneaking: player.sneaking,
+        };
+        let center = chunk_of_block((
+            player.position[0].floor() as i32,
+            0,
+            player.position[2].floor() as i32,
+        ));
+        let data = &self.shared.world.blocks;
+        let random = &mut self.random;
+        let result = service.edit(center, |view| {
+            placement::use_bucket(data, view, bucket, &eyes, random)
+        });
+        let Some((poured, edited)) = result else {
+            return;
+        };
+        if let Some(Poured::Filled(name)) = poured
+            && let Ok(filled) = registries.id("item", name)
+            && let Some(player) = self.players.get_mut(&id)
+        {
+            keep(&mut player.inventory, filled);
+        }
+        self.publish(edited);
     }
 
     /// Щелчок по блоку руками игрока: собирает, что в них, и правит чанки.

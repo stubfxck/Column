@@ -1,7 +1,7 @@
 //! Щелчки, ломание и тики блоков против настоящих `BlockItem.place`,
 //! `ServerPlayerGameMode.destroyBlock`, `BlockState.tick` и `BlockState.randomTick`
-//! (`ORACLE_ONLY=clicks`): та же случайная окрестность и то же действие дают те же изменения блоков
-//! и те же поставленные тики. Рост деревьев сверяется с `SaplingBlock.advanceTree`.
+//! `BucketItem.use` (`ORACLE_ONLY=clicks`): та же случайная окрестность и то же действие дают те же
+//! изменения блоков и те же поставленные тики. Рост деревьев сверяется с `SaplingBlock.advanceTree`.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -17,8 +17,8 @@ use column_worldgen::fluid::{self, Fluid};
 use column_worldgen::random::{LegacyRandom, XoroshiroRandom};
 
 use super::{
-    Click, Pos, at, block_items, dig, fluid_tick, grow_tree, post_process, random_tick,
-    shape_rules, tick, use_on,
+    Bucket, Click, Eyes, Pos, Poured, at, block_items, dig, fluid_tick, grow_tree, post_process,
+    random_tick, shape_rules, tick, use_bucket, use_on,
 };
 
 const Y: i32 = 64;
@@ -533,6 +533,65 @@ fn check_cells(
         if let Some(wrong) = difference(&data, &start, &view, changes, ticks) {
             let at = data.reg.format_state(start[&pos]);
             failures.push(format!("случай {case}: {what} {at} {pos:?}\n{wrong}"));
+        }
+    }
+    report(checked, &failures);
+}
+
+/// Щелчки ведром. Строки эталона `случай предмет x y z yaw pitch присед набранное | клетки поверх
+/// окрестности | изменения | тики`.
+#[test]
+fn buckets_match_vanilla() {
+    let Some((_, data)) = vanilla_data() else {
+        return;
+    };
+    let (palette, lines) = golden(&data, "BUCKETS", "bucket.txt");
+    let filter = std::env::var("BUCKET_CASE").ok();
+    let (mut checked, mut failures) = (0, Vec::new());
+    for line in lines.lines() {
+        let parts: Vec<&str> = line.split(" |").collect();
+        let [head, cells, changes, ticks] = parts[..] else {
+            panic!("строка эталона: {line}");
+        };
+        let head: Vec<&str> = head.split(' ').collect();
+        let [case, item, x, y, z, yaw, pitch, sneaking, given] = head[..] else {
+            panic!("строка эталона: {line}");
+        };
+        if filter.as_deref().is_some_and(|c| c != case) {
+            continue;
+        }
+        let case: u64 = case.parse().unwrap();
+        let (_, bucket) = *Bucket::ITEMS
+            .iter()
+            .find(|(name, _)| *name == item)
+            .unwrap();
+        let eyes = Eyes {
+            position: [x, y, z].map(|v| v.parse().unwrap()),
+            yaw: yaw.parse().unwrap(),
+            pitch: pitch.parse().unwrap(),
+            sneaking: sneaking == "1",
+        };
+        let mut start = neighbourhood(&data, &mut SplitMix(case), &palette);
+        overlay(&mut start, cells);
+        let mut view = Patch {
+            data: &data,
+            blocks: start.clone(),
+            ticks: Vec::new(),
+            day_time: 0,
+            light: None,
+        };
+        let mut random = LegacyRandom::new(case as i64);
+        let got = match use_bucket(&data, &mut view, bucket, &eyes, &mut random) {
+            Some(Poured::Filled(name)) => name,
+            _ => "-",
+        };
+        checked += 1;
+        let wrong = difference(&data, &start, &view, changes, ticks);
+        if got != given || wrong.is_some() {
+            failures.push(format!(
+                "случай {case}: {item}, ваниль набрала {given}, сервер {got}\n{}",
+                wrong.unwrap_or_default()
+            ));
         }
     }
     report(checked, &failures);

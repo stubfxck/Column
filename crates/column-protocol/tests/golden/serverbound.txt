@@ -10,3 +10,4 @@ player_input_move 2b55
 swing_off_hand 3f01
 player_command_stop_sprinting 2aac020200
 player_abilities_flying 2802
+use_item 4301ac02c2b7000041f20000

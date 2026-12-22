@@ -20,6 +20,7 @@ import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket;
 import net.minecraft.network.protocol.game.ServerboundSwingPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
+import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.entity.player.Input;
@@ -58,6 +59,7 @@ final class ServerboundDump {
          new Named("swing_off_hand", new ServerboundSwingPacket(InteractionHand.OFF_HAND)),
          new Named("player_command_stop_sprinting", command(300, ServerboundPlayerCommandPacket.Action.STOP_SPRINTING)),
          new Named("player_abilities_flying", new ServerboundPlayerAbilitiesPacket(flying)),
+         new Named("use_item", new ServerboundUseItemPacket(InteractionHand.OFF_HAND, 300, -91.5F, 30.25F)),
       };
       for (Named named : packets) {
          ByteBuf buf = Unpooled.buffer();

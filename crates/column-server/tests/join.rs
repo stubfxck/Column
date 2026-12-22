@@ -541,6 +541,10 @@ struct Ids {
     sapling_item: i32,
     /// Ствол березы стоймя.
     log: i32,
+    /// Все уровни воды.
+    water: std::ops::RangeInclusive<i32>,
+    bucket: i32,
+    water_bucket: i32,
 }
 
 fn ids_from_reports(data_dir: &str) -> Ids {
@@ -564,6 +568,7 @@ fn ids_from_reports(data_dir: &str) -> Ids {
             .unwrap() as i32
     };
     let door = states("minecraft:oak_door");
+    let water = states("minecraft:water");
     Ids {
         stone: states("minecraft:stone")[0],
         stone_item: item("minecraft:stone"),
@@ -578,6 +583,9 @@ fn ids_from_reports(data_dir: &str) -> Ids {
         farmland_item: item("minecraft:farmland"),
         sapling_item: item("minecraft:birch_sapling"),
         log: states("minecraft:birch_log")[1],
+        water: water[0]..=water[water.len() - 1],
+        bucket: item("minecraft:bucket"),
+        water_bucket: item("minecraft:water_bucket"),
     }
 }
 
@@ -609,6 +617,19 @@ fn click_top(bot: &mut Bot, (x, y, z): (i32, i32, i32), sequence: i32) {
     w.bool(false);
     w.bool(false);
     w.varint(sequence);
+    bot.send(w);
+}
+
+/// Щелчок предметом из руки, глядя из `eye` на `target`.
+fn use_at(bot: &mut Bot, eye: [f64; 3], target: [f64; 3], sequence: i32) {
+    let d: [f64; 3] = std::array::from_fn(|i| target[i] - eye[i]);
+    let yaw = (-d[0]).atan2(d[2]).to_degrees() as f32;
+    let pitch = -d[1].atan2(d[0].hypot(d[2])).to_degrees() as f32;
+    let mut w = Writer::packet(ids::play_sb::USE_ITEM);
+    w.varint(0);
+    w.varint(sequence);
+    w.f32(yaw);
+    w.f32(pitch);
     bot.send(w);
 }
 
@@ -868,6 +889,30 @@ fn client_joins_loads_chunks_moves_and_chats() {
     assert_eq!(other.events[1..3], opened);
     assert_eq!(other.events[3], (2001, above, ids_.sand));
     assert_eq!(other.events[4..], broken);
+
+    // ведро: вылитую воду видят оба, пустое ведро ее забирает, и растекшееся пересыхает
+    let eye = [spawn[0], spawn[1] + 1.62, spawn[2]];
+    let side = [10.5, f64::from(base.1) + 0.5, 8.5];
+    // считаются только новые клетки воды у постройки: природная вода есть и растекается сама
+    let water = |w: &World| {
+        let near = |p: &(i32, i32, i32)| {
+            p.0.abs_diff(base.0) < 8 && p.1.abs_diff(base.1) < 8 && p.2.abs_diff(base.2) < 8
+        };
+        let cells = w.blocks.iter().filter(|(_, s)| ids_.water.contains(s));
+        cells
+            .map(|(&p, _)| p)
+            .filter(near)
+            .collect::<std::collections::HashSet<_>>()
+    };
+    let natural = water(&world);
+    let wet = |w: &World| !water(w).is_subset(&natural);
+    hold(&mut first, ids_.water_bucket);
+    use_at(&mut first, eye, side, 11);
+    play_until(&mut first, &mut world, wet);
+    play_until(&mut second, &mut other, wet);
+    hold(&mut first, ids_.bucket);
+    use_at(&mut first, eye, side, 12);
+    play_until(&mut first, &mut world, |w| w.acks.contains(&12) && !wet(w));
     drop(first);
     play_until(&mut second, &mut other, |w| {
         w.chat.iter().any(|line| line == "Bot выходит") && !w.entities.contains_key(&first_id)

@@ -145,6 +145,15 @@ pub struct UseItemOn {
     pub sequence: i32,
 }
 
+/// Щелчок предметом (`ServerboundUseItemPacket`): что под взглядом, решает сервер.
+pub struct UseItem {
+    /// 0: основная рука, 1: вторая.
+    pub hand: i32,
+    pub sequence: i32,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
 pub enum Play {
     AcceptTeleportation(i32),
     ChunkBatchReceived(f32),
@@ -170,6 +179,7 @@ pub enum Play {
     Command(String),
     Action(PlayerAction),
     UseItemOn(UseItemOn),
+    UseItem(UseItem),
     /// Выбранная ячейка пояса.
     SetCarriedItem(i16),
     /// Предмет в ячейку инвентаря в творческом режиме; `None` очищает ячейку. Компоненты предмета
@@ -239,6 +249,12 @@ pub fn play(packet: &[u8]) -> Result<Play> {
                 sequence: r.varint()?,
             })
         }
+        sb::USE_ITEM => Play::UseItem(UseItem {
+            hand: r.varint()?,
+            sequence: r.varint()?,
+            yaw: r.f32()?,
+            pitch: r.f32()?,
+        }),
         sb::SET_CARRIED_ITEM => Play::SetCarriedItem(r.i16()?),
         sb::SET_CREATIVE_MODE_SLOT => {
             let slot = r.i16()?;

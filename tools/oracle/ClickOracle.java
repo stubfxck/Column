@@ -19,6 +19,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
@@ -440,6 +441,12 @@ final class ClickOracle {
          return false;
       }
 
+      // Ни защиты спавна, ни границы мира у ведра здесь нет.
+      @Override
+      public boolean mayInteract(Entity entity, BlockPos pos) {
+         return true;
+      }
+
       // События блоков (поршни) и узоры призыва (иссушитель, големы) мир не трогают.
       @Override
       public void blockEvent(BlockPos pos, Block block, int b0, int b1) {
@@ -524,6 +531,15 @@ final class ClickOracle {
 
       @Override
       public void openTextEdit(SignBlockEntity sign, boolean front) {
+      }
+
+      @Override
+      public double blockInteractionRange() {
+         return 5.0;
+      }
+
+      @Override
+      public void playSound(SoundEvent sound, float volume, float pitch) {
       }
    }
 
@@ -810,6 +826,101 @@ final class ClickOracle {
             continue;
          }
          out.append(n).append(' ').append(at.getX()).append(' ').append(at.getY()).append(' ').append(at.getZ()).append(" |");
+         changes(out, before, start);
+         out.append(" |");
+         changes(out, level.blocks, before);
+         ticks(out, level);
+      }
+      errors.forEach((what, count) -> System.out.println("не выполнено " + count + ": " + what));
+      Files.createDirectories(file.getParent());
+      Files.writeString(file, out.toString());
+   }
+
+   /** Что ведро набирает и обо что целится: добавка к окрестностям жидкостей. */
+   static final String[] BUCKET_EXTRA = {
+      "powder_snow", "composter", "cauldron", "hopper", "scaffolding", "fern", "cobweb", "end_portal", "conduit",
+   };
+
+   /**
+    * Щелчок ведром: настоящий {@code BucketItem.use} из случайной точки в случайную клетку рядом с
+    * серединой окрестности. Строка `случай предмет x y z yaw pitch присед набранное | клетки поверх
+    * окрестности | изменения | тики`.
+    */
+   static void runBucket(Path file, int cases) throws IOException {
+      OracleWorld.boot();
+      List<Block> palette = new ArrayList<>();
+      for (String name : FLUID_PALETTE) palette.add(block(name));
+      for (String name : BUCKET_EXTRA) palette.add(block(name));
+      noDrops();
+      MockLevel level = allocate(MockLevel.class);
+      defaults(level);
+      MockPlayer player = allocate(MockPlayer.class);
+      var abilities = new net.minecraft.world.entity.player.Abilities();
+      abilities.instabuild = true;
+      abilities.mayBuild = true;
+      setFinal(Player.class, player, "abilities", abilities);
+      setField(player, "level", level);
+      Item[] buckets = {Items.BUCKET, Items.WATER_BUCKET, Items.LAVA_BUCKET};
+      StringBuilder out = new StringBuilder("palette");
+      for (Block block : palette) out.append(' ').append(BuiltInRegistries.BLOCK.getKey(block));
+      out.append('\n');
+      Map<String, Integer> errors = new TreeMap<>();
+      for (int n = 0; n < cases; n++) {
+         SplitMix random = new SplitMix(n);
+         Map<BlockPos, BlockState> start = neighbourhood(random, palette);
+         level.blocks = new HashMap<>(start);
+         for (var p : BlockPos.betweenClosed(-RADIUS, Y - RADIUS, -RADIUS, RADIUS, Y + RADIUS, RADIUS)) {
+            Block there = level.getBlockState(p).getBlock();
+            if (there instanceof LiquidBlock) level.blocks.put(p.immutable(), leveled(random, there));
+         }
+         // как у тиков жидкостей: компаратору нужна опора
+         for (var p : level.blocks.keySet().stream().filter(p -> level.getBlockState(p).is(Blocks.COMPARATOR)).toList()) {
+            level.blocks.put(p.below(), Blocks.STONE.defaultBlockState());
+         }
+         level.queues = setTicks(level, "blockTicks");
+         level.fluidQueues = setTicks(level, "fluidTicks");
+         level.mockRandom = RandomSource.create(n);
+         Map<BlockPos, BlockState> before = new HashMap<>(level.blocks);
+
+         Item item = buckets[random.below(3)];
+         double x = random.below(97) / 16.0 - 3, y = Y - 2 + random.below(97) / 16.0, z = random.below(97) / 16.0 - 3;
+         double dx = random.below(48) / 16.0 - 1 - x, dy = Y - 1 + random.below(48) / 16.0 - y;
+         double dz = random.below(48) / 16.0 - 1 - z;
+         float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+         float pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
+         boolean sneaking = random.below(4) == 0;
+
+         // глаза мнимого игрока там же, где он сам: высота глаз у него нулевая
+         setField(player, "position", new Vec3(x, y, z));
+         setField(player, "blockPosition", BlockPos.containing(x, y, z));
+         setRotation(player, "yRot", yaw);
+         setRotation(player, "xRot", pitch);
+         player.sneaking = sneaking;
+         player.stack = new ItemStack(item);
+         var inventory = new net.minecraft.world.entity.player.Inventory(player,
+               new net.minecraft.world.entity.EntityEquipment());
+         setFinal(Player.class, player, "inventory", inventory);
+         String given = "-";
+         try {
+            try {
+               item.use(level, player, InteractionHand.MAIN_HAND);
+            } catch (ClassCastException e) {
+               // набрав жидкость, ваниль сообщает о достижении серверному игроку: мир уже изменен
+               if (item != Items.BUCKET || inventory.isEmpty()) throw e;
+            }
+         } catch (RuntimeException e) {
+            fail(errors, e);
+            continue;
+         }
+         if (item == Items.BUCKET) {
+            for (ItemStack stack : inventory) {
+               if (!stack.isEmpty()) given = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+            }
+         }
+         out.append(n).append(' ').append(BuiltInRegistries.ITEM.getKey(item)).append(' ')
+            .append(x).append(' ').append(y).append(' ').append(z).append(' ')
+            .append(yaw).append(' ').append(pitch).append(' ').append(sneaking ? 1 : 0).append(' ').append(given)
+            .append(" |");
          changes(out, before, start);
          out.append(" |");
          changes(out, level.blocks, before);

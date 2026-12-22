@@ -6,9 +6,11 @@
 //! выполняет [`tick`], тики жидкостей [`fluid_tick`]. Редстоуна и падающих сущностей еще нет:
 //! механизмы не получают сигнала, песок не падает.
 
+mod bucket;
 mod fluid;
 mod grow;
 mod random_tick;
+mod ray;
 mod state;
 mod tick;
 mod update;
@@ -24,6 +26,7 @@ use column_worldgen::jmath::{floor, mth_cos, mth_sin};
 use column_worldgen::random::Random;
 
 use crate::Result;
+pub use bucket::{Bucket, Eyes, Poured, use_bucket};
 pub use fluid::fluid_tick;
 pub use grow::{grow_tree, shape_rules};
 pub use random_tick::{Effect, random_tick};

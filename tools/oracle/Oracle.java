@@ -581,6 +581,7 @@ public class Oracle {
          ClickOracle.run(clicks.resolveSibling("block_ticks.txt"), cases, true);
          ClickOracle.runFluid(clicks.resolveSibling("fluid_ticks.txt"), cases);
          ClickOracle.runPost(clicks.resolveSibling("post_process.txt"), cases);
+         ClickOracle.runBucket(clicks.resolveSibling("bucket.txt"), cases);
          int random = Integer.parseInt(System.getenv().getOrDefault("RANDOM_CASES", String.valueOf(cases / 2)));
          ClickOracle.runRandom(clicks.resolveSibling("random_ticks.txt"), random);
          int trees = Integer.parseInt(System.getenv().getOrDefault("TREE_CASES", String.valueOf(cases / 50)));

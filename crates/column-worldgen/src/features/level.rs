@@ -112,7 +112,11 @@ fn parse_fire(text: &str, reg: &BlockRegistry) -> Result<FireTables> {
                 );
                 blocks.insert(reg.block_index(name).ok_or_else(bad)?, odds);
             }
-            ["burnout", biome] => burnout.push(biome.to_string()),
+            // биомы в чанках называются без пространства имен
+            ["burnout", biome] => {
+                let name = biome.strip_prefix("minecraft:").ok_or_else(bad)?;
+                burnout.push(name.to_string());
+            }
             _ => return Err(bad()),
         }
     }

@@ -571,11 +571,7 @@ fn fire_matches_vanilla() {
             day_time: 0,
             light: None,
             spreads: spreads == 1,
-            biome: if burnout == 1 {
-                "minecraft:jungle"
-            } else {
-                "minecraft:plains"
-            },
+            biome: if burnout == 1 { "jungle" } else { "plains" },
         };
         let mut random = LegacyRandom::new(i64::from(case));
         let state = start.get(&pos).copied().unwrap_or(data.air);

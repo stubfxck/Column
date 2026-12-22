@@ -19,7 +19,7 @@ fn block_state(data: &BlockData, name: &str) -> Result<StateId> {
     data.state(name)
 }
 
-/// `EndPlatformFeature`: обсидиановая площадка 5×5 и воздух над ней.
+/// `EndPlatformFeature`: обсидиановая площадка 5x5 и воздух над ней.
 #[derive(Debug)]
 pub struct EndPlatform {
     obsidian: StateId,
@@ -41,7 +41,7 @@ impl EndPlatform {
                     let want = if dy == -1 { self.obsidian } else { self.air };
                     let (x, y, z) = (ox + dx, oy + dy, oz + dz);
                     let have = level.get(x, y, z);
-                    // `state.is(block)`: сравниваются блоки, а не состояния; у обоих состояние единственное.
+                    // `state.is(block)` сравнивает блоки; у обоих состояние единственное.
                     if level.data.reg.block_index_of(have) != level.data.reg.block_index_of(want) {
                         level.set(x, y, z, want);
                     }
@@ -86,7 +86,7 @@ impl EndIsland {
     }
 }
 
-/// `EndGatewayFeature`: клетка врат, бедрок вокруг и воздух (блок-сущность врат не создаётся).
+/// `EndGatewayFeature`: клетка врат, бедрок вокруг и воздух (блок-сущность врат не создается).
 #[derive(Debug)]
 pub struct EndGateway {
     gateway: StateId,
@@ -267,7 +267,7 @@ impl EndSpike {
                 }
             }
         }
-        // Кристалл стоит на бедроке, под ним огонь (сама сущность не создаётся).
+        // Кристалл стоит на бедроке, под ним огонь (сама сущность не создается).
         let (cx, cy, cz) = (spike.center_x, spike.height + 1, spike.center_z);
         level.set(cx, cy - 1, cz, self.bedrock);
         level.set(cx, cy, cz, self.fire);

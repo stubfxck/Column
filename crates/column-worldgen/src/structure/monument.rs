@@ -264,7 +264,7 @@ fn generate_room_graph(
                 rooms[other].open[of] = false;
                 let a = find_source(rooms, def, scan);
                 scan += 1;
-                // `&&`: вторая проверка идёт только при успехе первой.
+                // `&&`: вторая проверка идет только при успехе первой.
                 let ok = a && {
                     let r = find_source(rooms, other, scan);
                     scan += 1;
@@ -325,7 +325,7 @@ fn fits(kind: usize, rooms: &[Room], d: usize) -> bool {
     }
 }
 
-/// Создаёт комнату выбранного подборщика; `claimed` у занятых комнат выставляется здесь.
+/// Создает комнату выбранного подборщика; `claimed` у занятых комнат выставляется здесь.
 fn create(
     kind: usize,
     rooms: &mut [Room],

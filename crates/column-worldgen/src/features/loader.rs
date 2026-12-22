@@ -1,4 +1,4 @@
-//! Загрузка размещённых и настроенных фич из данных (с кэшем по идентификатору).
+//! Загрузка размещенных и настроенных фич из данных (с кэшем по идентификатору).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -31,7 +31,7 @@ impl<'a> Loader<'a> {
         }
     }
 
-    /// Размещённая фича по идентификатору.
+    /// Размещенная фича по идентификатору.
     pub fn placed_by_id(&self, id: &str) -> Result<Arc<PlacedFeature>> {
         let id = full_id(id);
         if let Some(r) = self.cache.borrow().get(&id) {
@@ -51,12 +51,12 @@ impl<'a> Loader<'a> {
         result
     }
 
-    /// Идентификатор или вложенный объект размещённой фичи.
+    /// Идентификатор или вложенный объект размещенной фичи.
     pub fn placed(&self, v: &Value) -> Result<Arc<PlacedFeature>> {
         match v {
             Value::String(id) => self.placed_by_id(id),
             Value::Object(_) => self.placed_from_json("<inline>", v).map(Arc::new),
-            _ => Err("размещённая фича: ожидалась строка или объект".into()),
+            _ => Err("размещенная фича: ожидалась строка или объект".into()),
         }
     }
 

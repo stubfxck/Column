@@ -1,5 +1,5 @@
 //! Сверка стадии FEATURES с настоящими `PlacedFeature` ванили (`tools/oracle/FeatureOracle`).
-//! Для каждой строки золотого файла генерируются 3×3 чанка (шум → поверхность → карверы),
+//! Для каждой строки золотого файла генерируются 3x3 чанка (шум -> поверхность -> карверы),
 //! центральный декорируется, затем сравниваются хеши по полным состояниям блоков.
 
 use column_worldgen::biome_source::MultiNoiseBiomes;
@@ -50,7 +50,7 @@ fn features_match_vanilla() {
     if check_skip_list(&decorator) {
         return;
     }
-    // Отладка: `SKIP_EXTRA=id1,id2` отключает фичи и здесь, и в оракуле (тот же переменной окружения) —
+    // Отладка: `SKIP_EXTRA=id1,id2` отключает фичи и здесь, и в оракуле (та же переменная окружения),
     // так расхождение сужается до одной фичи.
     if let Ok(extra) = std::env::var("SKIP_EXTRA") {
         for id in extra.split(',') {
@@ -199,7 +199,7 @@ fn check_skip_list(decorator: &Decorator) -> bool {
     let saved = std::fs::read_to_string(&path).unwrap_or_default();
     assert_eq!(
         saved, current,
-        "список пропускаемых фич устарел: UPDATE_SKIP=1 и пересъёмка эталона оракулом"
+        "список пропускаемых фич устарел: UPDATE_SKIP=1 и пересъемка эталона оракулом"
     );
     false
 }

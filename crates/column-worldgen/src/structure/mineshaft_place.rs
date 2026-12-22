@@ -1,4 +1,4 @@
-//! Постановка частей шахты (`MineshaftPieces`): комнаты, коридоры, перекрёстки, лестницы.
+//! Постановка частей шахты (`MineshaftPieces`): комнаты, коридоры, перекрестки, лестницы.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -148,7 +148,7 @@ fn maybe_place_cobweb(
     }
 }
 
-/// `hasSturdyNeighbours`: `Direction.values()` — вниз, вверх, север, юг, запад, восток.
+/// `hasSturdyNeighbours`: порядок `Direction.values()` (вниз, вверх, север, юг, запад, восток).
 fn has_sturdy_neighbours(tk: &Toolkit, x: i32, y: i32, z: i32, count: i32) -> bool {
     const DIRS: [Pos; 6] = [
         (0, -1, 0),
@@ -261,7 +261,7 @@ fn place_double_support(tk: &mut Toolkit, wood: &Wood, x: i32, y: i32, z: i32) {
     }
 }
 
-/// `MineShaftCorridor.createChest`: рельс и вагонетка с сундуком (вагонетка пока не создаётся).
+/// `MineShaftCorridor.createChest`: рельс и вагонетка с сундуком (вагонетка пока не создается).
 fn corridor_chest(tk: &mut Toolkit, random: &mut FRandom, x: i32, y: i32, z: i32) -> bool {
     let pos = tk.world_pos(x, y, z);
     if tk.chunk_bb.is_inside(pos.0, pos.1, pos.2)

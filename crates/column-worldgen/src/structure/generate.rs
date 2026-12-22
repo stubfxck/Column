@@ -38,7 +38,7 @@ pub struct Generator<'a> {
     biome_info: PerlinSimplexNoise,
     climates: RefCell<HashMap<String, Climate>>,
     pools: super::jigsaw::Pools,
-    /// Итоговые списки процессоров элементов пула: ключ — адрес элемента и `keepJigsaws`.
+    /// Итоговые списки процессоров элементов пула: ключом служат адрес элемента и `keepJigsaws`.
     processor_cache:
         RefCell<HashMap<(usize, bool), Arc<Vec<crate::features::template::Processor>>>>,
     placed_cache: RefCell<HashMap<String, Arc<crate::features::placement::PlacedFeature>>>,
@@ -94,7 +94,7 @@ impl<'a> Generator<'a> {
         t
     }
 
-    /// Размещённая фича по идентификатору (кэшируется).
+    /// Размещенная фича по идентификатору (кэшируется).
     pub fn placed_feature(&self, id: &str) -> Arc<crate::features::placement::PlacedFeature> {
         if let Some(p) = self.placed_cache.borrow().get(id) {
             return p.clone();
@@ -106,7 +106,7 @@ impl<'a> Generator<'a> {
         let loader = crate::features::loader::Loader::new(self.data, self.blocks, vert);
         let placed = loader
             .placed_by_id(id)
-            .unwrap_or_else(|e| panic!("размещённая фича {id}: {e}"));
+            .unwrap_or_else(|e| panic!("размещенная фича {id}: {e}"));
         self.placed_cache
             .borrow_mut()
             .insert(id.to_string(), placed.clone());
@@ -275,7 +275,7 @@ impl<'a> GenContext<'a> {
             / 4
     }
 
-    /// `Structure.getLowestY(context, minX, minZ, sizeX, sizeZ)`: самый низкий из четырёх углов.
+    /// `Structure.getLowestY(context, minX, minZ, sizeX, sizeZ)`: самый низкий из четырех углов.
     pub fn lowest_y_at(&self, min_x: i32, min_z: i32, size_x: i32, size_z: i32) -> i32 {
         let h = |x, z| self.surface_height(x, z);
         h(min_x, min_z)
@@ -365,7 +365,7 @@ pub enum Kind {
     NetherFossil {
         height: Value,
     },
-    /// Тип, который ещё не портирован.
+    /// Тип, который еще не портирован.
     Unsupported(String),
 }
 
@@ -502,7 +502,7 @@ impl Structure {
                 Some(Stub {
                     position,
                     build: Box::new(|ctx, builder| {
-                        // `createTopPiece`: часть-здание 58x23x58; комнаты — внутренность части.
+                        // `createTopPiece`: часть-здание 58x23x58; комнаты составляют внутренность части.
                         let west = ctx.min_block_x() - 29;
                         let north = ctx.min_block_z() - 29;
                         let direction = random_horizontal(&mut ctx.random);
@@ -710,7 +710,7 @@ impl Structures {
     }
 }
 
-/// `StrongholdStructure.generatePieces`: попытки повторяются, пока не найдётся комната портала.
+/// `StrongholdStructure.generatePieces`: попытки повторяются, пока не найдется комната портала.
 fn build_stronghold(ctx: &mut GenContext, out: &mut PiecesBuilder) {
     use super::mineshaft::move_below_sea_level;
     use super::stronghold::Layout;

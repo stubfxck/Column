@@ -79,7 +79,7 @@ impl TemplateFeature {
         let rotation =
             entry.rotations[random.next_int_bounded(entry.rotations.len() as i32) as usize];
         let size = entry.template.size();
-        // Смещение: повёрнутые «запад» по X и «север» по Z, умноженные на половину размера.
+        // Смещение: повернутые "запад" по X и "север" по Z, умноженные на половину размера.
         let (wx, wz) = rotation.rotate_xz((-1, 0));
         let (nx, nz) = rotation.rotate_xz((0, -1));
         let (half_x, half_z) = (size.0 / 2, size.2 / 2);
@@ -94,7 +94,7 @@ impl TemplateFeature {
     }
 }
 
-/// `FossilFeature`: окаменелость глубоко под землёй с наложением руды.
+/// `FossilFeature`: окаменелость глубоко под землей с наложением руды.
 #[derive(Debug)]
 pub struct Fossil {
     structures: Vec<Arc<Template>>,
@@ -186,7 +186,7 @@ impl Fossil {
         true
     }
 
-    /// Углы объёма, занятые воздухом, лавой или водой.
+    /// Углы объема, занятые воздухом, лавой или водой.
     fn count_empty_corners(&self, level: &FeatureLevel, b: &Bounds) -> i32 {
         let data = level.data;
         let mut count = 0;

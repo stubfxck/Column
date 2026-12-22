@@ -29,7 +29,7 @@ pub struct Lake {
     ice: StateId,
 }
 
-/// `BlockState.liquid()`: жидкие блоки (вода, лава, столб пузырей), а не просто состояние с жидкостью.
+/// `BlockState.liquid()`: жидкие блоки (вода, лава, столб пузырей). Блоки с водой внутри сюда не входят.
 fn is_liquid_block(data: &BlockData, s: StateId) -> bool {
     matches!(
         data.reg.block_of(s).kind.as_str(),

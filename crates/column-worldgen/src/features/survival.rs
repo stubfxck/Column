@@ -1,7 +1,7 @@
 //! `BlockState.canSurvive` для блоков, которые ставят фичи.
 //!
-//! Блок поддержан, если его класс (`kind` из отчёта) разобран здесь; для остальных
-//! размещённые фичи отключаются при разборе, а не врут молча.
+//! Блок поддержан, если его класс (`kind` из отчета) разобран здесь; для остальных
+//! размещенные фичи отключаются при разборе, чтобы не выдавать молча неверный результат.
 
 use super::level::{BlockData, FeatureLevel, flag};
 use crate::blocks::StateId;
@@ -214,8 +214,8 @@ pub fn can_survive(level: &mut FeatureLevel, state: StateId, x: i32, y: i32, z: 
                 || tag_has(level, "minecraft:supports_lily_pad", below_state))
                 && !level.data.has(here, flag::FLUID)
         }
-        // Освещённость в стадии FEATURES считается нулевой: свет чанка ещё не посчитан,
-        // поэтому остаётся условие на опору (`mayPlaceOn` — solidRender).
+        // Освещенность в стадии FEATURES считается нулевой: свет чанка еще не посчитан,
+        // поэтому остается условие на опору (`mayPlaceOn`: solidRender).
         Rule::Mushroom => {
             tag_has(
                 level,

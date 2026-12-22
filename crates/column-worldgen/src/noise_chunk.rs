@@ -20,8 +20,8 @@ use crate::random::{
 
 pub type BlockId = u16;
 
-/// Состояния блоков, нужные стадиям генерации. Идентификатор — глобальный номер состояния
-/// ваниля (воздух — 0), имена и свойства берутся из реестра блоков.
+/// Состояния блоков, нужные стадиям генерации. Идентификатор это глобальный номер состояния
+/// ваниля (воздух 0), имена и свойства берутся из реестра блоков.
 #[derive(Debug, Clone)]
 pub struct BlockStates {
     reg: Arc<BlockRegistry>,
@@ -95,8 +95,8 @@ impl BlockStates {
         self.reg.name(id)
     }
 
-    /// Состояние по записи `имя` или `имя[свойство=значение,...]`; неизвестная запись — паника:
-    /// имена приходят из данных ваниля, ошибка там — ошибка данных.
+    /// Состояние по записи `имя` или `имя[свойство=значение,...]`; неизвестная запись вызывает панику:
+    /// имена приходят из данных ваниля, ошибка там это ошибка данных.
     pub fn intern(&self, text: &str) -> BlockId {
         self.reg
             .parse_state(text)
@@ -256,7 +256,7 @@ impl AnyRandom {
     }
 }
 
-/// Всё, что одинаково для всех чанков одного измерения мира с данным зерном.
+/// Все, что одинаково для всех чанков одного измерения мира с данным зерном.
 pub struct WorldNoise {
     pub biome_store: crate::biome_source::BiomeStore,
     pub graph: Graph,
@@ -310,8 +310,6 @@ impl WorldNoise {
         })
     }
 }
-
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct FluidStatus {
@@ -401,7 +399,7 @@ pub struct NoiseChunk<'a> {
     flat_of: Vec<u32>,
     caches2d: Vec<Cache2D>,
     cache2d_of: Vec<u32>,
-    /// Пропускать расчёт ячеек, знак плотности которых ясен по углам.
+    /// Пропускать расчет ячеек, знак плотности которых ясен по углам.
     cell_skip: bool,
     /// Значения `final_density + beardifier` по ячейке (`CacheAllInCell`).
     cell_values: Vec<f64>,
@@ -423,7 +421,7 @@ pub struct NoiseChunk<'a> {
     filling_cell: bool,
     preliminary: crate::fxhash::FxHashMap<(i32, i32), i32>,
     aquifer: Aquifer,
-    /// Подгонка рельефа под структуры; без неё добавка равна нулю.
+    /// Подгонка рельефа под структуры; без нее добавка равна нулю.
     beard: Option<std::sync::Arc<crate::structure::beardifier::Beardifier>>,
 }
 
@@ -454,7 +452,7 @@ impl<'a> NoiseChunk<'a> {
         )
     }
 
-    /// Конструктор ванили: начало в блоках и число ячеек по горизонтали (для колонки — одна).
+    /// Конструктор ванили: начало в блоках и число ячеек по горизонтали (для колонки одна).
     pub fn with_origin(world: &'a WorldNoise, min_x: i32, min_z: i32, cell_count_xz: i32) -> Self {
         let s = &world.settings;
         let cell_width = s.cell_width();
@@ -656,7 +654,7 @@ impl<'a> NoiseChunk<'a> {
         }
     }
 
-    // ---- уровень поверхности -------------------------------------------------
+    // уровень поверхности
 
     fn preliminary_surface_level(&mut self, sample_x: i32, sample_z: i32) -> i32 {
         let qx = (sample_x >> 2) << 2;
@@ -690,7 +688,7 @@ impl<'a> NoiseChunk<'a> {
         max_y
     }
 
-    // ---- интерполяция ---------------------------------------------------------
+    // интерполяция
 
     fn fill_slice(&mut self, slice0: bool, cell_x: i32) {
         self.cell_start_x = cell_x * self.cell_width;
@@ -761,8 +759,8 @@ impl<'a> NoiseChunk<'a> {
         self.cell_start_y = (cell_y_index + self.cell_noise_min_y) * self.cell_height;
         self.cell_start_z = (self.first_cell_z + cell_z_index) * self.cell_width;
         let final_density = self.world.router.final_density;
-        // Если по углам ячейки видно, что плотность во всех её блоках положительна, или что она не
-        // положительна и никто не читает её значение (выше зоны аквифера читают только знак),
+        // Если по углам ячейки видно, что плотность во всех ее блоках положительна, или что она не
+        // положительна и никто не читает ее значение (выше зоны аквифера читают только знак),
         // то значения блоков не считаются: потребителям хватает знака.
         if self.cell_skip && self.beard.is_none() {
             // Запас на округление: значения плотности порядка единиц.
@@ -803,7 +801,7 @@ impl<'a> NoiseChunk<'a> {
         self.filling_cell = false;
     }
 
-    /// Границы `final_density` во всех блоках текущей ячейки по значениям её углов.
+    /// Границы `final_density` во всех блоках текущей ячейки по значениям ее углов.
     fn cell_density_bounds(&self, final_density: NodeId) -> (f64, f64) {
         let hull = |id: NodeId| -> Option<(f64, f64)> {
             let i = self.interp_of[id as usize];
@@ -839,9 +837,9 @@ impl<'a> NoiseChunk<'a> {
         self.factor_z = factor_z;
     }
 
-    // ---- состояние блока ------------------------------------------------------
+    // состояние блока
 
-    /// `getInterpolatedState`: `None` — блок по умолчанию (камень).
+    /// `getInterpolatedState`: `None` означает блок по умолчанию (камень).
     pub fn interpolated_state(&mut self) -> Option<BlockId> {
         let cx = self.here();
         let density = self.full_density(cx);
@@ -913,9 +911,9 @@ impl<'a> NoiseChunk<'a> {
         }
     }
 
-    // ---- аквифер --------------------------------------------------------------
+    // аквифер
 
-    /// `createFluidPicker`: лава глубоко под землёй, иначе уровень моря.
+    /// `createFluidPicker`: лава глубоко под землей, иначе уровень моря.
     fn global_fluid(&self, y: i32) -> FluidStatus {
         let s = &self.world.settings;
         if y < (-54).min(s.sea_level) {
@@ -1296,10 +1294,10 @@ impl<'a> NoiseChunk<'a> {
         fluid
     }
 
-    // ---- заполнение ------------------------------------------------------------
+    // заполнение
 
-    /// Повторяет `NoiseBasedChunkGenerator.doFill`. `out` — блоки чанка, индекс
-    /// `((y - min_y) << 8) | (z << 4) | x`; воздух — 0.
+    /// Повторяет `NoiseBasedChunkGenerator.doFill`. `out`: блоки чанка, индекс
+    /// `((y - min_y) << 8) | (z << 4) | x`; воздух 0.
     pub fn fill(&mut self, chunk_x: i32, chunk_z: i32, out: &mut [BlockId]) {
         let s = &self.world.settings;
         let min_y = s.min_y;
@@ -1445,7 +1443,7 @@ impl Env for NoiseChunk<'_> {
                     return graph.eval(self, wrapped, cx);
                 }
                 if self.filling_cell {
-                    // `lerp3` ванили идёт по x, затем по y, затем по z: первые две ступени одни
+                    // `lerp3` ванили идет по x, затем по y, затем по z: первые две ступени одни
                     // для всех `z` внутри ячейки, поэтому считаются раз на пару (x, y).
                     let key = (self.in_cell_x, self.in_cell_y);
                     let a3 = self.in_cell_z as f64 / self.cell_width as f64;

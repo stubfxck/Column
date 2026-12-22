@@ -339,7 +339,7 @@ fn check_forced(settings_id: &str, biomes: MultiNoiseBiomes, main: &str, prefix:
         eprintln!("нет эталона {main}, пропуск");
         return;
     };
-    // Файлы других измерений делят префикс `structure_forced`: берём лишь свои.
+    // Файлы других измерений делят префикс `structure_forced`: берем лишь свои.
     let others = ["_nether", "_the_end"];
     let mut extra: Vec<_> = std::fs::read_dir(&golden)
         .unwrap()
@@ -453,7 +453,7 @@ fn check_forced(settings_id: &str, biomes: MultiNoiseBiomes, main: &str, prefix:
         }
     }
     eprintln!("проверено позиций: {checked}");
-    // Структуры без единого эталонного старта проверены только на «ничего не получилось».
+    // Структуры без единого эталонного старта проверены только на "ничего не получилось".
     let empty: Vec<&str> = structures
         .iter()
         .filter(|st| {

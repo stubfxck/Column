@@ -1,7 +1,7 @@
 //! Подгонка рельефа под структуры (`Beardifier`): добавка к плотности вокруг частей построек.
 //!
-//! Добавка считается из частей структур, чьи ограничивающие объёмы лежат не дальше 12 блоков
-//! от чанка; для деревень и аванпостов вклад даёт и каждое соединение jigsaw.
+//! Добавка считается из частей структур, чьи ограничивающие объемы лежат не дальше 12 блоков
+//! от чанка; для деревень и аванпостов вклад дает и каждое соединение jigsaw.
 
 use std::sync::{Arc, OnceLock};
 
@@ -13,7 +13,7 @@ use super::piece::PieceData;
 const KERNEL_RADIUS: i32 = 12;
 const KERNEL_SIZE: i32 = 24;
 
-/// `TerrainAdjustment` без варианта `none` (такие структуры в расчёт не входят).
+/// `TerrainAdjustment` без варианта `none` (такие структуры в расчет не входят).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Adjustment {
     None,
@@ -49,7 +49,7 @@ struct JunctionPoint {
     z: i32,
 }
 
-/// Ядро бороды: 24×24×24 значений `float`, индекс `(zi * 24 + xi) * 24 + yi`.
+/// Ядро бороды: 24x24x24 значений `float`, индекс `(zi * 24 + xi) * 24 + yi`.
 fn kernel() -> &'static [f32] {
     static KERNEL: OnceLock<Vec<f32>> = OnceLock::new();
     KERNEL.get_or_init(|| {
@@ -121,7 +121,7 @@ impl Beardifier {
         self.affected.is_none()
     }
 
-    /// `Beardifier.forStructuresInChunk`: `starts` — старты, ссылающиеся на чанк, вместе с
+    /// `Beardifier.forStructuresInChunk`: `starts` это старты, ссылающиеся на чанк, вместе с
     /// видом подгонки рельефа структуры.
     pub fn for_chunk(starts: &[(Arc<Start>, Adjustment)], chunk_x: i32, chunk_z: i32) -> Self {
         let min_x = chunk_x * 16;

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Скачивает эталонный ванильный сервер и данные в ./reference (в .gitignore).
 # Использование: tools/fetch-reference.sh [версия] [--decompile]
-# Нужно: curl, python3, JDK 25 в PATH; для --decompile ещё vineflower.jar ($VINEFLOWER).
+# Нужно: curl, python3, JDK 25 в PATH; для --decompile еще vineflower.jar ($VINEFLOWER).
 set -euo pipefail
 
 VERSION="${1:-26.2}"

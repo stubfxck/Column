@@ -97,7 +97,7 @@ pub struct BoundingBox {
 }
 
 impl BoundingBox {
-    /// Конструктор ванили: перевёрнутые границы меняются местами.
+    /// Конструктор ванили: перевернутые границы меняются местами.
     pub fn new(min_x: i32, min_y: i32, min_z: i32, max_x: i32, max_y: i32, max_z: i32) -> Self {
         Self {
             min_x: min_x.min(max_x),

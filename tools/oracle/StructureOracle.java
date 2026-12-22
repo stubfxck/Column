@@ -25,7 +25,7 @@ import net.minecraft.world.level.levelgen.structure.placement.ConcentricRingsStr
 /** Эталон размещения и стартов структур настоящим кодом ванили (данные берутся из пака, как на сервере). */
 final class StructureOracle {
    static RegistryAccess.Frozen loaded;
-   /** Структуры с дешёвой генерацией: сетка плотнее. */
+   /** Структуры с дешевой генерацией: сетка плотнее. */
    static final java.util.Set<String> CHEAP = java.util.Set.of("minecraft:mansion", "minecraft:monument", "minecraft:buried_treasure", "minecraft:desert_pyramid", "minecraft:jungle_pyramid", "minecraft:swamp_hut", "minecraft:igloo",
       "minecraft:shipwreck", "minecraft:shipwreck_beached", "minecraft:ocean_ruin_cold", "minecraft:ocean_ruin_warm", "minecraft:ruined_portal", "minecraft:ruined_portal_desert",
       "minecraft:ruined_portal_jungle", "minecraft:ruined_portal_mountain", "minecraft:ruined_portal_nether", "minecraft:ruined_portal_ocean", "minecraft:ruined_portal_swamp", "minecraft:nether_fossil");

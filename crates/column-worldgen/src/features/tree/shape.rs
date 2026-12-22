@@ -1,4 +1,4 @@
-//! `StructureTemplate.updateShapeAtEdge`: пересчёт форм блоков на границе постройки.
+//! `StructureTemplate.updateShapeAtEdge`: пересчет форм блоков на границе постройки.
 
 use super::Bounds;
 use crate::blocks::StateId;
@@ -101,7 +101,7 @@ pub fn update_from_neighbour_shapes(level: &mut FeatureLevel, state: StateId, po
     new_state
 }
 
-/// `BlockState.updateShape` для блоков, чьё поведение влияет на результат рядом с деревьями.
+/// `BlockState.updateShape` для блоков, чье поведение влияет на результат рядом с деревьями.
 /// Остальные блоки возвращают состояние без изменений.
 fn update_shape(
     level: &mut FeatureLevel,
@@ -140,7 +140,7 @@ fn update_shape(
                 state
             }
         }
-        // `HangingMossBlock.updateShape`: кончик — если снизу не такой же блок.
+        // `HangingMossBlock.updateShape`: это кончик, если снизу не такой же блок.
         "minecraft:hanging_moss" => {
             let below = level.get(pos.0, pos.1 - 1, pos.2);
             let same = data.reg.block_index_of(below) == data.reg.block_index_of(state);
@@ -191,7 +191,7 @@ fn update_shape(
                 }
             }
         }
-        // `MossyCarpetBlock.updateShape`: без опоры или граней ковёр исчезает.
+        // `MossyCarpetBlock.updateShape`: без опоры или граней ковер исчезает.
         "minecraft:mossy_carpet" => {
             if !survival::can_survive(level, state, pos.0, pos.1, pos.2) {
                 return data.air;
@@ -244,7 +244,7 @@ fn potent_sulfur_state(level: &FeatureLevel, state: StateId, pos: Pos) -> StateI
     set("wet")
 }
 
-/// Направление острия: `vertical_direction` (1 — вверх, -1 — вниз).
+/// Направление острия: `vertical_direction` (1 вверх, -1 вниз).
 fn tip_of(level: &FeatureLevel, state: StateId) -> i32 {
     if level.data.reg.property(state, "vertical_direction") == Some("up") {
         1

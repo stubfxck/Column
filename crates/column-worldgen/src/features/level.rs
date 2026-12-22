@@ -44,7 +44,7 @@ pub mod flag {
     /// `isFaceSturdy(UP, CENTER)` и `isFaceSturdy(DOWN, CENTER)`.
     pub const STURDY_UP_CENTER: u64 = 1 << 32;
     pub const STURDY_DOWN_CENTER: u64 = 1 << 33;
-    /// Окклюзионная форма грани — полный блок (`isShapeFullBlock(getFaceOcclusionShape(dir))`):
+    /// Окклюзионная форма грани занимает весь блок (`isShapeFullBlock(getFaceOcclusionShape(dir))`):
     /// вниз, вверх, север, юг, запад, восток.
     /// Опорная (`SupportType.FULL`) грань блока в направлении `d`.
     pub fn sturdy_face(d: (i32, i32, i32)) -> u64 {
@@ -526,7 +526,7 @@ impl<'a> FeatureLevel<'a> {
 }
 
 impl BlockData {
-    /// Блок воды или лавы (а не жидкость внутри другого блока).
+    /// Сам блок воды или лавы; жидкость внутри другого блока не считается.
     pub fn is_water_or_lava_block(&self, state: StateId) -> bool {
         let b = self.reg.block_index_of(state);
         b == self.water_block || b == self.lava_block

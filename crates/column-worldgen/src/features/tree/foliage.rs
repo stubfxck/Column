@@ -425,7 +425,7 @@ impl FoliagePlacer {
         let log_pos = (origin.0, origin.1 - 1, origin.2);
         // Горизонтальные направления по часовой стрелке: север, восток, юг, запад.
         for along in [(0, -1), (1, 0), (0, 1), (-1, 0)] {
-            // `getClockWise`: север → восток → юг → запад → север.
+            // `getClockWise`: север -> восток -> юг -> запад -> север.
             let to_edge = (-along.1, along.0);
             let positive = to_edge.0 + to_edge.1 > 0;
             let offset_to_edge = if positive { radius + offset } else { radius };

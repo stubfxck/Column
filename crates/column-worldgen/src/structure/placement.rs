@@ -271,7 +271,7 @@ impl StructureSets {
         self.sets.iter().position(|s| s.id == id)
     }
 
-    /// Позиции колец стронгхолдов (`generateRingPositions`); `biome_at(qx, qy, qz)` — биом источника.
+    /// Позиции колец стронгхолдов (`generateRingPositions`); `biome_at(qx, qy, qz)` дает биом источника.
     /// Независимые поиски идут по кольцам по порядку; `ring_search` вызывается для каждой пары
     /// (центр, генератор) и может исполняться параллельно (результаты собираются по порядку).
     pub fn generate_rings(&mut self, biome_at: &dyn Fn(i32, i32, i32) -> &'static str) {

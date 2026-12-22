@@ -64,7 +64,7 @@ pub fn clamped_map(value: f64, from_min: f64, from_max: f64, to_min: f64, to_max
     clamped_lerp((value - from_min) / (from_max - from_min), to_min, to_max)
 }
 
-/// `Mth.floor(double)` = `(int)Math.floor(v)`; приведение насыщающее, NaN даёт 0 (как в Rust).
+/// `Mth.floor(double)` = `(int)Math.floor(v)`; приведение насыщающее, NaN дает 0 (как в Rust).
 #[inline]
 pub fn floor(d: f64) -> i32 {
     d.floor() as i32
@@ -81,7 +81,7 @@ fn sin_table() -> &'static [f32; 65536] {
     })
 }
 
-/// `Mth.sin`: значение из таблицы на 65536 отсчётов.
+/// `Mth.sin`: значение из таблицы на 65536 отсчетов.
 pub fn mth_sin(x: f64) -> f32 {
     sin_table()[((x * 10430.378350470453) as i64 & 65535) as usize]
 }

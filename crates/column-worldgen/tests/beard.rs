@@ -1,5 +1,5 @@
 //! Сверка бороды структур: стадия noise в чанках вокруг стартов с подгонкой рельефа.
-//! Эталон — настоящий `Beardifier.forStructuresInChunk` ванили (`tools/oracle`, ORACLE_ONLY=beard).
+//! Эталон: настоящий `Beardifier.forStructuresInChunk` ванили (`tools/oracle`, ORACLE_ONLY=beard).
 
 use column_worldgen::biome_source::MultiNoiseBiomes;
 use column_worldgen::data::DataDir;

@@ -142,7 +142,7 @@ pub struct PerlinSimplexNoise {
 }
 
 impl PerlinSimplexNoise {
-    /// `octaves` — набор номеров октав (может содержать отрицательные).
+    /// `octaves`: набор номеров октав (может содержать отрицательные).
     pub fn new<R: Random>(random: &mut R, octaves: &[i32]) -> Self {
         assert!(!octaves.is_empty(), "нужна хотя бы одна октава");
         let lowest = *octaves.iter().min().unwrap();
@@ -190,7 +190,7 @@ impl PerlinSimplexNoise {
         }
     }
 
-    /// `useNoiseStart` — прибавлять ли смещение октавы.
+    /// `useNoiseStart`: прибавлять ли смещение октавы.
     pub fn value(&self, x: f64, y: f64, use_noise_start: bool) -> f64 {
         let mut value = 0.0;
         let mut factor = self.highest_input_factor;

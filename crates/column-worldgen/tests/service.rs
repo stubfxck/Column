@@ -1,5 +1,5 @@
 //! Служба генерации: те же блоки и свет, что и последовательная генерация в порядке запуска
-//! FEATURES; от числа потоков результат не зависит; отпущенное отменяется; ближнее идёт первым.
+//! FEATURES; от числа потоков результат не зависит; отпущенное отменяется; ближнее идет первым.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
@@ -188,7 +188,7 @@ fn release_cancels_and_rerequest_stays_consistent() {
             assert!(got.contains_key(p), "нет чанка {p:?}");
         }
 
-        // Уже готовый чанк по повторному запросу выдаётся сразу.
+        // Уже готовый чанк по повторному запросу выдается сразу.
         service.request(&[(0, 0)]);
         let again = service.poll();
         assert_eq!(again.len(), 1);
@@ -218,7 +218,7 @@ fn chunks_near_players_come_first() {
     });
 }
 
-/// Пропускная способность и задержка службы на квадрате `SIDE²` чанков вокруг игрока
+/// Пропускная способность и задержка службы на квадрате `SIDE^2` чанков вокруг игрока
 /// (`cargo test --release --test service throughput -- --ignored --nocapture`).
 #[test]
 #[ignore]
@@ -261,7 +261,7 @@ fn throughput() {
         let all = started.elapsed().as_secs_f64();
         assert_eq!(total, (side * side) as usize);
         eprintln!(
-            "потоков {threads:2}: {total} чанков за {all:5.2} с ({:6.1}/с), первый через {:.2} с, 5×5 у игрока через {:.2} с",
+            "потоков {threads:2}: {total} чанков за {all:5.2} с ({:6.1}/с), первый через {:.2} с, 5x5 у игрока через {:.2} с",
             total as f64 / all,
             first.unwrap(),
             near.unwrap(),

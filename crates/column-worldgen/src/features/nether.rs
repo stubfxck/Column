@@ -497,7 +497,7 @@ impl VineBlocks {
             .expect("свойство age")
     }
 
-    /// `WeepingVinesFeature.placeWeepingVinesColumn`: растёт вниз от `pos`.
+    /// `WeepingVinesFeature.placeWeepingVinesColumn`: растет вниз от `pos`.
     fn weeping_column(
         &self,
         level: &mut FeatureLevel,
@@ -521,7 +521,7 @@ impl VineBlocks {
         }
     }
 
-    /// `TwistingVinesFeature.placeWeepingVinesColumn`: растёт вверх от `pos`.
+    /// `TwistingVinesFeature.placeWeepingVinesColumn`: растет вверх от `pos`.
     fn twisting_column(
         &self,
         level: &mut FeatureLevel,

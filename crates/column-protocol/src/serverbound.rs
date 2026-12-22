@@ -22,7 +22,7 @@ pub struct Intention {
 pub fn handshake(packet: &[u8]) -> Result<Intention> {
     let (id, mut r) = split(packet)?;
     if id != ids::handshake_sb::INTENTION {
-        return Err(format!("ожидалось рукопожатие, пришёл пакет {id}"));
+        return Err(format!("ожидалось рукопожатие, пришел пакет {id}"));
     }
     Ok(Intention {
         protocol: r.varint()?,

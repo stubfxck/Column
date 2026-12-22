@@ -128,7 +128,7 @@ impl IntProvider {
             Self::Constant(c) => *c,
             Self::Uniform(min, _) | Self::BiasedToBottom(min, _) => *min,
             Self::Clamped { min, .. } | Self::ClampedNormal { min, .. } => *min,
-            _ => panic!("min_value не определён"),
+            _ => panic!("min_value не определен"),
         }
     }
 
@@ -137,7 +137,7 @@ impl IntProvider {
             Self::Constant(c) => *c,
             Self::Uniform(_, max) | Self::BiasedToBottom(_, max) => *max,
             Self::Clamped { max, .. } | Self::ClampedNormal { max, .. } => *max,
-            _ => panic!("max_value не определён"),
+            _ => panic!("max_value не определен"),
         }
     }
 

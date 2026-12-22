@@ -11,7 +11,7 @@ fn packet_ids_match_vanilla_report() {
         "/../../reference/vanilla-data/reports/packets.json"
     );
     let Ok(text) = std::fs::read_to_string(path) else {
-        eprintln!("отчёт packets.json не найден, тест пропущен");
+        eprintln!("отчет packets.json не найден, тест пропущен");
         return;
     };
     let report: serde_json::Value = serde_json::from_str(&text).unwrap();

@@ -1,5 +1,5 @@
 //! Сталактиты и сталагмиты: одиночные (`speleothem`), группы (`speleothem_cluster`) и
-//! большие (`large_dripstone`). Блок-основа и остриё задаются конфигурацией (капельник, сера).
+//! большие (`large_dripstone`). Блок-основа и острие задаются конфигурацией (капельник, сера).
 
 use std::sync::Arc;
 
@@ -28,7 +28,7 @@ fn float(v: &Value, name: &str) -> Result<f32> {
     Ok(field(v, name)?.as_f64().ok_or_else(|| name.to_string())? as f32)
 }
 
-/// Общие блоки: основа, остриё и допустимые к замене.
+/// Общие блоки: основа, острие и допустимые к замене.
 #[derive(Debug)]
 struct Blocks {
     base_block: u32,

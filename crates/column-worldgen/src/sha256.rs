@@ -70,7 +70,7 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     out
 }
 
-/// `Hashing.sha256().hashLong(seed).asLong()`: long кладётся в байты как little-endian,
+/// `Hashing.sha256().hashLong(seed).asLong()`: long кладется в байты как little-endian,
 /// из дайджеста берутся первые 8 байт тоже как little-endian.
 pub fn hash_long(seed: i64) -> i64 {
     let d = sha256(&seed.to_le_bytes());

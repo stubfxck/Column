@@ -1,4 +1,4 @@
-//! Кораллы тёплого океана: `coral_tree`, `coral_claw`, `coral_mushroom`.
+//! Кораллы теплого океана: `coral_tree`, `coral_claw`, `coral_mushroom`.
 
 use std::sync::Arc;
 
@@ -34,7 +34,7 @@ pub struct Coral {
     sea_pickle: StateId,
 }
 
-/// Тасование Фишера — Йетса с конца (`Util.shuffle`).
+/// Тасование Фишера-Йетса с конца (`Util.shuffle`).
 fn shuffle<T>(list: &mut [T], random: &mut FRandom) {
     for i in (2..=list.len()).rev() {
         let swap_to = random.next_int_bounded(i as i32) as usize;

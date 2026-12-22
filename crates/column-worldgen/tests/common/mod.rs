@@ -3,7 +3,7 @@
 use column_worldgen::noise_chunk::WorldNoise;
 use column_worldgen::random::java_string_hash;
 
-/// Хеш каждой секции 16×16×16 по именам блоков (как `hashSections` в оракуле).
+/// Хеш каждой секции 16x16x16 по именам блоков (как `hashSections` в оракуле).
 pub fn section_hashes(world: &WorldNoise, blocks: &[u16]) -> Vec<i64> {
     let mut names = vec![0i64; world.states.len()];
     for &b in blocks {

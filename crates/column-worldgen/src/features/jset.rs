@@ -1,11 +1,11 @@
 //! Множество позиций с порядком обхода `java.util.HashSet<BlockPos>`.
 //!
 //! Порядок итерации ванильных `HashSet` влияет на результат: от него зависит, в какой
-//! последовательности декораторы деревьев расходуют случайные числа, а обход слоёв листвы
-//! задаёт итоговые расстояния. Поэтому повторена вся раскладка: хеш `Vec3i.hashCode`,
+//! последовательности декораторы деревьев расходуют случайные числа, а обход слоев листвы
+//! задает итоговые расстояния. Поэтому повторена вся раскладка: хеш `Vec3i.hashCode`,
 //! спрединг `h ^ (h >>> 16)`, цепочки в корзинах, удвоение таблицы при заполнении 0,75 и
-//! превращение длинной цепочки (девять и более позиций при таблице от 64) в красно-чёрное
-//! дерево. В дереве обход идёт по связному списку `next`: новый узел встаёт сразу за своим
+//! превращение длинной цепочки (девять и более позиций при таблице от 64) в красно-черное
+//! дерево. В дереве обход идет по связному списку `next`: новый узел встает сразу за своим
 //! родителем, а корень переносится в начало корзины. Равных спрединг-хешей у разных
 //! позиций внутри одного дерева нет, поэтому недетерминированный разбор ничьих
 //! (`identityHashCode`) не нужен.
@@ -42,7 +42,7 @@ struct Node {
     red: bool,
 }
 
-/// Корзина-дерево: узлы лежат в арене, `first` — голова списка `next` (запись таблицы).
+/// Корзина-дерево: узлы лежат в арене, `first` указывает на голову списка `next` (запись таблицы).
 #[derive(Debug, Clone)]
 struct Tree {
     nodes: Vec<Node>,
@@ -122,7 +122,7 @@ impl Tree {
         x
     }
 
-    /// `TreeNode.treeify`: вставляет узлы цепочки по порядку, затем корень идёт в начало.
+    /// `TreeNode.treeify`: вставляет узлы цепочки по порядку, затем корень идет в начало.
     fn treeify(&mut self) {
         let mut root = NIL;
         let mut x = self.first;
@@ -426,7 +426,7 @@ impl Tree {
         NIL
     }
 
-    /// `putTreeVal` для отсутствующего ключа: узел встаёт в список сразу за родителем.
+    /// `putTreeVal` для отсутствующего ключа: узел встает в список сразу за родителем.
     fn insert(&mut self, p: Pos, hash: i32) {
         let mut cur = self.root_of(self.first);
         let root = cur;
@@ -467,7 +467,7 @@ impl Tree {
         }
     }
 
-    /// `removeTreeNode`: `movable = true` у `HashSet.remove` (корень идёт в начало, мелкое
+    /// `removeTreeNode`: `movable = true` у `HashSet.remove` (корень идет в начало, мелкое
     /// дерево становится цепочкой), `false` у `Iterator.remove`.
     fn remove(&mut self, target: u32, movable: bool) -> RemoveResult {
         let succ = self.n(target).next;
@@ -486,7 +486,7 @@ impl Tree {
         if first == NIL {
             return RemoveResult::Empty;
         }
-        // `root = first` берётся до того, как голова списка сдвинулась.
+        // `root = first` берется до того, как голова списка сдвинулась.
         let mut root = old_first;
         if self.n(root).parent != NIL {
             root = self.root_of(root);
@@ -633,7 +633,7 @@ impl PosSet {
         }
     }
 
-    /// Возвращает `true`, если позиции ещё не было.
+    /// Возвращает `true`, если позиции еще не было.
     pub fn insert(&mut self, p: Pos) -> bool {
         let h = spread(p);
         let i = slot(h, self.table.len());
@@ -644,7 +644,7 @@ impl PosSet {
                     return false;
                 }
                 v.push(p);
-                // Новый узел — девятый и дальше: `treeifyBin`.
+                // Новый узел девятый или дальше: `treeifyBin`.
                 if v.len() > TREEIFY_THRESHOLD {
                     if self.table.len() < MIN_TREEIFY_CAPACITY {
                         self.resize();
@@ -739,7 +739,7 @@ impl PosSet {
         self.remove_with(p, true)
     }
 
-    /// `iterator.next()` и `iterator.remove()`: достаёт первую позицию обхода.
+    /// `iterator.next()` и `iterator.remove()`: достает первую позицию обхода.
     pub fn pop_first(&mut self) -> Option<Pos> {
         let p = self.first()?;
         self.remove_with(p, false);
@@ -834,7 +834,7 @@ mod tests {
         assert!(set.is_empty());
     }
 
-    /// (зерно, размер, свёртка порядка обхода) от `java.util.HashSet`.
+    /// (зерно, размер, свертка порядка обхода) от `java.util.HashSet`.
     const EXPECTED: &[(i32, usize, i64)] = &[
         (1, 166, 5346956756983439507),
         (2, 168, 6987956380529857566),

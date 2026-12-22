@@ -1,6 +1,6 @@
 //! Чтение данных мира (JSON датапака) с диска.
 //!
-//! Корень — каталог, где лежит `data/<пространство>/worldgen/...`. Для ванили это
+//! Корень это каталог, где лежит `data/<пространство>/worldgen/...`. Для ванили это
 //! вывод генератора данных (`reference/vanilla-data`).
 
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ pub struct DataDir {
     root: PathBuf,
 }
 
-/// Разбор идентификатора `ns:путь` (без пространства — `minecraft`).
+/// Разбор идентификатора `ns:путь` (без пространства подставляется `minecraft`).
 pub fn split_id(id: &str) -> (&str, &str) {
     id.split_once(':').unwrap_or(("minecraft", id))
 }
@@ -54,7 +54,7 @@ impl DataDir {
             .is_file()
     }
 
-    /// Загружает запись реестра worldgen: `kind` — `density_function`, `noise`, `noise_settings`…
+    /// Загружает запись реестра worldgen; `kind`: `density_function`, `noise`, `noise_settings`...
     pub fn worldgen(&self, kind: &str, id: &str) -> Result<Value> {
         let (ns, path) = split_id(id);
         let file = self
@@ -169,7 +169,7 @@ impl DataDir {
 }
 
 impl DataDir {
-    /// Отчёт генератора данных `reports/<имя>.json`.
+    /// Отчет генератора данных `reports/<имя>.json`.
     pub fn report(&self, name: &str) -> Result<Value> {
         let file = self.root.join("reports").join(format!("{name}.json"));
         let text =

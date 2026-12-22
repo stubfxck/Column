@@ -132,7 +132,7 @@ impl TrunkPlacer {
             + random.next_int_bounded(self.rand_b + 1)
     }
 
-    /// `validTreePos` с учётом переопределения у ветвящегося ствола.
+    /// `validTreePos` с учетом переопределения у ветвящегося ствола.
     fn valid_pos(&self, t: &Tree, p: Pos) -> bool {
         if t.valid_tree_pos(p) {
             return true;

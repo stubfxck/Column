@@ -1,7 +1,7 @@
 //! `BlockState.updateShape` блоков, встречающихся в постройках (шаблонах структур).
 //!
 //! После размещения шаблона без `knownShape` ванила пересчитывает состояния блоков по соседям;
-//! здесь собраны блоки, чьё состояние при этом может измениться.
+//! здесь собраны блоки, чье состояние при этом может измениться.
 
 use super::level::{FeatureLevel, flag};
 use crate::blocks::StateId;
@@ -48,7 +48,7 @@ fn stairs_shape(level: &FeatureLevel, state: StateId, pos: Pos) -> &'static str 
     if is_stairs(level, ahead) && reg.property(ahead, "half") == half {
         let f = facing_index(level, ahead);
         if f % 2 != facing % 2 && can_take_shape(level, state, pos, dir_of(f + 2)) {
-            // `getCounterClockWise` — на единицу назад по кругу.
+            // `getCounterClockWise`: на единицу назад по кругу.
             return if f == (facing + 3) % 4 {
                 "outer_left"
             } else {
@@ -97,7 +97,7 @@ fn is_exception_for_connection(level: &FeatureLevel, state: StateId) -> bool {
         || tag(level, "minecraft:shulker_boxes", state)
 }
 
-/// Свойство соединения в направлении `d` (`north`, `east`, …).
+/// Свойство соединения в направлении `d` (`north`, `east`, ...).
 fn side_name(d: Pos) -> &'static str {
     match d {
         (0, 0, -1) => "north",
@@ -135,7 +135,7 @@ fn fence_connects(level: &FeatureLevel, fence: StateId, n: StateId, sturdy: bool
     (!is_exception_for_connection(level, n) && sturdy) || same_fence || gate
 }
 
-/// `WallBlock.connectsTo`: стена, опорная грань, решётка или калитка вдоль оси.
+/// `WallBlock.connectsTo`: стена, опорная грань, решетка или калитка вдоль оси.
 fn wall_connects(level: &FeatureLevel, n: StateId, sturdy: bool, d: Pos) -> bool {
     let gate = level.data.reg.block_of(n).kind == "minecraft:fence_gate"
         && level
@@ -203,7 +203,7 @@ fn chest_connected_direction(level: &FeatureLevel, state: StateId) -> Pos {
     }
 }
 
-/// Результат `updateShape` для блоков построек; `None` — блок этой функцией не обрабатывается.
+/// Результат `updateShape` для блоков построек; `None`, если эта функция такой блок не обрабатывает.
 pub fn update_shape(
     level: &mut FeatureLevel,
     state: StateId,
@@ -282,8 +282,8 @@ pub fn update_shape(
             }
             Some(wall_update(level, state, above, conn))
         }
-        // `CropBlock.canSurvive` требует освещённость >= 8; в стадии FEATURES свет считается нулевым
-        // (чанк ещё не освещён), поэтому посевы, поставленные шаблоном, сразу исчезают.
+        // `CropBlock.canSurvive` требует освещенность >= 8; в стадии FEATURES свет считается нулевым
+        // (чанк еще не освещен), поэтому посевы, поставленные шаблоном, сразу исчезают.
         "minecraft:crop"
         | "minecraft:beetroot"
         | "minecraft:carrot"

@@ -43,7 +43,7 @@ fn is_double_plant(data: &BlockData, state: StateId) -> bool {
     )
 }
 
-/// `copyWaterloggedFrom`: у блока с `waterlogged` значение берётся из воды в точке.
+/// `copyWaterloggedFrom`: у блока с `waterlogged` значение берется из воды в точке.
 fn copy_waterlogged(level: &FeatureLevel, state: StateId, (x, y, z): Pos) -> StateId {
     let reg = &level.data.reg;
     if reg.has_property(state, "waterlogged") {
@@ -122,7 +122,7 @@ pub(crate) fn mossy_has_faces(level: &FeatureLevel, s: StateId) -> bool {
             .any(|(name, _)| reg.property(s, name) != Some("none"))
 }
 
-/// `MossyCarpetBlock.createTopperWithSideChance`; ГСЧ — общий ГСЧ области.
+/// `MossyCarpetBlock.createTopperWithSideChance`; используется общий ГСЧ области.
 fn mossy_topper(level: &mut FeatureLevel, (x, y, z): Pos) -> StateId {
     let above_pos = (x, y + 1, z);
     let previous = level.get(above_pos.0, above_pos.1, above_pos.2);
@@ -342,7 +342,7 @@ impl Spring {
 #[derive(Debug)]
 pub struct BlockColumn {
     layers: Vec<(IntProvider, StateProvider)>,
-    /// +1 вверх, −1 вниз.
+    /// +1 вверх, -1 вниз.
     direction: i32,
     allowed: BlockPredicate,
     prioritize_tip: bool,

@@ -174,7 +174,7 @@ impl MonsterRoom {
                     if walls == 1 {
                         let state = self.reorient(level, chest);
                         self.safe_set(level, chest, state);
-                        // Таблица добычи сундука берёт `nextLong`, если блок-сущность создана.
+                        // Таблица добычи сундука берет `nextLong`, если блок-сущность создана.
                         if level.data.reg.block_index_of(level.get(xc, chest.1, zc))
                             == self.chest_block
                         {

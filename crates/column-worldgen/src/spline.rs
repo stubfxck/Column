@@ -1,4 +1,4 @@
-//! Кубические сплайны (`specs/density-functions.md`, п. 3). Всё в f32, как в ванили.
+//! Кубические сплайны (`specs/density-functions.md`, п. 3). Все в f32, как в ванили.
 
 use crate::jmath::{max_f32, min_f32};
 
@@ -80,7 +80,7 @@ impl Spline {
 }
 
 impl Multipoint {
-    /// `min_input`/`max_input` — границы функции-координаты в f32.
+    /// `min_input`/`max_input`: границы функции-координаты в f32.
     pub fn new(
         coordinate: CoordId,
         min_input: f32,

@@ -1,4 +1,4 @@
-//! Фича `tree`: ствол, крона, корни и декораторы с последующим пересчётом листвы.
+//! Фича `tree`: ствол, крона, корни и декораторы с последующим пересчетом листвы.
 
 mod decorator;
 mod fallen;
@@ -484,7 +484,7 @@ impl Tree<'_, '_> {
         Some(b)
     }
 
-    /// `TreeFeature.updateLeaves`: расстояния листвы до брёвен; результат — форма затронутых клеток.
+    /// `TreeFeature.updateLeaves`: расстояния листвы до бревен; результат это форма затронутых клеток.
     fn update_leaves(&mut self, bounds: &Bounds) -> Vec<bool> {
         let (sx, sy, sz) = bounds.span();
         let index = |p: Pos| -> usize {

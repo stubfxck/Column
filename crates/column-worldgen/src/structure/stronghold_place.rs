@@ -61,7 +61,7 @@ fn stone_box(
     );
 }
 
-/// `generateSmallDoor`: 0 — проём, 1 — деревянная, 2 — решётка, 3 — железная дверь.
+/// `generateSmallDoor`: 0 проем, 1 деревянная, 2 решетка, 3 железная дверь.
 fn small_door(tk: &mut Toolkit, stones: &Stones, door: u8, x: i32, y: i32, z: i32) {
     let air = stones.air;
     let brick = stones.brick;
@@ -224,7 +224,7 @@ pub fn post_process(
                 Some(super::bbox::Dir::North | super::bbox::Dir::East)
             );
             let left = piece.kind == "shlt";
-            // Левый поворот открывается на восток для севера/востока, правый — наоборот.
+            // Левый поворот открывается на восток для севера/востока, правый наоборот.
             let east_side = north_or_east != left;
             if east_side {
                 tk.generate_box(4, 1, 1, 4, 3, 3, air, air, false);

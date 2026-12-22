@@ -1,7 +1,6 @@
 //! Шаблоны построек (`StructureTemplate`): загрузка NBT, поворот, процессоры и размещение.
 //!
-//! Зеркало (`Mirror`), пивот поворота и сущности пока не нужны фичам и не поддержаны:
-//! они понадобятся постройкам.
+//! Сущности из шаблонов не создаются.
 
 use std::sync::Arc;
 
@@ -62,7 +61,7 @@ impl Rotation {
         }
     }
 
-    /// Поворот горизонтального вектора `(x, z)` (север — `(0, -1)`, восток — `(1, 0)`).
+    /// Поворот горизонтального вектора `(x, z)` (север `(0, -1)`, восток `(1, 0)`).
     pub fn rotate_xz(self, (x, z): (i32, i32)) -> (i32, i32) {
         match self {
             Self::None => (x, z),
@@ -298,7 +297,7 @@ impl Template {
         })
     }
 
-    /// Блоки `minecraft:jigsaw` палитры в её порядке (по y, x, z — как `buildInfoList`).
+    /// Блоки `minecraft:jigsaw` палитры в ее порядке (по y, x, z, как в `buildInfoList`).
     fn load_jigsaws(data: &BlockData, palette: &[Tag], blocks: &[Tag]) -> Result<Vec<JigsawBlock>> {
         let mut out = Vec::new();
         let states = palette
@@ -391,7 +390,7 @@ impl Template {
                 tag_int(pos_tag, 2)?,
             );
             let index = b.get("state").and_then(Tag::as_int).unwrap_or(0);
-            // Неизвестный индекс даёт воздух (`SimplePalette.stateFor`).
+            // Неизвестный индекс дает воздух (`SimplePalette.stateFor`).
             let state = usize::try_from(index)
                 .ok()
                 .and_then(|i| states.get(i).copied())
@@ -491,7 +490,7 @@ impl Template {
     }
 }
 
-// ─────────────────────────────── процессоры ───────────────────────────────
+// процессоры
 
 /// `RuleTest`: условие на состояние блока.
 #[derive(Debug, Clone)]
@@ -558,7 +557,7 @@ impl RuleTest {
 #[derive(Debug, Clone)]
 enum PosTest {
     AlwaysTrue,
-    /// `AxisAlignedLinearPosTest`: вероятность линейно растёт с расстоянием вдоль оси.
+    /// `AxisAlignedLinearPosTest`: вероятность линейно растет с расстоянием вдоль оси.
     AxisAlignedLinear {
         min_chance: f32,
         max_chance: f32,
@@ -885,7 +884,7 @@ impl Processor {
         Ok(Self::BlockIgnore(block_table(data, &list)?))
     }
 
-    /// `evaluatesEntirePieceState`: процессору нужен весь шаблон, а не только текущий чанк.
+    /// `evaluatesEntirePieceState`: процессору нужен весь шаблон целиком, одного текущего чанка мало.
     fn evaluates_entire_piece(&self) -> bool {
         matches!(self, Self::Capped { .. })
     }
@@ -947,7 +946,7 @@ impl Processor {
         processed
     }
 
-    /// `StructureProcessor.processBlock`: `None` — блок отбрасывается. `shared` — ГСЧ настроек
+    /// `StructureProcessor.processBlock`: при `None` блок отбрасывается. `shared` это ГСЧ настроек
     /// (`StructurePlaceSettings.setRandom`), если он задан; иначе случайность позиционная.
     fn process(
         &self,
@@ -1244,17 +1243,17 @@ pub fn load_processors(data: &DataDir, blocks: &BlockData, v: &Value) -> Result<
     list.iter().map(|p| Processor::parse(blocks, p)).collect()
 }
 
-// ──────────────────────────────── размещение ────────────────────────────────
+// размещение
 
 /// `StructurePlaceSettings`.
 pub struct PlaceSettings<'p> {
     pub rotation: Rotation,
     pub mirror: Mirror,
     pub pivot: Pos,
-    /// Записываются только блоки внутри (обычно — чанк, который сейчас строится).
+    /// Записываются только блоки внутри (обычно это чанк, который сейчас строится).
     pub bounding_box: Option<Bounds>,
     pub processors: &'p [Processor],
-    /// ГСЧ настроек — тот же поток, что и у вызывающего (`setRandom(random)`); иначе позиционный.
+    /// ГСЧ настроек идет из того же потока, что и у вызывающего (`setRandom(random)`); иначе позиционный.
     pub shared_random: bool,
     pub apply_waterlogging: bool,
     pub ignore_entities: bool,
@@ -1277,7 +1276,7 @@ impl<'p> PlaceSettings<'p> {
     }
 }
 
-/// `BlockState.getPostProcessPos`: у грибов — сам блок, у песка душ и магмы — блок над ним.
+/// `BlockState.getPostProcessPos`: у грибов это сам блок, у песка душ и магмы блок над ним.
 fn post_process_pos(level: &FeatureLevel, state: StateId, pos: Pos) -> Option<Pos> {
     match level.data.reg.block_of(state).name.as_str() {
         "minecraft:brown_mushroom" | "minecraft:red_mushroom" => Some(pos),
@@ -1371,7 +1370,7 @@ pub fn mirror_state(data: &BlockData, state: StateId, mirror: Mirror) -> StateId
 }
 
 impl Template {
-    /// `StructureTemplate.placeInWorld` для фич: поворот, ограничивающий объём, процессоры и
+    /// `StructureTemplate.placeInWorld` для фич: поворот, ограничивающий объем, процессоры и
     /// общий ГСЧ (им же выбирается палитра).
     #[allow(clippy::too_many_arguments)]
     pub fn place_in_world(
@@ -1524,7 +1523,7 @@ impl Template {
                             to_fill.push(pos);
                         }
                     } else {
-                        // Пустая жидкость не источник: позиция ждёт заполнения соседями.
+                        // Пустая жидкость не источник: позиция ждет заполнения соседями.
                         to_fill.push(pos);
                     }
                 }

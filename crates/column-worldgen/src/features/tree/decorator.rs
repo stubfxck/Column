@@ -60,7 +60,7 @@ pub enum TreeDecorator {
     },
 }
 
-/// Списки, которые `TreeDecorator.Context` строит один раз: брёвна, листва, корни по возрастанию Y.
+/// Списки, которые `TreeDecorator.Context` строит один раз: бревна, листва, корни по возрастанию Y.
 pub struct Lists {
     pub logs: Vec<Pos>,
     pub leaves: Vec<Pos>,
@@ -370,14 +370,14 @@ fn add_hanging_vine(t: &mut Deco, p: Pos, face: &str) {
     }
 }
 
-/// `PaleMossDecorator`: мох под деревом, свисающий мох с брёвен и листвы.
+/// `PaleMossDecorator`: мох под деревом, свисающий мох с бревен и листвы.
 fn pale_moss(
     t: &mut Deco,
     lists: &Lists,
     (leaves, trunk, ground): (f32, f32, f32),
     patch: &ConfiguredFeature,
 ) {
-    // `Util.shuffledCopy`: тасование Фишера — Йетса с конца.
+    // `Util.shuffledCopy`: тасование Фишера-Йетса с конца.
     let mut logs = lists.logs.clone();
     for i in (2..=logs.len()).rev() {
         let swap_to = t.random.next_int_bounded(i as i32) as usize;
@@ -456,7 +456,7 @@ fn beehive(t: &mut Deco, lists: &Lists, probability: f32) {
         let nest = t.data().reg.default_state("minecraft:bee_nest").unwrap();
         let state = t.try_set(nest, "facing", "south");
         if t.set_decoration(p, state) {
-            // Блок-сущность гнезда создаётся при записи: пчёл кладут через ГСЧ.
+            // Блок-сущность гнезда создается при записи: пчел кладут через ГСЧ.
             let bees = 2 + t.random.next_int_bounded(2);
             for _ in 0..bees {
                 t.random.next_int_bounded(599);

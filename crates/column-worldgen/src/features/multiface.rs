@@ -17,7 +17,7 @@ type Pos = (i32, i32, i32);
 /// Горизонтальные направления в порядке `Direction.Plane.HORIZONTAL`.
 const HORIZONTAL: [Pos; 4] = [(0, 0, -1), (1, 0, 0), (0, 0, 1), (-1, 0, 0)];
 
-/// Тасование Фишера — Йетса с конца (`Util.shuffle`).
+/// Тасование Фишера-Йетса с конца (`Util.shuffle`).
 fn shuffle<T>(list: &mut [T], random: &mut FRandom) {
     for i in (2..=list.len()).rev() {
         let swap_to = random.next_int_bounded(i as i32) as usize;
@@ -117,7 +117,7 @@ impl MultifaceGrowth {
         self.other_valid_as_source(level, state) || Self::has_face(level, state, face)
     }
 
-    /// `MultifaceSpreader.spreadAll`; `same_space` — распространитель только в той же клетке.
+    /// `MultifaceSpreader.spreadAll`; `same_space`: распространитель только в той же клетке.
     pub(crate) fn spread_all(
         &self,
         level: &mut FeatureLevel,
@@ -267,7 +267,7 @@ impl MultifaceGrowth {
                 return false;
             }
         }
-        // `fluidState.is(Fluids.WATER)` — только источник воды, текущая вода не подходит.
+        // `fluidState.is(Fluids.WATER)`: подходит только источник воды, текущая вода не подходит.
         if level.data.has(existing, flag::FLUID)
             && !(level.data.has(existing, flag::WATER) && level.data.has(existing, flag::SOURCE))
         {

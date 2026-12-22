@@ -1,6 +1,6 @@
 //! Сверка размещения структур с настоящим `StructureStart.placeInChunk` ванили (`tools/oracle`,
 //! ORACLE_ONLY=placement). Фичи отключены: проверяется только структурная часть `applyBiomeDecoration`.
-//! Для каждой строки эталона строится 3×3 чанка (с бородой структур), центральный декорируется,
+//! Для каждой строки эталона строится 3x3 чанка (с бородой структур), центральный декорируется,
 //! сравниваются хеши блоков и таблицы добычи блоков-сущностей.
 
 use column_worldgen::biome_source::MultiNoiseBiomes;
@@ -149,7 +149,7 @@ fn check_placement(
         let carvers = Carvers::new(&data, &mut world, seed, &biomes).unwrap();
         let structures = StructureWorld::new(&data, &world, &biomes, seed).unwrap();
         if seed == 0 {
-            // Порядок структур по шагам — от него зависит `index` в `setFeatureSeed`.
+            // Порядок структур по шагам: от него зависит `index` в `setFeatureSeed`.
             for line in text.lines().filter(|l| l.starts_with("sorder ")) {
                 let mut it = line.split_whitespace().skip(1);
                 let step: usize = it.next().unwrap().parse().unwrap();

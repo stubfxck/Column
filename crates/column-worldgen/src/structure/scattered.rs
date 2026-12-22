@@ -1,4 +1,4 @@
-//! Части «рассыпанных» построек (`ScatteredFeaturePiece`): пирамиды и болотная хижина.
+//! Части "рассыпанных" построек (`ScatteredFeaturePiece`): пирамиды и болотная хижина.
 
 use super::bbox::BoundingBox;
 use super::piece::{Piece, PieceData};
@@ -322,7 +322,7 @@ pub fn jungle_temple(
     *flags(piece) = st;
 }
 
-/// `SwampHutPiece.postProcess` (ведьма и кошка — сущности, пока не создаются).
+/// `SwampHutPiece.postProcess` (ведьма и кошка это сущности, они пока не создаются).
 pub fn swamp_hut(
     piece: &mut Piece,
     level: &mut FeatureLevel,
@@ -618,7 +618,7 @@ pub fn desert_pyramid(
         (7, [1, 1, 1]),
         (8, [0, 0, 0]),
     ];
-    // 0 — резаный песчаник, 1 — оранжевая терракота, 2 — резной.
+    // 0: резаный песчаник, 1: оранжевая терракота, 2: резной.
     let pick = |kind: i32| match kind {
         0 => cut,
         1 => orange,

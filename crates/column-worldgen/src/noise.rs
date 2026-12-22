@@ -245,7 +245,7 @@ pub struct PerlinNoise {
 }
 
 impl PerlinNoise {
-    /// Создание по «новой» схеме: слои из позиционной фабрики по хэшу `octave_N`.
+    /// Создание по "новой" схеме: слои из позиционной фабрики по хэшу `octave_N`.
     pub fn create<R: Random>(random: &mut R, first_octave: i32, amplitudes: &[f64]) -> Self {
         let n = amplitudes.len();
         let positional = random.fork_positional();
@@ -262,8 +262,8 @@ impl PerlinNoise {
         Self::assemble(levels, amplitudes, first_octave)
     }
 
-    /// «Старая» схема для шумов биомов Нижнего мира (`createLegacyForLegacyNetherBiome`): слои идут из
-    /// одного генератора подряд — нулевая октава, затем всё более низкие частоты; пропущенные октавы
+    /// "Старая" схема для шумов биомов Нижнего мира (`createLegacyForLegacyNetherBiome`): слои идут из
+    /// одного генератора подряд: сначала нулевая октава, затем все более низкие частоты; пропущенные октавы
     /// тратят по 262 шага генератора.
     pub fn create_legacy_nether<R: Random>(
         random: &mut R,
@@ -289,9 +289,9 @@ impl PerlinNoise {
         Self::assemble(levels, amplitudes, first_octave)
     }
 
-    /// «Старая» схема для BlendedNoise: октавы `-(n-1)..=0`, все амплитуды 1.
+    /// "Старая" схема для BlendedNoise: октавы `-(n-1)..=0`, все амплитуды 1.
     /// Слои берутся из одного генератора подряд: сначала нулевая октава, затем
-    /// всё более низкие частоты.
+    /// все более низкие частоты.
     pub fn create_legacy_blended<R: Random>(random: &mut R, octaves: usize) -> Self {
         let first_octave = 1 - octaves as i32;
         let mut levels: Vec<Option<ImprovedNoise>> = (0..octaves).map(|_| None).collect();
@@ -340,7 +340,7 @@ impl PerlinNoise {
         )
     }
 
-    /// Предел для «сломанного» значения (используется для границ BlendedNoise).
+    /// Предел для "сломанного" значения (используется для границ BlendedNoise).
     pub fn max_broken_value(&self, y_scale: f64) -> f64 {
         self.edge_value(y_scale + 2.0)
     }

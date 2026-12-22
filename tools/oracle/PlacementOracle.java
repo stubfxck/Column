@@ -88,7 +88,7 @@ final class PlacementOracle {
                   boolean hit = false;
                   for (var piece : start.getPieces()) if (piece.getBoundingBox().intersects(x0, z0, x0 + 15, z0 + 15)) { hit = true; break; }
                   if (hit && onlyIds != null) {
-                     // Чанк не должен задевать структуры вне набора: они ещё не портированы.
+                     // Чанк не должен задевать структуры вне набора: они еще не портированы.
                      for (var other : listed.startsForStructure(new ChunkPos(x, z), st -> true)) {
                         if (!onlyIds.contains(registry.getKey(other.getStructure()).toString())) { hit = false; break; }
                      }

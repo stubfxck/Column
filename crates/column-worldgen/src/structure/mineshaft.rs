@@ -1,5 +1,5 @@
 //! Шахты (`MineshaftStructure`, `MineshaftPieces`): рекурсивная раскладка комнат,
-//! коридоров, перекрёстков и лестниц. Здесь только стадия старта — рамки и случайные выборы.
+//! коридоров, перекрестков и лестниц. Здесь только стадия старта: рамки и случайные выборы.
 
 use super::bbox::{BoundingBox, Dir};
 use super::piece::{MineshaftPart, Piece, PieceData, PiecesBuilder};
@@ -24,7 +24,7 @@ fn piece(
     }
 }
 
-/// Рамка относительно точки основания, сдвинутая на неё.
+/// Рамка относительно точки основания, сдвинутая на нее.
 fn at(foot: (i32, i32, i32), b: [i32; 6]) -> BoundingBox {
     BoundingBox::new(b[0], b[1], b[2], b[3], b[4], b[5]).moved(foot.0, foot.1, foot.2)
 }
@@ -358,7 +358,7 @@ fn add_children(
     }
 }
 
-/// `MineShaftRoom` + её `addChildren`; комната — первая часть `builder`.
+/// `MineShaftRoom` + ее `addChildren`; комната это первая часть `builder`.
 pub fn generate_room(
     builder: &mut PiecesBuilder,
     random: &mut impl Random,

@@ -1,4 +1,4 @@
-//! Небольшие фичи: лозы, каменные глыбы, снег и лёд, колодец, бамбук, огромные грибы.
+//! Небольшие фичи: лозы, каменные глыбы, снег и лед, колодец, бамбук, огромные грибы.
 
 use std::sync::Arc;
 
@@ -114,7 +114,7 @@ impl BlockBlob {
     }
 }
 
-/// `SnowAndFreezeFeature`: лёд на воде и снег сверху для чанка.
+/// `SnowAndFreezeFeature`: лед на воде и снег сверху для чанка.
 #[derive(Debug)]
 pub struct FreezeTopLayer {
     ice: StateId,
@@ -242,7 +242,7 @@ impl DesertWell {
                 level.set(ox + dx, oy + dy, oz + dz, self.sandstone);
             }
         }
-        // Центр воды и её соседи: восток, юг, запад, север (порядок `List.of`).
+        // Центр воды и ее соседи: восток, юг, запад, север (порядок `List.of`).
         let water_positions = [(0, 0), (1, 0), (0, 1), (-1, 0), (0, -1)];
         for depth in 1..=2 {
             let (dx, dz) =
@@ -356,7 +356,7 @@ impl HugeMushroom {
         })
     }
 
-    /// `getTreeRadiusForHeight` (проверка места зовёт его с `treeHeight = -1`).
+    /// `getTreeRadiusForHeight` (проверка места зовет его с `treeHeight = -1`).
     fn radius_for_height(&self, tree_height: i32, yo: i32) -> i32 {
         if self.red {
             if (yo < tree_height && yo >= tree_height - 3) || yo == tree_height {
@@ -504,7 +504,7 @@ impl HugeMushroom {
     }
 }
 
-/// `BlockPileFeature`: куча блоков (сено, арбузы, лёд) вокруг точки.
+/// `BlockPileFeature`: куча блоков (сено, арбузы, лед) вокруг точки.
 #[derive(Debug)]
 pub struct BlockPile {
     state: StateProvider,

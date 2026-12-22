@@ -6,7 +6,7 @@ use crate::features::template::{Mirror, Rotation, Template};
 /// Часть структуры: общая часть (`StructurePiece`) и данные вида.
 #[derive(Debug, Clone)]
 pub struct Piece {
-    /// Идентификатор типа в реестре `structure_piece` (в нижнем регистре, без пространства имён).
+    /// Идентификатор типа в реестре `structure_piece` (в нижнем регистре, без пространства имен).
     pub kind: &'static str,
     pub bbox: BoundingBox,
     pub orientation: Option<Dir>,
@@ -18,7 +18,7 @@ pub struct Piece {
 pub enum PieceData {
     /// Часть без собственного состояния, кроме общих полей.
     Plain,
-    /// `ScatteredFeaturePiece`: размеры и сохранённая высота (`-1` — ещё не посчитана).
+    /// `ScatteredFeaturePiece`: размеры и сохраненная высота (`-1`, пока не посчитана).
     Scattered {
         width: i32,
         height: i32,
@@ -28,7 +28,7 @@ pub enum PieceData {
     },
     /// Часть пула jigsaw.
     Jigsaw(Box<super::jigsaw::JigsawPiece>),
-    /// Часть крепости: тип входной двери (0 проём, 1 дверь, 2 решётка, 3 железная) и признаки.
+    /// Часть крепости: тип входной двери (0 проем, 1 дверь, 2 решетка, 3 железная) и признаки.
     Stronghold { door: u8, extra: StrongholdExtra },
     /// Часть шахты.
     Mineshaft { mesa: bool, part: MineshaftPart },
@@ -45,7 +45,7 @@ pub enum PieceData {
     },
 }
 
-/// Изменяемое состояние рассыпанной части: признаки «уже поставлено» и накопленные позиции.
+/// Изменяемое состояние рассыпанной части: признаки "уже поставлено" и накопленные позиции.
 #[derive(Debug, Clone, Default)]
 pub struct ScatteredState {
     /// Пирамида в пустыне: сундуки по `get2DDataValue`; джунгли: сундук, тайник, ловушки 1 и 2.
@@ -88,7 +88,7 @@ pub enum StrongholdExtra {
     },
 }
 
-/// Вид части шахты и её собственные случайные признаки.
+/// Вид части шахты и ее собственные случайные признаки.
 #[derive(Debug, Clone)]
 pub enum MineshaftPart {
     Room {
@@ -225,7 +225,7 @@ impl Piece {
         }
     }
 
-    /// `TemplateStructurePiece`: границы по шаблону, ориентация — север.
+    /// `TemplateStructurePiece`: границы по шаблону, ориентация на север.
     #[allow(clippy::too_many_arguments)]
     pub fn template(
         kind: &'static str,

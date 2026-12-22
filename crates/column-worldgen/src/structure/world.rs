@@ -1,8 +1,8 @@
 //! Структуры мира: старты по чанкам, ссылки на них и борода для стадии шума.
 //!
-//! Старты — чистая функция зерна: любой поток может посчитать старт любого чанка, результат
-//! кэшируется и разделяется. Ссылки чанка (`STRUCTURE_REFERENCES`) — старты из квадрата 17×17
-//! вокруг него, чьи объёмы пересекают чанк по горизонтали.
+//! Старты это чистая функция зерна: любой поток может посчитать старт любого чанка, результат
+//! кэшируется и разделяется. Ссылки чанка (`STRUCTURE_REFERENCES`): старты из квадрата 17x17
+//! вокруг него, чьи объемы пересекают чанк по горизонтали.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -23,7 +23,7 @@ use crate::noise_chunk::WorldNoise;
 /// Радиус поиска ссылок: самые дальние старты, чьи части могут достичь чанка (`createReferences`).
 const REFERENCE_RANGE: i32 = 8;
 
-/// Старт и «живое» состояние его частей, меняющееся при размещении (см. `place`).
+/// Старт и "живое" состояние его частей, меняющееся при размещении (см. `place`).
 pub struct StartEntry {
     pub start: Arc<Start>,
     live: Mutex<Option<Vec<Piece>>>,
@@ -59,7 +59,7 @@ pub struct StructureWorld {
     /// Старты по чанкам (в том числе пустые), в порядке наборов.
     starts: Mutex<HashMap<(i32, i32), Cell>>,
     adjustments: HashMap<String, Adjustment>,
-    /// Структуры реестра по шагам: порядок задаёт `index` в `setFeatureSeed`.
+    /// Структуры реестра по шагам: порядок задает `index` в `setFeatureSeed`.
     step_order: Vec<Vec<String>>,
 }
 
@@ -154,7 +154,7 @@ impl StructureWorld {
         out
     }
 
-    /// Структуры реестра по шагам: порядок задаёт `index` в `setFeatureSeed`.
+    /// Структуры реестра по шагам: порядок задает `index` в `setFeatureSeed`.
     pub fn step_order(&self) -> &[Vec<String>] {
         &self.step_order
     }
@@ -293,7 +293,7 @@ fn registry_order(data: &DataDir) -> Result<Vec<Vec<String>>> {
 /// `ChunkPos.pack` в заданном порядке: индексы ключей в порядке итератора.
 ///
 /// Таблица открытой адресации с линейным пробированием: начальный размер 32, коэффициент 0,75,
-/// при заполнении удвоение с переносом ключей от конца таблицы; итератор идёт с конца.
+/// при заполнении удвоение с переносом ключей от конца таблицы; итератор идет с конца.
 fn long_open_hash_set_order(keys: &[(i32, i32)]) -> Vec<usize> {
     fn mix(x: u64) -> u64 {
         let h = x.wrapping_mul(0x9E37_79B9_7F4A_7C15);
@@ -307,7 +307,7 @@ fn long_open_hash_set_order(keys: &[(i32, i32)]) -> Vec<usize> {
     let pack = |(x, z): (i32, i32)| (x as u32 as u64) | ((z as u32 as u64) << 32);
     let mut n = array_size(16);
     let mut max_fill = ((n as f64 * 0.75).ceil() as usize).min(n - 1);
-    // Ячейка: индекс ключа + 1 (0 — пусто), чтобы помнить исходный порядок.
+    // Ячейка: индекс ключа + 1 (0, если пусто), чтобы помнить исходный порядок.
     let mut table: Vec<usize> = vec![0; n];
     let mut raw: Vec<u64> = vec![0; n];
     let mut has_null = None;

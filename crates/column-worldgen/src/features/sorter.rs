@@ -9,7 +9,7 @@ use crate::data::Result;
 
 type Key = (usize, usize);
 
-/// `sources[биом][шаг]` — списки идентификаторов размещённых фич. Результат: фичи по шагам.
+/// `sources[биом][шаг]` это списки идентификаторов размещенных фич. Результат: фичи по шагам.
 pub fn build_features_per_step(sources: &[Vec<Vec<String>>]) -> Result<Vec<Vec<String>>> {
     let mut index_of: HashMap<&str, usize> = HashMap::new();
     let mut names: Vec<&str> = Vec::new();

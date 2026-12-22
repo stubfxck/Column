@@ -1,5 +1,5 @@
 //! Свет на синтетических областях со случайными состояниями всего реестра (формы окклюзии, затухание,
-//! излучение): эталон — настоящий `LevelLightEngine` ванили (`lightsyn` в `tests/golden/features.txt`).
+//! излучение): эталон это настоящий `LevelLightEngine` ванили (`lightsyn` в `tests/golden/features.txt`).
 
 use column_worldgen::data::DataDir;
 use column_worldgen::features::level::BlockData;

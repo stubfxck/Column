@@ -1,5 +1,5 @@
 //! Лесной особняк (`WoodlandMansionStructure`, `WoodlandMansionPieces`): сетка комнат и раскладка
-//! шаблонов. Блоки ставятся позже; здесь — порядок частей, их позиции, повороты и зеркала.
+//! шаблонов. Блоки ставятся позже; здесь порядок частей, их позиции, повороты и зеркала.
 
 use super::bbox::Dir;
 use super::generate::{GenContext, Stub};
@@ -657,7 +657,7 @@ impl<R: Random> Placer<'_, R> {
                     if room_type == ROOM_1X1 {
                         self.add_room_1x1(room_pos, rotation, door_dir, &collections[floor]);
                     } else if room_type == ROOM_1X2 && door_dir.is_some() {
-                        // Нет второй половины — ванильный `roomDir == null`, ни одна ветка не сработает.
+                        // Нет второй половины: у ванили `roomDir == null`, ни одна ветка не сработает.
                         if let Some(room_dir) = m.room_1x2_direction(x, y, floor, room_id) {
                             let stairs = (room_data & ROOM_STAIRS_FLAG) != 0;
                             self.add_room_1x2(

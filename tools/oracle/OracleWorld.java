@@ -48,7 +48,7 @@ final class OracleWorld {
    final Climate.Sampler sampler;
    final BiomeManager manager;
    final int seaLevel;
-   /** Старты структур для бороды (если заданы, стадия noise идёт с настоящим `Beardifier`). */
+   /** Старты структур для бороды (если заданы, стадия noise идет с настоящим `Beardifier`). */
    net.minecraft.world.level.StructureManager beardSource;
 
    record Gen(ProtoChunk chunk, BlockState[] afterSurface, BlockState[] afterCarvers, Oracle.Filled filled) {}
@@ -113,7 +113,7 @@ final class OracleWorld {
       manager = new BiomeManager(source, BiomeManager.obfuscateSeed(seed));
    }
 
-   /** Менеджер биомов для кода структур: биомы с привязанными тегами (генерация рельефа идёт на обычных). */
+   /** Менеджер биомов для кода структур: биомы с привязанными тегами (генерация рельефа идет на обычных). */
    private BiomeManager taggedManager;
 
    BiomeManager regionManager() {
@@ -130,7 +130,7 @@ final class OracleWorld {
 
    /**
     * Биом квартовой ячейки, как он хранится в чанке. Чанк заполняется один раз в порядке `fillBiomesFromNoise`
-    * в новом потоке: R-дерево ванили при равных расстояниях помнит прошлый результат потока, и «свежий»
+    * в новом потоке: R-дерево ванили при равных расстояниях помнит прошлый результат потока, и "свежий"
     * поток делает итог независимым от порядка работы.
     */
    net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> noiseBiome(int qx, int qy, int qz) {

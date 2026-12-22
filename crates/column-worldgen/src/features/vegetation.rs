@@ -40,7 +40,7 @@ pub struct VegetationPatch {
     replaceable: Arc<Vec<bool>>,
     ground: StateProvider,
     vegetation: Arc<PlacedFeature>,
-    /// Направление `CaveSurface`: пол — вниз, потолок — вверх.
+    /// Направление `CaveSurface`: у пола вниз, у потолка вверх.
     dir: i32,
     depth: IntProvider,
     extra_bottom_block_chance: f32,
@@ -177,7 +177,7 @@ impl VegetationPatch {
     }
 
     /// `WaterloggedVegetationPatchFeature.placeGroundPatch`: лужи только там, где со всех
-    /// сторон (кроме верха) держится твёрдая грань.
+    /// сторон (кроме верха) держится твердая грань.
     fn waterlog(&self, level: &mut FeatureLevel, surface: &PosSet) -> PosSet {
         let mut water_surface = PosSet::new();
         for p in surface.iter() {
@@ -222,7 +222,7 @@ impl VegetationPatch {
             return;
         }
         // Водяной вариант просит позицию на блок ниже (`placementPos.below()`) и потом
-        // добавляет `relative(противоположное направление)`: результат — сама клетка воды.
+        // добавляет `relative(противоположное направление)`: результат это сама клетка воды.
         let target = (ground.0, ground.1 - 1 - self.dir, ground.2);
         if self.vegetation.place(shared, level, random, target) {
             let placed = level.get(ground.0, ground.1, ground.2);

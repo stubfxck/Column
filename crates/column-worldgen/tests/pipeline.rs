@@ -51,7 +51,7 @@ fn parallel_equals_sequential() {
         structures: Some((&structures, &data)),
         timing: Default::default(),
     };
-    // Область рядом с постройкой: берём чанк из эталона бороды (деревня или аванпост).
+    // Область рядом с постройкой: берем чанк из эталона бороды (деревня или аванпост).
     let golden = std::fs::read_to_string(format!(
         "{}/tests/golden/beard.txt",
         env!("CARGO_MANIFEST_DIR")
@@ -69,7 +69,7 @@ fn parallel_equals_sequential() {
         })
         .next()
         .unwrap();
-    // Порядок «по строкам» плюс несколько чанков вразнобой: пересечения областей есть и у соседей,
+    // Порядок "по строкам" плюс несколько чанков вразнобой: пересечения областей есть и у соседей,
     // и у чанков через один.
     let mut order = Vec::new();
     for z in 0..4 {
@@ -107,7 +107,7 @@ fn parallel_equals_sequential() {
     }
 }
 
-/// Масштабирование по потокам на области 24×24 центров (`cargo test --release --test pipeline -- --ignored --nocapture`).
+/// Масштабирование по потокам на области 24x24 центров (`cargo test --release --test pipeline -- --ignored --nocapture`).
 #[test]
 #[ignore]
 fn scaling() {
@@ -153,7 +153,7 @@ fn scaling() {
     let order: Vec<(i32, i32)> = (0..side)
         .flat_map(|z| (0..side).map(move |x| (x, z)))
         .collect();
-    // Только чистые стадии: простая очередь без зависимостей — предел масштабирования самих стадий.
+    // Только чистые стадии: простая очередь без зависимостей, это предел масштабирования самих стадий.
     let mut base = 0.0;
     for threads in [1, 2, 4, 8, 12] {
         let next = std::sync::atomic::AtomicUsize::new(0);

@@ -248,7 +248,7 @@ impl Builder {
         ));
     }
 
-    // ---- выбор биома по индексам --------------------------------------------
+    // выбор биома по индексам
 
     fn middle(&self, t: usize, h: usize, w: P) -> &'static str {
         if w.max < 0 {
@@ -355,7 +355,7 @@ impl Builder {
         SHATTERED[t][h].unwrap_or_else(|| self.middle(t, h, w))
     }
 
-    // ---- слои -----------------------------------------------------------------
+    // слои
 
     fn off_coast(&mut self) {
         let full = self.full;

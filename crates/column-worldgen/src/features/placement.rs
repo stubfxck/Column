@@ -1,7 +1,7 @@
-//! Модификаторы размещения (`PlacementModifier`) и размещённые фичи (`PlacedFeature`).
+//! Модификаторы размещения (`PlacementModifier`) и размещенные фичи (`PlacedFeature`).
 //!
 //! Ванильный конвейер ленивый: каждая позиция проходит все модификаторы и размещается до
-//! того, как возьмётся следующая, поэтому вызовы ГСЧ чередуются. Здесь это рекурсия.
+//! того, как возьмется следующая, поэтому вызовы ГСЧ чередуются. Здесь это рекурсия.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -174,7 +174,7 @@ pub struct PlaceShared {
     pub climate_noise: super::climate::ClimateNoise,
     /// Климат каждого биома (полный идентификатор).
     pub climates: HashMap<String, super::climate::Climate>,
-    /// Размещённые фичи каждого биома (все шаги): для фильтра `biome`.
+    /// Размещенные фичи каждого биома (все шаги): для фильтра `biome`.
     pub biome_features: HashMap<String, HashSet<String>>,
 }
 
@@ -212,7 +212,7 @@ impl PlacedFeature {
         placed
     }
 
-    /// `place`: вложенная фича без верхней (фильтр `biome` тут запрещён).
+    /// `place`: вложенная фича без верхней (фильтр `biome` тут запрещен).
     pub fn place(
         &self,
         shared: &PlaceShared,
@@ -424,7 +424,7 @@ fn find_on_ground(
     i32::MAX
 }
 
-/// Состояние — блок воды или лавы (`is(Blocks.WATER)`/`is(Blocks.LAVA)`), а не жидкость в блоке.
+/// Состояние это блок воды или лавы (`is(Blocks.WATER)`/`is(Blocks.LAVA)`); жидкость внутри блока не в счет.
 fn is_water_or_lava_block(data: &BlockData, s: u16) -> bool {
     data.is_water_or_lava_block(s)
 }

@@ -1,9 +1,9 @@
 //! Размещение частей структур в чанке: `StructureStart.placeInChunk` и `StructurePiece.postProcess`.
 //!
-//! Часть может менять своё состояние при размещении (положение шаблона, ограничивающий объём,
-//! признак «высота подогнана»), и следующие чанки той же структуры видят уже изменённое. Поэтому
-//! размещение идёт над «живой» копией частей, а старт, по которому считаются ссылки и борода,
-//! остаётся таким, каким был создан.
+//! Часть может менять свое состояние при размещении (положение шаблона, ограничивающий объем,
+//! признак "высота подогнана"), и следующие чанки той же структуры видят уже измененное. Поэтому
+//! размещение идет над "живой" копией частей, а старт, по которому считаются ссылки и борода,
+//! остается таким, каким был создан.
 
 use super::bbox::BoundingBox;
 use super::generate::Generator;
@@ -91,7 +91,7 @@ fn post_process(
         "omb" => super::monument_place::post_process(piece, level, random, chunk_bb),
         "wmp" => super::mansion_place::post_process(piece, env, level, random, chunk_bb, reference),
         "jigsaw" => jigsaw(piece, env, level, random, chunk_bb, reference),
-        // Остальные части ещё не портированы: пока они ничего не строят.
+        // Остальные части еще не портированы: пока они ничего не строят.
         _ => {}
     }
 }
@@ -147,7 +147,7 @@ fn reorient_chest(level: &FeatureLevel, pos: Pos, chest: u16) -> u16 {
     if let Some(i) = solid_neighbor {
         return set((i + 2) % 4);
     }
-    // Лицо по умолчанию — север.
+    // Лицо по умолчанию смотрит на север.
     let mut dir = data
         .reg
         .property(chest, "facing")
@@ -322,7 +322,7 @@ fn bounding_box_of(template: &Template, position: Pos, settings: &PlaceSettings)
     BoundingBox::new(b.min.0, b.min.1, b.min.2, b.max.0, b.max.1, b.max.2)
 }
 
-/// Границы чанка как ограничивающий объём настроек.
+/// Границы чанка как ограничивающий объем настроек.
 pub(super) fn bounds_of(bb: &BoundingBox) -> crate::features::tree::Bounds {
     crate::features::tree::Bounds {
         min: (bb.min_x, bb.min_y, bb.min_z),
@@ -565,7 +565,7 @@ fn ocean_ruin(
                 level.set_loot_table(pos, table, random.next_long());
             }
             "drowned" => {
-                // Утопленник (сущность) пока не создаётся; блок под ним меняется как в ванили.
+                // Утопленник (сущность) пока не создается; блок под ним меняется как в ванили.
                 let name = if pos.1 > sea_level {
                     "minecraft:air"
                 } else {
@@ -580,7 +580,7 @@ fn ocean_ruin(
 }
 
 /// `IglooPieces.IglooPiece.postProcess`.
-/// `NetherFossilPieces.NetherFossilPiece.postProcess`: окаменелость целиком, затем сушёный гаст.
+/// `NetherFossilPieces.NetherFossilPiece.postProcess`: окаменелость целиком, затем сушеный гаст.
 fn nether_fossil(
     piece: &mut Piece,
     env: &PlaceEnv,
@@ -628,7 +628,7 @@ fn nether_fossil(
                 .blocks
                 .reg
                 .default_state("minecraft:dried_ghast")
-                .expect("в данных нет сушёного гаста");
+                .expect("в данных нет сушеного гаста");
             let turn = Rotation::random(&mut positional);
             let state = crate::features::template::rotate_state(env.blocks, ghast, turn);
             set_block(level, (x, y, z), state, 2);
@@ -719,7 +719,7 @@ fn igloo(
     }
 }
 
-/// `PoolElementStructurePiece.postProcess` → `StructurePoolElement.place`.
+/// `PoolElementStructurePiece.postProcess` -> `StructurePoolElement.place`.
 fn jigsaw(
     piece: &mut Piece,
     env: &PlaceEnv,

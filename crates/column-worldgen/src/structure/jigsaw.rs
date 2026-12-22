@@ -46,7 +46,7 @@ pub enum Element {
         location: String,
         projection: Projection,
         legacy: bool,
-        /// Сырой JSON `processors` и `override_liquid_settings` — для стадии постановки.
+        /// Сырой JSON `processors` и `override_liquid_settings` для стадии постановки.
         processors: Value,
         liquid: Option<String>,
     },
@@ -297,7 +297,7 @@ impl Pools {
         if let Some(p) = self.cache.borrow().get(id) {
             return p.clone();
         }
-        // Отсутствующий пул ванили не ошибка (предупреждение в журнале); разбор — ошибка.
+        // Отсутствующий пул у ванили дает только предупреждение в журнале; ошибка разбора остается ошибкой.
         let pool = data
             .has_worldgen("template_pool", id)
             .then(|| Arc::new(Pool::load(data, id).unwrap_or_else(|e| panic!("пул {id}: {e}"))));
@@ -611,8 +611,8 @@ pub struct Junction {
     pub dest_projection: Projection,
 }
 
-/// Свободный объём (`VoxelShape`): внешний параллелепипед (верхние границы исключены)
-/// без прямоугольных «дыр». Для целочисленных рамок это точный эквивалент форм ванили.
+/// Свободный объем (`VoxelShape`): внешний параллелепипед (верхние границы исключены)
+/// без прямоугольных "дыр". Для целочисленных рамок это точный эквивалент форм ванили.
 #[derive(Debug, Clone)]
 struct Region {
     outer: [i32; 6],
@@ -655,7 +655,7 @@ struct State {
     depth: i32,
 }
 
-/// `SequencedPriorityIterator`: по убыванию приоритета, внутри — в порядке добавления.
+/// `SequencedPriorityIterator`: по убыванию приоритета, при равном в порядке добавления.
 #[derive(Default)]
 struct PriorityQueue {
     queues: BTreeMap<i32, VecDeque<State>>,

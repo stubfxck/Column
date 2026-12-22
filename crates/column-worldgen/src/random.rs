@@ -82,7 +82,7 @@ pub trait Random: Sized {
     type Fork: Random;
 
     fn set_seed(&mut self, seed: i64);
-    /// `next(bits)` побитового семейства: для Legacy родной, для Xoroshiro — старшие биты `nextLong`.
+    /// `next(bits)` побитового семейства: для Legacy родной, для Xoroshiro старшие биты `nextLong`.
     fn next_bits(&mut self, bits: u32) -> i32;
     fn next_int(&mut self) -> i32;
     fn next_int_bounded(&mut self, bound: i32) -> i32;
@@ -202,7 +202,7 @@ fn marsaglia<R: Random>(rng: &mut R, st: &mut Gauss) -> f64 {
     }
 }
 
-// ───────────────────────────── Legacy ─────────────────────────────
+// Legacy
 
 /// Линейный конгруэнтный генератор, совместимый с `java.util.Random`.
 #[derive(Clone)]
@@ -294,7 +294,7 @@ impl PositionalRandom for LegacyPositional {
     }
 }
 
-// ─────────────────────────── Xoroshiro128++ ───────────────────────────
+// Xoroshiro128++
 
 #[derive(Clone)]
 pub struct XoroshiroRandom {
@@ -433,9 +433,9 @@ impl PositionalRandom for XoroshiroPositional {
     }
 }
 
-// ─────────────────────────── WorldgenRandom ───────────────────────────
+// WorldgenRandom
 
-/// Обёртка из генерации мира: все методы идут через `next(bits)` обёрнутого генератора.
+/// Обертка из генерации мира: все методы идут через `next(bits)` обернутого генератора.
 pub struct WorldgenRandom<R: Random> {
     inner: R,
     gauss: Gauss,
@@ -493,7 +493,7 @@ impl<R: Random> WorldgenRandom<R> {
     }
 }
 
-/// Зерно проверки «слизневого» чанка: части с x в i32, у `z*z` произведение в i32, затем в i64.
+/// Зерно проверки "слизневого" чанка: части с x в i32, у `z*z` произведение в i32, затем в i64.
 pub fn slime_chunk_seed(x: i32, z: i32, seed: i64, salt: i64) -> i64 {
     seed.wrapping_add(x.wrapping_mul(x).wrapping_mul(4_987_142) as i64)
         .wrapping_add(x.wrapping_mul(5_947_611) as i64)

@@ -1,7 +1,7 @@
 //! Измерения кроме Overworld: стадии одного чанка против настоящего кода ванили
 //! (`tools/oracle/DimensionOracle`, эталон `tests/golden/dim_<измерение>.txt`).
-//! Для каждого чанка сверяются по порядку: биомы, шум, поверхность, карверы, декорация —
-//! первое расхождение указывает на стадию, где надо копать.
+//! Для каждого чанка сверяются по порядку: биомы, шум, поверхность, карверы, декорация.
+//! Первое расхождение указывает на стадию, где надо копать.
 
 use std::collections::BTreeMap;
 
@@ -73,7 +73,7 @@ fn check_skip_list(dim: &str, decorator: &Decorator) -> bool {
     let saved = std::fs::read_to_string(&path).unwrap_or_default();
     assert_eq!(
         saved, current,
-        "список пропускаемых фич устарел: UPDATE_SKIP=1 и пересъёмка эталона оракулом"
+        "список пропускаемых фич устарел: UPDATE_SKIP=1 и пересъемка эталона оракулом"
     );
     false
 }
@@ -160,7 +160,7 @@ fn check_dimension(dim: &str, settings_id: &str, biomes: MultiNoiseBiomes, vert:
                 continue;
             }
         }
-        // Шум, поверхность, карверы для чанков 3×3.
+        // Шум, поверхность, карверы для чанков 3x3.
         let mut chunks = Vec::new();
         let mut stage_ok = true;
         for dz in -1..=1 {

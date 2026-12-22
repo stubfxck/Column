@@ -1,4 +1,4 @@
-//! Стадия FEATURES: декорация мира (руды, растения, деревья…) поверх сгенерированных чанков.
+//! Стадия FEATURES: декорация мира (руды, растения, деревья...) поверх сгенерированных чанков.
 
 pub mod block_shape;
 pub mod climate;
@@ -61,19 +61,19 @@ pub trait StructurePass {
     );
 }
 
-/// Размещённые фичи по шагам в ванильном порядке и данные биомов.
+/// Размещенные фичи по шагам в ванильном порядке и данные биомов.
 pub struct Decorator {
     shared: PlaceShared,
-    /// `steps[шаг][индекс]`; `None` — фича не поддержана и пропускается.
+    /// `steps[шаг][индекс]`; `None` значит, что фича не поддержана и пропускается.
     steps: Vec<Vec<Option<Arc<PlacedFeature>>>>,
-    /// Для биома (полный id): по шагам — индексы фич внутри шага.
+    /// Для биома (полный id) по каждому шагу лежат индексы фич внутри шага.
     biome_steps: HashMap<String, Vec<Vec<usize>>>,
     vert: Vertical,
     unsupported: BTreeMap<String, String>,
 }
 
 impl Decorator {
-    /// `biomes` — биомы в порядке первого появления в списке параметров источника биомов.
+    /// `biomes`: биомы в порядке первого появления в списке параметров источника биомов.
     /// Фичи, которые не удалось разобрать (нет реализации), пропускаются целиком; их список
     /// доступен через [`Decorator::unsupported`].
     pub fn new(
@@ -165,7 +165,7 @@ impl Decorator {
         }
     }
 
-    /// Размещённые фичи, которые пока пропускаются, и причина.
+    /// Размещенные фичи, которые пока пропускаются, и причина.
     pub fn unsupported(&self) -> &BTreeMap<String, String> {
         &self.unsupported
     }
@@ -188,7 +188,7 @@ impl Decorator {
         random
     }
 
-    /// `PlacedFeature.place(level, generator, random, pos)`: вложенная размещённая фича.
+    /// `PlacedFeature.place(level, generator, random, pos)`: вложенная размещенная фича.
     pub fn place_placed(
         &self,
         placed: &PlacedFeature,

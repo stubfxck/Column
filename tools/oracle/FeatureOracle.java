@@ -26,7 +26,7 @@ import net.minecraft.world.level.levelgen.RandomSupport;
 import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
 import net.minecraft.world.level.levelgen.placement.PlacedFeature;
 
-/** Настоящая стадия features (`ChunkGenerator.applyBiomeDecoration` без структур) на области 3×3 чанков. */
+/** Настоящая стадия features (`ChunkGenerator.applyBiomeDecoration` без структур) на области 3x3 чанков. */
 final class FeatureOracle {
    /** Наборы типов фич, которые уже реализованы в Rust; для каждого набора пишется свой эталон. */
    private static final Map<BlockState, Long> NAME_CACHE = new IdentityHashMap<>();
@@ -178,11 +178,11 @@ final class FeatureOracle {
             }
             case "getBrightness":
             case "getRawBrightness":
-               // Свет чанка в стадии FEATURES ещё не посчитан: яркость везде 0.
+               // Свет чанка в стадии FEATURES еще не посчитан: яркость везде 0.
                return 0;
             case "getBlockEntity": {
                if (a.length != 1) break;
-               // `WorldGenRegion.getBlockEntity`: блок-сущность создаётся из заготовки DUMMY.
+               // `WorldGenRegion.getBlockEntity`: блок-сущность создается из заготовки DUMMY.
                BlockPos p = (BlockPos)a[0];
                var chunk = chunk(SectionPos.blockToSectionCoord(p.getX()), SectionPos.blockToSectionCoord(p.getZ()));
                var existing = chunk.getBlockEntity(p);
@@ -232,7 +232,7 @@ final class FeatureOracle {
       }
    }
 
-   /** `RegistryAccess` с единственным реестром: `lookup(key).get(ключ записи)` отдаёт записи ванили. */
+   /** `RegistryAccess` с единственным реестром: `lookup(key).get(ключ записи)` отдает записи ванили. */
    @SuppressWarnings("unchecked")
    static Object registryAccessStub(OracleWorld w) {
       return Proxy.newProxyInstance(FeatureOracle.class.getClassLoader(), new Class<?>[]{net.minecraft.core.RegistryAccess.class}, (p, m, a) -> {
@@ -251,7 +251,7 @@ final class FeatureOracle {
       });
    }
 
-   /** `ServerLevel` без инициализации: цепочка `getChunkSource().getGenerator()` отдаёт генератор мира. */
+   /** `ServerLevel` без инициализации: цепочка `getChunkSource().getGenerator()` отдает генератор мира. */
    static Object serverLevelStub(OracleWorld w) {
       try {
          var f = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
@@ -328,7 +328,7 @@ final class FeatureOracle {
       u.putObject(target, u.objectFieldOffset(field), value);
    }
 
-   /** Размещённые фичи по идентификатору (для пропуска ещё не портированных). */
+   /** Размещенные фичи по идентификатору (для пропуска еще не портированных). */
    static java.util.Map<PlacedFeature, String> idsOf(OracleWorld w) {
       var ids = new IdentityHashMap<PlacedFeature, String>();
       w.lookup.lookupOrThrow(net.minecraft.core.registries.Registries.PLACED_FEATURE).listElements()
@@ -348,7 +348,7 @@ final class FeatureOracle {
       BlockPos origin = new BlockPos(cx * 16, w.ns.minY(), cz * 16);
       WorldgenRandom random = new WorldgenRandom(new XoroshiroRandomSource(RandomSupport.generateUniqueSeed()));
       long decorationSeed = random.setDecorationSeed(w.seed, origin.getX(), origin.getZ());
-      // Биомы области 3×3: перебор всех квартовых ячеек по тем же секциям, что хранит чанк.
+      // Биомы области 3x3: перебор всех квартовых ячеек по тем же секциям, что хранит чанк.
       Set<Holder<Biome>> possible = new LinkedHashSet<>();
       int minQy = w.ns.minY() >> 2;
       int cellsY = w.ns.height() >> 2;
@@ -482,7 +482,7 @@ final class FeatureOracle {
    }
 
    /**
-    * Поставляемый JSON отличается от реестра, собранного из кода: у вишнёвой кроны кодек пишет в
+    * Поставляемый JSON отличается от реестра, собранного из кода: у вишневой кроны кодек пишет в
     * `corner_hole_chance` значение `wide_bottom_layer_hole_chance` (ошибка `forGetter` в Mojang), и настоящий
     * сервер, читающий JSON, видит 0.25 вместо 0.5 из кода. Приводим реестр оракула к поставляемым данным.
     */
@@ -535,7 +535,7 @@ final class FeatureOracle {
                      region.chunks.put(Region.key(cx + dx, cz + dz), w.restore(cx + dx, cz + dz, snap));
                   }
                }
-               // Центральная карта высот «финальных» типов считается заранее, как в `generateFeatures`.
+               // Центральная карта высот "финальных" типов считается заранее, как в `generateFeatures`.
                Heightmap.primeHeightmaps(region.chunk(cx, cz), java.util.EnumSet.of(Heightmap.Types.MOTION_BLOCKING, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Heightmap.Types.OCEAN_FLOOR, Heightmap.Types.WORLD_SURFACE));
                decorate(w, region, skip);
                if ((seeds[si] + ":" + cx + ":" + cz).equals(System.getenv("DUMP"))) {

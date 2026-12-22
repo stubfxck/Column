@@ -71,7 +71,7 @@ struct Cursor {
     charge: i32,
     update_delay: i32,
     decay_delay: i32,
-    /// Грани как набор по порядку `Direction.values()` (`None` — ещё не задан).
+    /// Грани как набор по порядку `Direction.values()` (`None`, пока не задан).
     facings: Option<u8>,
 }
 
@@ -309,7 +309,7 @@ impl Spreader {
         count <= 2
     }
 
-    /// `SculkBlock.getRandomGrowthState` (генерация мира: `can_summon` включён).
+    /// `SculkBlock.getRandomGrowthState` (генерация мира: `can_summon` включен).
     fn random_growth_state(&self, level: &FeatureLevel, random: &mut FRandom, pos: Pos) -> StateId {
         let reg = &level.data.reg;
         let state = if random.next_int_bounded(11) == 0 {

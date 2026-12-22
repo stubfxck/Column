@@ -1,8 +1,8 @@
-//! Реестр блоков и их состояний по отчёту `reports/blocks.json`.
+//! Реестр блоков и их состояний по отчету `reports/blocks.json`.
 //!
-//! Идентификатор состояния — глобальный номер из ваниля (воздух = 0), он же
+//! Идентификатор состояния это глобальный номер из ваниля (воздух = 0), он же
 //! используется в сетевых палитрах. Состояния одного блока идут подряд, а номер
-//! внутри блока — число в смешанной системе счисления по свойствам (свойства по
+//! внутри блока это число в смешанной системе счисления по свойствам (свойства по
 //! алфавиту, последнее меняется быстрее всего).
 
 use std::collections::HashMap;
@@ -23,7 +23,7 @@ pub struct PropertyDef {
 #[derive(Debug, Clone)]
 pub struct BlockInfo {
     pub name: String,
-    /// `definition.type` отчёта: класс поведения блока (`minecraft:button`, ...).
+    /// `definition.type` отчета: класс поведения блока (`minecraft:button`, ...).
     pub kind: String,
     /// `definition.support_blocks`: тег блоков, на которых держится растение Нижнего мира.
     pub support_blocks: Option<String>,
@@ -188,7 +188,7 @@ impl BlockRegistry {
         found
     }
 
-    /// Состояние с изменённым свойством; `None`, если свойства или значения нет.
+    /// Состояние с измененным свойством; `None`, если свойства или значения нет.
     pub fn with_property(&self, state: StateId, prop: &str, value: &str) -> Option<StateId> {
         let b = self.block_of(state);
         let idx = (state - b.first_state) as u32;
@@ -213,10 +213,10 @@ impl BlockRegistry {
             .any(|p| p.name == prop)
     }
 
-    /// Разбор `ns:имя` или `ns:имя[a=b,c=d]`; пропущенные свойства — по умолчанию.
+    /// Разбор `ns:имя` или `ns:имя[a=b,c=d]`; пропущенные свойства берутся по умолчанию.
     pub fn parse_state(&self, text: &str) -> Result<StateId> {
         let (name, props) = match text.split_once('[') {
-            // Как `BlockStateParser`: всё после первой `]` игнорируется (в данных ванили
+            // Как `BlockStateParser`: все после первой `]` игнорируется (в данных ванили
             // есть `final_state` с лишней скобкой).
             Some((n, rest)) => (n, Some(rest.split_once(']').ok_or("нет закрывающей ]")?.0)),
             None => (text, None),

@@ -20,6 +20,30 @@ final class BlockFlagsDump {
     * 34..39 — окклюзионная форма грани — полный блок (вниз, вверх, север, юг, запад, восток),
     * 40..44 — нижняя грань коллизии закрывает тестовую форму стены (`WallBlock.isCovered`): столб, север, восток, юг, запад.
     */
+   /** Грань формы окклюзии как 256 клеток 16x16 (шестнадцатеричная строка); координаты обязаны лежать на сетке 1/16. */
+   private static String faceBits(net.minecraft.world.phys.shapes.VoxelShape shape, Direction d) {
+      long[] words = new long[4];
+      int axis = d.getAxis().ordinal();
+      int a = axis == 0 ? 1 : 0;
+      int c = axis == 2 ? 1 : 2;
+      for (var box : shape.toAabbs()) {
+         double[] lo = {box.minX, box.minY, box.minZ};
+         double[] hi = {box.maxX, box.maxY, box.maxZ};
+         for (double v : new double[]{lo[a], hi[a], lo[c], hi[c]}) {
+            if (Math.abs(v * 16 - Math.rint(v * 16)) > 1e-9) throw new IllegalStateException("форма вне сетки 1/16: " + shape);
+         }
+         int a0 = (int)Math.rint(lo[a] * 16), a1 = (int)Math.rint(hi[a] * 16);
+         int c0 = (int)Math.rint(lo[c] * 16), c1 = (int)Math.rint(hi[c] * 16);
+         for (int i = a0; i < a1; i++) {
+            for (int j = c0; j < c1; j++) {
+               int idx = i * 16 + j;
+               words[idx >> 6] |= 1L << (idx & 63);
+            }
+         }
+      }
+      return String.format("%016x%016x%016x%016x", words[3], words[2], words[1], words[0]);
+   }
+
    private static Object wallField(String name) {
       try {
          var field = net.minecraft.world.level.block.WallBlock.class.getDeclaredField(name);
@@ -37,6 +61,8 @@ final class BlockFlagsDump {
       var wallSides = (java.util.Map<Direction, net.minecraft.world.phys.shapes.VoxelShape>) wallField("TEST_SHAPES_WALL");
       StringBuilder sb = new StringBuilder();
       StringBuilder transforms = new StringBuilder();
+      StringBuilder lightData = new StringBuilder();
+      java.util.LinkedHashMap<String, Integer> lightShapes = new java.util.LinkedHashMap<>();
       for (var state : Block.BLOCK_STATE_REGISTRY) {
          int id = Block.BLOCK_STATE_REGISTRY.getId(state);
          var fluid = state.getFluidState();
@@ -87,6 +113,20 @@ final class BlockFlagsDump {
             }
          }
          sb.append(String.format("%x%n", f));
+         // Свет: затухание и грани окклюзии (в клетках 1/16) для состояний, где форма учитывается.
+         {
+            lightData.append(state.getLightDampening());
+            boolean emptyShape = !state.canOcclude() || !state.useShapeForLightOcclusion();
+            for (var d : new Direction[]{Direction.DOWN, Direction.UP, Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST}) {
+               if (emptyShape) {
+                  lightData.append(" -1");
+                  continue;
+               }
+               String bits = faceBits(state.getFaceOcclusionShape(d), d);
+               lightData.append(' ').append(lightShapes.computeIfAbsent(bits, k -> lightShapes.size()));
+            }
+            lightData.append('\n');
+         }
          // Отражения и повороты состояния: левое-правое, перед-зад, 90, 180, 270 против часовой.
          var ids = new int[]{
             Block.BLOCK_STATE_REGISTRY.getId(state.mirror(net.minecraft.world.level.block.Mirror.LEFT_RIGHT)),
@@ -100,5 +140,7 @@ final class BlockFlagsDump {
       Files.createDirectories(file.getParent());
       Files.writeString(file, sb.toString());
       Files.writeString(file.resolveSibling("state_transforms.txt"), transforms.toString());
+      Files.writeString(file.resolveSibling("light_data.txt"), lightData.toString());
+      Files.writeString(file.resolveSibling("light_shapes.txt"), String.join("\n", lightShapes.keySet()) + "\n");
    }
 }

@@ -58,6 +58,21 @@ fn features_match_vanilla() {
         }
     }
     let mut names = vec![0i64; block_data.reg.state_count()];
+    // Свет центрального чанка после декорации: `light сид cx cz : 26 небесных и 26 блочных хешей`.
+    let lights: std::collections::HashMap<String, Vec<i64>> = text
+        .lines()
+        .filter(|l| l.starts_with("light "))
+        .map(|l| {
+            let (head, vals) = l.split_once(" :").unwrap();
+            (
+                head.strip_prefix("light ").unwrap().to_string(),
+                vals.split_whitespace()
+                    .map(|v| v.parse().unwrap())
+                    .collect(),
+            )
+        })
+        .collect();
+    let mut light_checked = 0;
     let mut bad = Vec::new();
     let mut count = 0;
     let mut changed = 0;
@@ -129,9 +144,35 @@ fn features_match_vanilla() {
         if !diff.is_empty() {
             bad.push(format!("{set} seed {seed} chunk ({cx},{cz}): {diff:?}"));
         }
+        if let Some(want_light) = lights.get(&format!("{seed} {cx} {cz}")) {
+            let refs: Vec<&[u16]> = chunks.iter().map(|c| c.blocks.as_slice()).collect();
+            let light =
+                column_worldgen::light::light_chunk(&block_data, &refs, vert.min_y, vert.height);
+            let sections = light.sky.len() / 4096;
+            let hash = |v: &[u8]| {
+                v.iter()
+                    .fold(0i64, |h, b| h.wrapping_mul(31).wrapping_add(i64::from(*b)))
+            };
+            let mut got_light = Vec::new();
+            for layer in [&light.sky, &light.block] {
+                for s in 0..sections {
+                    got_light.push(hash(&layer[s * 4096..(s + 1) * 4096]));
+                }
+            }
+            let bad_sections: Vec<usize> = (0..want_light.len())
+                .filter(|&i| got_light.get(i) != Some(&want_light[i]))
+                .collect();
+            if !bad_sections.is_empty() {
+                bad.push(format!(
+                    "свет seed {seed} chunk ({cx},{cz}): {bad_sections:?}"
+                ));
+            }
+            light_checked += 1;
+        }
         count += 1;
     }
     assert!(count >= 30, "мало строк: {count}");
+    assert!(light_checked >= 30, "мало проверок света: {light_checked}");
     assert!(
         changed * 2 > count,
         "декорация тронула лишь {changed} из {count}"

@@ -565,6 +565,7 @@ final class FeatureOracle {
                   }
                }
                emit.accept("features all " + seeds[si] + " " + cx + " " + cz, hashes);
+               LightOracle.run(w, region, cx, cz, "light " + seeds[si] + " " + cx + " " + cz, emit);
             }
             if (fell < 4) {
                fell++;

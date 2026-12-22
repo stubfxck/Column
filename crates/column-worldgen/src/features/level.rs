@@ -68,6 +68,8 @@ pub struct BlockData {
     flags: Vec<u64>,
     /// Для каждого состояния: отражения (лево-право, перед-зад) и повороты (90, 180, 270) ванили.
     transforms: Vec<[StateId; 5]>,
+    /// Затухание света и формы граней окклюзии.
+    light: crate::light::LightTables,
     data: DataDir,
     tags: Mutex<HashMap<String, Arc<Vec<bool>>>>,
     leaves: Vec<bool>,
@@ -114,6 +116,11 @@ impl BlockData {
                 reg.state_count()
             ));
         }
+        let light = crate::light::LightTables::parse(
+            &data.derived("light_data")?,
+            &data.derived("light_shapes")?,
+            reg.state_count(),
+        )?;
         let leaves = (0..reg.state_count())
             .map(|s| reg.block_of(s as StateId).kind.ends_with("leaves"))
             .collect();
@@ -128,6 +135,7 @@ impl BlockData {
             reg,
             flags,
             transforms,
+            light,
             data: data.clone(),
             tags: Mutex::new(HashMap::new()),
         })
@@ -142,6 +150,10 @@ impl BlockData {
     #[inline]
     pub fn transform(&self, state: StateId, kind: usize) -> StateId {
         self.transforms[state as usize][kind]
+    }
+
+    pub fn light(&self) -> &crate::light::LightTables {
+        &self.light
     }
 
     #[inline]

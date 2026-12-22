@@ -12,6 +12,7 @@ pub mod data;
 pub mod density;
 pub mod features;
 pub mod jmath;
+pub mod light;
 mod math;
 mod md5;
 pub mod nbt;

@@ -284,7 +284,10 @@ pub fn update_shape(
         }
         // `CropBlock.canSurvive` требует освещённость >= 8; в стадии FEATURES свет считается нулевым
         // (чанк ещё не освещён), поэтому посевы, поставленные шаблоном, сразу исчезают.
-        "minecraft:crop" | "minecraft:beetroot" | "minecraft:carrot" | "minecraft:potato"
+        "minecraft:crop"
+        | "minecraft:beetroot"
+        | "minecraft:carrot"
+        | "minecraft:potato"
         | "minecraft:torchflower_crop" => Some(level.data.air),
         // `FaceAttachedHorizontalDirectionalBlock.updateShape`: без прочной опоры исчезает.
         "minecraft:lever" | "minecraft:button" | "minecraft:grindstone" => {

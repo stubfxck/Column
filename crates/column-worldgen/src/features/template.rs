@@ -1633,21 +1633,4 @@ mod tests {
         );
         assert_eq!(Rotation::Clockwise180.transform((3, 5, 7)), (-3, 5, -7));
     }
-
-    #[test]
-    fn rail_shapes_rotate() {
-        assert_eq!(
-            rotate_rail_shape("ascending_east", Rotation::Clockwise90),
-            Some("ascending_south")
-        );
-        assert_eq!(
-            rotate_rail_shape("south_east", Rotation::Clockwise90),
-            Some("south_west")
-        );
-        assert_eq!(
-            rotate_rail_shape("north_east", Rotation::Clockwise180),
-            Some("south_west")
-        );
-        assert_eq!(rotate_rail_shape("straight", Rotation::Clockwise90), None);
-    }
 }

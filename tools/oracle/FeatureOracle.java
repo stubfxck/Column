@@ -517,6 +517,7 @@ final class FeatureOracle {
       for (int si = 0; si < seeds.length; si++) {
          var w = new OracleWorld(seeds[si]);
          matchShippedData(w);
+         if (si == 0) LightOracle.synthetic(w, emit);
          var centers = w.pickChunks(targets[si], new int[][]{{0, 0}, {-3, 7}});
          int fell = 0;
          for (long key : centers) {

@@ -13,6 +13,7 @@ pub mod loader;
 pub mod misc;
 pub mod monster_room;
 pub mod multiface;
+pub mod nether;
 pub mod ore;
 pub mod placement;
 pub mod predicate;

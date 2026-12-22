@@ -14,6 +14,10 @@ use super::loader::Loader;
 use super::misc::{Bamboo, BlockBlob, BlockPile, DesertWell, FreezeTopLayer, HugeMushroom, Vines};
 use super::monster_room::MonsterRoom;
 use super::multiface::MultifaceGrowth;
+use super::nether::{
+    BasaltColumns, BasaltPillar, Delta, GlowstoneBlob, HugeFungus, NetherForestVegetation,
+    ReplaceBlobs, TwistingVines, WeepingVines,
+};
 use super::ore::{OreConfig, place_ore, place_scattered_ore};
 use super::placement::{PlaceShared, PlacedFeature};
 use super::root_system::RootSystem;
@@ -63,6 +67,15 @@ pub enum ConfiguredFeature {
     Iceberg(Box<Iceberg>),
     UnderwaterMagma(UnderwaterMagma),
     VegetationPatch(Box<VegetationPatch>),
+    GlowstoneBlob(GlowstoneBlob),
+    BasaltPillar(BasaltPillar),
+    BasaltColumns(BasaltColumns),
+    ReplaceBlobs(ReplaceBlobs),
+    NetherForestVegetation(Box<NetherForestVegetation>),
+    WeepingVines(WeepingVines),
+    TwistingVines(TwistingVines),
+    Delta(Delta),
+    HugeFungus(Box<HugeFungus>),
     Tree(Box<TreeConfig>),
     FallenTree(Box<FallenTree>),
     RandomSelector {
@@ -170,6 +183,25 @@ impl ConfiguredFeature {
             "minecraft:waterlogged_vegetation_patch" => {
                 Self::VegetationPatch(Box::new(VegetationPatch::parse(loader, config, true)?))
             }
+            "minecraft:glowstone_blob" => Self::GlowstoneBlob(GlowstoneBlob::new(blocks)?),
+            "minecraft:basalt_pillar" => Self::BasaltPillar(BasaltPillar::new(blocks)?),
+            "minecraft:basalt_columns" => {
+                Self::BasaltColumns(BasaltColumns::parse(blocks, config)?)
+            }
+            "minecraft:netherrack_replace_blobs" => {
+                Self::ReplaceBlobs(ReplaceBlobs::parse(blocks, config)?)
+            }
+            "minecraft:nether_forest_vegetation" => Self::NetherForestVegetation(Box::new(
+                NetherForestVegetation::parse(blocks, config)?,
+            )),
+            "minecraft:weeping_vines" => Self::WeepingVines(WeepingVines::new(blocks)?),
+            "minecraft:twisting_vines" => {
+                Self::TwistingVines(TwistingVines::parse(blocks, config)?)
+            }
+            "minecraft:delta_feature" => Self::Delta(Delta::parse(blocks, config)?),
+            "minecraft:huge_fungus" => {
+                Self::HugeFungus(Box::new(HugeFungus::parse(blocks, config)?))
+            }
             "minecraft:tree" => Self::Tree(Box::new(TreeConfig::parse(loader, config)?)),
             "minecraft:fallen_tree" => {
                 Self::FallenTree(Box::new(FallenTree::parse(loader, config)?))
@@ -252,6 +284,15 @@ impl ConfiguredFeature {
             Self::Iceberg(c) => c.place(level, random, origin),
             Self::UnderwaterMagma(c) => c.place(level, random, origin),
             Self::VegetationPatch(c) => c.place(shared, level, random, origin),
+            Self::GlowstoneBlob(c) => c.place(level, random, origin),
+            Self::BasaltPillar(c) => c.place(level, random, origin),
+            Self::BasaltColumns(c) => c.place(level, random, origin),
+            Self::ReplaceBlobs(c) => c.place(level, random, origin),
+            Self::NetherForestVegetation(c) => c.place(level, random, origin),
+            Self::WeepingVines(c) => c.place(level, random, origin),
+            Self::TwistingVines(c) => c.place(level, random, origin),
+            Self::Delta(c) => c.place(level, random, origin),
+            Self::HugeFungus(c) => c.place(level, random, origin),
             Self::Tree(c) => c.place(shared, level, random, origin),
             Self::FallenTree(c) => c.place(shared, level, random, origin),
             Self::RandomSelector { features, default } => {

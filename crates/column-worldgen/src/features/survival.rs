@@ -36,6 +36,11 @@ enum Rule {
     BigDripleaf,
     BigDripleafStem,
     HangingRoots,
+    /// `NetherRootsBlock`, `NetherFungusBlock`: снизу блок из тега `support_blocks` самого блока.
+    SupportBlocks,
+    NetherSprouts,
+    Fire,
+    SoulFire,
 }
 
 fn rule_of(kind: &str) -> Option<Rule> {
@@ -78,6 +83,10 @@ fn rule_of(kind: &str) -> Option<Rule> {
         "minecraft:big_dripleaf" => Rule::BigDripleaf,
         "minecraft:big_dripleaf_stem" => Rule::BigDripleafStem,
         "minecraft:hanging_roots" => Rule::HangingRoots,
+        "minecraft:nether_roots" | "minecraft:nether_fungus" => Rule::SupportBlocks,
+        "minecraft:nether_sprouts" => Rule::NetherSprouts,
+        "minecraft:fire" => Rule::Fire,
+        "minecraft:soul_fire" => Rule::SoulFire,
         _ => return None,
     })
 }
@@ -297,6 +306,26 @@ pub fn can_survive(level: &mut FeatureLevel, state: StateId, x: i32, y: i32, z: 
             } else {
                 tag_has(level, "minecraft:supports_mangrove_propagule", below_state)
             }
+        }
+        Rule::SupportBlocks => {
+            let tag = level
+                .data
+                .reg
+                .block_of(state)
+                .support_blocks
+                .clone()
+                .expect("support_blocks");
+            tag_has(level, &tag, below_state)
+        }
+        Rule::NetherSprouts => tag_has(level, "minecraft:supports_nether_sprouts", below_state),
+        Rule::SoulFire => tag_has(level, "minecraft:soul_fire_base_blocks", below_state),
+        // `FireBlock.canSurvive`: опора снизу или рядом горючий блок.
+        Rule::Fire => {
+            level.data.has(below_state, flag::STURDY_UP)
+                || super::survival::DIRECTIONS.iter().any(|d| {
+                    let n = level.get(x + d.0, y + d.1, z + d.2);
+                    level.data.has(n, flag::FLAMMABLE)
+                })
         }
         Rule::Cactus => {
             for (dx, dz) in [(0, -1), (0, 1), (-1, 0), (1, 0)] {

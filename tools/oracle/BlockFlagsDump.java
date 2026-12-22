@@ -18,7 +18,8 @@ final class BlockFlagsDump {
     * 25..30 — полная грань опорной формы или коллизии вниз, вверх, север, юг, запад, восток (`isFaceFull`),
     * 31 — полная верхняя грань коллизии, 32 и 33 — опорная грань по центру сверху и снизу (`SupportType.CENTER`),
     * 34..39 — окклюзионная форма грани — полный блок (вниз, вверх, север, юг, запад, восток),
-    * 40..44 — нижняя грань коллизии закрывает тестовую форму стены (`WallBlock.isCovered`): столб, север, восток, юг, запад.
+    * 40..44 — нижняя грань коллизии закрывает тестовую форму стены (`WallBlock.isCovered`): столб, север, восток, юг, запад,
+    * 45 — огонь может гореть на этом блоке (`FireBlock.canBurn`).
     */
    /** Грань формы окклюзии как 256 клеток 16x16 (шестнадцатеричная строка); координаты обязаны лежать на сетке 1/16. */
    private static String faceBits(net.minecraft.world.phys.shapes.VoxelShape shape, Direction d) {
@@ -54,9 +55,24 @@ final class BlockFlagsDump {
       }
    }
 
+   private static int igniteOdds(java.lang.reflect.Method method, net.minecraft.world.level.block.state.BlockState state) {
+      try {
+         return (int)method.invoke(net.minecraft.world.level.block.Blocks.FIRE, state);
+      } catch (ReflectiveOperationException e) {
+         throw new IllegalStateException(e);
+      }
+   }
+
    static void dump(Path file) throws IOException {
       OracleWorld.boot();
       var wallPost = wallField("TEST_SHAPE_POST");
+      java.lang.reflect.Method igniteOdds;
+      try {
+         igniteOdds = net.minecraft.world.level.block.FireBlock.class.getDeclaredMethod("getIgniteOdds", net.minecraft.world.level.block.state.BlockState.class);
+      } catch (ReflectiveOperationException e) {
+         throw new IllegalStateException(e);
+      }
+      igniteOdds.setAccessible(true);
       @SuppressWarnings("unchecked")
       var wallSides = (java.util.Map<Direction, net.minecraft.world.phys.shapes.VoxelShape>) wallField("TEST_SHAPES_WALL");
       StringBuilder sb = new StringBuilder();
@@ -105,6 +121,7 @@ final class BlockFlagsDump {
                if (Block.isShapeFullBlock(state.getFaceOcclusionShape(order[i]))) f |= 1L << (34 + i);
             }
          }
+         if (igniteOdds(igniteOdds, state) > 0) f |= 1L << 45;
          {
             var above = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).getFaceShape(Direction.DOWN);
             var tests = new net.minecraft.world.phys.shapes.VoxelShape[]{(net.minecraft.world.phys.shapes.VoxelShape) wallPost, wallSides.get(Direction.NORTH), wallSides.get(Direction.EAST), wallSides.get(Direction.SOUTH), wallSides.get(Direction.WEST)};

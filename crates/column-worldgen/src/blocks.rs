@@ -25,6 +25,8 @@ pub struct BlockInfo {
     pub name: String,
     /// `definition.type` отчёта: класс поведения блока (`minecraft:button`, ...).
     pub kind: String,
+    /// `definition.support_blocks`: тег блоков, на которых держится растение Нижнего мира.
+    pub support_blocks: Option<String>,
     pub first_state: StateId,
     pub state_count: u32,
     pub default_state: StateId,
@@ -56,6 +58,10 @@ impl BlockRegistry {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string();
+            let support_blocks = def
+                .pointer("/definition/support_blocks")
+                .and_then(Value::as_str)
+                .map(str::to_string);
             let properties: Vec<PropertyDef> =
                 match def.get("properties").and_then(Value::as_object) {
                     Some(props) => props
@@ -100,6 +106,7 @@ impl BlockRegistry {
             blocks.push(BlockInfo {
                 name: name.clone(),
                 kind,
+                support_blocks,
                 first_state: first as StateId,
                 state_count: expected,
                 default_state: default as StateId,

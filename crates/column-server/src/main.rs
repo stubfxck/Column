@@ -1,9 +1,10 @@
 use std::io::BufRead;
 use std::process::ExitCode;
 
-use column_server::{Config, Console, GAME_VERSION, Server};
+use column_server::{Config, Console, GAME_VERSION, Server, parse_seed};
 
 const USAGE: &str = "column [параметры]
+  --properties ФАЙЛ     настройки в формате server.properties (server.properties, если есть)
   --address АДРЕС:ПОРТ  где слушать (127.0.0.1:25565)
   --data КАТАЛОГ        вывод генератора данных ванили (reference/vanilla-data)
   --world КАТАЛОГ       папка мира (world)
@@ -18,22 +19,33 @@ const USAGE: &str = "column [параметры]
 Команды вводятся в консоли с чертой или без, список по help.
 stop или Ctrl+C останавливает сервер и сохраняет мир.";
 
-/// Строка как зерно: число берется как есть, иначе `String.hashCode`.
-fn parse_seed(text: &str) -> i64 {
-    text.parse().unwrap_or_else(|_| {
-        let hash = text
-            .encode_utf16()
-            .fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(i32::from(c)));
-        i64::from(hash)
-    })
-}
-
-fn parse(mut args: impl Iterator<Item = String>) -> Result<Config, String> {
+/// Настройки: сначала `server.properties` (из `--properties` или рядом, если он есть), поверх него
+/// параметры запуска.
+fn parse(args: Vec<String>) -> Result<Config, String> {
     let mut config = Config {
         world_dir: Some("world".into()),
         ops_file: Some("ops.json".into()),
         ..Config::default()
     };
+    let asked = args.iter().position(|a| a == "--properties");
+    let file = match asked {
+        Some(at) => Some(
+            args.get(at + 1)
+                .ok_or("--properties: нет значения")?
+                .as_str(),
+        ),
+        None => Some("server.properties").filter(|f| std::path::Path::new(f).is_file()),
+    };
+    if let Some(file) = file {
+        let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+        let warnings = config
+            .apply_properties(&text)
+            .map_err(|e| format!("{file}: {e}"))?;
+        for warning in warnings {
+            eprintln!("{file}: {warning}");
+        }
+    }
+    let mut args = args.into_iter();
     while let Some(name) = args.next() {
         let mut value = || args.next().ok_or(format!("{name}: нет значения"));
         let number = |v: String, min: i64, max: i64| {
@@ -43,6 +55,9 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Config, String> {
                 .ok_or(format!("{name}: нужно число от {min} до {max}"))
         };
         match name.as_str() {
+            "--properties" => {
+                value()?;
+            }
             "--address" => config.address = value()?,
             "--data" => config.data_dir = value()?.into(),
             "--world" => config.world_dir = Some(value()?.into()),
@@ -117,7 +132,7 @@ mod signals {
 }
 
 fn main() -> ExitCode {
-    let config = match parse(std::env::args().skip(1)) {
+    let config = match parse(std::env::args().skip(1).collect()) {
         Ok(config) => config,
         Err(e) => {
             eprintln!("{e}\n\n{USAGE}");

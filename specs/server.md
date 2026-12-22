@@ -187,6 +187,12 @@
 - `setblock` и `fill` ставят блоки по правилам `BlockInput.place`, за раз не больше 32768 блоков. Данные блок-сущностей в фигурных скобках пока не принимаются, а при `destroy` предметы не выпадают.
 - `setworldspawn` работает только в Верхнем мире.
 
+## Настройки
+
+`server.properties` читается в формате Java properties из `--properties` или из текущей папки. Действуют `server-ip`, `server-port`, `motd`, `max-players`, `view-distance`, `simulation-distance`, `network-compression-threshold`, `level-name`, `level-seed`; остальные ключи пропускаются. Параметры запуска перекрывают файл.
+
+Проверки учетных записей нет, поэтому пустой `server-ip` открывает сервер в сеть только при `online-mode=false`, иначе он слушает 127.0.0.1 и пишет об этом.
+
 ## Мир на диске
 
 Папка мира устроена как у ванили 26.2: `level.dat`, `data/minecraft/world_gen_settings.dat` (зерно и измерения), `data/minecraft/world_clocks.dat`, `data/minecraft/weather.dat`, region-файлы измерений в `dimensions/minecraft/<имя>/region` и порталы в `poi` рядом, замок `session.lock`. Чанки пишутся как `SerializableChunkData`: секции с палитрами и светом, карты высот, блок-сущности с таблицами добычи, отложенные тики блоков и жидкостей с задержками и приоритетами, позиции постобработки. Статус `full` у освещенного чанка, `features` после декорации, `carvers` раньше. Недостроенные чанки тоже сохраняются: FEATURES соседей уже могли в них писать. Карты высот генератора у них лежат без изменений в теге `column:heights`, ваниль этот тег пропускает.

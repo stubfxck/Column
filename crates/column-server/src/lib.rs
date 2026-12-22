@@ -11,6 +11,7 @@ mod loot;
 mod menu;
 mod ops;
 mod placement;
+mod properties;
 mod registries;
 mod tracking;
 mod world;
@@ -40,6 +41,7 @@ use crate::registries::Registries;
 use crate::world::World;
 
 pub use column_protocol::GAME_VERSION;
+pub use properties::seed as parse_seed;
 
 pub type Result<T> = std::result::Result<T, String>;
 

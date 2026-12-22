@@ -245,7 +245,7 @@ pub fn place_scattered_ore(
         let state = level.get(x, y, z);
         for (rule, target) in &config.targets {
             if can_place_ore(level, random, config, rule, state, (x, y, z)) {
-                level.set(x, y, z, *target);
+                level.set_unmarked(x, y, z, *target);
                 break;
             }
         }

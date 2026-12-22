@@ -619,6 +619,22 @@ impl EditView<'_> {
     fn inside(&self, y: i32) -> bool {
         y >= self.min_y && ((y - self.min_y) as usize) < self.chunks[4].blocks.len() >> 8
     }
+
+    /// Снимает пометки постобработки центрального чанка: позиции по секциям снизу вверх, внутри
+    /// секции в порядке пометки.
+    fn take_marks(&mut self) -> Vec<(i32, i32, i32)> {
+        let (x0, z0) = (self.center.0 * 16, self.center.1 * 16);
+        let chunk = Arc::make_mut(&mut self.chunks[4]);
+        let mut marks = Vec::new();
+        for (section, list) in chunk.post_process.iter_mut().enumerate() {
+            let y0 = self.min_y + section as i32 * 16;
+            marks.extend(std::mem::take(list).into_iter().map(|packed| {
+                let p = i32::from(packed);
+                (x0 + (p & 15), y0 + (p >> 4 & 15), z0 + (p >> 8 & 15))
+            }));
+        }
+        marks
+    }
 }
 
 impl BlockView for EditView<'_> {
@@ -708,6 +724,20 @@ fn lit_around(cells: &FxHashMap<ChunkPos, Cell>, center: ChunkPos) -> bool {
 }
 
 impl State {
+    /// Запоминает новый снимок готового чанка: его надо сохранить, а еще не забранный готовый
+    /// снимок не должен вернуть прежний.
+    fn store(&mut self, pos: ChunkPos, chunk: Arc<ChunkData>, light: Arc<ChunkLight>) -> FullChunk {
+        let cell = self.cell(pos);
+        cell.dirty = true;
+        cell.chunk = Some(chunk.clone());
+        cell.full_light = Some(light.clone());
+        let full = FullChunk { pos, chunk, light };
+        if let Some(waiting) = self.full.iter_mut().find(|c| c.pos == pos) {
+            *waiting = full.clone();
+        }
+        full
+    }
+
     /// Готовые чанки 3x3 вокруг `center`, если все они есть.
     fn window(&self, center: ChunkPos) -> Option<[(Arc<ChunkData>, Arc<ChunkLight>); 9]> {
         let mut found = Vec::with_capacity(9);
@@ -867,10 +897,17 @@ impl ChunkService<'_> {
         let result = f(&mut view);
         let events = std::mem::take(&mut view.events);
         if view.changes.is_empty() {
-            let edited = Edited {
+            let mut edited = Edited {
                 events,
                 ..Edited::default()
             };
+            // блоки те же, но могли сняться пометки
+            let middle = view.chunks[4].clone();
+            if !Arc::ptr_eq(&middle, &window[4].0) {
+                edited
+                    .chunks
+                    .push(st.store(center, middle, window[4].1.clone()));
+            }
             return Some((result, edited));
         }
         let changes: Vec<Change> = view
@@ -909,22 +946,24 @@ impl ChunkService<'_> {
             if !blocks_changed && !light_changed {
                 continue;
             }
-            let cell = st.cell(pos);
-            cell.dirty = true;
-            cell.chunk = Some(chunks[i].clone());
-            cell.full_light = Some(relit[i].clone());
-            let full = FullChunk {
-                pos,
-                chunk: chunks[i].clone(),
-                light: relit[i].clone(),
-            };
-            // Еще не забранный готовый снимок не должен вернуть прежние блоки.
-            if let Some(waiting) = st.full.iter_mut().find(|c| c.pos == pos) {
-                *waiting = full.clone();
-            }
-            edited.chunks.push(full);
+            edited
+                .chunks
+                .push(st.store(pos, chunks[i].clone(), relit[i].clone()));
         }
         Some((result, edited))
+    }
+
+    /// Постобработка чанка `center` (`LevelChunk.postProcessGeneration`): пометки снимаются, `f`
+    /// получает их позиции. `None`, если не все чанки 3x3 готовы: тогда пометки остаются.
+    pub fn post_process<R>(
+        &self,
+        center: ChunkPos,
+        f: impl FnOnce(&mut EditView, &[(i32, i32, i32)]) -> R,
+    ) -> Option<(R, Edited)> {
+        self.edit(center, |view| {
+            let marks = view.take_marks();
+            f(view, &marks)
+        })
     }
 
     /// Фича в живом мире (дерево из саженца): `f` видит копию готовых чанков 3x3 глазами генератора,

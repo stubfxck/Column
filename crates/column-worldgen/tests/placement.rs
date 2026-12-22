@@ -1,7 +1,9 @@
 //! Сверка размещения структур с настоящим `StructureStart.placeInChunk` ванили (`tools/oracle`,
 //! ORACLE_ONLY=placement). Фичи отключены: проверяется только структурная часть `applyBiomeDecoration`.
 //! Для каждой строки эталона строится 3x3 чанка (с бородой структур), центральный декорируется,
-//! сравниваются хеши блоков и таблицы добычи блоков-сущностей.
+//! сравниваются хеши блоков, таблицы добычи блоков-сущностей, отметки постобработки и тики.
+
+mod common;
 
 use column_worldgen::biome_source::MultiNoiseBiomes;
 use column_worldgen::carver::Carvers;
@@ -234,6 +236,7 @@ fn check_placement(
                     .fold(0i64, |a, c| a.wrapping_add(loot_hash(c))),
             );
             got.extend(pre);
+            got.extend(common::meta_hashes(&blocks, &chunks));
             let diff: Vec<usize> = (0..want.len()).filter(|&i| got[i] != want[i]).collect();
             checked += 1;
             *by_structure.entry(id.clone()).or_default() += 1;

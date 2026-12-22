@@ -7,8 +7,9 @@ use super::piece::Piece;
 use super::place::create_chest;
 use crate::blocks::StateId;
 use crate::features::FRandom;
-use crate::features::level::{FeatureLevel, Heightmap};
+use crate::features::level::{BlockView, FeatureLevel, Heightmap};
 use crate::features::template::{Mirror, Rotation, mirror_state, rotate_state, set_block};
+use crate::fluid::Fluid;
 use crate::random::Random;
 
 type Pos = (i32, i32, i32);
@@ -148,6 +149,10 @@ impl<'a, 'l> Toolkit<'a, 'l> {
             state = rotate_state(data, state, self.frame.rotation);
         }
         set_block(self.level, pos, state, 2);
+        // жидкость в клетке получает тик: после генерации она растечется
+        if let Some(f) = Fluid::of(data, self.level.get(pos.0, pos.1, pos.2)) {
+            BlockView::schedule_fluid_tick(self.level, pos.0, pos.1, pos.2, f.kind(), 0);
+        }
         if shape_check(data.reg.name(state)) {
             self.level.mark_for_post_processing(pos.0, pos.1, pos.2);
         }

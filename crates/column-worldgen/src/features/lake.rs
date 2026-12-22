@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::FRandom;
 use super::climate;
-use super::level::{BlockData, FeatureLevel, flag};
+use super::level::{BlockData, BlockView, FeatureLevel, flag};
 use super::placement::PlaceShared;
 use super::predicate::BlockPredicate;
 use super::state_provider::StateProvider;
@@ -132,6 +132,8 @@ impl Lake {
                             let air = yy >= 4;
                             level.set(p.0, p.1, p.2, if air { self.cave_air } else { fluid });
                             if air {
+                                let block = level.data.reg.block_index_of(self.cave_air);
+                                BlockView::schedule_block_tick(level, p.0, p.1, p.2, block, 0);
                                 level.mark_above_for_post_processing(p.0, p.1, p.2);
                             }
                         }

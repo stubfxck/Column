@@ -92,6 +92,11 @@ impl Tracker {
         change
     }
 
+    /// Виден ли чанк игроку.
+    pub fn is_tracked(&self, pos: ChunkPos) -> bool {
+        self.tracked.contains(&pos)
+    }
+
     /// Отправлен ли чанк клиенту.
     pub fn has_sent(&self, pos: ChunkPos) -> bool {
         self.sent.contains(&pos)

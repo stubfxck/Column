@@ -108,6 +108,22 @@ final class PlacementOracle {
                if (covered.putIfAbsent(chunks.get(i), id) == null) order.add(chunks.get(i));
             }
          }
+         String reuse = System.getenv("PLACE_REUSE");
+         if (reuse != null) {
+            order.clear();
+            covered.clear();
+            try {
+               for (var line : java.nio.file.Files.readAllLines(java.nio.file.Path.of(reuse))) {
+                  var parts = line.split(" ");
+                  if (!parts[0].equals("place") || Long.parseLong(parts[1]) != seed) continue;
+                  long key = ChunkPos.pack(Integer.parseInt(parts[2]), Integer.parseInt(parts[3]));
+                  order.add(key);
+                  covered.put(key, parts[4]);
+               }
+            } catch (java.io.IOException e) {
+               throw new java.io.UncheckedIOException(e);
+            }
+         }
          var baseCache = new java.util.HashMap<Long, net.minecraft.world.level.block.state.BlockState[]>();
          for (long key : order) {
             var pos = ChunkPos.unpack(key);
@@ -175,7 +191,8 @@ final class PlacementOracle {
                   if (now != beforeF[(y << 8) | (z << 4) | x]) System.err.println("chg " + cx + " " + cz + " " + (cx * 16 + x) + " " + (w.ns.minY() + y) + " " + (cz * 16 + z) + " " + now);
                }
             }
-            long[] hashes = new long[9 + sections + 1 + 9];
+            long[] hashes = new long[9 + sections + 1 + 9 + 27];
+            FeatureOracle.metaHashes(region, cx, cz, hashes, 9 + sections + 1 + 9);
             int n = 0;
             for (int dz = -1; dz <= 1; dz++) {
                for (int dx = -1; dx <= 1; dx++) {

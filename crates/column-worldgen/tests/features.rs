@@ -1,6 +1,9 @@
 //! Сверка стадии FEATURES с настоящими `PlacedFeature` ванили (`tools/oracle/FeatureOracle`).
 //! Для каждой строки золотого файла генерируются 3x3 чанка (шум -> поверхность -> карверы),
-//! центральный декорируется, затем сравниваются хеши по полным состояниям блоков.
+//! центральный декорируется, затем сравниваются хеши по полным состояниям блоков, отметки
+//! постобработки и тики.
+
+mod common;
 
 use column_worldgen::biome_source::MultiNoiseBiomes;
 use column_worldgen::carver::Carvers;
@@ -11,6 +14,49 @@ use column_worldgen::features::providers::Vertical;
 use column_worldgen::noise_chunk::{NoiseChunk, WorldNoise};
 use column_worldgen::random::java_string_hash;
 use column_worldgen::surface::SurfaceWorld;
+
+/// Стадии до FEATURES (шум, поверхность, карверы) с отметками постобработки.
+struct Terrain<'a> {
+    data: &'a BlockData,
+    world: &'a WorldNoise,
+    surface: &'a SurfaceWorld,
+    carvers: &'a Carvers,
+    biomes: &'a MultiNoiseBiomes,
+    min_y: i32,
+}
+
+impl Terrain<'_> {
+    /// Чанки 3x3 вокруг центра: z снаружи, x внутри.
+    fn around(&self, cx: i32, cz: i32) -> Vec<ChunkData> {
+        let mut chunks = Vec::new();
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                let (x, z) = (cx + dx, cz + dz);
+                let mut blocks = vec![0u16; 384 * 256];
+                let mut marks = NoiseChunk::new(self.world, x, z).fill(x, z, &mut blocks);
+                marks.extend(self.surface.build_surface(
+                    self.world,
+                    self.biomes,
+                    x,
+                    z,
+                    &mut blocks,
+                ));
+                marks.extend(self.carvers.carve_chunk(
+                    self.world,
+                    self.surface,
+                    self.biomes,
+                    x,
+                    z,
+                    &mut blocks,
+                ));
+                let mut chunk = ChunkData::new(x, z, blocks, self.data, self.min_y);
+                chunk.mark_cells(&marks);
+                chunks.push(chunk);
+            }
+        }
+        chunks
+    }
+}
 
 fn hashes(data: &BlockData, blocks: &[u16], names: &mut [i64]) -> Vec<i64> {
     let mut out = vec![0i64; blocks.len() >> 12];
@@ -96,17 +142,15 @@ fn features_match_vanilla() {
             current = Some((seed, set.clone(), world, surface, carvers));
         }
         let (_, _, world, surface, carvers) = current.as_ref().unwrap();
-        let mut chunks = Vec::new();
-        for dz in -1..=1 {
-            for dx in -1..=1 {
-                let (x, z) = (cx + dx, cz + dz);
-                let mut blocks = vec![0u16; 384 * 256];
-                NoiseChunk::new(world, x, z).fill(x, z, &mut blocks);
-                surface.build_surface(world, &biomes, x, z, &mut blocks);
-                carvers.carve_chunk(world, surface, &biomes, x, z, &mut blocks);
-                chunks.push(ChunkData::new(x, z, blocks, &block_data, vert.min_y));
-            }
-        }
+        let terrain = Terrain {
+            data: &block_data,
+            world,
+            surface,
+            carvers,
+            biomes: &biomes,
+            min_y: vert.min_y,
+        };
+        let chunks = terrain.around(cx, cz);
         let before = hashes(&block_data, &chunks[4].blocks, &mut names);
         let before_blocks = chunks[4].blocks.clone();
         let lookup = surface.biome_lookup(world, &biomes);
@@ -140,6 +184,7 @@ fn features_match_vanilla() {
             );
         }
         got.extend(after);
+        got.extend(common::meta_hashes(&block_data, &chunks));
         let diff: Vec<usize> = (0..want.len()).filter(|&i| got[i] != want[i]).collect();
         if !diff.is_empty() {
             bad.push(format!("{set} seed {seed} chunk ({cx},{cz}): {diff:?}"));
@@ -230,8 +275,8 @@ fn forced_features_match_vanilla() {
     }
     let decorator = Decorator::new(&data, &block_data, vert, &order).unwrap();
     let mut names = vec![0i64; block_data.reg.state_count()];
-    type Terrain = ((i32, i32), Vec<Vec<u16>>);
-    let mut cache: Option<Terrain> = None;
+    type Around = ((i32, i32), Vec<ChunkData>);
+    let mut cache: Option<Around> = None;
     let mut current: Option<(i64, WorldNoise, SurfaceWorld, Carvers)> = None;
     let mut bad = Vec::new();
     let mut count = 0;
@@ -258,30 +303,17 @@ fn forced_features_match_vanilla() {
         }
         let (_, world, surface, carvers) = current.as_ref().unwrap();
         if cache.as_ref().map(|c| c.0) != Some((cx, cz)) {
-            let mut all = Vec::new();
-            for dz in -1..=1 {
-                for dx in -1..=1 {
-                    let (x, z) = (cx + dx, cz + dz);
-                    let mut blocks = vec![0u16; 384 * 256];
-                    NoiseChunk::new(world, x, z).fill(x, z, &mut blocks);
-                    surface.build_surface(world, &biomes, x, z, &mut blocks);
-                    carvers.carve_chunk(world, surface, &biomes, x, z, &mut blocks);
-                    all.push(blocks);
-                }
-            }
-            cache = Some(((cx, cz), all));
+            let terrain = Terrain {
+                data: &block_data,
+                world,
+                surface,
+                carvers,
+                biomes: &biomes,
+                min_y: vert.min_y,
+            };
+            cache = Some(((cx, cz), terrain.around(cx, cz)));
         }
-        let chunks: Vec<ChunkData> = cache
-            .as_ref()
-            .unwrap()
-            .1
-            .iter()
-            .enumerate()
-            .map(|(i, b)| {
-                let (dx, dz) = (i as i32 % 3 - 1, i as i32 / 3 - 1);
-                ChunkData::new(cx + dx, cz + dz, b.clone(), &block_data, vert.min_y)
-            })
-            .collect();
+        let chunks = cache.as_ref().unwrap().1.clone();
         let lookup = surface.biome_lookup(world, &biomes);
         let mut level = FeatureLevel::new(&block_data, vert, seed, 63, (cx, cz), chunks, lookup);
         let feature = match decorator.configured(&data, &block_data, id) {
@@ -307,7 +339,7 @@ fn forced_features_match_vanilla() {
             let mut out = String::new();
             for (ci, c) in chunks.iter().enumerate() {
                 let (dx, dz) = (ci as i32 % 3 - 1, ci as i32 / 3 - 1);
-                for (i, (b, a)) in before[ci].iter().zip(&c.blocks).enumerate() {
+                for (i, (b, a)) in before[ci].blocks.iter().zip(&c.blocks).enumerate() {
                     if b != a {
                         let y = (i >> 8) as i32 + vert.min_y;
                         let (bx, bz) = (
@@ -325,7 +357,7 @@ fn forced_features_match_vanilla() {
             continue;
         }
         let chunks = level.into_chunks();
-        let got: Vec<i64> = chunks
+        let mut got: Vec<i64> = chunks
             .iter()
             .map(|c| {
                 hashes(&block_data, &c.blocks, &mut names)
@@ -333,6 +365,7 @@ fn forced_features_match_vanilla() {
                     .fold(0i64, |a, h| a.wrapping_add(*h))
             })
             .collect();
+        got.extend(common::meta_hashes(&block_data, &chunks));
         if got != want {
             let diff: Vec<usize> = (0..want.len()).filter(|&i| got[i] != want[i]).collect();
             bad.push(format!("{id} seed {seed} chunk ({cx},{cz}): {diff:?}"));

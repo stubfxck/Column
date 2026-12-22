@@ -720,8 +720,8 @@ pub(super) fn updated(
     if data.is_air_state(state) {
         return state;
     }
-    // Залитый водой блок при любом изменении рядом ставит тик воды.
-    if get(data, state, "waterlogged") == Some("true") {
+    // Залитый водой блок при изменении рядом ставит тик воды.
+    if tree_shape::waterlogged_tick(view, state, pos, dir) {
         fluid::schedule_water(view, pos);
     }
     // Ответ `AIR` значит убрать блок: на его месте остается жидкость.
@@ -1097,7 +1097,7 @@ pub(super) fn updated(
         "vine" | "mossy_carpet" | "hanging_moss" | "potent_sulfur" | "pointed_dripstone"
         | "sulfur_spike" => {
             let next = offset(pos, dir);
-            tree_shape::update_shape(view, state, pos, dir, next, neighbour)
+            tree_shape::new_shape(view, state, pos, dir, next, neighbour)
         }
         // `LeavesBlock.updateShape`: расстояние до ствола пересчитывается тиком.
         _ if data.is_leaves(state) => {

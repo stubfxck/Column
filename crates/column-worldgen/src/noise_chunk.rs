@@ -971,6 +971,11 @@ impl<'a> NoiseChunk<'a> {
         self.aquifer_substance(Cx::point(x, y, z), 0.0)
     }
 
+    /// Ответ водоносного слоя на последний вопрос: помечать ли жидкость для постобработки.
+    pub fn schedules_fluid_update(&self) -> bool {
+        self.aquifer.should_schedule_fluid_update
+    }
+
     fn aquifer_substance(&mut self, cx: Cx, density: f64) -> Option<BlockId> {
         let world = self.world;
         let air = world.states.air;
@@ -1298,8 +1303,10 @@ impl<'a> NoiseChunk<'a> {
     // заполнение
 
     /// Повторяет `NoiseBasedChunkGenerator.doFill`. `out`: блоки чанка, индекс
-    /// `((y - min_y) << 8) | (z << 4) | x`; воздух 0.
-    pub fn fill(&mut self, chunk_x: i32, chunk_z: i32, out: &mut [BlockId]) {
+    /// `((y - min_y) << 8) | (z << 4) | x`; воздух 0. Возвращает номера клеток, помеченных для
+    /// постобработки: там жидкость на границе водоносных слоев еще должна растечься.
+    pub fn fill(&mut self, chunk_x: i32, chunk_z: i32, out: &mut [BlockId]) -> Vec<u32> {
+        let mut marks = Vec::new();
         let s = &self.world.settings;
         let min_y = s.min_y;
         let default_block = self.world.states.default_block;
@@ -1327,6 +1334,11 @@ impl<'a> NoiseChunk<'a> {
                                     | (((pos_z & 15) as usize) << 4)
                                     | (pos_x & 15) as usize;
                                 out[idx] = state;
+                                if self.aquifer.should_schedule_fluid_update
+                                    && self.world.states.is_fluid(state)
+                                {
+                                    marks.push(idx as u32);
+                                }
                             }
                         }
                     }
@@ -1335,6 +1347,7 @@ impl<'a> NoiseChunk<'a> {
             self.swap_slices();
         }
         self.stop_interpolation();
+        marks
     }
 }
 

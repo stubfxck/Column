@@ -5,12 +5,13 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::FRandom;
-use super::level::{BlockData, FeatureLevel, flag};
+use super::level::{BlockData, BlockView, FeatureLevel, flag};
 use super::providers::IntProvider;
 use super::state_provider::StateProvider;
 use super::survival::{DIRECTIONS, face_name};
 use crate::blocks::StateId;
 use crate::data::Result;
+use crate::fluid::Fluid;
 use crate::noise::NormalNoise;
 use crate::random::{LegacyRandom, Random, WorldgenRandom};
 
@@ -209,6 +210,13 @@ impl Geode {
                     if should_generate_crack && dist_crack >= crack_size && dist_shell < inner_air {
                         let air = level.data.state("minecraft:air").unwrap();
                         self.safe_set(level, pos, air);
+                        // жидкости рядом с трещиной получают тик и вытекают в нее
+                        for d in DIRECTIONS {
+                            let n = (x + d.0, y + d.1, z + d.2);
+                            if let Some(f) = Fluid::of(level.data, level.get(n.0, n.1, n.2)) {
+                                BlockView::schedule_fluid_tick(level, n.0, n.1, n.2, f.kind(), 0);
+                            }
+                        }
                     } else if dist_shell >= inner_air {
                         let s = self.filling.get(level, random, pos);
                         self.safe_set(level, pos, s);

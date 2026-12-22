@@ -21,6 +21,7 @@ use column_worldgen::service::{ChunkPos, ChunkService, ChunkStore, FullChunk};
 
 use crate::chunk::CachedChunk;
 use crate::connection::{Event, Joined, Outbox};
+use crate::placement;
 use crate::tracking::Tracker;
 use crate::world::VERTICAL;
 use crate::{Saved, Shared};
@@ -43,8 +44,49 @@ const AUTOSAVE_PER_TICK: usize = 16;
 /// Чанк, нужный хотя бы одному игроку.
 #[derive(Default)]
 struct Slot {
+    /// Сколько раз чанк нужен игрокам: сам или как сосед видимого.
     users: u32,
     chunk: Option<Arc<CachedChunk>>,
+}
+
+/// Чанки 3x3 вокруг `(x, z)`.
+fn around((x, z): ChunkPos) -> impl Iterator<Item = ChunkPos> {
+    (-1..=1).flat_map(move |dz| (-1..=1).map(move |dx| (x + dx, z + dz)))
+}
+
+/// Чанк построен окончательно: его постобработка прошла. Только такой виден клиенту.
+fn finished(slots: &FxHashMap<ChunkPos, Slot>, pos: ChunkPos) -> bool {
+    slots
+        .get(&pos)
+        .and_then(|s| s.chunk.as_ref())
+        .is_some_and(|c| !c.marked())
+}
+
+/// Можно ли тикать чанк: он достроен, и все соседи на месте.
+fn ticking(slots: &FxHashMap<ChunkPos, Slot>, pos: ChunkPos) -> bool {
+    finished(slots, pos) && around(pos).all(|p| slots.get(&p).is_some_and(|s| s.chunk.is_some()))
+}
+
+/// Видимый чанк держит и соседей: без них не пройти постобработку и тики.
+fn hold(slots: &mut FxHashMap<ChunkPos, Slot>, dirty: &mut Vec<ChunkPos>, pos: ChunkPos) {
+    for p in around(pos) {
+        let slot = slots.entry(p).or_default();
+        slot.users += 1;
+        if slot.users == 1 {
+            dirty.push(p);
+        }
+    }
+}
+
+fn unhold(slots: &mut FxHashMap<ChunkPos, Slot>, dirty: &mut Vec<ChunkPos>, pos: ChunkPos) {
+    for p in around(pos) {
+        if let Some(slot) = slots.get_mut(&p) {
+            slot.users -= 1;
+            if slot.users == 0 {
+                dirty.push(p);
+            }
+        }
+    }
 }
 
 struct Player {
@@ -98,6 +140,8 @@ pub struct Game<'a> {
     requested: HashSet<ChunkPos, FxBuild>,
     /// Чанки, у которых за тик изменилось число пользователей.
     dirty: Vec<ChunkPos>,
+    /// Чанки, которым, возможно, пора пройти постобработку.
+    unfinished: Vec<ChunkPos>,
     spawn: [f64; 3],
     game_time: i64,
     day_time: i64,
@@ -139,6 +183,7 @@ impl<'a> Game<'a> {
             shared,
             players: BTreeMap::new(),
             slots: HashMap::default(),
+            unfinished: Vec::new(),
             requested: HashSet::default(),
             dirty: Vec::new(),
             spawn: [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
@@ -235,6 +280,7 @@ impl<'a> Game<'a> {
         for chunk in service.poll() {
             self.chunk_ready(chunk);
         }
+        self.post_process(service);
         self.keep_world(service);
 
         let now = Instant::now();
@@ -310,8 +356,42 @@ impl<'a> Game<'a> {
         if slot.chunk.is_none() {
             slot.chunk = Some(Arc::new(CachedChunk::new(full)));
         }
-        for player in self.players.values_mut() {
-            player.tracker.chunk_ready(pos);
+        // этот чанк мог замкнуть окно соседа
+        self.unfinished.extend(around(pos));
+        if finished(&self.slots, pos) {
+            for player in self.players.values_mut() {
+                player.tracker.chunk_ready(pos);
+            }
+        }
+    }
+
+    /// Постобработка видимых чанков, чьи соседи уже построены (`ChunkMap.prepareTickingChunk`).
+    fn post_process(&mut self, service: &ChunkService) {
+        for pos in std::mem::take(&mut self.unfinished) {
+            let marked = self
+                .slots
+                .get(&pos)
+                .and_then(|s| s.chunk.as_ref())
+                .is_some_and(|c| c.marked());
+            if !marked || !self.players.values().any(|p| p.tracker.is_tracked(pos)) {
+                continue;
+            }
+            let data = &self.shared.world.blocks;
+            let random = &mut self.random;
+            // Окна еще нет: чанк вернется в список вместе с недостающим соседом.
+            let Some(((), edited)) = service.post_process(pos, |view, marks| {
+                for &mark in marks {
+                    placement::post_process(data, view, mark, random);
+                }
+            }) else {
+                continue;
+            };
+            self.publish(edited);
+            if finished(&self.slots, pos) {
+                for player in self.players.values_mut() {
+                    player.tracker.chunk_ready(pos);
+                }
+            }
         }
     }
 
@@ -333,22 +413,18 @@ impl<'a> Game<'a> {
         for (x, z) in change.forget {
             player.out.packet(play::forget_level_chunk(x, z));
         }
+        // сначала новые: общие соседи не должны выгрузиться и загрузиться снова
+        for &pos in &change.added {
+            hold(&mut self.slots, &mut self.dirty, pos);
+        }
         for pos in change.removed {
-            if let Some(slot) = self.slots.get_mut(&pos) {
-                slot.users -= 1;
-                if slot.users == 0 {
-                    self.dirty.push(pos);
-                }
-            }
+            unhold(&mut self.slots, &mut self.dirty, pos);
         }
         for pos in change.added {
-            let slot = self.slots.entry(pos).or_default();
-            slot.users += 1;
-            if slot.users == 1 {
-                self.dirty.push(pos);
-            }
-            if slot.chunk.is_some() {
+            if finished(&self.slots, pos) {
                 player.tracker.chunk_ready(pos);
+            } else {
+                self.unfinished.push(pos);
             }
         }
     }
@@ -504,12 +580,7 @@ impl<'a> Game<'a> {
             return;
         };
         for pos in player.tracker.tracked() {
-            if let Some(slot) = self.slots.get_mut(&pos) {
-                slot.users -= 1;
-                if slot.users == 0 {
-                    self.dirty.push(pos);
-                }
-            }
+            unhold(&mut self.slots, &mut self.dirty, pos);
         }
         self.shared
             .online

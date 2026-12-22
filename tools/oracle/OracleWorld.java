@@ -53,6 +53,9 @@ final class OracleWorld {
 
    record Gen(ProtoChunk chunk, BlockState[] afterSurface, BlockState[] afterCarvers, Oracle.Filled filled) {}
 
+   /** Отметки постобработки по чанкам из `generate`: их получают и восстановленные из снимка. */
+   private final java.util.Map<Long, it.unimi.dsi.fastutil.shorts.ShortList[]> marks = new java.util.HashMap<>();
+
    /** Загружает реестры и привязывает теги блоков (без них `replaceable` у карверов пуст). */
    static synchronized void boot() {
       if (booted) return;
@@ -198,6 +201,9 @@ final class OracleWorld {
          if (st.isAir()) continue;
          chunk.setBlockState(pos.set(cx * 16 + (i & 15), ns.minY() + (i >> 8), cz * 16 + ((i >> 4) & 15)), st, 0);
       }
+      for (int i : filled.marks()) {
+         chunk.markPosForPostProcessing(pos.set(cx * 16 + (i & 15), ns.minY() + (i >> 8), cz * 16 + ((i >> 4) & 15)));
+      }
       rs.surfaceSystem().buildSurface(rs, manager, settings.useLegacyRandomSource(), context, chunk, filled.chunk(), settings.surfaceRule(), null);
       var afterSurface = snapshot(chunk, cx, cz);
 
@@ -221,6 +227,12 @@ final class OracleWorld {
          }
       }
       chunk.setPersistedStatus(ChunkStatus.CARVERS);
+      var lists = chunk.getPostProcessing();
+      var copy = new it.unimi.dsi.fastutil.shorts.ShortList[lists.length];
+      for (int i = 0; i < lists.length; i++) {
+         if (lists[i] != null) copy[i] = new it.unimi.dsi.fastutil.shorts.ShortArrayList(lists[i]);
+      }
+      marks.put(ChunkPos.pack(cx, cz), copy);
       return new Gen(chunk, afterSurface, snapshot(chunk, cx, cz), filled);
    }
 
@@ -234,6 +246,12 @@ final class OracleWorld {
          chunk.setBlockState(pos.set(cx * 16 + (i & 15), ns.minY() + (i >> 8), cz * 16 + ((i >> 4) & 15)), states[i], 0);
       }
       chunk.setPersistedStatus(ChunkStatus.CARVERS);
+      var lists = marks.get(ChunkPos.pack(cx, cz));
+      if (lists != null) {
+         for (int i = 0; i < lists.length; i++) {
+            if (lists[i] != null) chunk.addPackedPostProcess(lists[i], i);
+         }
+      }
       return chunk;
    }
 

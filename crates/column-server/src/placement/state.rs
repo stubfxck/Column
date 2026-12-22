@@ -5,7 +5,7 @@ use column_worldgen::blocks::StateId;
 use column_worldgen::features::level::{BlockData, BlockView, flag};
 use column_worldgen::features::simple::mossy_updated_state;
 use column_worldgen::features::survival::{DIRECTIONS, face_name};
-use column_worldgen::features::tree::shape::{self as tree_shape, update_shape};
+use column_worldgen::features::tree::shape::{self as tree_shape, new_shape};
 use column_worldgen::random::Random;
 
 use super::update::{self, family, growth, survives, touches_water, tuned};
@@ -481,7 +481,7 @@ pub(super) fn state_for(
         "stair" | "weathering_copper_stair" => {
             state = toward(state, horizontal);
             state = set(data, state, "half", half(ctx.bottom_half()));
-            state = update_shape(view, state, pos, NORTH, offset(pos, NORTH), data.air);
+            state = new_shape(view, state, pos, NORTH, offset(pos, NORTH), data.air);
         }
         "slab" | "weathering_copper_slab" => {
             if same_block(data, replaced, block) {
@@ -529,7 +529,7 @@ pub(super) fn state_for(
             for d in [NORTH, EAST, SOUTH, WEST] {
                 let next = offset(pos, d);
                 let neighbour = at(view, next);
-                state = update_shape(view, state, pos, d, next, neighbour);
+                state = new_shape(view, state, pos, d, next, neighbour);
             }
         }
         "fence_gate" => {
@@ -667,7 +667,7 @@ pub(super) fn state_for(
         "chorus_plant" => state = chorus_connections(data, view, pos, state),
         "note" => state = tuned(data, view, state, pos),
         "potent_sulfur" => {
-            state = tree_shape::update_shape(view, state, pos, DOWN, below, at(view, below));
+            state = tree_shape::new_shape(view, state, pos, DOWN, below, at(view, below));
         }
         "pointed_dripstone" | "sulfur_spike" => state = speleothem(data, view, state, ctx)?,
         "crafter" => {

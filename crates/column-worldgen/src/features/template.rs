@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 use super::FRandom;
 use super::jset::Pos;
 use super::level::Heightmap;
-use super::level::{BlockData, FeatureLevel, flag};
+use super::level::{BlockData, BlockView, FeatureLevel, flag};
 use super::predicate::block_table;
 use super::tree::Bounds;
 use super::tree::shape::{update_from_neighbour_shapes, update_shape_at_edge};
@@ -1277,29 +1277,20 @@ impl<'p> PlaceSettings<'p> {
     }
 }
 
-/// `BlockState.getPostProcessPos`: у грибов это сам блок, у песка душ и магмы блок над ним.
-fn post_process_pos(level: &FeatureLevel, state: StateId, pos: Pos) -> Option<Pos> {
-    match level.data.reg.block_of(state).name.as_str() {
-        "minecraft:brown_mushroom" | "minecraft:red_mushroom" => Some(pos),
-        "minecraft:soul_sand" | "minecraft:magma_block" => Some((pos.0, pos.1 + 1, pos.2)),
-        _ => None,
-    }
-}
-
 /// `WorldGenRegion.setBlock`: запись и пометка позиции для постобработки.
 pub fn set_block(level: &mut FeatureLevel, pos: Pos, state: StateId, flags: i32) -> bool {
     let old = level.get(pos.0, pos.1, pos.2);
-    if !level.set(pos.0, pos.1, pos.2, state) {
+    let written = if flags & 16 == 0 {
+        level.set(pos.0, pos.1, pos.2, state)
+    } else {
+        level.set_unmarked(pos.0, pos.1, pos.2, state)
+    };
+    if !written {
         return false;
     }
     // `WorldGenRegion.setBlock`: блок без блок-сущности стирает прежнюю.
     if level.data.has(old, flag::BLOCK_ENTITY) && !level.data.has(state, flag::BLOCK_ENTITY) {
         level.remove_block_entity(pos);
-    }
-    if flags & 16 == 0
-        && let Some(p) = post_process_pos(level, state, pos)
-    {
-        level.mark_for_post_processing(p.0, p.1, p.2);
     }
     true
 }
@@ -1319,16 +1310,22 @@ fn fluid_at(level: &FeatureLevel, pos: Pos) -> Option<Fluid> {
     })
 }
 
-/// `LiquidBlockContainer.placeLiquid`: вода-источник заполняет блок с `waterlogged`.
+/// `LiquidBlockContainer.placeLiquid`: вода-источник заполняет блок с `waterlogged`. Двойная плита
+/// ее не берет, свеча и костер от нее гаснут.
 fn place_liquid(level: &mut FeatureLevel, pos: Pos, state: StateId, fluid: Fluid) {
     let data = level.data;
     let reg = &data.reg;
     if fluid.water
         && fluid.source
         && reg.property(state, "waterlogged") == Some("false")
-        && let Some(wet) = reg.with_property(state, "waterlogged", "true")
+        && reg.property(state, "type") != Some("double")
+        && let Some(mut wet) = reg.with_property(state, "waterlogged", "true")
     {
+        if reg.property(wet, "lit") == Some("true") {
+            wet = reg.with_property(wet, "lit", "false").unwrap_or(wet);
+        }
         set_block(level, pos, wet, 3);
+        BlockView::schedule_fluid_tick(level, pos.0, pos.1, pos.2, fluid::WATER, 5);
     }
 }
 

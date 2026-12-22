@@ -351,7 +351,8 @@ public class Oracle {
       }
    }
 
-   record Filled(net.minecraft.world.level.block.state.BlockState[] states, OracleChunk chunk) {}
+   /** `marks`: клетки, которые `doFill` помечает для постобработки, в порядке обхода. */
+   record Filled(net.minecraft.world.level.block.state.BlockState[] states, OracleChunk chunk, java.util.List<Integer> marks) {}
 
    /** Заполняет чанк блоками стадии noise ровно как `doFill`: индекс `((y - minY) << 8) | (z << 4) | x`. */
    static Filled fillChunk(RandomState rs, NoiseGeneratorSettings settings, net.minecraft.world.level.levelgen.Aquifer.FluidPicker picker, int chunkX, int chunkZ) {
@@ -370,6 +371,7 @@ public class Oracle {
       var states = new net.minecraft.world.level.block.state.BlockState[ns.height() * 256];
       var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
       java.util.Arrays.fill(states, air);
+      var marks = new ArrayList<Integer>();
       nc.initializeForFirstCellX();
       for (int cellX = 0; cellX < 16 / cellW; cellX++) {
          nc.advanceCellX(cellX);
@@ -387,7 +389,9 @@ public class Oracle {
                         nc.updateForZ(posZ, (double)zInCell / cellW);
                         var state = nc.state();
                         if (state == null) state = settings.defaultBlock();
-                        states[((posY - ns.minY()) << 8) | ((posZ & 15) << 4) | (posX & 15)] = state;
+                        int index = ((posY - ns.minY()) << 8) | ((posZ & 15) << 4) | (posX & 15);
+                        states[index] = state;
+                        if (nc.aquifer().shouldScheduleFluidUpdate() && !state.getFluidState().isEmpty()) marks.add(index);
                      }
                   }
                }
@@ -396,7 +400,7 @@ public class Oracle {
          nc.swapSlices();
       }
       nc.stopInterpolation();
-      return new Filled(states, nc);
+      return new Filled(states, nc, marks);
    }
 
    /** Хеш по 16-блочным секциям: сумма `hash(имя) * (индекс * 2 + 1) * K`. */
@@ -576,6 +580,7 @@ public class Oracle {
          ClickOracle.run(clicks, cases, false);
          ClickOracle.run(clicks.resolveSibling("block_ticks.txt"), cases, true);
          ClickOracle.runFluid(clicks.resolveSibling("fluid_ticks.txt"), cases);
+         ClickOracle.runPost(clicks.resolveSibling("post_process.txt"), cases);
          int random = Integer.parseInt(System.getenv().getOrDefault("RANDOM_CASES", String.valueOf(cases / 2)));
          ClickOracle.runRandom(clicks.resolveSibling("random_ticks.txt"), random);
          int trees = Integer.parseInt(System.getenv().getOrDefault("TREE_CASES", String.valueOf(cases / 50)));

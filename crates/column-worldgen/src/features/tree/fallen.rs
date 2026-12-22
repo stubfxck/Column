@@ -141,7 +141,7 @@ impl FallenTree {
                 .with_property(state, "axis", axis)
                 .unwrap_or(state);
         }
-        level.set(pos.0, pos.1, pos.2, state);
+        level.set_unmarked(pos.0, pos.1, pos.2, state);
         level.mark_above_for_post_processing(pos.0, pos.1, pos.2);
         pos
     }

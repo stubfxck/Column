@@ -759,6 +759,82 @@ final class ClickOracle {
       Files.writeString(file, out.toString());
    }
 
+   /**
+    * Постобработка отмеченной генерацией клетки ({@code LevelChunk.postProcessGeneration}): тик
+    * жидкости, затем у самой жидкости пузырьковый столб, а у блока обновление формы по соседям.
+    * Формат строк как у тиков жидкостей.
+    */
+   static void runPost(Path file, int cases) throws IOException {
+      OracleWorld.boot();
+      List<Block> palette = new ArrayList<>();
+      for (String name : FLUID_PALETTE) palette.add(block(name));
+      List<Block> marked = new ArrayList<>(palette);
+      for (String name : MARKED) marked.add(block(name));
+      noDrops();
+      MockLevel level = allocate(MockLevel.class);
+      defaults(level);
+      StringBuilder out = new StringBuilder("palette");
+      for (Block block : palette) out.append(' ').append(BuiltInRegistries.BLOCK.getKey(block));
+      out.append('\n');
+      BlockPos at = new BlockPos(0, Y, 0);
+      Map<String, Integer> errors = new TreeMap<>();
+      for (int n = 0; n < cases; n++) {
+         SplitMix random = new SplitMix(n);
+         Map<BlockPos, BlockState> start = neighbourhood(random, palette);
+         level.blocks = new HashMap<>(start);
+         for (var p : BlockPos.betweenClosed(-RADIUS, Y - RADIUS, -RADIUS, RADIUS, Y + RADIUS, RADIUS)) {
+            Block there = level.getBlockState(p).getBlock();
+            if (there instanceof LiquidBlock) level.blocks.put(p.immutable(), leveled(random, there));
+         }
+         level.blocks.put(at, markedCell(random, marked));
+         for (var p : level.blocks.keySet().stream().filter(p -> level.getBlockState(p).is(Blocks.COMPARATOR)).toList()) {
+            if (p.below().equals(at)) level.blocks.put(p, Blocks.STONE.defaultBlockState());
+            else level.blocks.put(p.below(), Blocks.STONE.defaultBlockState());
+         }
+         level.queues = setTicks(level, "blockTicks");
+         level.fluidQueues = setTicks(level, "fluidTicks");
+         level.mockRandom = RandomSource.create(n);
+         Map<BlockPos, BlockState> before = new HashMap<>(level.blocks);
+         try {
+            BlockState state = level.getBlockState(at);
+            var fluid = state.getFluidState();
+            if (!fluid.isEmpty()) fluid.tick(level, at, state);
+            if (state.getBlock() instanceof LiquidBlock) {
+               state.tick(level, at, level.getRandom());
+            } else {
+               BlockState updated = Block.updateFromNeighbourShapes(state, level, at);
+               if (updated != state) level.setBlock(at, updated, 276);
+            }
+         } catch (RuntimeException e) {
+            fail(errors, e);
+            continue;
+         }
+         out.append(n).append(' ').append(at.getX()).append(' ').append(at.getY()).append(' ').append(at.getZ()).append(" |");
+         changes(out, before, start);
+         out.append(" |");
+         changes(out, level.blocks, before);
+         ticks(out, level);
+      }
+      errors.forEach((what, count) -> System.out.println("не выполнено " + count + ": " + what));
+      Files.createDirectories(file.getParent());
+      Files.writeString(file, out.toString());
+   }
+
+   /** Что помечает генерация сверх жидкостей: соединяющиеся блоки построек, грибы и наросты. */
+   static final String[] MARKED = {
+      "nether_brick_fence", "spruce_fence", "dark_oak_fence", "pale_oak_fence", "acacia_fence", "birch_fence",
+      "jungle_fence", "brown_mushroom", "red_mushroom", "sculk_vein", "soul_fire",
+   };
+
+   /** Отмеченная клетка: чаще жидкость, иначе любое состояние блока из списка. */
+   static BlockState markedCell(SplitMix random, List<Block> marked) {
+      int roll = random.below(100);
+      if (roll < 30) return leveled(random, Blocks.WATER);
+      if (roll < 45) return leveled(random, Blocks.LAVA);
+      var states = marked.get(random.below(marked.size())).getStateDefinition().getPossibleStates();
+      return states.get(random.below(states.size()));
+   }
+
    /** Клетка, которой тикнет жидкость: вода, лава или залитый блок. */
    static BlockState ticked(SplitMix random, List<Block> palette) {
       int roll = random.below(100);

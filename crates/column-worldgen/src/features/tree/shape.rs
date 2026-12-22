@@ -4,8 +4,9 @@ use super::Bounds;
 use crate::blocks::StateId;
 use crate::features::FRandom;
 use crate::features::jset::Pos;
-use crate::features::level::{BlockView, FeatureLevel};
+use crate::features::level::{BlockView, FeatureLevel, flag};
 use crate::features::survival;
+use crate::fluid::{self, Fluid};
 
 /// Грани формы в порядке `DiscreteVoxelShape.forAllFaces`: (направление к соседу, позиция клетки).
 fn for_all_faces(shape: &[bool], size: (i32, i32, i32), mut f: impl FnMut((i32, i32, i32), Pos)) {
@@ -111,9 +112,23 @@ pub fn update_from_neighbour_shapes(
     new_state
 }
 
-/// `BlockState.updateShape` для блоков, чье поведение влияет на результат рядом с деревьями.
-/// Остальные блоки возвращают состояние без изменений.
+/// `BlockState.updateShape` генерации: новая форма и тики, что ваниль ставит по пути.
 pub fn update_shape(
+    level: &mut impl BlockView,
+    state: StateId,
+    pos: Pos,
+    dir: (i32, i32, i32),
+    npos: Pos,
+    nstate: StateId,
+) -> StateId {
+    shape_ticks(level, state, pos, dir, nstate);
+    new_shape(level, state, pos, dir, npos, nstate)
+}
+
+/// Только форма для блоков, чье поведение влияет на результат рядом с деревьями; остальные
+/// возвращают состояние без изменений. Нужна серверу: тики у него свои, а при выборе состояния
+/// для установки ваниль их не ставит.
+pub fn new_shape(
     level: &mut impl BlockView,
     state: StateId,
     pos: Pos,
@@ -230,6 +245,230 @@ pub fn update_shape(
         _ => crate::features::block_shape::update_shape(level, state, kind, pos, dir, nstate)
             .unwrap_or(state),
     }
+}
+
+/// Тики, которые `updateShape` ванили ставит помимо новой формы: вода залитых блоков, падение,
+/// растение без опоры, сохнущий коралл. Задержки нужны живому миру, генерация их не запоминает.
+fn shape_ticks(
+    level: &mut impl BlockView,
+    state: StateId,
+    pos: Pos,
+    dir: (i32, i32, i32),
+    nstate: StateId,
+) {
+    liquid_ticks(level, state, pos, dir, nstate);
+    if water_tick(level, state, pos, dir, nstate) {
+        level.schedule_fluid_tick(pos.0, pos.1, pos.2, fluid::WATER, 5);
+    }
+    if let Some(delay) = block_tick(level, state, pos, dir, nstate) {
+        let block = level.data().reg.block_index_of(state);
+        level.schedule_block_tick(pos.0, pos.1, pos.2, block, delay);
+    }
+}
+
+/// `LiquidBlock.updateShape`: у источника жидкость потечет, а над песком душ и магмой вода
+/// станет пузырьковым столбом.
+fn liquid_ticks(
+    level: &mut impl BlockView,
+    state: StateId,
+    pos: Pos,
+    dir: (i32, i32, i32),
+    nstate: StateId,
+) {
+    let data = level.data();
+    if data.reg.block_of(state).kind != "minecraft:liquid" {
+        return;
+    }
+    let Some(fluid) = Fluid::of(data, state) else {
+        return;
+    };
+    let source_near = data.has(nstate, flag::SOURCE);
+    let column = ["push_up", "drag_down"].into_iter().any(|side| {
+        let tag = format!("minecraft:enables_bubble_column_{side}");
+        data.tag(&tag).is_ok_and(|t| t[nstate as usize])
+    });
+    let block = data.reg.block_index_of(state);
+    if fluid.source || source_near {
+        let delay = if fluid.lava { 30 } else { 5 };
+        level.schedule_fluid_tick(pos.0, pos.1, pos.2, fluid.kind(), delay);
+    }
+    if dir == (0, -1, 0) && !fluid.lava && fluid.source && column {
+        level.schedule_block_tick(pos.0, pos.1, pos.2, block, 20);
+    }
+}
+
+fn water_tick(
+    level: &impl BlockView,
+    state: StateId,
+    pos: Pos,
+    dir: (i32, i32, i32),
+    nstate: StateId,
+) -> bool {
+    let data = level.data();
+    let kind = data.reg.block_of(state).kind.as_str();
+    let survives = || survival::can_survive(level, state, pos.0, pos.1, pos.2);
+    match kind {
+        "minecraft:bubble_column" => true,
+        "minecraft:seagrass" => survives(),
+        // голова или стебель, что сейчас превратятся друг в друга, тик не ставят
+        "minecraft:kelp" | "minecraft:kelp_plant" => {
+            growing_plant(level, state, pos, dir, nstate).is_some_and(|plant| !plant.turns)
+        }
+        _ => waterlogged_tick(level, state, pos, dir),
+    }
+}
+
+/// Ставит ли залитый блок тик воды: виды, что без опоры отвечают воздухом раньше, его не ставят.
+pub fn waterlogged_tick(
+    level: &impl BlockView,
+    state: StateId,
+    pos: Pos,
+    dir: (i32, i32, i32),
+) -> bool {
+    let data = level.data();
+    if data.reg.property(state, "waterlogged") != Some("true") {
+        return false;
+    }
+    let survives = || survival::can_survive(level, state, pos.0, pos.1, pos.2);
+    match data.reg.block_of(state).kind.as_str() {
+        "minecraft:big_dripleaf" => dir != (0, -1, 0) || survives(),
+        "minecraft:hanging_roots" => dir != (0, 1, 0) || survives(),
+        "minecraft:sea_pickle" => survives(),
+        "minecraft:coral_fan" | "minecraft:coral_plant" => {
+            dir != (0, -1, 0) || holds(level, pos, (0, -1, 0))
+        }
+        "minecraft:ladder" | "minecraft:coral_wall_fan" => holds_behind(level, state, pos, dir),
+        _ => true,
+    }
+}
+
+fn block_tick(
+    level: &mut impl BlockView,
+    state: StateId,
+    pos: Pos,
+    dir: (i32, i32, i32),
+    nstate: StateId,
+) -> Option<i32> {
+    use crate::features::level::flag;
+    let data = level.data();
+    let kind = data.reg.block_of(state).kind.as_str();
+    let survives = || survival::can_survive(level, state, pos.0, pos.1, pos.2);
+    let beside = |d: (i32, i32, i32)| level.get(pos.0 + d.0, pos.1 + d.1, pos.2 + d.2);
+    let in_tag = |of: StateId, name: &str| data.tag(name).is_ok_and(|t| t[of as usize]);
+    // есть ли вода в соседней клетке
+    let wet = || {
+        survival::DIRECTIONS
+            .into_iter()
+            .any(|d| data.has(beside(d), flag::WATER))
+    };
+    let dies = match kind {
+        "minecraft:colored_falling"
+        | "minecraft:sand"
+        | "minecraft:concrete_powder"
+        | "minecraft:anvil"
+        | "minecraft:dragon_egg"
+        | "minecraft:brushable" => return Some(2),
+        "minecraft:scaffolding" | "minecraft:creaking_heart" => return Some(1),
+        "minecraft:cactus" | "minecraft:sugar_cane" | "minecraft:bamboo_stalk" => {
+            return (!survives()).then_some(1);
+        }
+        "minecraft:big_dripleaf_stem" => return (dir.1 != 0 && !survives()).then_some(1),
+        "minecraft:dirt_path" | "minecraft:farmland" => {
+            let above = beside((0, 1, 0));
+            let kept = !data.has(above, flag::SOLID)
+                || if kind == "minecraft:farmland" {
+                    in_tag(above, "minecraft:maintains_farmland")
+                } else {
+                    data.reg.block_of(above).kind == "minecraft:fence_gate"
+                };
+            return (dir == (0, 1, 0) && !kept).then_some(1);
+        }
+        "minecraft:bubble_column" => {
+            let below = beside((0, -1, 0));
+            let same = |of: StateId| data.reg.block_of(of).kind == kind;
+            let stands = same(below)
+                || in_tag(below, "minecraft:enables_bubble_column_drag_down")
+                || in_tag(below, "minecraft:enables_bubble_column_push_up");
+            let water_source = Fluid::of(data, nstate).is_some_and(|f| f.source && !f.lava)
+                && data.reg.block_of(nstate).kind == "minecraft:liquid";
+            let spreads = dir == (0, 1, 0) && !same(nstate) && water_source;
+            return (!stands || dir == (0, -1, 0) || spreads).then_some(5);
+        }
+        "minecraft:coral" => !wet(),
+        "minecraft:coral_fan" | "minecraft:coral_plant" => {
+            let breaks = dir == (0, -1, 0) && !holds(level, pos, (0, -1, 0));
+            !breaks && data.reg.property(state, "waterlogged") != Some("true") && !wet()
+        }
+        "minecraft:coral_wall_fan" => {
+            holds_behind(level, state, pos, dir)
+                && data.reg.property(state, "waterlogged") != Some("true")
+                && !wet()
+        }
+        _ => {
+            return growing_plant(level, state, pos, dir, nstate)
+                .filter(|plant| plant.falls)
+                .map(|_| 1);
+        }
+    };
+    dies.then(|| 60 + level.level_random(40))
+}
+
+/// Опорная грань соседа со стороны `side`.
+fn holds(level: &impl BlockView, pos: Pos, side: (i32, i32, i32)) -> bool {
+    let next = level.get(pos.0 + side.0, pos.1 + side.1, pos.2 + side.2);
+    let face = (-side.0, -side.1, -side.2);
+    level
+        .data()
+        .has(next, crate::features::level::flag::sturdy_face(face))
+}
+
+/// Настенный блок остается на месте: изменение пришло не от опоры или опора прочная.
+fn holds_behind(level: &impl BlockView, state: StateId, pos: Pos, dir: (i32, i32, i32)) -> bool {
+    let facing = level.data().reg.property(state, "facing");
+    let behind = survival::DIRECTIONS
+        .into_iter()
+        .find(|&d| Some(survival::face_name(d)) == facing)
+        .map_or((0, 0, 0), |(x, y, z)| (-x, -y, -z));
+    dir != behind || holds(level, pos, behind)
+}
+
+struct GrowingPlant {
+    /// Без опоры растение ломается тиком.
+    falls: bool,
+    /// Голова и стебель превращаются друг в друга, дальше правила не идут.
+    turns: bool,
+}
+
+/// `GrowingPlantHeadBlock` и `GrowingPlantBodyBlock`: ламинария и лозы.
+fn growing_plant(
+    level: &impl BlockView,
+    state: StateId,
+    pos: Pos,
+    dir: (i32, i32, i32),
+    nstate: StateId,
+) -> Option<GrowingPlant> {
+    let data = level.data();
+    let kind = data.reg.block_of(state).kind.as_str();
+    let family = kind.trim_end_matches("_plant");
+    let up = match family {
+        "minecraft:kelp" | "minecraft:twisting_vines" => 1,
+        "minecraft:weeping_vines" | "minecraft:cave_vines" => -1,
+        _ => return None,
+    };
+    let head = family == kind;
+    let same = |of: StateId| data.reg.block_of(of).kind.trim_end_matches("_plant") == family;
+    let (ahead, behind) = ((0, up, 0), (0, -up, 0));
+    let support = level.get(pos.0, pos.1 - up, pos.2);
+    let magma = family == "minecraft:kelp" && data.reg.block_of(support).kind == "minecraft:magma";
+    let stands = !magma && (same(support) || holds(level, pos, behind));
+    let falls = dir == behind && !stands;
+    let turns = if head {
+        (dir == behind && stands && same(level.get(pos.0, pos.1 + up, pos.2)))
+            || (dir == ahead && same(nstate))
+    } else {
+        dir == ahead && !same(nstate)
+    };
+    Some(GrowingPlant { falls, turns })
 }
 
 /// `PotentSulfurBlock.validBlockState`: состояние по воде сверху и блоку снизу.

@@ -135,6 +135,8 @@ pub struct BlockData {
     day: DayCycle,
     water_block: u32,
     lava_block: u32,
+    /// Блоки, что ждут постобработки после генерации, и сдвиг пометки по высоте.
+    post_process: [(u32, i32); 4],
     pub air: StateId,
     pub bedrock: StateId,
 }
@@ -187,10 +189,24 @@ impl BlockData {
             .collect();
         let weathering = parse_weathering(&data.derived("weathering")?, &reg)?;
         let day = DayCycle::parse(&data.derived("day_cycle")?)?;
+        // `postProcess` в `Blocks`: у грибов это сам блок, у песка душ и магмы блок над ним
+        let marked = |name: &str, up: i32| -> Result<(u32, i32)> {
+            Ok((
+                reg.block_index(name).ok_or_else(|| format!("нет {name}"))?,
+                up,
+            ))
+        };
+        let post_process = [
+            marked("minecraft:brown_mushroom", 0)?,
+            marked("minecraft:red_mushroom", 0)?,
+            marked("minecraft:soul_sand", 1)?,
+            marked("minecraft:magma_block", 1)?,
+        ];
         let mut loaded = Self {
             leaf_distance: Vec::new(),
             weathering,
             day,
+            post_process,
             water_block: reg.block_index("minecraft:water").ok_or("нет water")?,
             lava_block: reg.block_index("minecraft:lava").ok_or("нет lava")?,
             bedrock: reg
@@ -486,6 +502,14 @@ impl ChunkData {
         }
     }
 
+    /// Отметки стадий шума, поверхности и карверов: номера клеток в массиве блоков чанка.
+    pub fn mark_cells(&mut self, cells: &[u32]) {
+        for &i in cells {
+            let packed = (i & 15) | ((i >> 8 & 15) << 4) | ((i >> 4 & 15) << 8);
+            self.post_process[(i >> 12) as usize].push(packed as u16);
+        }
+    }
+
     /// Секции (от низа мира), где есть блоки со случайным тиком.
     pub fn ticking_sections(&self) -> impl Iterator<Item = usize> + '_ {
         self.random
@@ -593,6 +617,10 @@ pub trait BlockView {
     fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, block: u32, delay: i32);
     /// `scheduleTick` жидкости: тип из [`crate::fluid`], очередь своя.
     fn schedule_fluid_tick(&mut self, x: i32, y: i32, z: i32, fluid: u32, delay: i32);
+    /// `level.getRandom().nextInt(bound)` для правил блоков в генерации.
+    fn level_random(&mut self, _bound: i32) -> i32 {
+        0
+    }
     /// `levelEvent`: звук и частицы у клетки. Вне сервера их некому показывать.
     fn level_event(&mut self, _pos: (i32, i32, i32), _event: i32, _data: i32) {}
     /// Время суток по часам мира; по нему меняются скрипучие сердца.
@@ -630,6 +658,10 @@ impl BlockView for FeatureLevel<'_> {
 
     fn day_time(&self) -> i64 {
         self.live.as_ref().map_or(0, |live| live.day_time)
+    }
+
+    fn level_random(&mut self, bound: i32) -> i32 {
+        self.region_random.next_int_bounded(bound)
     }
 
     fn level_event(&mut self, pos: (i32, i32, i32), event: i32, data: i32) {
@@ -802,7 +834,7 @@ impl<'a> FeatureLevel<'a> {
         state: StateId,
     ) -> bool {
         let changed = self.get(pos.0, pos.1, pos.2) != state;
-        let ok = self.set(pos.0, pos.1, pos.2, state);
+        let ok = self.set_unmarked(pos.0, pos.1, pos.2, state);
         if ok
             && changed
             && let Some(live) = &self.live
@@ -910,8 +942,24 @@ impl<'a> FeatureLevel<'a> {
         c.blocks[(local << 8) | ((z & 15) << 4) as usize | (x & 15) as usize]
     }
 
-    /// Запись через чанк: карты высот "живых" типов пересчитаются при обращении.
+    /// `WorldGenRegion.setBlock` без флага 16: запись с пометкой постобработки. Живому миру
+    /// пометки не нужны.
     pub fn set(&mut self, x: i32, y: i32, z: i32, state: StateId) -> bool {
+        if !self.set_unmarked(x, y, z, state) {
+            return false;
+        }
+        if self.live.is_none() {
+            let block = self.data.reg.block_index_of(state);
+            if let Some(&(_, up)) = self.data.post_process.iter().find(|&&(b, _)| b == block) {
+                self.mark_for_post_processing(x, y + up, z);
+            }
+        }
+        true
+    }
+
+    /// Запись через чанк без пометки (деревья пишут с флагом 16, руда мимо `setBlock`): карты
+    /// высот "живых" типов пересчитаются при обращении.
+    pub fn set_unmarked(&mut self, x: i32, y: i32, z: i32, state: StateId) -> bool {
         if !self.can_write(x, z) {
             return false;
         }

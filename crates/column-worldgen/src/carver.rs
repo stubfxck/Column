@@ -282,7 +282,7 @@ impl Carvers {
         chunk_x: i32,
         chunk_z: i32,
         blocks: &mut [BlockId],
-    ) {
+    ) -> Vec<u32> {
         let lookup = surface.biome_lookup(world, biomes);
         let mut run = Run::new(surface, world, lookup, chunk_x, chunk_z, blocks);
         let mut aquifer = NoiseChunk::new(world, chunk_x, chunk_z);
@@ -325,6 +325,7 @@ impl Carvers {
                 }
             }
         }
+        run.marks
     }
 }
 
@@ -500,10 +501,18 @@ impl Work<'_, '_> {
             return false;
         };
         self.run.set_block(x, y, z, new_state);
+        // Ваниль спрашивает водоносный слой и тогда, когда лаву дал уровень лавы: там остается
+        // ответ прошлого блока.
+        if self.aquifer.schedules_fluid_update() && self.run.is_fluid(new_state) {
+            self.run.mark(x, y, z);
+        }
         if *has_grass && self.run.get_block(x, y - 1, z) == c.dirt {
             let under_fluid = self.run.is_fluid(new_state);
             if let Some(top) = self.run.top_material(x, y - 1, z, under_fluid) {
                 self.run.set_block(x, y - 1, z, top);
+                if self.run.is_fluid(top) {
+                    self.run.mark(x, y - 1, z);
+                }
             }
         }
         true

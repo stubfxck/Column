@@ -512,7 +512,7 @@ impl SurfaceWorld {
     }
 
     /// Строит поверхность чанка. `blocks`: результат стадии noise
-    /// (индекс `((y - min_y) << 8) | (z << 4) | x`).
+    /// (индекс `((y - min_y) << 8) | (z << 4) | x`). Возвращает клетки, помеченные для постобработки.
     pub fn build_surface(
         &self,
         world: &WorldNoise,
@@ -520,11 +520,12 @@ impl SurfaceWorld {
         chunk_x: i32,
         chunk_z: i32,
         blocks: &mut [BlockId],
-    ) {
+    ) -> Vec<u32> {
         let sampler = ClimateSampler::new(&world.graph, &world.noises, world.router);
         let lookup = BiomeLookup::new(sampler, biomes, &world.biome_store, self.seed);
         let mut run = Run::new(self, world, lookup, chunk_x, chunk_z, blocks);
         run.build();
+        run.marks
     }
 }
 
@@ -535,6 +536,8 @@ pub(crate) struct Run<'a> {
     world: &'a WorldNoise,
     biomes: BiomeLookup<'a>,
     blocks: &'a mut [BlockId],
+    /// Клетки, помеченные для постобработки, в порядке отметок.
+    pub(crate) marks: Vec<u32>,
     /// `getFirstAvailable` карты высот WORLD_SURFACE_WG для каждой колонки.
     heights: [i32; 256],
     chunk_x: i32,
@@ -607,6 +610,7 @@ impl<'a> Run<'a> {
             world,
             biomes,
             blocks,
+            marks: Vec::new(),
             heights,
             chunk_x,
             chunk_z,
@@ -674,6 +678,14 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// Отметка клетки для постобработки.
+    pub(crate) fn mark(&mut self, x: i32, y: i32, z: i32) {
+        if self.inside(y) {
+            let i = self.index(x, y, z);
+            self.marks.push(i as u32);
+        }
+    }
+
     pub(crate) fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockId) {
         if !self.inside(y) {
             return;
@@ -737,6 +749,9 @@ impl<'a> Run<'a> {
                         if old == sw.default_block {
                             if let Some(state) = self.apply_rule(&sw.rule) {
                                 self.set_block(bx, y, bz, state);
+                                if self.is_fluid(state) {
+                                    self.mark(bx, y, bz);
+                                }
                             }
                         }
                     }

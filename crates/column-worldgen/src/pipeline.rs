@@ -91,12 +91,21 @@ impl<'a> Pipeline<'a> {
         if let (Some((world, _)), Some(generator)) = (self.structures, generator) {
             noise = noise.with_beardifier(world.beardifier(generator, x, z));
         }
-        noise.fill(x, z, &mut blocks);
-        self.surface
-            .build_surface(self.world, self.biomes, x, z, &mut blocks);
-        self.carvers
-            .carve_chunk(self.world, self.surface, self.biomes, x, z, &mut blocks);
+        let mut marks = noise.fill(x, z, &mut blocks);
+        marks.extend(
+            self.surface
+                .build_surface(self.world, self.biomes, x, z, &mut blocks),
+        );
+        marks.extend(self.carvers.carve_chunk(
+            self.world,
+            self.surface,
+            self.biomes,
+            x,
+            z,
+            &mut blocks,
+        ));
         let mut chunk = ChunkData::new(x, z, blocks, self.blocks, self.vert.min_y);
+        chunk.mark_cells(&marks);
         chunk.biomes = self.chunk_biomes(x, z);
         self.timing
             .pre_features

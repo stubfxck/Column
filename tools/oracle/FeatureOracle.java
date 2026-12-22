@@ -55,6 +55,37 @@ final class FeatureOracle {
    }
 
    /** Хеш секций по полным состояниям (имя и свойства). */
+   /**
+    * Дописывает к `hashes` с места `at` хеши отметок постобработки, тиков блоков и тиков жидкостей
+    * чанков 3x3 вокруг центра: важны и состав, и порядок.
+    */
+   static void metaHashes(Region region, int cx, int cz, long[] hashes, int at) {
+      int n = 0;
+      for (int dz = -1; dz <= 1; dz++) {
+         for (int dx = -1; dx <= 1; dx++, n++) {
+            var chunk = region.chunk(cx + dx, cz + dz);
+            long marks = 0;
+            var lists = chunk.getPostProcessing();
+            for (int s = 0; s < lists.length; s++) {
+               if (lists[s] == null) continue;
+               for (short packed : lists[s]) marks = marks * 1000003L + (((long)s << 16) | (packed & 0xffff)) + 1;
+            }
+            var ticks = chunk.getTicksForSerialization(0);
+            long blocks = 0;
+            for (var t : ticks.blocks()) blocks = blocks * 1000003L + tickHash(t.pos(), BuiltInRegistries.BLOCK.getKey(t.type()).toString());
+            long fluids = 0;
+            for (var t : ticks.fluids()) fluids = fluids * 1000003L + tickHash(t.pos(), BuiltInRegistries.FLUID.getKey(t.type()).toString());
+            hashes[at + n] = marks;
+            hashes[at + 9 + n] = blocks;
+            hashes[at + 18 + n] = fluids;
+         }
+      }
+   }
+
+   private static long tickHash(BlockPos pos, String type) {
+      return (((long)pos.getX() * 1000003L + pos.getY()) * 1000003L + pos.getZ()) * 1000003L + type.hashCode();
+   }
+
    static long[] hashSectionsFull(ProtoChunk chunk, int minY, int height) {
       long[] hashes = new long[height / 16];
       BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
@@ -135,6 +166,11 @@ final class FeatureOracle {
                   target.setBlockEntityNbt(nbt);
                } else if (old != null && old.hasBlockEntity()) {
                   target.removeBlockEntity(p);
+               }
+               // Грибы, песок душ и магма ждут постобработки, если запись не с флагом 16.
+               if (((Integer)a[2] & 16) == 0) {
+                  var mark = ((BlockState)a[1]).getPostProcessPos((WorldGenLevel)proxy, p);
+                  if (mark != null) target.markPosForPostProcessing(mark);
                }
                return true;
             }
@@ -467,7 +503,7 @@ final class FeatureOracle {
             }
             try { java.nio.file.Files.writeString(Path.of(System.getenv("DUMP_OUT")), sb.toString()); } catch (java.io.IOException ex) { throw new RuntimeException(ex); }
          }
-         long[] hashes = new long[9];
+         long[] hashes = new long[9 + 27];
          int n = 0;
          for (int dz = -1; dz <= 1; dz++) {
             for (int dx = -1; dx <= 1; dx++) {
@@ -476,6 +512,7 @@ final class FeatureOracle {
                hashes[n++] = sum;
             }
          }
+         metaHashes(region, cx, cz, hashes, 9);
          emit.accept("forced " + w.seed + " " + cx + " " + cz + " " + salt + " " + e.getKey(), hashes);
          salt++;
       }
@@ -553,7 +590,8 @@ final class FeatureOracle {
                   }
                   java.nio.file.Files.writeString(Path.of(System.getenv("DUMP_OUT")), sb.toString());
                }
-               long[] hashes = new long[9 + 24];
+               long[] hashes = new long[9 + 24 + 27];
+               metaHashes(region, cx, cz, hashes, 9 + 24);
                int n = 0;
                for (int dz = -1; dz <= 1; dz++) {
                   for (int dx = -1; dx <= 1; dx++) {

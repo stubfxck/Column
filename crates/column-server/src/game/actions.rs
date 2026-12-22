@@ -12,7 +12,7 @@ use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::random::{Random, XoroshiroRandom};
 use column_worldgen::service::{ChunkPos, ChunkService, Edited};
 
-use super::{Game, Player};
+use super::{Game, Player, ticking};
 use crate::chunk::CachedChunk;
 use crate::placement::{self, Effect, Pos};
 use crate::world::VERTICAL;
@@ -186,6 +186,7 @@ impl Game<'_> {
             centers
                 .iter()
                 .any(|&(cx, cz)| (x - cx).abs().max((z - cz).abs()) <= range)
+                && ticking(&self.slots, (x, z))
         });
         // подряд идущие тики одного чанка выполняются одной правкой
         for batch in due.chunk_by(|a, b| chunk_of_block(a.0) == chunk_of_block(b.0)) {
@@ -218,6 +219,7 @@ impl Game<'_> {
             centers
                 .iter()
                 .any(|&(cx, cz)| (x - cx).abs().max((z - cz).abs()) <= range)
+                && ticking(&self.slots, (x, z))
         });
         for batch in due.chunk_by(|a, b| chunk_of_block(a.0) == chunk_of_block(b.0)) {
             let data = &self.shared.world.blocks;
@@ -247,6 +249,7 @@ impl Game<'_> {
             .collect();
         chunks.sort_unstable();
         chunks.dedup();
+        chunks.retain(|&pos| ticking(&self.slots, pos));
         if speed == 0 || chunks.is_empty() {
             return;
         }
@@ -309,7 +312,7 @@ impl Game<'_> {
     }
 
     /// Рассылает изменения тем, кто видит чанки, и обновляет кадры чанков.
-    fn publish(&mut self, edited: Edited) {
+    pub(super) fn publish(&mut self, edited: Edited) {
         for full in edited.chunks {
             if let Some(slot) = self.slots.get_mut(&full.pos)
                 && slot.chunk.is_some()

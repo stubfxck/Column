@@ -10,6 +10,7 @@ use super::state_provider::StateProvider;
 use super::survival;
 use crate::blocks::StateId;
 use crate::data::Result;
+use crate::fluid::Fluid;
 use crate::random::Random;
 
 type Pos = (i32, i32, i32);
@@ -174,13 +175,21 @@ fn place_mossy_carpet(level: &mut FeatureLevel, pos: Pos) {
 #[derive(Debug)]
 pub struct SimpleBlock {
     provider: StateProvider,
+    schedule_tick: bool,
 }
 
 impl SimpleBlock {
     pub fn parse(data: &BlockData, config: &Value) -> Result<Self> {
         let provider = StateProvider::parse(data, field(config, "to_place")?)?;
         check_supported(data, &provider)?;
-        Ok(Self { provider })
+        let schedule_tick = config
+            .get("schedule_tick")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        Ok(Self {
+            provider,
+            schedule_tick,
+        })
     }
 
     pub fn place(&self, level: &mut FeatureLevel, random: &mut FRandom, pos: Pos) -> bool {
@@ -199,6 +208,11 @@ impl SimpleBlock {
             place_mossy_carpet(level, pos);
         } else {
             level.set(pos.0, pos.1, pos.2, state);
+        }
+        if self.schedule_tick {
+            let placed = level.get(pos.0, pos.1, pos.2);
+            let block = level.data.reg.block_index_of(placed);
+            BlockView::schedule_block_tick(level, pos.0, pos.1, pos.2, block, 1);
         }
         true
     }
@@ -340,6 +354,9 @@ impl Spring {
             .count() as i32;
         if rocks == self.rock_count && holes == self.hole_count {
             level.set(x, y, z, self.state);
+            if let Some(f) = Fluid::of(level.data, self.state) {
+                BlockView::schedule_fluid_tick(level, x, y, z, f.kind(), 0);
+            }
             return true;
         }
         false

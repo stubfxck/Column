@@ -17,7 +17,8 @@ use column_worldgen::fluid::{self, Fluid};
 use column_worldgen::random::{LegacyRandom, XoroshiroRandom};
 
 use super::{
-    Click, Pos, block_items, dig, fluid_tick, grow_tree, random_tick, shape_rules, tick, use_on,
+    Click, Pos, at, block_items, dig, fluid_tick, grow_tree, post_process, random_tick,
+    shape_rules, tick, use_on,
 };
 
 const Y: i32 = 64;
@@ -473,14 +474,39 @@ fn random_ticks_match_vanilla() {
 
 #[test]
 fn fluid_ticks_match_vanilla() {
+    check_cells(
+        ["FLUIDS", "fluid_ticks.txt", "FLUID_CASE"],
+        "тик жидкости",
+        |data, view, pos, random| {
+            let kind = Fluid::of(data, at(view, pos)).unwrap().kind();
+            fluid_tick(data, view, pos, kind, random);
+        },
+    );
+}
+
+#[test]
+fn post_processing_matches_vanilla() {
+    check_cells(
+        ["POSTS", "post_process.txt", "POST_CASE"],
+        "постобработка",
+        |data, view, pos, random| post_process(data, view, pos, random),
+    );
+}
+
+/// Действие над одной клеткой случайной окрестности. Строки эталона
+/// `случай x y z | клетки поверх окрестности | изменения | тики`.
+fn check_cells(
+    [env, file, case_env]: [&str; 3],
+    what: &str,
+    act: impl Fn(&BlockData, &mut Patch, Pos, &mut LegacyRandom),
+) {
     let Some((_, data)) = vanilla_data() else {
         return;
     };
-    let (palette, lines) = golden(&data, "FLUIDS", "fluid_ticks.txt");
-    let filter = std::env::var("FLUID_CASE").ok();
+    let (palette, lines) = golden(&data, env, file);
+    let filter = std::env::var(case_env).ok();
     let (mut checked, mut failures) = (0, Vec::new());
     for line in lines.lines() {
-        // `случай x y z | клетки поверх окрестности | изменения | тики`
         let parts: Vec<&str> = line.split(" |").collect();
         let [head, cells, changes, ticks] = parts[..] else {
             panic!("строка эталона: {line}");
@@ -502,13 +528,11 @@ fn fluid_ticks_match_vanilla() {
             day_time: 0,
             light: None,
         };
-        let kind = Fluid::of(&data, start[&pos]).unwrap().kind();
-        let random = &mut LegacyRandom::new(case);
-        fluid_tick(&data, &mut view, pos, kind, random);
+        act(&data, &mut view, pos, &mut LegacyRandom::new(case));
         checked += 1;
         if let Some(wrong) = difference(&data, &start, &view, changes, ticks) {
             let at = data.reg.format_state(start[&pos]);
-            failures.push(format!("случай {case}: тик жидкости {at} {pos:?}\n{wrong}"));
+            failures.push(format!("случай {case}: {what} {at} {pos:?}\n{wrong}"));
         }
     }
     report(checked, &failures);

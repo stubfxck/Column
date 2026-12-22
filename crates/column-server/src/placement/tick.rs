@@ -5,14 +5,16 @@
 use column_worldgen::blocks::StateId;
 use column_worldgen::features::level::{BlockData, BlockView, flag};
 use column_worldgen::features::survival::DIRECTIONS;
+use column_worldgen::fluid::Fluid;
 use column_worldgen::random::Random;
 
+use super::fluid::fluid_tick;
 use super::random_tick::{change_eyeblossom, fill_cauldron};
 use super::state::creaking_state;
 use super::state::leaf_distance;
 use super::update::{
     column_below, notify, notify_behind, replace, replace_quietly, schedule, set_block, survives,
-    update_around,
+    update_around, updated,
 };
 use super::{
     DOWN, Pos, UP, at, destroy, emptied, face_name, facing, flagged, get, kind, offset, opposite,
@@ -231,5 +233,48 @@ fn drop_stalactite(
             return;
         }
         pos = offset(pos, DOWN);
+    }
+}
+
+/// `LevelChunk.postProcessGeneration` для клетки, отмеченной генерацией: тик жидкости, затем у
+/// самой жидкости пузырьковый столб, а у блока обновление формы по соседям.
+pub fn post_process(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    random: &mut impl Random,
+) {
+    let state = at(view, pos);
+    if let Some(fluid) = Fluid::of(data, state) {
+        fluid_tick(data, view, pos, fluid.kind(), random);
+    }
+    if kind(data, state) == "liquid" {
+        if is_water_source(data, state) {
+            bubble(data, view, pos, random);
+        }
+        return;
+    }
+    // порядок `UPDATE_SHAPE_ORDER`: запад, восток, север, юг, вниз, вверх
+    let mut new = state;
+    for d in [
+        (-1, 0, 0),
+        (1, 0, 0),
+        (0, 0, -1),
+        (0, 0, 1),
+        (0, -1, 0),
+        (0, 1, 0),
+    ] {
+        let neighbour = at(view, offset(pos, d));
+        let next = updated(data, view, new, pos, d, neighbour, random);
+        // `updateShape` отвечает воздухом и залитому блоку, здесь вода за ним не остается
+        new = if next != new && next == emptied(data, new) {
+            data.air
+        } else {
+            next
+        };
+    }
+    // флаг 276: соседи не узнают о смене, ни формой, ни `neighborChanged`
+    if new != state {
+        set_block(data, view, pos, new, false, random);
     }
 }

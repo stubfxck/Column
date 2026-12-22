@@ -132,6 +132,15 @@ impl CachedChunk {
         }
     }
 
+    /// Ждет ли чанк постобработки генерации.
+    pub fn marked(&self) -> bool {
+        self.full
+            .chunk
+            .post_process
+            .iter()
+            .any(|list| !list.is_empty())
+    }
+
     /// Кадр пакета чанка; `threshold` одинаков для всех соединений.
     pub fn frame(&self, encoder: &ChunkEncoder, blocks: &BlockData, threshold: usize) -> &[u8] {
         self.frame

@@ -28,7 +28,7 @@ pub use fluid::fluid_tick;
 pub use grow::{grow_tree, shape_rules};
 pub use random_tick::{Effect, random_tick};
 use state::state_for;
-pub use tick::tick;
+pub use tick::{post_process, tick};
 use update::{notify, notify_attached, replace, set_block, survives, update_around};
 
 pub type Pos = (i32, i32, i32);

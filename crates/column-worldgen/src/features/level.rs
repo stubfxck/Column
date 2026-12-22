@@ -58,12 +58,16 @@ pub mod flag {
         }
     }
     pub const OCCLUDES: [u64; 6] = [1 << 34, 1 << 35, 1 << 36, 1 << 37, 1 << 38, 1 << 39];
+    /// Нижняя грань коллизии закрывает тестовую форму стены (`WallBlock.isCovered`): столб, север, восток, юг, запад.
+    pub const COVERS_WALL_TEST: [u64; 5] = [1 << 40, 1 << 41, 1 << 42, 1 << 43, 1 << 44];
 }
 
 /// Общие данные блоков для фич: реестр, флаги и кэш тегов.
 pub struct BlockData {
     pub reg: Arc<BlockRegistry>,
     flags: Vec<u64>,
+    /// Для каждого состояния: отражения (лево-право, перед-зад) и повороты (90, 180, 270) ванили.
+    transforms: Vec<[StateId; 5]>,
     data: DataDir,
     tags: Mutex<HashMap<String, Arc<Vec<bool>>>>,
     leaves: Vec<bool>,
@@ -88,6 +92,28 @@ impl BlockData {
                 reg.state_count()
             ));
         }
+        let transforms: Vec<[StateId; 5]> = data
+            .derived("state_transforms")?
+            .lines()
+            .map(|l| {
+                let mut it = l
+                    .split_whitespace()
+                    .map(|v| v.parse::<StateId>().map_err(|e| e.to_string()));
+                let mut next = || {
+                    it.next()
+                        .ok_or_else(|| "state_transforms: короткая строка".to_string())
+                        .and_then(|r| r)
+                };
+                Ok([next()?, next()?, next()?, next()?, next()?])
+            })
+            .collect::<Result<_>>()?;
+        if transforms.len() != reg.state_count() {
+            return Err(format!(
+                "state_transforms: {} строк, состояний {}",
+                transforms.len(),
+                reg.state_count()
+            ));
+        }
         let leaves = (0..reg.state_count())
             .map(|s| reg.block_of(s as StateId).kind.ends_with("leaves"))
             .collect();
@@ -101,6 +127,7 @@ impl BlockData {
             air: reg.default_state("minecraft:air").ok_or("нет air")?,
             reg,
             flags,
+            transforms,
             data: data.clone(),
             tags: Mutex::new(HashMap::new()),
         })
@@ -109,6 +136,12 @@ impl BlockData {
     #[inline]
     pub fn has(&self, state: StateId, mask: u64) -> bool {
         self.flags[state as usize] & mask != 0
+    }
+
+    /// Результат `mirror`/`rotate` ванили для состояния (индекс вида преобразования см. `transforms`).
+    #[inline]
+    pub fn transform(&self, state: StateId, kind: usize) -> StateId {
+        self.transforms[state as usize][kind]
     }
 
     #[inline]

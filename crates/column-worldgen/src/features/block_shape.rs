@@ -135,6 +135,64 @@ fn fence_connects(level: &FeatureLevel, fence: StateId, n: StateId, sturdy: bool
     (!is_exception_for_connection(level, n) && sturdy) || same_fence || gate
 }
 
+/// `WallBlock.connectsTo`: стена, опорная грань, решётка или калитка вдоль оси.
+fn wall_connects(level: &FeatureLevel, n: StateId, sturdy: bool, d: Pos) -> bool {
+    let gate = level.data.reg.block_of(n).kind == "minecraft:fence_gate"
+        && level
+            .data
+            .reg
+            .property(n, "facing")
+            .and_then(|f| HORIZONTAL.iter().find(|(name, _)| *name == f))
+            .is_some_and(|(_, f)| (f.0 != 0) == (clockwise(d).0 != 0));
+    tag(level, "minecraft:walls", n)
+        || (!is_exception_for_connection(level, n) && sturdy)
+        || matches!(
+            level.data.reg.block_of(n).kind.as_str(),
+            "minecraft:iron_bars" | "minecraft:stained_glass_pane"
+        )
+        || gate
+}
+
+/// `WallBlock.updateShape` (после выбора соединений): стороны low/tall/none и столб.
+fn wall_update(level: &FeatureLevel, state: StateId, above: StateId, conn: [bool; 4]) -> StateId {
+    const SIDES: [&str; 4] = ["north", "east", "south", "west"];
+    let data = level.data;
+    let mut sides = [""; 4];
+    let mut s = state;
+    for i in 0..4 {
+        let value = if conn[i] {
+            if data.has(above, flag::COVERS_WALL_TEST[1 + i]) {
+                "tall"
+            } else {
+                "low"
+            }
+        } else {
+            "none"
+        };
+        sides[i] = value;
+        s = data.reg.with_property(s, SIDES[i], value).unwrap_or(s);
+    }
+    let above_post = data.reg.block_of(above).kind == "minecraft:wall"
+        && data.reg.property(above, "up") == Some("true");
+    let none = |i: usize| sides[i] == "none";
+    let (n, e, so, w) = (none(0), none(1), none(2), none(3));
+    let raise = if above_post {
+        true
+    } else if (n && so && w && e) || n != so || w != e {
+        true
+    } else if (sides[0] == "tall" && sides[2] == "tall")
+        || (sides[1] == "tall" && sides[3] == "tall")
+    {
+        false
+    } else {
+        tag(level, "minecraft:wall_post_override", above)
+            || data.has(above, flag::COVERS_WALL_TEST[0])
+    };
+    data.reg
+        .with_property(s, "up", bool_text(raise))
+        .unwrap_or(s)
+}
+
 /// `ChestBlock.getConnectedDirection`.
 fn chest_connected_direction(level: &FeatureLevel, state: StateId) -> Pos {
     let facing = facing_index(level, state);
@@ -201,6 +259,82 @@ pub fn update_shape(
                     .with_property(state, side_name(dir), bool_text(attaches))
                     .unwrap_or(state),
             )
+        }
+        "minecraft:wall" => {
+            if dir.1 < 0 {
+                return Some(state);
+            }
+            const SIDES: [Pos; 4] = [(0, 0, -1), (1, 0, 0), (0, 0, 1), (-1, 0, 0)];
+            let above = level.get(pos.0, pos.1 + 1, pos.2);
+            let mut conn = [false; 4];
+            for (i, d) in SIDES.iter().enumerate() {
+                conn[i] = if dir.1 == 0 && *d == dir {
+                    let n = level.get(pos.0 + dir.0, pos.1, pos.2 + dir.2);
+                    let sturdy = level.data.has(n, flag::sturdy_face(opposite(dir)));
+                    wall_connects(level, n, sturdy, opposite(dir))
+                } else {
+                    level
+                        .data
+                        .reg
+                        .property(state, side_name(*d))
+                        .is_some_and(|v| v != "none")
+                };
+            }
+            Some(wall_update(level, state, above, conn))
+        }
+        // `CropBlock.canSurvive` требует освещённость >= 8; в стадии FEATURES свет считается нулевым
+        // (чанк ещё не освещён), поэтому посевы, поставленные шаблоном, сразу исчезают.
+        "minecraft:crop" | "minecraft:beetroot" | "minecraft:carrot" | "minecraft:potato"
+        | "minecraft:torchflower_crop" => Some(level.data.air),
+        // `FaceAttachedHorizontalDirectionalBlock.updateShape`: без прочной опоры исчезает.
+        "minecraft:lever" | "minecraft:button" | "minecraft:grindstone" => {
+            let reg = &level.data.reg;
+            let connected = match reg.property(state, "face") {
+                Some("ceiling") => (0, -1, 0),
+                Some("floor") => (0, 1, 0),
+                _ => HORIZONTAL[facing_index(level, state)].1,
+            };
+            if dir == opposite(connected) {
+                let n = level.get(pos.0 + dir.0, pos.1 + dir.1, pos.2 + dir.2);
+                if !level.data.has(n, flag::sturdy_face(connected)) {
+                    return Some(level.data.air);
+                }
+            }
+            Some(state)
+        }
+        // `AttachedStemBlock.updateShape`: без плода в стороне взгляда становится стеблем (возраст 7),
+        // затем обычное правило `BushBlock` (опора по тегу).
+        "minecraft:attached_stem" => {
+            let reg = &level.data.reg;
+            let crop = if reg.name(state).contains("pumpkin") {
+                "pumpkin"
+            } else {
+                "melon"
+            };
+            let facing = HORIZONTAL[facing_index(level, state)].1;
+            let n = level.get(pos.0 + dir.0, pos.1 + dir.1, pos.2 + dir.2);
+            let fruit = reg.block_index(&format!("minecraft:{crop}"));
+            if dir == facing && Some(reg.block_index_of(n)) != fruit {
+                let stem = reg.default_state(&format!("minecraft:{crop}_stem"));
+                if let Some(stem) = stem {
+                    return Some(reg.with_property(stem, "age", "7").unwrap_or(stem));
+                }
+            }
+            let below = level.get(pos.0, pos.1 - 1, pos.2);
+            if !tag(level, &format!("minecraft:supports_{crop}_stem"), below) {
+                return Some(level.data.air);
+            }
+            Some(state)
+        }
+        "minecraft:wall_banner" => {
+            let facing = HORIZONTAL[facing_index(level, state)].1;
+            if dir == opposite(facing) {
+                let n = level.get(pos.0 + dir.0, pos.1, pos.2 + dir.2);
+                if !level.data.has(n, flag::SOLID) {
+                    return Some(level.data.air);
+                }
+            }
+            Some(state)
         }
         "minecraft:fence_gate" => {
             let facing = HORIZONTAL[facing_index(level, state)].1;

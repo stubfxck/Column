@@ -55,6 +55,9 @@ pub fn place_in_chunk(
         }
     }
     // `Structure.afterPlace`.
+    if pieces[0].kind == "wmp" {
+        super::mansion_place::after_place(pieces, level, &chunk_bb);
+    }
     if pieces[0].kind == "tedp" {
         super::scattered::desert_pyramid_after_place(pieces, level, &chunk_bb);
     }
@@ -84,6 +87,8 @@ fn post_process(
         | "shcc" | "shli" | "shpr" | "shfc" => {
             super::stronghold_place::post_process(piece, level, random, chunk_bb)
         }
+        "omb" => super::monument_place::post_process(piece, level, random, chunk_bb),
+        "wmp" => super::mansion_place::post_process(piece, env, level, random, chunk_bb, reference),
         "jigsaw" => jigsaw(piece, env, level, random, chunk_bb, reference),
         // Остальные части ещё не портированы: пока они ничего не строят.
         _ => {}
@@ -266,7 +271,7 @@ fn template_parts(piece: &Piece) -> TemplateParts<'_> {
 
 /// `TemplateStructurePiece.postProcess`: размещение шаблона и разбор меток данных.
 #[allow(clippy::too_many_arguments)]
-fn place_template(
+pub(super) fn place_template(
     piece: &mut Piece,
     env: &PlaceEnv,
     level: &mut FeatureLevel,
@@ -317,7 +322,7 @@ fn bounding_box_of(template: &Template, position: Pos, settings: &PlaceSettings)
 }
 
 /// Границы чанка как ограничивающий объём настроек.
-fn bounds_of(bb: &BoundingBox) -> crate::features::tree::Bounds {
+pub(super) fn bounds_of(bb: &BoundingBox) -> crate::features::tree::Bounds {
     crate::features::tree::Bounds {
         min: (bb.min_x, bb.min_y, bb.min_z),
         max: (bb.max_x, bb.max_y, bb.max_z),

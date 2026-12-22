@@ -17,11 +17,26 @@ final class BlockFlagsDump {
     * 20..23 — опорная грань север, юг, запад, восток, 24 жидкость полная (`isFull`);
     * 25..30 — полная грань опорной формы или коллизии вниз, вверх, север, юг, запад, восток (`isFaceFull`),
     * 31 — полная верхняя грань коллизии, 32 и 33 — опорная грань по центру сверху и снизу (`SupportType.CENTER`),
-    * 34..39 — окклюзионная форма грани — полный блок (вниз, вверх, север, юг, запад, восток).
+    * 34..39 — окклюзионная форма грани — полный блок (вниз, вверх, север, юг, запад, восток),
+    * 40..44 — нижняя грань коллизии закрывает тестовую форму стены (`WallBlock.isCovered`): столб, север, восток, юг, запад.
     */
+   private static Object wallField(String name) {
+      try {
+         var field = net.minecraft.world.level.block.WallBlock.class.getDeclaredField(name);
+         field.setAccessible(true);
+         return field.get(null);
+      } catch (ReflectiveOperationException e) {
+         throw new IllegalStateException(e);
+      }
+   }
+
    static void dump(Path file) throws IOException {
       OracleWorld.boot();
+      var wallPost = wallField("TEST_SHAPE_POST");
+      @SuppressWarnings("unchecked")
+      var wallSides = (java.util.Map<Direction, net.minecraft.world.phys.shapes.VoxelShape>) wallField("TEST_SHAPES_WALL");
       StringBuilder sb = new StringBuilder();
+      StringBuilder transforms = new StringBuilder();
       for (var state : Block.BLOCK_STATE_REGISTRY) {
          int id = Block.BLOCK_STATE_REGISTRY.getId(state);
          var fluid = state.getFluidState();
@@ -64,9 +79,26 @@ final class BlockFlagsDump {
                if (Block.isShapeFullBlock(state.getFaceOcclusionShape(order[i]))) f |= 1L << (34 + i);
             }
          }
+         {
+            var above = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).getFaceShape(Direction.DOWN);
+            var tests = new net.minecraft.world.phys.shapes.VoxelShape[]{(net.minecraft.world.phys.shapes.VoxelShape) wallPost, wallSides.get(Direction.NORTH), wallSides.get(Direction.EAST), wallSides.get(Direction.SOUTH), wallSides.get(Direction.WEST)};
+            for (int i = 0; i < 5; i++) {
+               if (!net.minecraft.world.phys.shapes.Shapes.joinIsNotEmpty(tests[i], above, net.minecraft.world.phys.shapes.BooleanOp.ONLY_FIRST)) f |= 1L << (40 + i);
+            }
+         }
          sb.append(String.format("%x%n", f));
+         // Отражения и повороты состояния: левое-правое, перед-зад, 90, 180, 270 против часовой.
+         var ids = new int[]{
+            Block.BLOCK_STATE_REGISTRY.getId(state.mirror(net.minecraft.world.level.block.Mirror.LEFT_RIGHT)),
+            Block.BLOCK_STATE_REGISTRY.getId(state.mirror(net.minecraft.world.level.block.Mirror.FRONT_BACK)),
+            Block.BLOCK_STATE_REGISTRY.getId(state.rotate(net.minecraft.world.level.block.Rotation.CLOCKWISE_90)),
+            Block.BLOCK_STATE_REGISTRY.getId(state.rotate(net.minecraft.world.level.block.Rotation.CLOCKWISE_180)),
+            Block.BLOCK_STATE_REGISTRY.getId(state.rotate(net.minecraft.world.level.block.Rotation.COUNTERCLOCKWISE_90))
+         };
+         transforms.append(ids[0]).append(' ').append(ids[1]).append(' ').append(ids[2]).append(' ').append(ids[3]).append(' ').append(ids[4]).append('\n');
       }
       Files.createDirectories(file.getParent());
       Files.writeString(file, sb.toString());
+      Files.writeString(file.resolveSibling("state_transforms.txt"), transforms.toString());
    }
 }

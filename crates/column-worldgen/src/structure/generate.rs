@@ -511,12 +511,13 @@ impl Structure {
                         let north = ctx.min_block_z() - 29;
                         let direction = random_horizontal(&mut ctx.random);
                         let bbox = Piece::make_bounding_box(west, 39, north, direction, 58, 23, 58);
+                        let monument = super::monument::build(&mut ctx.random, bbox, direction);
                         builder.add(Piece {
                             kind: "omb",
                             bbox,
                             orientation: Some(direction),
                             gen_depth: 0,
-                            data: PieceData::Plain,
+                            data: PieceData::Monument(Box::new(monument)),
                         });
                     }),
                 })

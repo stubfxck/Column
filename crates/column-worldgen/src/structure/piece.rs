@@ -32,6 +32,8 @@ pub enum PieceData {
     Stronghold { door: u8, extra: StrongholdExtra },
     /// Часть шахты.
     Mineshaft { mesa: bool, part: MineshaftPart },
+    /// Здание океанического монумента: граф комнат и дети.
+    Monument(Box<super::monument::MonumentData>),
     /// `TemplateStructurePiece`: шаблон, позиция и параметры размещения.
     Template {
         id: String,

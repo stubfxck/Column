@@ -1604,7 +1604,7 @@ impl Template {
             .filter_map(|b| {
                 let p = transform_pos(b.pos, settings.mirror, settings.rotation, settings.pivot);
                 let pos = (p.0 + position.0, p.1 + position.1, p.2 + position.2);
-                // `boundingBox == null || boundingBox.isInside(blockPos)`.
+                // без рамки берутся все блоки
                 if settings.bounding_box.is_some_and(|bb| !bb.contains(pos)) {
                     return None;
                 }

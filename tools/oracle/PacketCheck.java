@@ -25,6 +25,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ClientboundLoginPacket;
+import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTimePacket;
 import net.minecraft.network.protocol.game.GameProtocols;
 import net.minecraft.network.protocol.login.LoginProtocols;
@@ -44,22 +45,31 @@ import net.minecraft.world.level.levelgen.Heightmap;
 /**
  * Читает пакеты, которые прислал сервер (строки `протокол hex`), кодеками клиента ванили. Пакет обязан
  * разобраться целиком, а реестры, теги и чанки совпасть с тем, что видит сама ваниль. Биомы чанков
- * сверяются с источником биомов ванили для зерна из `PACKET_SEED`.
+ * сверяются с источником биомов ванили для зерна из `PACKET_SEED`. Измерение чанка берется из
+ * пакета входа или смены мира того же соединения: его пакеты идут в файле подряд.
  */
 final class PacketCheck {
-   private static final int MIN_Y = -64;
-   private static final int HEIGHT = 384;
+   /** Высота мира и климат измерения. */
+   private record Terrain(int minY, int height, BiomeSource source, Climate.Sampler sampler) {
+      static Terrain of(long seed, String dim) {
+         var world = StructureOracle.setup(seed, dim);
+         boolean overworld = dim.equals("overworld");
+         return new Terrain(overworld ? -64 : 0, overworld ? 384 : 256, world.generator().getBiomeSource(), world.rs().sampler());
+      }
+   }
 
    static void run(Path file) throws IOException {
       RegistryAccess.Frozen access = StructureOracle.registries();
       var factory = PalettedContainerFactory.create(access);
       var play = GameProtocols.CLIENTBOUND_TEMPLATE.bind(RegistryFriendlyByteBuf.decorator(access));
-      var world = StructureOracle.setup(Long.parseLong(System.getenv().getOrDefault("PACKET_SEED", "12345")));
-      var source = world.generator().getBiomeSource();
-      var sampler = world.rs().sampler();
+      long seed = Long.parseLong(System.getenv().getOrDefault("PACKET_SEED", "12345"));
+      Map<String, Terrain> terrains = new java.util.HashMap<>();
+      String dimension = "overworld";
       Map<String, Integer> seen = new TreeMap<>();
       List<String> registries = new ArrayList<>();
       int line = 0;
+      // номера падающих блоков: у них свои поля данных
+      java.util.Set<Integer> falling = new java.util.HashSet<>();
       for (String text : Files.readAllLines(file)) {
          line++;
          String[] parts = text.split(" ");
@@ -83,17 +93,26 @@ final class PacketCheck {
                var spawn = login.commonPlayerSpawnInfo();
                check(spawn.dimension() == Level.OVERWORLD, "измерение " + spawn.dimension());
                check(spawn.dimensionType().unwrapKey().orElseThrow().identifier().getPath().equals("overworld"), "тип измерения " + spawn.dimensionType());
+               dimension = "overworld";
+            } else if (packet instanceof ClientboundRespawnPacket respawn) {
+               var spawn = respawn.commonPlayerSpawnInfo();
+               dimension = spawn.dimension() == Level.NETHER ? "nether" : spawn.dimension() == Level.END ? "the_end" : "overworld";
+               String type = spawn.dimensionType().unwrapKey().orElseThrow().identifier().getPath();
+               check(type.equals(spawn.dimension().identifier().getPath()), "тип измерения " + type + " для " + spawn.dimension());
             } else if (packet instanceof ClientboundAddEntityPacket add) {
-               check(add.getType() == EntityTypes.PLAYER, "тип сущности " + add.getType());
-            } else if (packet instanceof ClientboundSetEntityDataPacket data) {
+               check(add.getType() == EntityTypes.PLAYER || add.getType() == EntityTypes.FALLING_BLOCK, "тип сущности " + add.getType());
+               if (add.getType() == EntityTypes.FALLING_BLOCK) falling.add(add.getId());
+               else falling.remove(add.getId());
+            } else if (packet instanceof ClientboundSetEntityDataPacket data && !falling.contains(data.id())) {
                checkPlayerData(data);
             } else if (packet instanceof ClientboundSetTimePacket time) {
                for (var clock : time.clockUpdates().keySet()) {
-                  check(clock.unwrapKey().orElseThrow().identifier().getPath().equals("overworld"), "часы " + clock);
+                  String name = clock.unwrapKey().orElseThrow().identifier().getPath();
+                  check(name.equals("overworld") || name.equals("the_end"), "часы " + clock);
                }
             } else if (packet instanceof ClientboundLevelChunkWithLightPacket chunk) {
-               checkChunk(factory, chunk, source, sampler);
-               seen.merge("чанки с проверенными секциями", 1, Integer::sum);
+               checkChunk(factory, chunk, terrains.computeIfAbsent(dimension, d -> Terrain.of(seed, d)));
+               seen.merge("чанки с проверенными секциями: " + dimension, 1, Integer::sum);
             }
          } catch (RuntimeException e) {
             throw new IllegalStateException("строка " + line + " (" + parts[0] + "): " + e.getMessage(), e);
@@ -140,11 +159,12 @@ final class PacketCheck {
       }
    }
 
-   private static void checkChunk(PalettedContainerFactory factory, ClientboundLevelChunkWithLightPacket packet, BiomeSource source, Climate.Sampler sampler) {
+   private static void checkChunk(PalettedContainerFactory factory, ClientboundLevelChunkWithLightPacket packet, Terrain terrain) {
       var data = packet.getChunkData();
       var buf = data.getReadBuffer();
-      var sections = new LevelChunkSection[HEIGHT / 16];
+      var sections = new LevelChunkSection[terrain.height() / 16];
       int blockEntities = 0;
+      List<Object> filled = fillBiomes(packet.getX(), packet.getZ(), terrain);
       for (int s = 0; s < sections.length; s++) {
          sections[s] = new LevelChunkSection(factory);
          sections[s].read(buf);
@@ -155,7 +175,7 @@ final class PacketCheck {
          check(fluid == count(sections[s], "fluidCount"), "секция " + s + ": число жидкостей " + fluid);
          for (int i = 0; i < 64; i++) {
             int qx = i & 3, qz = (i >> 2) & 3, qy = i >> 4;
-            var expected = source.getNoiseBiome(packet.getX() * 4 + qx, (MIN_Y >> 2) + s * 4 + qy, packet.getZ() * 4 + qz, sampler).unwrapKey();
+            var expected = filled.get(s * 64 + qx * 16 + qy * 4 + qz);
             var sent = sections[s].getNoiseBiome(qx, qy, qz).unwrapKey();
             check(sent.equals(expected), "секция " + s + ", четверть " + qx + "," + qy + "," + qz + ": биом " + sent + ", у ванили " + expected);
          }
@@ -170,7 +190,7 @@ final class PacketCheck {
          for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {
                int top = 0;
-               for (int y = HEIGHT - 1; y >= 0; y--) {
+               for (int y = terrain.height() - 1; y >= 0; y--) {
                   BlockState state = sections[y >> 4].getBlockState(x, y & 15, z);
                   if (map.getKey().isOpaque().test(state)) {
                      top = y + 1;
@@ -185,7 +205,7 @@ final class PacketCheck {
 
       int[] listed = {0};
       data.getBlockEntitiesTagsConsumer(packet.getX(), packet.getZ()).accept((pos, type, tag) -> {
-         int y = pos.getY() - MIN_Y;
+         int y = pos.getY() - terrain.minY();
          BlockState state = sections[y >> 4].getBlockState(pos.getX() & 15, y & 15, pos.getZ() & 15);
          check(type.isValid(state), "блок-сущность не того типа в " + new BlockPos(pos) + ": " + state);
          listed[0]++;
@@ -195,6 +215,29 @@ final class PacketCheck {
       var light = packet.getLightData();
       for (var layer : light.getSkyUpdates()) check(layer.length == 2048, "слой небесного света " + layer.length);
       for (var layer : light.getBlockUpdates()) check(layer.length == 2048, "слой света блоков " + layer.length);
+   }
+
+   /**
+    * Биомы чанка так, как их заполняет стадия BIOMES на чистом потоке: секции снизу вверх, внутри
+    * `x`, `y`, `z`. Поиск помнит прошлый результат, поэтому при ничьей важен порядок запросов.
+    */
+   private static List<Object> fillBiomes(int chunkX, int chunkZ, Terrain terrain) {
+      List<Object> out = new ArrayList<>();
+      Thread thread = new Thread(() -> {
+         for (int s = 0; s < terrain.height() / 16; s++) {
+            for (int i = 0; i < 64; i++) {
+               int qx = chunkX * 4 + (i >> 4), qy = (terrain.minY() >> 2) + s * 4 + ((i >> 2) & 3), qz = chunkZ * 4 + (i & 3);
+               out.add(terrain.source().getNoiseBiome(qx, qy, qz, terrain.sampler()).unwrapKey());
+            }
+         }
+      });
+      thread.start();
+      try {
+         thread.join();
+      } catch (InterruptedException e) {
+         throw new IllegalStateException(e);
+      }
+      return out;
    }
 
    private static int count(LevelChunkSection section, String field) {

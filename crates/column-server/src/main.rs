@@ -1,7 +1,7 @@
 use std::io::BufRead;
 use std::process::ExitCode;
 
-use column_server::{Config, GAME_VERSION, Server, Stopper};
+use column_server::{Config, Console, GAME_VERSION, Server};
 
 const USAGE: &str = "column [параметры]
   --address АДРЕС:ПОРТ  где слушать (127.0.0.1:25565)
@@ -15,7 +15,8 @@ const USAGE: &str = "column [параметры]
   --threads N           потоки генерации (по числу ядер)
   --motd ТЕКСТ          строка в списке серверов
 
-Команда stop или Ctrl+C останавливает сервер и сохраняет мир.";
+Команды вводятся в консоли с чертой или без, список по help.
+stop или Ctrl+C останавливает сервер и сохраняет мир.";
 
 /// Строка как зерно: число берется как есть, иначе `String.hashCode`.
 fn parse_seed(text: &str) -> i64 {
@@ -30,6 +31,7 @@ fn parse_seed(text: &str) -> i64 {
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Config, String> {
     let mut config = Config {
         world_dir: Some("world".into()),
+        ops_file: Some("ops.json".into()),
         ..Config::default()
     };
     while let Some(name) = args.next() {
@@ -61,17 +63,15 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Config, String> {
     Ok(config)
 }
 
-/// Команда `stop` из консоли.
-fn console(stopper: Stopper) {
+/// Команды из консоли.
+fn console(console: Console) {
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else {
                 return;
             };
-            match line.trim() {
-                "stop" => return stopper.stop(),
-                "" => {}
-                other => eprintln!("неизвестная команда {other}, есть только stop"),
+            if !line.trim().is_empty() && !console.run(&line) {
+                return;
             }
         }
     });
@@ -136,7 +136,7 @@ fn main() -> ExitCode {
         }
     };
     println!("зерно {}, слушаю {}", server.seed(), server.address());
-    console(server.stopper());
+    console(server.console());
     #[cfg(unix)]
     signals::watch(server.stopper());
     match server.run() {

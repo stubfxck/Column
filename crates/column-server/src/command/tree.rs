@@ -1,0 +1,644 @@
+//! Дерево команд в порядке регистрации ванили (`Commands`). По нему идут разбор строки по
+//! правилам Brigadier, пакет для подсказок клиента и строки `/help`.
+
+use column_protocol::clientbound::play::{self, CommandNode};
+use column_protocol::wire::Writer;
+
+use super::ParseError;
+use super::args::{self, Context, Kind};
+use super::reader::Reader;
+
+/// Кто может пользоваться узлом (`Commands.LEVEL_*`).
+const EVERYONE: u8 = 0;
+const GAMEMASTERS: u8 = 2;
+const ADMINS: u8 = 3;
+const OWNERS: u8 = 4;
+
+#[derive(Debug, Clone)]
+struct Spec {
+    name: &'static str,
+    kind: Option<Kind>,
+    children: Vec<Spec>,
+    executable: bool,
+    level: u8,
+    redirect: Option<&'static str>,
+}
+
+fn literal(name: &'static str) -> Spec {
+    Spec {
+        name,
+        kind: None,
+        children: Vec::new(),
+        executable: false,
+        level: EVERYONE,
+        redirect: None,
+    }
+}
+
+fn argument(name: &'static str, kind: Kind) -> Spec {
+    Spec {
+        kind: Some(kind),
+        ..literal(name)
+    }
+}
+
+impl Spec {
+    fn runs(mut self) -> Self {
+        self.executable = true;
+        self
+    }
+
+    fn requires(mut self, level: u8) -> Self {
+        self.level = level;
+        self
+    }
+
+    fn then(mut self, child: Spec) -> Self {
+        self.children.push(child);
+        self
+    }
+
+    fn redirect(mut self, to: &'static str) -> Self {
+        self.redirect = Some(to);
+        self
+    }
+}
+
+const PLAYERS: Kind = Kind::Entity {
+    single: false,
+    players: true,
+};
+const ENTITY: Kind = Kind::Entity {
+    single: true,
+    players: false,
+};
+const ENTITIES: Kind = Kind::Entity {
+    single: false,
+    players: false,
+};
+
+fn resource(registry: &str) -> Kind {
+    Kind::Resource {
+        registry: registry.into(),
+    }
+}
+
+/// Ветки `time`, общие для часов измерения и `of <часы>`.
+fn clock_nodes() -> [Spec; 6] {
+    let timeline = argument("timeline", resource("minecraft:timeline"))
+        .runs()
+        .then(literal("repetition").runs());
+    [
+        literal("set")
+            .then(argument("time", Kind::Time { min: 0 }).runs())
+            .then(argument("timemarker", Kind::Location).runs()),
+        literal("add").then(argument("time", Kind::Time { min: i32::MIN }).runs()),
+        literal("pause").runs(),
+        literal("resume").runs(),
+        literal("rate").then(
+            argument(
+                "rate",
+                Kind::Float {
+                    min: 1.0e-5,
+                    max: 1000.0,
+                },
+            )
+            .runs(),
+        ),
+        literal("query").then(literal("time").runs()).then(timeline),
+    ]
+}
+
+fn time() -> Spec {
+    let mut time = literal("time").requires(GAMEMASTERS);
+    time.children = clock_nodes().into();
+    if let Some(query) = time.children.last_mut() {
+        query.children.push(literal("gametime").runs());
+    }
+    let mut clock = argument("clock", resource("minecraft:world_clock"));
+    clock.children = clock_nodes().into();
+    time.then(literal("of").then(clock))
+}
+
+fn fill() -> Spec {
+    let modes = || {
+        [
+            literal("outline").runs(),
+            literal("hollow").runs(),
+            literal("destroy").runs(),
+            literal("strict").runs(),
+        ]
+    };
+    let mut filter = argument("filter", Kind::BlockPredicate).runs();
+    filter.children = modes().into();
+    let mut block = argument("block", Kind::BlockState).runs();
+    block.children = modes().into();
+    let block = block
+        .then(literal("replace").runs().then(filter))
+        .then(literal("keep").runs());
+    literal("fill")
+        .requires(GAMEMASTERS)
+        .then(argument("from", Kind::BlockPos).then(argument("to", Kind::BlockPos).then(block)))
+}
+
+fn teleport() -> Spec {
+    let facing = literal("facing")
+        .then(
+            literal("entity").then(
+                argument("facingEntity", ENTITY)
+                    .runs()
+                    .then(argument("facingAnchor", Kind::Anchor).runs()),
+            ),
+        )
+        .then(argument("facingLocation", Kind::Vec3).runs());
+    let location = argument("location", Kind::Vec3)
+        .runs()
+        .then(argument("rotation", Kind::Rotation).runs())
+        .then(facing);
+    literal("teleport")
+        .requires(GAMEMASTERS)
+        .then(argument("location", Kind::Vec3).runs())
+        .then(argument("destination", ENTITY).runs())
+        .then(
+            argument("targets", ENTITIES)
+                .then(location)
+                .then(argument("destination", ENTITY).runs()),
+        )
+}
+
+fn weather() -> Spec {
+    let mut weather = literal("weather").requires(GAMEMASTERS);
+    for sky in ["clear", "rain", "thunder"] {
+        let duration = argument("duration", Kind::Time { min: 1 }).runs();
+        weather = weather.then(literal(sky).runs().then(duration));
+    }
+    weather
+}
+
+/// Команды, которые сервер умеет, в порядке регистрации ванили.
+fn commands() -> Vec<Spec> {
+    let message = |name| argument(name, Kind::Message).runs();
+    let player = |name| argument(name, PLAYERS);
+    let profile = |name: &'static str, level| {
+        literal(name)
+            .requires(level)
+            .then(argument("targets", Kind::GameProfile).runs())
+    };
+    let set_block = {
+        let mut block = argument("block", Kind::BlockState).runs();
+        block.children = ["destroy", "keep", "replace", "strict"]
+            .map(|mode| literal(mode).runs())
+            .into();
+        literal("setblock")
+            .requires(GAMEMASTERS)
+            .then(argument("pos", Kind::BlockPos).then(block))
+    };
+    vec![
+        literal("me").then(message("action")),
+        fill(),
+        literal("help")
+            .runs()
+            .then(argument("command", Kind::Greedy).runs()),
+        literal("kick")
+            .requires(ADMINS)
+            .then(player("targets").runs().then(message("reason"))),
+        literal("list").runs().then(literal("uuids").runs()),
+        literal("msg").then(player("targets").then(message("message"))),
+        literal("tell").redirect("msg"),
+        literal("w").redirect("msg"),
+        literal("say")
+            .requires(GAMEMASTERS)
+            .then(message("message")),
+        literal("seed").requires(GAMEMASTERS).runs(),
+        set_block,
+        literal("setworldspawn").requires(GAMEMASTERS).runs().then(
+            argument("pos", Kind::BlockPos)
+                .runs()
+                .then(argument("rotation", Kind::Rotation).runs()),
+        ),
+        teleport(),
+        literal("tp").requires(GAMEMASTERS).redirect("teleport"),
+        time(),
+        weather(),
+        profile("deop", ADMINS),
+        profile("op", ADMINS),
+        literal("save-all")
+            .requires(OWNERS)
+            .runs()
+            .then(literal("flush").runs()),
+        literal("stop").requires(OWNERS).runs(),
+    ]
+}
+
+#[derive(Debug)]
+struct Node {
+    name: &'static str,
+    kind: Option<Kind>,
+    children: Vec<usize>,
+    executable: bool,
+    level: u8,
+    redirect: Option<usize>,
+}
+
+impl Node {
+    fn usage_text(&self) -> String {
+        match self.kind {
+            Some(_) => format!("<{}>", self.name),
+            None => self.name.to_string(),
+        }
+    }
+}
+
+/// Значение довода.
+pub use super::Value;
+
+/// Пройденный узел и значение, если это довод.
+#[derive(Debug, Clone)]
+pub struct Step {
+    pub name: &'static str,
+    pub value: Option<Value>,
+    node: usize,
+}
+
+/// Итог обхода дерева.
+struct Walk {
+    path: Vec<Step>,
+    cursor: usize,
+    errors: Vec<ParseError>,
+}
+
+#[derive(Debug)]
+pub struct Tree {
+    /// Корень первым.
+    nodes: Vec<Node>,
+}
+
+impl Tree {
+    pub fn new() -> Self {
+        let root = Node {
+            name: "",
+            kind: None,
+            children: Vec::new(),
+            executable: false,
+            level: EVERYONE,
+            redirect: None,
+        };
+        let mut tree = Self { nodes: vec![root] };
+        let specs = commands();
+        let top: Vec<usize> = specs.iter().map(|s| tree.add(s)).collect();
+        for (spec, &node) in specs.iter().zip(&top) {
+            if let Some(to) = spec.redirect {
+                let target = specs.iter().position(|s| s.name == to);
+                tree.nodes[node].redirect = target.map(|i| top[i]);
+            }
+        }
+        tree.nodes[0].children = top;
+        tree
+    }
+
+    fn add(&mut self, spec: &Spec) -> usize {
+        let index = self.nodes.len();
+        self.nodes.push(Node {
+            name: spec.name,
+            kind: spec.kind.clone(),
+            children: Vec::new(),
+            executable: spec.executable,
+            level: spec.level,
+            redirect: None,
+        });
+        let children = spec.children.iter().map(|c| self.add(c)).collect();
+        self.nodes[index].children = children;
+        index
+    }
+
+    fn usable(&self, node: usize, level: u8) -> impl Iterator<Item = usize> {
+        self.nodes[node]
+            .children
+            .iter()
+            .copied()
+            .filter(move |&c| self.nodes[c].level <= level)
+    }
+
+    /// Дерево для игрока с уровнем прав `level`; `parser` дает номер разборщика по имени.
+    pub fn packet(&self, level: u8, parser: &dyn Fn(&str) -> i32) -> Vec<u8> {
+        // узлы нумеруются в порядке обхода в ширину, как у ванили
+        let mut order = vec![0];
+        let mut number = vec![None; self.nodes.len()];
+        number[0] = Some(0i32);
+        let mut at = 0;
+        while at < order.len() {
+            let node = order[at];
+            at += 1;
+            for next in self.usable(node, level).chain(self.nodes[node].redirect) {
+                if number[next].is_none() {
+                    number[next] = Some(order.len() as i32);
+                    order.push(next);
+                }
+            }
+        }
+        let id = |node: usize| number[node].expect("узел в списке");
+        let nodes: Vec<CommandNode> = order
+            .iter()
+            .map(|&index| {
+                let node = &self.nodes[index];
+                let kind = match (index, &node.kind) {
+                    (0, _) => 0,
+                    (_, None) => 1,
+                    (_, Some(_)) => 2,
+                };
+                let flags = kind
+                    | if node.executable { 4 } else { 0 }
+                    | if node.redirect.is_some() { 8 } else { 0 }
+                    | if node.level > 0 { 32 } else { 0 };
+                CommandNode {
+                    flags,
+                    children: self.usable(index, level).map(id).collect(),
+                    redirect: node.redirect.map(id),
+                    name: (index != 0).then(|| node.name.to_string()),
+                    parser: node.kind.as_ref().map(|k| {
+                        let (name, properties) = wire(k);
+                        (parser(name), properties)
+                    }),
+                }
+            })
+            .collect();
+        play::commands(&nodes, 0)
+    }
+
+    /// Проходит строку по дереву (`CommandDispatcher.parseNodes`).
+    fn walk(&self, node: usize, r: &Reader, path: &[Step], level: u8, context: &Context) -> Walk {
+        let mut word = r.clone();
+        let word = word.word();
+        let literal = self.nodes[node].children.iter().copied().find(|&c| {
+            let child = &self.nodes[c];
+            child.kind.is_none() && child.name == word
+        });
+        let relevant: Vec<usize> = match literal {
+            Some(literal) => vec![literal],
+            None => self.nodes[node]
+                .children
+                .iter()
+                .copied()
+                .filter(|&c| self.nodes[c].kind.is_some())
+                .collect(),
+        };
+        let mut errors = Vec::new();
+        let mut found: Vec<Walk> = Vec::new();
+        for child in relevant {
+            let info = &self.nodes[child];
+            if info.level > level {
+                continue;
+            }
+            let mut reader = r.clone();
+            let value = match &info.kind {
+                None => {
+                    reader.word();
+                    Ok(None)
+                }
+                Some(kind) => args::parse(kind, &mut reader, context).map(Some),
+            };
+            let value = value.and_then(|value| match reader.peek() {
+                None | Some(' ') => Ok(value),
+                Some(_) => Err(reader.error("command.expected.separator")),
+            });
+            let value = match value {
+                Ok(value) => value,
+                Err(e) => {
+                    errors.push(e);
+                    continue;
+                }
+            };
+            let mut path = path.to_vec();
+            path.push(Step {
+                name: info.name,
+                value,
+                node: child,
+            });
+            let remaining = reader.text().len() - reader.cursor();
+            if remaining >= if info.redirect.is_none() { 2 } else { 1 } {
+                reader.skip();
+                match info.redirect {
+                    Some(to) => return self.walk(to, &reader, &path, level, context),
+                    None => found.push(self.walk(child, &reader, &path, level, context)),
+                }
+            } else {
+                found.push(Walk {
+                    path,
+                    cursor: reader.cursor(),
+                    errors: Vec::new(),
+                });
+            }
+        }
+        let end = r.text().len();
+        // сначала дочитавшие до конца, потом без ошибок, из равных первый
+        found
+            .into_iter()
+            .min_by_key(|w| (w.cursor < end, !w.errors.is_empty()))
+            .unwrap_or_else(|| Walk {
+                path: path.to_vec(),
+                cursor: r.cursor(),
+                errors,
+            })
+    }
+
+    /// Узлы команды с разобранными доводами.
+    pub fn parse(
+        &self,
+        input: &str,
+        level: u8,
+        context: &Context,
+    ) -> Result<Vec<Step>, ParseError> {
+        let walk = self.walk(0, &Reader::new(input), &[], level, context);
+        if walk.cursor < input.len() {
+            if let [error] = walk.errors.as_slice() {
+                return Err(error.clone());
+            }
+            let key = if walk.path.is_empty() {
+                "command.unknown.command"
+            } else {
+                "command.unknown.argument"
+            };
+            return Err(ParseError::new(key, walk.cursor));
+        }
+        let executable = walk
+            .path
+            .last()
+            .is_some_and(|s| self.nodes[s.node].executable);
+        if !executable {
+            return Err(ParseError::new("command.unknown.command", walk.cursor));
+        }
+        Ok(walk.path)
+    }
+
+    /// Имя команды по первому узлу: у переходов это цель.
+    pub fn command_name(&self, path: &[Step]) -> &'static str {
+        let first = &self.nodes[path[0].node];
+        first.redirect.map_or(first.name, |to| self.nodes[to].name)
+    }
+
+    /// Дерево для уровня `level` строками, как их пишет эталон.
+    #[cfg(test)]
+    pub fn dump(&self, level: u8) -> Vec<String> {
+        let mut out = Vec::new();
+        for node in self.usable(0, level) {
+            self.dump_node(node, self.nodes[node].name.to_string(), level, &mut out);
+        }
+        out
+    }
+
+    #[cfg(test)]
+    fn dump_node(&self, index: usize, path: String, level: u8, out: &mut Vec<String>) {
+        let node = &self.nodes[index];
+        let kind = node.kind.as_ref().map_or("literal".into(), |kind| {
+            let (name, properties) = wire(kind);
+            let hex: String = properties.iter().map(|b| format!("{b:02x}")).collect();
+            format!("{name}:{hex}")
+        });
+        let runs = if node.executable { "run" } else { "-" };
+        let redirect = node.redirect.map_or("-", |to| self.nodes[to].name);
+        out.push(format!("tree\t{level}\t{path}\t{kind}\t{runs}\t{redirect}"));
+        for child in self.usable(index, level) {
+            let path = format!("{path} {}", self.nodes[child].name);
+            self.dump_node(child, path, level, out);
+        }
+    }
+
+    /// Строки `/help` без черты (`CommandDispatcher.getSmartUsage`).
+    pub fn usage(&self, level: u8) -> Vec<String> {
+        self.usage_of(0, level)
+    }
+
+    /// Строки `/help <команда>`: продолжения того места, докуда разобралась строка. `None`, если
+    /// она не разобралась совсем.
+    pub fn help(&self, command: &str, level: u8, context: &Context) -> Option<Vec<String>> {
+        let walk = self.walk(0, &Reader::new(command), &[], level, context);
+        // после перехода подсказывается сам переход, а не его цель
+        let node = walk
+            .path
+            .iter()
+            .map(|s| s.node)
+            .find(|&n| self.nodes[n].redirect.is_some())
+            .or_else(|| walk.path.last().map(|s| s.node))?;
+        Some(
+            self.usage_of(node, level)
+                .into_iter()
+                .map(|line| format!("{command} {line}"))
+                .collect(),
+        )
+    }
+
+    fn usage_of(&self, node: usize, level: u8) -> Vec<String> {
+        let optional = self.nodes[node].executable;
+        self.usable(node, level)
+            .map(|c| self.smart(c, level, optional, false))
+            .collect()
+    }
+
+    fn smart(&self, index: usize, level: u8, optional: bool, deep: bool) -> String {
+        let node = &self.nodes[index];
+        let own = if optional {
+            format!("[{}]", node.usage_text())
+        } else {
+            node.usage_text()
+        };
+        if deep {
+            return own;
+        }
+        if let Some(to) = node.redirect {
+            return format!("{own} -> {}", self.nodes[to].usage_text());
+        }
+        let child_optional = node.executable;
+        let (open, close) = if child_optional {
+            ('[', ']')
+        } else {
+            ('(', ')')
+        };
+        let children: Vec<usize> = self.usable(index, level).collect();
+        if let [child] = children[..] {
+            let usage = self.smart(child, level, child_optional, child_optional);
+            return format!("{own} {usage}");
+        }
+        let mut distinct: Vec<String> = Vec::new();
+        for &child in &children {
+            let usage = self.smart(child, level, child_optional, true);
+            if !distinct.contains(&usage) {
+                distinct.push(usage);
+            }
+        }
+        match distinct.as_slice() {
+            [] => own,
+            [one] if child_optional => format!("{own} [{one}]"),
+            [one] => format!("{own} {one}"),
+            _ => {
+                let names: Vec<String> = children
+                    .iter()
+                    .map(|&c| self.nodes[c].usage_text())
+                    .collect();
+                format!("{own} {open}{}{close}", names.join("|"))
+            }
+        }
+    }
+}
+
+/// Имя разборщика довода в реестре и его настройки, как они идут в пакете.
+fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
+    let mut w = Writer::default();
+    let name = match kind {
+        Kind::Greedy => {
+            // `StringType.GREEDY_PHRASE`
+            w.varint(2);
+            "brigadier:string"
+        }
+        Kind::Message => "minecraft:message",
+        &Kind::Entity { single, players } => {
+            w.u8(u8::from(single) | u8::from(players) << 1);
+            "minecraft:entity"
+        }
+        Kind::GameProfile => "minecraft:game_profile",
+        &Kind::Time { min } => {
+            w.i32(min);
+            "minecraft:time"
+        }
+        &Kind::Float { min, max } => {
+            let (low, high) = (min != -f32::MAX, max != f32::MAX);
+            w.u8(u8::from(low) | u8::from(high) << 1);
+            if low {
+                w.f32(min);
+            }
+            if high {
+                w.f32(max);
+            }
+            "brigadier:float"
+        }
+        Kind::Resource { registry } => {
+            w.string(registry);
+            "minecraft:resource"
+        }
+        Kind::Location => "minecraft:resource_location",
+        Kind::Vec3 => "minecraft:vec3",
+        Kind::BlockPos => "minecraft:block_pos",
+        Kind::Rotation => "minecraft:rotation",
+        Kind::Anchor => "minecraft:entity_anchor",
+        Kind::BlockState => "minecraft:block_state",
+        Kind::BlockPredicate => "minecraft:block_predicate",
+    };
+    (name, w.into_vec())
+}
+
+/// Все имена разборщиков, которые встречаются в дереве.
+pub const PARSERS: [&str; 14] = [
+    "brigadier:string",
+    "brigadier:float",
+    "minecraft:message",
+    "minecraft:entity",
+    "minecraft:game_profile",
+    "minecraft:time",
+    "minecraft:resource",
+    "minecraft:resource_location",
+    "minecraft:vec3",
+    "minecraft:block_pos",
+    "minecraft:rotation",
+    "minecraft:entity_anchor",
+    "minecraft:block_state",
+    "minecraft:block_predicate",
+];

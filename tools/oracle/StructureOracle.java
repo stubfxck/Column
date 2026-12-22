@@ -60,8 +60,8 @@ final class StructureOracle {
       };
    }
 
-   static net.minecraft.resources.ResourceKey<NoiseGeneratorSettings> settingsKey() {
-      return switch (DIM) {
+   static net.minecraft.resources.ResourceKey<NoiseGeneratorSettings> settingsKey(String dim) {
+      return switch (dim) {
          case "nether" -> NoiseGeneratorSettings.NETHER;
          case "the_end" -> NoiseGeneratorSettings.END;
          default -> NoiseGeneratorSettings.OVERWORLD;
@@ -74,20 +74,24 @@ final class StructureOracle {
    }
 
    static Setup setup(long seed) {
+      return setup(seed, DIM);
+   }
+
+   static Setup setup(long seed, String dim) {
       var reg = registries();
       var biomes = reg.lookupOrThrow(Registries.BIOME);
       net.minecraft.world.level.biome.BiomeSource source;
-      if (DIM.equals("the_end")) {
+      if (dim.equals("the_end")) {
          source = net.minecraft.world.level.biome.TheEndBiomeSource.create(biomes);
       } else {
-         var preset = DIM.equals("nether") ? MultiNoiseBiomeSourceParameterList.Preset.NETHER : MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD;
+         var preset = dim.equals("nether") ? MultiNoiseBiomeSourceParameterList.Preset.NETHER : MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD;
          var keys = MultiNoiseBiomeSourceParameterList.knownPresets().get(preset);
          List<com.mojang.datafixers.util.Pair<net.minecraft.world.level.biome.Climate.ParameterPoint, Holder<Biome>>> mapped = new ArrayList<>();
          for (var p : keys.values()) mapped.add(com.mojang.datafixers.util.Pair.of(p.getFirst(), (Holder<Biome>)biomes.getOrThrow(p.getSecond())));
          var params = new net.minecraft.world.level.biome.Climate.ParameterList<>(mapped);
          source = MultiNoiseBiomeSource.createFromList(params);
       }
-      var settings = reg.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(settingsKey());
+      var settings = reg.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(settingsKey(dim));
       var generator = new NoiseBasedChunkGenerator(source, settings);
       var rs = RandomState.create(settings.value(), reg.lookupOrThrow(Registries.NOISE), seed);
       var state = generator.createState(reg.lookupOrThrow(Registries.STRUCTURE_SET), rs, seed);
@@ -272,7 +276,7 @@ final class StructureOracle {
             }
          }
          var listed = new ListedStructures(all, seed);
-         var settings = s.reg().lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(settingsKey()).value();
+         var settings = s.reg().lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(settingsKey(DIM)).value();
          var ns = settings.noiseSettings();
          var lava = net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState();
          int seaLevel = settings.seaLevel();

@@ -4,8 +4,10 @@
 use std::collections::BTreeSet;
 
 use column_protocol::clientbound::play::{self, EntityData};
+use column_protocol::item::ItemStack;
 
 use super::{Game, Player, actions, chunk_of};
+use crate::items::Stack;
 
 /// Дальность, с которой виден игрок (`EntityType.PLAYER`), в блоках.
 const RANGE: i32 = 32 * 16;
@@ -23,7 +25,7 @@ const POSE_CROUCHING: i32 = 5;
 const RIGHT_HAND: i32 = 1;
 
 /// Вещи на игроке по порядку `EquipmentSlot`: главная и вторая рука, ступни, ноги, грудь, голова.
-type Gear = [Option<(i32, i32)>; 6];
+type Gear = [Option<Stack>; 6];
 
 /// Что об игроке уже разослано: зрители получают отличия от этого, новый зритель все сразу.
 pub(super) struct Sent {
@@ -50,7 +52,7 @@ impl Sent {
             pose: POSE_STANDING,
             skin_parts,
             main_hand,
-            gear: [None; 6],
+            gear: std::array::from_fn(|_| None),
             since_sync: 0,
         }
     }
@@ -102,14 +104,14 @@ fn dirty_data(player: &Player) -> bool {
 fn gear(player: &Player) -> Gear {
     // броня в окне инвентаря идет сверху вниз: голова 5, грудь 6, ноги 7, ступни 8
     let slots = [actions::HOTBAR + player.held, actions::OFFHAND, 8, 7, 6, 5];
-    slots.map(|slot| player.inventory[slot])
+    slots.map(|slot| player.inventory[slot].clone())
 }
 
 /// Пакет с ячейками, отмеченными в `wanted`, если такие есть.
 fn equipment(id: i32, gear: &Gear, wanted: impl Fn(usize) -> bool) -> Option<Vec<u8>> {
-    let slots: Vec<(u8, Option<(i32, i32)>)> = (0..gear.len())
+    let slots: Vec<(u8, Option<ItemStack>)> = (0..gear.len())
         .filter(|&s| wanted(s))
-        .map(|s| (s as u8, gear[s]))
+        .map(|s| (s as u8, gear[s].as_ref().map(Stack::wire)))
         .collect();
     (!slots.is_empty()).then(|| play::set_equipment(id, &slots))
 }
@@ -236,7 +238,7 @@ impl Player {
 impl Game<'_> {
     /// Кто сейчас должен видеть игрока `id`: у кого есть его чанк и кто достаточно близко.
     fn watchers_of(&self, id: u64) -> BTreeSet<u64> {
-        let Some(target) = self.players.get(&id) else {
+        let Some(target) = self.players.get(&id).filter(|p| !p.won) else {
             return BTreeSet::new();
         };
         let chunk = chunk_of(target.position);
@@ -248,7 +250,8 @@ impl Game<'_> {
                 let range = f64::from(RANGE.min(view * 16));
                 let dx = p.position[0] - target.position[0];
                 let dz = p.position[2] - target.position[2];
-                viewer != id && p.tracker.has_sent(chunk) && dx * dx + dz * dz <= range * range
+                let near = dx * dx + dz * dz <= range * range;
+                viewer != id && !p.won && p.tracker.has_sent(chunk) && near
             })
             .map(|(&viewer, _)| viewer)
             .collect()

@@ -1,0 +1,576 @@
+//! Разборщики доводов (`net.minecraft.commands.arguments`): имена, селекторы, точки, время,
+//! блоки. Каждый читает довод с того места, где стоит читатель.
+
+use column_protocol::text::Text;
+use column_worldgen::features::level::BlockData;
+
+use super::reader::Reader;
+use super::{BlockFilter, BlockInput, Coord, Coords, Message, ParseError, Selector, Value};
+
+type Parsed<T> = Result<T, ParseError>;
+
+/// Вид довода в дереве команд с настройками.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Kind {
+    Greedy,
+    Message,
+    Entity { single: bool, players: bool },
+    GameProfile,
+    Time { min: i32 },
+    Float { min: f32, max: f32 },
+    Resource { registry: String },
+    Location,
+    Vec3,
+    BlockPos,
+    Rotation,
+    Anchor,
+    BlockState,
+    BlockPredicate,
+}
+
+/// Что нужно разборщикам кроме самой строки.
+pub struct Context<'a> {
+    pub data: &'a BlockData,
+    /// Селекторы `@` разрешены с уровнем прав 2.
+    pub selectors: bool,
+    /// Имена записей реестров для `resource`.
+    pub resources: &'a dyn Fn(&str, &str) -> bool,
+}
+
+pub fn parse(kind: &Kind, r: &mut Reader, context: &Context) -> Parsed<Value> {
+    Ok(match kind {
+        Kind::Greedy => Value::Text(r.rest().to_string()),
+        Kind::Message => Value::Message(message(r, context.selectors)?),
+        &Kind::Entity { single, players } => {
+            Value::Selector(entity(r, context.selectors, single, players)?)
+        }
+        Kind::GameProfile => Value::Selector(game_profile(r, context.selectors)?),
+        &Kind::Time { min } => Value::Int(ticks(r, min)?),
+        &Kind::Float { min, max } => Value::Float(float(r, min, max)?),
+        Kind::Resource { registry } => {
+            let name = r.identifier()?;
+            if !(context.resources)(registry, &name) {
+                let args = vec![name.into(), registry.clone().into()];
+                return Err(ParseError::with(
+                    "argument.resource.not_found",
+                    args,
+                    r.cursor(),
+                ));
+            }
+            Value::Text(name)
+        }
+        Kind::Location => Value::Text(r.identifier()?),
+        Kind::Vec3 => Value::Coords(position(r)?),
+        Kind::BlockPos => Value::Coords(block_pos(r)?),
+        Kind::Rotation => {
+            let (yaw, pitch) = rotation(r)?;
+            Value::Rotation(yaw, pitch)
+        }
+        Kind::Anchor => {
+            let start = r.cursor();
+            match r.unquoted() {
+                "eyes" => Value::Anchor(true),
+                "feet" => Value::Anchor(false),
+                other => {
+                    let args = vec![other.into()];
+                    return Err(ParseError::with("argument.anchor.invalid", args, start));
+                }
+            }
+        }
+        Kind::BlockState => Value::Block(block_input(r, context.data)?),
+        Kind::BlockPredicate => Value::Filter(block_filter(r, context.data)?),
+    })
+}
+
+/// `UUID.fromString`: пять шестнадцатеричных частей, лишние старшие цифры отбрасываются.
+fn java_uuid(text: &str) -> Option<u128> {
+    let parts: Vec<&str> = text.split('-').collect();
+    if text.len() > 36 || parts.len() != 5 {
+        return None;
+    }
+    let mut out = 0u128;
+    for (part, bits) in parts.iter().zip([32, 16, 16, 16, 48]) {
+        let value = u64::from_str_radix(part, 16).ok()?;
+        out = out << bits | u128::from(value) & ((1u128 << bits) - 1);
+    }
+    Some(out)
+}
+
+/// Что выбирает селектор по своей природе (`EntitySelectorParser`).
+struct Selected {
+    selector: Selector,
+    many: bool,
+    /// Может захватить не только игроков.
+    entities: bool,
+}
+
+/// Селектор после `@`.
+fn at_selector(r: &mut Reader) -> Parsed<Selected> {
+    if !r.can_read() {
+        return Err(r.error("argument.entity.selector.missing"));
+    }
+    let start = r.cursor();
+    let kind = r.peek().expect("есть что читать");
+    r.skip();
+    let (selector, many, entities) = match kind {
+        'a' => (Selector::Players, true, false),
+        'e' => (Selector::Entities, true, true),
+        'n' => (Selector::Nearest, false, true),
+        'p' => (Selector::Nearest, false, false),
+        'r' => (Selector::Random, false, false),
+        's' => (Selector::Source, false, true),
+        other => {
+            let args = vec![format!("@{other}").into()];
+            return Err(ParseError::with(
+                "argument.entity.selector.unknown",
+                args,
+                start,
+            ));
+        }
+    };
+    if r.peek() == Some('[') {
+        // настройки селекторов пока не разбираются
+        let args = vec!["[".into()];
+        return Err(ParseError::with(
+            "argument.entity.options.unknown",
+            args,
+            r.cursor(),
+        ));
+    }
+    Ok(Selected {
+        selector,
+        many,
+        entities,
+    })
+}
+
+/// `EntitySelectorParser.parse`: селектор, UUID или имя.
+fn selector(r: &mut Reader, allowed: bool) -> Parsed<Selected> {
+    if r.peek() == Some('@') {
+        if !allowed {
+            return Err(r.error("argument.entity.selector.not_allowed"));
+        }
+        r.skip();
+        return at_selector(r);
+    }
+    let start = r.cursor();
+    let name = r.string()?;
+    if let Some(uuid) = java_uuid(&name) {
+        return Ok(Selected {
+            selector: Selector::Uuid(uuid),
+            many: false,
+            entities: true,
+        });
+    }
+    if name.is_empty() || name.encode_utf16().count() > 16 {
+        return Err(ParseError::new("argument.entity.invalid", start));
+    }
+    Ok(Selected {
+        selector: Selector::Name(name),
+        many: false,
+        entities: false,
+    })
+}
+
+fn entity(r: &mut Reader, allowed: bool, single: bool, players: bool) -> Parsed<Selector> {
+    let found = selector(r, allowed)?;
+    // ваниль переставляет указатель в начало строки
+    if found.many && single {
+        let key = if players {
+            "argument.player.toomany"
+        } else {
+            "argument.entity.toomany"
+        };
+        return Err(ParseError::new(key, 0));
+    }
+    if found.entities && players && found.selector != Selector::Source {
+        return Err(ParseError::new("argument.player.entities", 0));
+    }
+    Ok(found.selector)
+}
+
+/// `GameProfileArgument`: селектор игроков или имя до пробела.
+fn game_profile(r: &mut Reader, allowed: bool) -> Parsed<Selector> {
+    if r.peek() != Some('@') {
+        return Ok(Selector::Name(r.word().to_string()));
+    }
+    let found = selector(r, allowed)?;
+    if found.entities {
+        return Err(r.error("argument.player.entities"));
+    }
+    Ok(found.selector)
+}
+
+/// `MessageArgument`: весь остаток, селекторы в нем потом заменяются именами.
+fn message(r: &mut Reader, allowed: bool) -> Parsed<Message> {
+    let start = r.cursor();
+    let text = &r.text()[start..];
+    let length = text.encode_utf16().count();
+    if length > 256 {
+        let args = vec![length.to_string().into(), "256".into()];
+        return Err(ParseError::with("argument.message.too_long", args, start));
+    }
+    let mut parts = Vec::new();
+    while allowed && r.can_read() {
+        if r.peek() != Some('@') {
+            r.skip();
+            continue;
+        }
+        let at = r.cursor();
+        r.skip();
+        match at_selector(r) {
+            Ok(found) => parts.push((at - start, r.cursor() - start, found.selector)),
+            // незнакомая `@x` остается текстом
+            Err(e) if e.is_unknown_selector() => r.rewind(at + 1),
+            Err(e) => return Err(e),
+        }
+    }
+    r.rest();
+    Ok(Message {
+        text: text.to_string(),
+        parts,
+    })
+}
+
+/// `TimeArgument`: число с единицей `d`, `s` или `t`.
+fn ticks(r: &mut Reader, least: i32) -> Parsed<i32> {
+    let value = r.float()?;
+    let unit = match r.unquoted() {
+        "d" => 24_000.0f32,
+        "s" => 20.0,
+        "t" | "" => 1.0,
+        _ => return Err(r.error("argument.time.invalid_unit")),
+    };
+    // `Math.round(float)`
+    let ticks = (value * unit + 0.5).floor() as i32;
+    if ticks < least {
+        let args = vec![least.to_string().into(), ticks.to_string().into()];
+        let key = "argument.time.tick_count_too_low";
+        return Err(ParseError::with(key, args, r.cursor()));
+    }
+    Ok(ticks)
+}
+
+/// `FloatArgumentType` с границами.
+fn float(r: &mut Reader, min: f32, max: f32) -> Parsed<f32> {
+    let start = r.cursor();
+    let value = r.float()?;
+    let out = |key: &str, limit: f32| {
+        let args: Vec<Text> = vec![java_float(limit).into(), java_float(value).into()];
+        Err(ParseError::with(key, args, start))
+    };
+    if value < min {
+        return out("argument.float.low", min);
+    }
+    if value > max {
+        return out("argument.float.big", max);
+    }
+    Ok(value)
+}
+
+/// `Float.toString` для чисел обычного размера.
+pub fn java_float(value: f32) -> String {
+    if value != 0.0 && !(1.0e-3..1.0e7).contains(&value.abs()) {
+        let text = format!("{value:e}").replace('e', "E");
+        return match text.split_once('E') {
+            Some((mantissa, power)) if !mantissa.contains('.') => format!("{mantissa}.0E{power}"),
+            _ => text,
+        };
+    }
+    let text = value.to_string();
+    if text.contains('.') {
+        text
+    } else {
+        text + ".0"
+    }
+}
+
+fn is_relative(r: &mut Reader) -> bool {
+    let relative = r.peek() == Some('~');
+    if relative {
+        r.skip();
+    }
+    relative
+}
+
+fn separated(r: &Reader) -> bool {
+    r.peek().is_none_or(|c| c == ' ')
+}
+
+/// `WorldCoordinate.parseDouble`: целое число без точки по горизонтали это середина блока.
+fn coordinate(r: &mut Reader, center: bool) -> Parsed<Coord> {
+    if r.peek() == Some('^') {
+        return Err(r.error("argument.pos.mixed"));
+    }
+    if !r.can_read() {
+        return Err(r.error("argument.pos.missing.double"));
+    }
+    let relative = is_relative(r);
+    let start = r.cursor();
+    let mut value = if separated(r) { 0.0 } else { r.double()? };
+    let written = &r.text()[start..r.cursor()];
+    if center && !relative && !written.contains('.') {
+        value += 0.5;
+    }
+    Ok(Coord { value, relative })
+}
+
+fn integer_coordinate(r: &mut Reader) -> Parsed<Coord> {
+    if r.peek() == Some('^') {
+        return Err(r.error("argument.pos.mixed"));
+    }
+    if !r.can_read() {
+        return Err(r.error("argument.pos.missing.int"));
+    }
+    let relative = is_relative(r);
+    let value = if separated(r) {
+        0.0
+    } else if relative {
+        r.double()?
+    } else {
+        f64::from(r.int()?)
+    };
+    Ok(Coord { value, relative })
+}
+
+/// Три довода через пробел.
+fn three<T: Copy + Default>(
+    r: &mut Reader,
+    mut one: impl FnMut(&mut Reader, usize, usize) -> Parsed<T>,
+) -> Parsed<[T; 3]> {
+    let start = r.cursor();
+    let mut out = [T::default(); 3];
+    for (i, slot) in out.iter_mut().enumerate() {
+        if i > 0 {
+            if r.peek() != Some(' ') {
+                return Err(ParseError::new("argument.pos3d.incomplete", start));
+            }
+            r.skip();
+        }
+        *slot = one(r, i, start)?;
+    }
+    Ok(out)
+}
+
+/// `^влево ^вверх ^вперед`.
+fn local(r: &mut Reader) -> Parsed<Coords> {
+    let values = three(r, |r, _, start| {
+        if !r.can_read() {
+            return Err(r.error("argument.pos.missing.double"));
+        }
+        if r.peek() != Some('^') {
+            return Err(ParseError::new("argument.pos.mixed", start));
+        }
+        r.skip();
+        if separated(r) { Ok(0.0) } else { r.double() }
+    })?;
+    Ok(Coords::Local(values))
+}
+
+/// `Vec3Argument`: точка с дробными координатами.
+fn position(r: &mut Reader) -> Parsed<Coords> {
+    if r.peek() == Some('^') {
+        return local(r);
+    }
+    let values = three(r, |r, i, _| coordinate(r, i != 1))?;
+    Ok(Coords::World(values))
+}
+
+/// `BlockPosArgument`: клетка.
+fn block_pos(r: &mut Reader) -> Parsed<Coords> {
+    if r.peek() == Some('^') {
+        return local(r);
+    }
+    let values = three(r, |r, _, _| integer_coordinate(r))?;
+    Ok(Coords::World(values))
+}
+
+fn rotation(r: &mut Reader) -> Parsed<(Coord, Coord)> {
+    let start = r.cursor();
+    if !r.can_read() {
+        return Err(ParseError::new("argument.rotation.incomplete", start));
+    }
+    let yaw = coordinate(r, false)?;
+    if r.peek() != Some(' ') {
+        return Err(ParseError::new("argument.rotation.incomplete", start));
+    }
+    r.skip();
+    let pitch = coordinate(r, false)?;
+    Ok((yaw, pitch))
+}
+
+fn whitespace(r: &mut Reader) {
+    while r.peek().is_some_and(char::is_whitespace) {
+        r.skip();
+    }
+}
+
+fn block_index(r: &mut Reader, data: &BlockData) -> Parsed<u32> {
+    let start = r.cursor();
+    let name = r.identifier()?;
+    data.reg.block_index(&name).ok_or_else(|| {
+        ParseError::with(
+            "argument.block.id.invalid",
+            vec![name.clone().into()],
+            start,
+        )
+    })
+}
+
+/// `BlockStateParser.readProperties`: свойства известного блока.
+fn properties(r: &mut Reader, data: &BlockData, block: u32) -> Parsed<Vec<(String, String)>> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    if r.peek() != Some('[') {
+        return Ok(out);
+    }
+    r.skip();
+    whitespace(r);
+    let info = data.reg.block(block);
+    let owner: Text = info.name.clone().into();
+    while r.can_read() && r.peek() != Some(']') {
+        whitespace(r);
+        let start = r.cursor();
+        let name = r.string()?;
+        let Some(property) = info.properties.iter().find(|p| p.name == name) else {
+            let args = vec![owner, name.into()];
+            return Err(ParseError::with(
+                "argument.block.property.unknown",
+                args,
+                start,
+            ));
+        };
+        if out.iter().any(|(n, _)| *n == name) {
+            let args = vec![name.into(), owner];
+            let key = "argument.block.property.duplicate";
+            return Err(ParseError::with(key, args, start));
+        }
+        whitespace(r);
+        if r.peek() != Some('=') {
+            let args = vec![name.into(), owner];
+            let key = "argument.block.property.novalue";
+            return Err(ParseError::with(key, args, r.cursor()));
+        }
+        r.skip();
+        whitespace(r);
+        let at = r.cursor();
+        let value = r.string()?;
+        if !property.values.contains(&value) {
+            let args = vec![owner, value.into(), name.into()];
+            return Err(ParseError::with(
+                "argument.block.property.invalid",
+                args,
+                at,
+            ));
+        }
+        out.push((name, value));
+        whitespace(r);
+        if r.can_read() {
+            match r.peek() {
+                Some(',') => r.skip(),
+                Some(']') => break,
+                _ => return Err(r.error("argument.block.property.unclosed")),
+            }
+        }
+    }
+    if !r.can_read() {
+        return Err(r.error("argument.block.property.unclosed"));
+    }
+    r.skip();
+    Ok(out)
+}
+
+/// `BlockStateParser.readVagueProperties`: свойства у тега, значения не сверяются.
+fn vague_properties(r: &mut Reader, tag: &str) -> Parsed<Vec<(String, String)>> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    if r.peek() != Some('[') {
+        return Ok(out);
+    }
+    r.skip();
+    whitespace(r);
+    let mut value_at = None;
+    while r.can_read() && r.peek() != Some(']') {
+        whitespace(r);
+        let start = r.cursor();
+        let name = r.string()?;
+        let args = || vec![name.clone().into(), tag.into()];
+        if out.iter().any(|(n, _)| *n == name) {
+            let key = "argument.block.property.duplicate";
+            return Err(ParseError::with(key, args(), start));
+        }
+        whitespace(r);
+        if r.peek() != Some('=') {
+            let key = "argument.block.property.novalue";
+            return Err(ParseError::with(key, args(), start));
+        }
+        r.skip();
+        whitespace(r);
+        value_at = Some(r.cursor());
+        let value = r.string()?;
+        out.push((name, value));
+        whitespace(r);
+        if r.can_read() {
+            value_at = None;
+            match r.peek() {
+                Some(',') => r.skip(),
+                Some(']') => break,
+                _ => return Err(r.error("argument.block.property.unclosed")),
+            }
+        }
+    }
+    if !r.can_read() {
+        let at = value_at.unwrap_or_else(|| r.cursor());
+        return Err(ParseError::new("argument.block.property.unclosed", at));
+    }
+    r.skip();
+    Ok(out)
+}
+
+fn no_nbt(r: &Reader) -> Parsed<()> {
+    if r.peek() == Some('{') {
+        return Err(ParseError {
+            message: "Данные блоков в командах пока не поддерживаются".into(),
+            cursor: r.cursor(),
+        });
+    }
+    Ok(())
+}
+
+fn block_input(r: &mut Reader, data: &BlockData) -> Parsed<BlockInput> {
+    if r.peek() == Some('#') {
+        return Err(r.error("argument.block.tag.disallowed"));
+    }
+    let block = block_index(r, data)?;
+    let defined = properties(r, data, block)?;
+    no_nbt(r)?;
+    let mut state = data.reg.block(block).default_state;
+    for (name, value) in &defined {
+        state = data.reg.with_property(state, name, value).unwrap_or(state);
+    }
+    Ok(BlockInput { state, defined })
+}
+
+fn block_filter(r: &mut Reader, data: &BlockData) -> Parsed<BlockFilter> {
+    let filter = if r.peek() == Some('#') {
+        let start = r.cursor();
+        r.skip();
+        let name = r.identifier()?;
+        if data.tag(&name).is_err() {
+            let args = vec![name.into()];
+            return Err(ParseError::with("arguments.block.tag.unknown", args, start));
+        }
+        BlockFilter {
+            properties: vague_properties(r, &name)?,
+            block: None,
+            tag: Some(name),
+        }
+    } else {
+        let block = block_index(r, data)?;
+        BlockFilter {
+            properties: properties(r, data, block)?,
+            block: Some(block),
+            tag: None,
+        }
+    };
+    no_nbt(r)?;
+    Ok(filter)
+}

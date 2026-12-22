@@ -8,7 +8,7 @@ use std::fmt::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use column_storage::{ChunkFormat, LevelInfo, WeatherData, WorldDir, WorldStore};
+use column_storage::{ChunkFormat, ClockData, LevelInfo, WeatherData, WorldDir, WorldStore};
 use column_worldgen::biome_source::MultiNoiseBiomes;
 use column_worldgen::carver::Carvers;
 use column_worldgen::data::DataDir;
@@ -275,8 +275,9 @@ fn unloading_and_restart_keep_the_world() {
     let info = LevelInfo {
         seed: SEED,
         spawn: Some((8, 70, 8)),
+        spawn_angle: (0.0, 0.0),
         game_time: 100,
-        day_time: 200,
+        clocks: [ClockData::at(200), ClockData::at(7)],
         weather: Default::default(),
     };
     world.save_level(&info).unwrap();
@@ -401,8 +402,17 @@ fn level_info_survives_and_world_is_locked() {
     let mut info = LevelInfo {
         seed: -42,
         spawn: Some((8, 70, 8)),
+        spawn_angle: (90.0, -15.0),
         game_time: 1234,
-        day_time: 6000,
+        clocks: [
+            ClockData::at(6000),
+            ClockData {
+                total_ticks: 12,
+                partial_tick: 0.25,
+                rate: 2.5,
+                paused: true,
+            },
+        ],
         weather: WeatherData {
             clear_weather_time: 0,
             rain_time: 12000,

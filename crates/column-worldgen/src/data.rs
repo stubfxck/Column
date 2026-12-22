@@ -108,6 +108,15 @@ impl DataDir {
         Ok(out)
     }
 
+    /// Записи тега `tags/<каталог>/<id>.json` в порядке загрузки ванили.
+    pub fn tag_ordered(&self, dir: &str, id: &str) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        let dir: Vec<&str> = dir.split('/').collect();
+        self.collect_tag(&dir, id.trim_start_matches('#'), &mut out, &mut seen)?;
+        Ok(out)
+    }
+
     /// Биомы тега `tags/worldgen/biome/<id>.json` (вложенные теги раскрываются).
     pub fn biome_tag(&self, id: &str) -> Result<Vec<String>> {
         let mut out = Vec::new();

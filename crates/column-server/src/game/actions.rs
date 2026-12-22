@@ -16,6 +16,7 @@ use column_worldgen::service::{ChunkPos, ChunkService, Edited, RandomCells};
 
 use super::{Game, Player, ticking};
 use crate::chunk::CachedChunk;
+use crate::items::Stack;
 use crate::placement::{self, Bucket, Effect, Eyes, Pos, Poured, Ticked};
 
 /// Дальность действия в творческом режиме с запасом, как проверяет ваниль.
@@ -31,6 +32,10 @@ pub(super) const OFFHAND: usize = 45;
 const BLOCK_BROKEN: i32 = 2001;
 /// Частицы роста от костной муки.
 const BONE_MEAL_USED: i32 = 1505;
+/// Открывшийся портал Края.
+const PORTAL_OPENED: i32 = 1038;
+/// Дальше стольких блоков общее событие слышно с этой стороны.
+const HEARD: f64 = 32.0;
 /// `levelEvent` погашенного игроком огня.
 const FIRE_EXTINGUISHED: i32 = 1009;
 /// Больше стольких тиков блоков за тик не выполняется.
@@ -38,7 +43,7 @@ const MAX_BLOCK_TICKS: usize = 65_536;
 /// Колонка под осадки выпадает с шансом один из стольких на каждый проход случайных тиков.
 const PRECIPITATION_CHANCE: i32 = 48;
 
-fn chunk_of_block(pos: Pos) -> ChunkPos {
+pub(super) fn chunk_of_block(pos: Pos) -> ChunkPos {
     (pos.0 >> 4, pos.2 >> 4)
 }
 
@@ -72,15 +77,15 @@ fn wrap_degrees(angle: f32) -> f32 {
 
 /// `createFilledResult` в творческом режиме: то, что в руке, остается, а набранное ведро ложится
 /// в свободную ячейку, если такого у игрока еще нет.
-fn keep(inventory: &mut [Option<(i32, i32)>; 46], item: i32) {
-    if inventory[ARMOR..].iter().flatten().any(|&(i, _)| i == item) {
+fn keep(inventory: &mut [Option<Stack>; 46], item: i32) {
+    if inventory[ARMOR..].iter().flatten().any(|s| s.item == item) {
         return;
     }
     let free = (HOTBAR..OFFHAND)
         .chain(MAIN..HOTBAR)
         .find(|&slot| inventory[slot].is_none());
     if let Some(slot) = free {
-        inventory[slot] = Some((item, 1));
+        inventory[slot] = Some(Stack::new(item, 1));
     }
 }
 
@@ -156,7 +161,8 @@ impl Game<'_> {
             && in_height(self.dimension, pos)
             && in_reach(player, pos);
         if let Some(face) = face {
-            if valid {
+            // хранилище открывается щелчком главной руки, ничего не ставя
+            if valid && !(click.hand == 0 && self.open_storage(id, pos, service)) {
                 self.click(id, &click, face, service);
             }
             // Клиент уже нарисовал результат по своему предсказанию: вернуть ему настоящее.
@@ -184,7 +190,7 @@ impl Game<'_> {
             0 => HOTBAR + player.held,
             _ => OFFHAND,
         };
-        let Some((item, _)) = player.inventory[slot] else {
+        let Some(item) = player.inventory[slot].as_ref().map(|s| s.item) else {
             return;
         };
         if player.teleport.is_some() || !used.yaw.is_finite() || !used.pitch.is_finite() {
@@ -233,7 +239,7 @@ impl Game<'_> {
             0 => HOTBAR + player.held,
             _ => OFFHAND,
         };
-        let held = player.inventory[slot].map(|(item, _)| item);
+        let held = player.inventory[slot].as_ref().map(|s| s.item);
         let item = held.and_then(|item| self.shared.items.get(&item).copied());
         let holds = |name: &str| {
             let id = self.shared.registries.id("item", name);
@@ -241,6 +247,7 @@ impl Game<'_> {
         };
         let fertilizer = holds("minecraft:bone_meal");
         let igniter = holds("minecraft:flint_and_steel") || holds("minecraft:fire_charge");
+        let eye = holds("minecraft:ender_eye");
         let use_ = placement::Click {
             pos: click.position,
             face,
@@ -262,7 +269,7 @@ impl Game<'_> {
                 placement::intersects(data, state, at, min, max)
             });
             thrown
-                || players.values().any(|p| {
+                || players.values().filter(|p| !p.won).any(|p| {
                     let [x, y, z] = p.position;
                     let height = if p.crouching() { 1.5 } else { 1.8 };
                     placement::intersects(
@@ -276,8 +283,13 @@ impl Game<'_> {
         };
         let facing = placement::horizontal(use_.yaw);
         let center = chunk_of_block(placement::offset(click.position, face));
+        let mut opened = None;
         let result = service.edit(center, |view| {
             if placement::use_on(data, view, item, &use_, blocked, random) {
+                return false;
+            }
+            if eye {
+                opened = placement::insert_eye(data, view, use_.pos, random).flatten();
                 return false;
             }
             if igniter {
@@ -296,6 +308,9 @@ impl Game<'_> {
         });
         if let Some((sapling, edited)) = result {
             self.publish(edited);
+            if let Some(portal) = opened {
+                self.heard.push((PORTAL_OPENED, portal));
+            }
             if sapling {
                 self.grow(service, click.position);
             }
@@ -303,13 +318,15 @@ impl Game<'_> {
     }
 
     fn player_positions(&self) -> Vec<[f64; 3]> {
-        self.players.values().map(|p| p.position).collect()
+        let present = self.players.values().filter(|p| !p.won);
+        present.map(|p| p.position).collect()
     }
 
     /// Чанки игроков: вокруг них идут тики.
     fn tick_centers(&self) -> Vec<ChunkPos> {
         self.players
             .values()
+            .filter(|p| !p.won)
             .map(|p| {
                 chunk_of_block((
                     p.position[0].floor() as i32,
@@ -511,6 +528,28 @@ impl Game<'_> {
             let part = Light::from_sections(&light.sky, &light.block, sections.sky, sections.block);
             let packet = play::light_update(pos.0, pos.1, &part);
             self.send_to_viewers(pos, &packet, None);
+        }
+    }
+
+    /// Событие на весь сервер (`ServerLevel.globalLevelEvent`): в своем измерении звук приходит
+    /// со стороны места `pos`, в чужом у самого игрока.
+    pub(super) fn hear(&self, event: i32, pos: Pos, here: bool) {
+        let center = [pos.0, pos.1, pos.2].map(|v| f64::from(v) + 0.5);
+        for player in self.players.values() {
+            let from = player.position;
+            let mut sound = from;
+            if here {
+                let away: [f64; 3] = std::array::from_fn(|i| center[i] - from[i]);
+                let length = away.iter().map(|v| v * v).sum::<f64>().sqrt();
+                sound = if length < HEARD {
+                    center
+                } else {
+                    std::array::from_fn(|i| from[i] + away[i] / length * HEARD)
+                };
+            }
+            let [x, y, z] = sound.map(|v| v.floor() as i32);
+            let packet = play::global_level_event(event, (x, y, z), 0);
+            player.out.packet(packet);
         }
     }
 

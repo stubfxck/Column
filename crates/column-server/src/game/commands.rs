@@ -1,0 +1,986 @@
+//! Исполнение команд. Оно идет в общем цикле: командам видны все измерения сразу.
+
+use std::sync::atomic::Ordering;
+
+use column_protocol::clientbound::play;
+use column_protocol::text::Text;
+use column_storage::{CLOCK_NAMES, WeatherData};
+use column_worldgen::dimension::Dimension;
+use column_worldgen::random::Random;
+use column_worldgen::service::{ChunkPos, ChunkService};
+
+use super::Game;
+use super::actions::chunk_of_block;
+use super::dimensions::Dimensions;
+use crate::command::args::{Context, java_float};
+use crate::command::{
+    self, BlockFilter, BlockInput, Command, Coord, Coords, Facing, FillMode, Message, Selector,
+    SetMode, Sky, Teleport, TimeAction,
+};
+use crate::connection::offline_uuid;
+use crate::placement::{self, Pos};
+
+/// Ошибка команды, ее видит только вызвавший.
+type Outcome = Result<(), Text>;
+
+/// Сколько блоков `/fill` меняет за раз (`max_block_modifications`).
+const FILL_LIMIT: i64 = 32_768;
+/// Высота глаз стоящего игрока над ногами.
+const EYE_HEIGHT: f64 = 1.62;
+
+/// Кто вызвал команду.
+pub(super) struct Source {
+    /// Соединение игрока; `None` у консоли.
+    player: Option<u64>,
+    level: u8,
+    name: String,
+    /// Номер измерения, где он стоит.
+    game: usize,
+    position: [f64; 3],
+    rotation: (f32, f32),
+}
+
+/// Игрок, найденный селектором.
+#[derive(Debug, Clone)]
+struct Found {
+    game: usize,
+    id: u64,
+    uuid: u128,
+    name: String,
+    position: [f64; 3],
+    rotation: (f32, f32),
+}
+
+fn error(key: &str) -> Text {
+    Text::translate(key, Vec::new())
+}
+
+fn translate(key: &str, args: Vec<Text>) -> Text {
+    Text::translate(key, args)
+}
+
+fn number(value: impl ToString) -> Text {
+    Text::literal(value.to_string())
+}
+
+/// Перечень через серую запятую (`ComponentUtils.formatList`).
+fn list(items: impl IntoIterator<Item = Text>) -> Text {
+    let mut out = Text::literal("");
+    for (i, item) in items.into_iter().enumerate() {
+        if i > 0 {
+            out = out.append(Text::literal(", ").colored("gray"));
+        }
+        out = out.append(item);
+    }
+    out
+}
+
+fn wrap_degrees(angle: f32) -> f32 {
+    let wrapped = angle % 360.0;
+    if wrapped >= 180.0 {
+        wrapped - 360.0
+    } else if wrapped < -180.0 {
+        wrapped + 360.0
+    } else {
+        wrapped
+    }
+}
+
+/// Поворот `(yaw, pitch)` лицом из `from` на `to` (`Entity.lookAt`).
+fn look(from: [f64; 3], to: [f64; 3]) -> (f32, f32) {
+    let [x, y, z] = std::array::from_fn(|i| to[i] - from[i]);
+    let flat = (x * x + z * z).sqrt();
+    let yaw = z.atan2(x).to_degrees() as f32 - 90.0;
+    let pitch = -(y.atan2(flat).to_degrees()) as f32;
+    (wrap_degrees(yaw), wrap_degrees(pitch))
+}
+
+fn containing(position: [f64; 3]) -> Pos {
+    let [x, y, z] = position.map(|v| v.floor() as i32);
+    (x, y, z)
+}
+
+impl Dimensions<'_, '_> {
+    /// Исполняет то, что набрали игроки с прошлого раза.
+    pub(super) fn run_commands(&mut self) {
+        let mut queued = Vec::new();
+        for game in &mut self.games {
+            queued.append(&mut game.commands);
+        }
+        for (id, line) in queued {
+            // предыдущая команда могла перенести или выгнать игрока
+            if let Some(source) = self.player_source(id) {
+                self.execute(&source, &line);
+            }
+        }
+    }
+
+    fn player_source(&self, id: u64) -> Option<Source> {
+        let at = self
+            .games
+            .iter()
+            .position(|g| g.players.contains_key(&id))?;
+        let player = &self.games[at].players[&id];
+        Some(Source {
+            player: Some(id),
+            level: self.games[at].permission(player.uuid),
+            name: player.name.clone(),
+            game: at,
+            position: player.position,
+            rotation: player.rotation,
+        })
+    }
+
+    /// Команда из консоли: права полные, стоит в точке появления.
+    pub(super) fn console_command(&mut self, line: &str) {
+        let source = Source {
+            player: None,
+            level: 4,
+            name: "Server".into(),
+            game: 0,
+            position: self.games[0].spawn,
+            rotation: (0.0, 0.0),
+        };
+        self.execute(&source, line);
+    }
+
+    fn execute(&mut self, source: &Source, line: &str) {
+        let shared = self.shared;
+        let resources = |registry: &str, name: &str| {
+            let registry = registry.trim_start_matches("minecraft:");
+            shared.registries.id(registry, name).is_ok()
+        };
+        let context = Context {
+            data: &shared.world.blocks,
+            selectors: source.level >= 2,
+            resources: &resources,
+        };
+        let outcome = match command::parse(&shared.commands, line, source.level, &context) {
+            Ok(command) => self.perform(source, command, &context),
+            Err(e) => {
+                for part in e.report(line) {
+                    self.tell(source, part);
+                }
+                Ok(())
+            }
+        };
+        if let Err(message) = outcome {
+            self.tell(source, Text::literal("").append(message).colored("red"));
+        }
+    }
+
+    /// Сообщение вызвавшему.
+    fn tell(&self, source: &Source, text: Text) {
+        match source.player {
+            Some(id) => {
+                let packet = play::system_chat(&text, false);
+                for game in &self.games {
+                    if let Some(player) = game.players.get(&id) {
+                        player.out.packet(packet.clone());
+                    }
+                }
+            }
+            None => println!("{}", self.shared.language.render(&text)),
+        }
+    }
+
+    /// Ответ об удачном действии, о нем узнают и другие операторы
+    /// (`CommandSourceStack.sendSuccess`).
+    fn report(&self, source: &Source, text: Text) {
+        let admin = translate(
+            "chat.type.admin",
+            vec![source.name.clone().into(), text.clone()],
+        )
+        .colored("gray")
+        .italic();
+        self.tell(source, text);
+        let packet = play::system_chat(&admin, false);
+        for game in &self.games {
+            for (&id, player) in &game.players {
+                if Some(id) != source.player && game.permission(player.uuid) > 0 {
+                    player.out.packet(packet.clone());
+                }
+            }
+        }
+        if source.player.is_some() {
+            println!("{}", self.shared.language.render(&admin));
+        }
+    }
+
+    /// Сообщение всем игрокам и в консоль.
+    fn say(&mut self, text: &Text) {
+        self.games[0].announce(text);
+        self.settle();
+    }
+
+    /// Все игроки в порядке входа.
+    fn roster_found(&self) -> Vec<Found> {
+        let mut out: Vec<Found> = self
+            .games
+            .iter()
+            .enumerate()
+            .flat_map(|(at, game)| {
+                game.players.iter().map(move |(&id, p)| Found {
+                    game: at,
+                    id,
+                    uuid: p.uuid,
+                    name: p.name.clone(),
+                    position: p.position,
+                    rotation: p.rotation,
+                })
+            })
+            .collect();
+        out.sort_by_key(|p| p.id);
+        out
+    }
+
+    fn select(&mut self, source: &Source, selector: &Selector) -> Vec<Found> {
+        let mut all = self.roster_found();
+        match selector {
+            Selector::Name(name) => all.retain(|p| p.name.eq_ignore_ascii_case(name)),
+            Selector::Uuid(uuid) => all.retain(|p| p.uuid == *uuid),
+            Selector::Source => all.retain(|p| Some(p.id) == source.player),
+            Selector::Nearest => {
+                let distance = |p: &Found| -> f64 {
+                    (0..3)
+                        .map(|i| (p.position[i] - source.position[i]).powi(2))
+                        .sum()
+                };
+                all.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
+                all.truncate(1);
+            }
+            Selector::Random => {
+                if !all.is_empty() {
+                    let pick = self.games[source.game]
+                        .random
+                        .next_int_bounded(all.len() as i32);
+                    all = vec![all.swap_remove(pick as usize)];
+                }
+            }
+            Selector::Players | Selector::Entities => {}
+        }
+        all
+    }
+
+    fn players(&mut self, source: &Source, selector: &Selector) -> Result<Vec<Found>, Text> {
+        let found = self.select(source, selector);
+        if found.is_empty() {
+            return Err(error("argument.entity.notfound.player"));
+        }
+        Ok(found)
+    }
+
+    fn entities(&mut self, source: &Source, selector: &Selector) -> Result<Vec<Found>, Text> {
+        let found = self.select(source, selector);
+        if found.is_empty() {
+            return Err(error("argument.entity.notfound.entity"));
+        }
+        Ok(found)
+    }
+
+    /// Текст сообщения, где селекторы заменены именами.
+    fn message(&mut self, source: &Source, message: &Message) -> Text {
+        if message.parts.is_empty() {
+            return Text::literal(message.text.clone());
+        }
+        let mut out = Text::literal("");
+        let mut written = 0;
+        for (from, to, selector) in &message.parts {
+            out = out.append(message.text[written..*from].into());
+            let names = self.select(source, selector);
+            out = out.append(list(names.into_iter().map(|p| p.name.into())));
+            written = *to;
+        }
+        out.append(message.text[written..].into())
+    }
+
+    fn perform(&mut self, source: &Source, command: Command, context: &Context) -> Outcome {
+        match command {
+            Command::Help(asked) => self.help(source, asked.as_deref(), context)?,
+            Command::List { uuids } => self.list_players(source, uuids),
+            Command::Seed => {
+                let seed = translate("chat.square_brackets", vec![number(self.shared.world.seed)]);
+                let text = translate("commands.seed.success", vec![seed.colored("green")]);
+                self.tell(source, text);
+            }
+            Command::Me(action) => {
+                let action = self.message(source, &action);
+                let args = vec![source.name.clone().into(), action];
+                self.say(&translate("chat.type.emote", args));
+            }
+            Command::Say(message) => {
+                let message = self.message(source, &message);
+                let args = vec![source.name.clone().into(), message];
+                self.say(&translate("chat.type.announcement", args));
+            }
+            Command::Msg(targets, message) => self.whisper(source, &targets, &message)?,
+            Command::Teleport(teleport) => self.teleport(source, teleport)?,
+            Command::Time { clock, action } => self.time(source, clock, action)?,
+            Command::Weather(sky, duration) => self.weather(source, sky, duration),
+            Command::Kick(targets, reason) => {
+                let reason = match reason {
+                    Some(reason) => self.message(source, &reason),
+                    None => error("multiplayer.disconnect.kicked"),
+                };
+                for target in self.players(source, &targets)? {
+                    let args = vec![target.name.into(), reason.clone()];
+                    self.report(source, translate("commands.kick.success", args));
+                    self.games[target.game].kick(target.id, reason.clone());
+                }
+                self.settle();
+            }
+            Command::Stop => {
+                self.report(source, error("commands.stop.stopping"));
+                self.stopping = true;
+            }
+            Command::SaveAll => {
+                self.tell(source, error("commands.save.saving"));
+                self.save();
+                for service in self.services {
+                    service.save_dirty(usize::MAX);
+                }
+                self.report(source, error("commands.save.success"));
+            }
+            Command::Op(targets) => self.op(source, &targets, true)?,
+            Command::Deop(targets) => self.op(source, &targets, false)?,
+            Command::SetBlock {
+                pos,
+                block,
+                mode,
+                strict,
+            } => {
+                let pos = containing(pos.resolve(source.position, source.rotation));
+                let service = self.services[source.game];
+                self.games[source.game].set_by_command(service, pos, &block, mode, strict)?;
+                let args = vec![number(pos.0), number(pos.1), number(pos.2)];
+                self.report(source, translate("commands.setblock.success", args));
+            }
+            Command::Fill {
+                from,
+                to,
+                block,
+                mode,
+                filter,
+                strict,
+            } => {
+                let corner = |c: Coords| containing(c.resolve(source.position, source.rotation));
+                let region = [corner(from), corner(to)];
+                let fill = Fill {
+                    block,
+                    mode,
+                    filter,
+                    strict,
+                };
+                let service = self.services[source.game];
+                let count = self.games[source.game].fill_by_command(service, region, &fill)?;
+                let args = vec![number(count)];
+                self.report(source, translate("commands.fill.success", args));
+            }
+            Command::SetWorldSpawn(pos, rotation) => {
+                self.set_world_spawn(source, pos, rotation)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn help(&mut self, source: &Source, asked: Option<&str>, context: &Context) -> Outcome {
+        let tree = &self.shared.commands;
+        let lines = match asked {
+            None => tree.usage(source.level),
+            Some(command) => tree
+                .help(command, source.level, context)
+                .ok_or_else(|| error("commands.help.failed"))?,
+        };
+        for line in lines {
+            self.tell(source, Text::literal(format!("/{line}")));
+        }
+        Ok(())
+    }
+
+    fn list_players(&self, source: &Source, uuids: bool) {
+        let players = self.roster_found();
+        let count = players.len();
+        let names = list(players.into_iter().map(|p| {
+            if uuids {
+                let hex = format!("{:032x}", p.uuid);
+                let uuid = format!(
+                    "{}-{}-{}-{}-{}",
+                    &hex[..8],
+                    &hex[8..12],
+                    &hex[12..16],
+                    &hex[16..20],
+                    &hex[20..]
+                );
+                translate("commands.list.nameAndId", vec![p.name.into(), uuid.into()])
+            } else {
+                p.name.into()
+            }
+        }));
+        let args = vec![number(count), number(self.shared.config.max_players), names];
+        self.tell(source, translate("commands.list.players", args));
+    }
+
+    fn whisper(&mut self, source: &Source, targets: &Selector, message: &Message) -> Outcome {
+        let targets = self.players(source, targets)?;
+        let text = self.message(source, message);
+        for target in targets {
+            let args = vec![target.name.clone().into(), text.clone()];
+            let sent = translate("commands.message.display.outgoing", args);
+            self.tell(source, sent.colored("gray").italic());
+            let args = vec![source.name.clone().into(), text.clone()];
+            let got = translate("commands.message.display.incoming", args);
+            let packet = play::system_chat(&got.colored("gray").italic(), false);
+            if let Some(player) = self.games[target.game].players.get(&target.id) {
+                player.out.packet(packet);
+            }
+        }
+        Ok(())
+    }
+
+    /// Переносит игрока в точку измерения `to`.
+    fn move_player(&mut self, player: &Found, to: usize, position: [f64; 3], rotation: (f32, f32)) {
+        if to == player.game {
+            self.games[to].teleport(player.id, position, rotation);
+        } else if let Some(taken) = self.games[player.game].take(player.id) {
+            self.games[to].arrive(player.id, taken, position, rotation);
+        }
+    }
+
+    fn teleport(&mut self, source: &Source, teleport: Teleport) -> Outcome {
+        let targets = match &teleport {
+            Teleport::ToEntity { targets, .. } | Teleport::ToPos { targets, .. } => targets,
+        };
+        let targets = match targets {
+            Some(selector) => self.entities(source, selector)?,
+            None if source.player.is_some() => self.entities(source, &Selector::Source)?,
+            None => return Err(error("permissions.requires.entity")),
+        };
+        let one = targets.first().map(|t| t.name.clone()).unwrap_or_default();
+        let many = targets.len();
+        match teleport {
+            Teleport::ToEntity { destination, .. } => {
+                let found = self.entities(source, &destination)?.remove(0);
+                for target in &targets {
+                    self.move_player(target, found.game, found.position, found.rotation);
+                }
+                let (key, first) = if many == 1 {
+                    (
+                        "commands.teleport.success.entity.single",
+                        Text::literal(one),
+                    )
+                } else {
+                    ("commands.teleport.success.entity.multiple", number(many))
+                };
+                self.report(source, translate(key, vec![first, found.name.into()]));
+            }
+            Teleport::ToPos {
+                location,
+                rotation,
+                facing,
+                ..
+            } => {
+                let position = location.resolve(source.position, source.rotation);
+                let block = containing(position);
+                let inside = (-20_000_000..20_000_000).contains(&block.1)
+                    && [block.0, block.2]
+                        .iter()
+                        .all(|v| (-30_000_000..30_000_000).contains(v));
+                if !inside {
+                    return Err(error("commands.teleport.invalidPosition"));
+                }
+                let turned = rotation.map(|(yaw, pitch)| {
+                    (
+                        yaw.resolve(f64::from(source.rotation.0)) as f32,
+                        pitch.resolve(f64::from(source.rotation.1)) as f32,
+                    )
+                });
+                let looks_at = match facing {
+                    None => None,
+                    Some(Facing::Pos(at)) => Some(at.resolve(source.position, source.rotation)),
+                    Some(Facing::Entity { target, eyes }) => {
+                        let found = self.entities(source, &target)?.remove(0);
+                        let [x, y, z] = found.position;
+                        Some([x, if eyes { y + EYE_HEIGHT } else { y }, z])
+                    }
+                };
+                for target in &targets {
+                    let (yaw, pitch) = turned.unwrap_or(target.rotation);
+                    let mut facing = (wrap_degrees(yaw), wrap_degrees(pitch));
+                    if let Some(at) = looks_at {
+                        facing = look(position, at);
+                    }
+                    self.move_player(target, source.game, position, facing);
+                }
+                let [x, y, z] = position.map(|v| Text::literal(format!("{v:.6}")));
+                let (key, first) = if many == 1 {
+                    ("commands.teleport.success.location.single", one.into())
+                } else {
+                    ("commands.teleport.success.location.multiple", number(many))
+                };
+                self.report(source, translate(key, vec![first, x, y, z]));
+            }
+        }
+        Ok(())
+    }
+
+    /// Меняет часы и сообщает о них всем (`ServerClockManager.modifyClock`).
+    fn set_clock(&mut self, clock: usize) {
+        let data = self.clocks[clock];
+        for game in &mut self.games {
+            game.clocks = self.clocks;
+            let sent = super::clock::network(game.clock_id(clock), &data);
+            game.broadcast(&play::set_time(game.game_time, &[sent]));
+        }
+    }
+
+    fn time(&mut self, source: &Source, clock: Option<usize>, action: TimeAction) -> Outcome {
+        if action == TimeAction::QueryGametime {
+            let time = number(self.games[source.game].game_time);
+            self.tell(
+                source,
+                translate("commands.time.query.gametime", vec![time]),
+            );
+            return Ok(());
+        }
+        let clock = match clock {
+            Some(clock) => clock,
+            None => {
+                let dimension = self.games[source.game].dimension;
+                if dimension.index() == Dimension::NETHER.index() {
+                    let args = vec![dimension.id.into()];
+                    return Err(translate("commands.time.no_default_clock", args));
+                }
+                self.games[source.game].clock_index()
+            }
+        };
+        let name = || Text::literal(CLOCK_NAMES[clock]);
+        let timelines = &self.shared.timelines;
+        let state = &mut self.clocks[clock];
+        let message = match action {
+            TimeAction::Set(ticks) => {
+                state.total_ticks = i64::from(ticks);
+                state.partial_tick = 0.0;
+                translate("commands.time.set.absolute", vec![name(), number(ticks)])
+            }
+            TimeAction::Add(ticks) => {
+                state.total_ticks = (state.total_ticks + i64::from(ticks)).max(0);
+                let total = number(state.total_ticks);
+                translate("commands.time.set.absolute", vec![name(), total])
+            }
+            TimeAction::Marker(marker) => {
+                let Some(total) = timelines.resolve(clock, &marker, state.total_ticks) else {
+                    let args = vec![marker.into(), name()];
+                    return Err(translate("commands.time.no_time_marker_found", args));
+                };
+                state.total_ticks = total;
+                state.partial_tick = 0.0;
+                let args = vec![name(), marker.into()];
+                translate("commands.time.set.time_marker", args)
+            }
+            TimeAction::Pause => {
+                state.paused = true;
+                translate("commands.time.pause", vec![name()])
+            }
+            TimeAction::Resume => {
+                state.paused = false;
+                translate("commands.time.resume", vec![name()])
+            }
+            TimeAction::Rate(rate) => {
+                state.rate = rate;
+                let args = vec![name(), java_float(rate).into()];
+                translate("commands.time.rate", args)
+            }
+            TimeAction::QueryTime => {
+                let args = vec![name(), number(state.total_ticks)];
+                self.tell(source, translate("commands.time.query.absolute", args));
+                return Ok(());
+            }
+            TimeAction::QueryTimeline {
+                timeline,
+                repetition,
+            } => {
+                let found = timelines.get(&timeline).filter(|t| t.clock == clock);
+                let Some(found) = found else {
+                    let args = vec![timeline.into(), name()];
+                    return Err(translate("commands.time.wrong_timeline_for_clock", args));
+                };
+                let total = state.total_ticks;
+                let (key, value) = if repetition {
+                    let count = found.period.map_or(0, |p| total / p);
+                    ("commands.time.query.timeline.repetitions", count)
+                } else {
+                    let current = found.period.map_or(total, |p| total % p);
+                    ("commands.time.query.timeline", current)
+                };
+                let args = vec![timeline.into(), number(value)];
+                self.tell(source, translate(key, args));
+                return Ok(());
+            }
+            TimeAction::QueryGametime => unreachable!("отвечено выше"),
+        };
+        self.set_clock(clock);
+        self.report(source, message);
+        Ok(())
+    }
+
+    /// Погода Верхнего мира (`MinecraftServer.setWeatherParameters`).
+    fn weather(&mut self, source: &Source, sky: Sky, duration: Option<i32>) {
+        let overworld = &mut self.games[0];
+        // длительности по умолчанию берутся из тех же промежутков, что и при смене погоды
+        let mut sample =
+            |from: i32, to: i32| from + overworld.random.next_int_bounded(to - from + 1);
+        let (data, key) = match sky {
+            Sky::Clear => (
+                WeatherData {
+                    clear_weather_time: duration.unwrap_or_else(|| sample(12_000, 180_000)),
+                    rain_time: 0,
+                    thunder_time: 0,
+                    raining: false,
+                    thundering: false,
+                },
+                "commands.weather.set.clear",
+            ),
+            Sky::Rain | Sky::Thunder => {
+                let thunder = sky == Sky::Thunder;
+                let time = duration.unwrap_or_else(|| {
+                    if thunder {
+                        sample(3_600, 15_600)
+                    } else {
+                        sample(12_000, 24_000)
+                    }
+                });
+                (
+                    WeatherData {
+                        clear_weather_time: 0,
+                        rain_time: time,
+                        thunder_time: time,
+                        raining: true,
+                        thundering: thunder,
+                    },
+                    if thunder {
+                        "commands.weather.set.thunder"
+                    } else {
+                        "commands.weather.set.rain"
+                    },
+                )
+            }
+        };
+        overworld.weather.data = data;
+        self.report(source, error(key));
+    }
+
+    /// `op` и `deop`.
+    fn op(&mut self, source: &Source, targets: &Selector, grant: bool) -> Outcome {
+        let online = self.roster_found();
+        let chosen: Vec<(u128, String)> = match targets {
+            // имя может принадлежать и тому, кто сейчас не в игре
+            Selector::Name(name) => {
+                let player = online.iter().find(|p| p.name.eq_ignore_ascii_case(name));
+                vec![player.map_or_else(
+                    || (offline_uuid(name), name.clone()),
+                    |p| (p.uuid, p.name.clone()),
+                )]
+            }
+            other => self
+                .players(source, other)?
+                .into_iter()
+                .map(|p| (p.uuid, p.name))
+                .collect(),
+        };
+        let mut changed = false;
+        for (uuid, name) in chosen {
+            {
+                let mut ops = self.shared.ops.lock().expect("список операторов");
+                if ops.contains(uuid) == grant {
+                    continue;
+                }
+                if grant {
+                    ops.add(uuid, &name);
+                } else {
+                    ops.remove(uuid);
+                }
+            }
+            changed = true;
+            let key = if grant {
+                "commands.op.success"
+            } else {
+                "commands.deop.success"
+            };
+            self.report(source, translate(key, vec![name.into()]));
+            for game in &self.games {
+                for player in game.players.values().filter(|p| p.uuid == uuid) {
+                    game.send_permissions(player);
+                }
+            }
+        }
+        if changed {
+            Ok(())
+        } else if grant {
+            Err(error("commands.op.failed"))
+        } else {
+            Err(error("commands.deop.failed"))
+        }
+    }
+
+    fn set_world_spawn(
+        &mut self,
+        source: &Source,
+        pos: Option<Coords>,
+        rotation: Option<(Coord, Coord)>,
+    ) -> Outcome {
+        if source.game != 0 {
+            return Err("Точка появления пока задается только в Верхнем мире".into());
+        }
+        let pos = pos.map_or(source.position, |p| {
+            p.resolve(source.position, source.rotation)
+        });
+        let pos = containing(pos);
+        // `Level.isInSpawnableBounds`: высота измерения тут не важна
+        let flat = -30_000_000..30_000_000;
+        if !flat.contains(&pos.0) || !flat.contains(&pos.2) || pos.1.unsigned_abs() >= 20_000_000 {
+            return Err(error("argument.pos.outofbounds"));
+        }
+        let spawn = [
+            f64::from(pos.0) + 0.5,
+            f64::from(pos.1),
+            f64::from(pos.2) + 0.5,
+        ];
+        let (yaw, pitch) = rotation.map_or((0.0, 0.0), |(yaw, pitch)| {
+            (
+                wrap_degrees(yaw.resolve(f64::from(source.rotation.0)) as f32),
+                pitch
+                    .resolve(f64::from(source.rotation.1))
+                    .clamp(-90.0, 90.0) as f32,
+            )
+        });
+        for game in &mut self.games {
+            game.spawn = spawn;
+            game.spawn_angle = (yaw, pitch);
+        }
+        let packet = play::set_default_spawn_position(Dimension::OVERWORLD.id, pos, yaw, pitch);
+        for game in &self.games {
+            game.broadcast(&packet);
+        }
+        let args = vec![
+            number(pos.0),
+            number(pos.1),
+            number(pos.2),
+            java_float(yaw).into(),
+            java_float(pitch).into(),
+            Dimension::OVERWORLD.id.into(),
+        ];
+        self.report(source, translate("commands.setworldspawn.success", args));
+        Ok(())
+    }
+
+    pub(super) fn count(&self) {
+        let online = self.games.iter().map(Game::player_count).sum();
+        self.shared.online.store(online, Ordering::Relaxed);
+    }
+}
+
+/// Что и как заполняет `/fill`.
+struct Fill {
+    block: BlockInput,
+    mode: FillMode,
+    filter: Option<BlockFilter>,
+    strict: bool,
+}
+
+impl Game<'_> {
+    /// Подходит ли блок в клетке под фильтр `fill ... replace`.
+    fn matches(&self, state: column_worldgen::blocks::StateId, filter: &BlockFilter) -> bool {
+        let data = &self.shared.world.blocks;
+        let block = match (filter.block, &filter.tag) {
+            (Some(block), _) => data.reg.block_index_of(state) == block,
+            (None, Some(tag)) => data.tag(tag).is_ok_and(|t| t[usize::from(state)]),
+            (None, None) => true,
+        };
+        block
+            && filter
+                .properties
+                .iter()
+                .all(|(name, value)| data.reg.property(state, name) == Some(value))
+    }
+
+    fn check_loaded(&self, service: &ChunkService, pos: Pos) -> Outcome {
+        let vert = self.dimension.vert;
+        if !(vert.min_y..vert.min_y + vert.height).contains(&pos.1) {
+            return Err(error("argument.pos.outofworld"));
+        }
+        if service.edit(chunk_of_block(pos), |_| ()).is_none() {
+            return Err(error("argument.pos.unloaded"));
+        }
+        Ok(())
+    }
+
+    fn set_by_command(
+        &mut self,
+        service: &ChunkService,
+        pos: Pos,
+        block: &BlockInput,
+        mode: SetMode,
+        strict: bool,
+    ) -> Outcome {
+        self.check_loaded(service, pos)?;
+        let data = &self.shared.world.blocks;
+        let random = &mut self.random;
+        let result = service.edit(chunk_of_block(pos), |view| {
+            use column_worldgen::features::level::BlockView;
+            let air = |view: &column_worldgen::service::EditView| {
+                data.is_air_state(view.get(pos.0, pos.1, pos.2))
+            };
+            if mode == SetMode::Keep && !air(view) {
+                return false;
+            }
+            let mut needed = true;
+            if mode == SetMode::Destroy {
+                placement::destroy(data, view, pos, random);
+                needed = !data.is_air_state(block.state) || !air(view);
+            }
+            let old = view.get(pos.0, pos.1, pos.2);
+            if needed
+                && !placement::command_place(
+                    data,
+                    view,
+                    pos,
+                    block.state,
+                    &block.defined,
+                    strict,
+                    random,
+                )
+            {
+                return false;
+            }
+            if !strict {
+                placement::command_placed(data, view, pos, old, random);
+            }
+            true
+        });
+        let Some((done, edited)) = result else {
+            return Err(error("argument.pos.unloaded"));
+        };
+        self.publish(edited);
+        if done {
+            Ok(())
+        } else {
+            Err(error("commands.setblock.failed"))
+        }
+    }
+
+    /// Возвращает число измененных клеток.
+    fn fill_by_command(
+        &mut self,
+        service: &ChunkService,
+        [a, b]: [Pos; 2],
+        fill: &Fill,
+    ) -> Result<u32, Text> {
+        let low = (a.0.min(b.0), a.1.min(b.1), a.2.min(b.2));
+        let high = (a.0.max(b.0), a.1.max(b.1), a.2.max(b.2));
+        self.check_loaded(service, low)?;
+        self.check_loaded(service, high)?;
+        let span = |from: i32, to: i32| i64::from(to) - i64::from(from) + 1;
+        let area = span(low.0, high.0)
+            .saturating_mul(span(low.1, high.1))
+            .saturating_mul(span(low.2, high.2));
+        if area > FILL_LIMIT {
+            let args = vec![number(FILL_LIMIT), number(area)];
+            return Err(translate("commands.fill.toobig", args));
+        }
+        // правки идут по чанку за раз: столько служба отдает на изменение
+        let mut chunks = Vec::new();
+        for z in low.2 >> 4..=high.2 >> 4 {
+            for x in low.0 >> 4..=high.0 >> 4 {
+                if service.edit((x, z), |_| ()).is_none() {
+                    return Err(error("argument.pos.unloaded"));
+                }
+                chunks.push((x, z));
+            }
+        }
+        let data = &self.shared.world.blocks;
+        let mut count = 0;
+        let mut placed: Vec<(ChunkPos, Vec<(Pos, column_worldgen::blocks::StateId)>)> = Vec::new();
+        for &chunk in &chunks {
+            use column_worldgen::features::level::BlockView;
+            let cells = (low.2.max(chunk.1 * 16)..=high.2.min(chunk.1 * 16 + 15)).flat_map(|z| {
+                (low.1..=high.1).flat_map(move |y| {
+                    (low.0.max(chunk.0 * 16)..=high.0.min(chunk.0 * 16 + 15))
+                        .map(move |x| (x, y, z))
+                })
+            });
+            let filter = |state| {
+                fill.filter
+                    .as_ref()
+                    .is_none_or(|filter| self.matches(state, filter))
+            };
+            let mut random = self.random.clone();
+            let result = service.edit(chunk, |view| {
+                let mut done = Vec::new();
+                for pos in cells {
+                    let old = view.get(pos.0, pos.1, pos.2);
+                    let keep = fill.mode == FillMode::Keep && !data.is_air_state(old);
+                    if keep || !filter(old) {
+                        continue;
+                    }
+                    let destroyed = fill.mode == FillMode::Destroy
+                        && placement::destroy(data, view, pos, &mut random).is_some();
+                    let edge = [
+                        (pos.0, low.0, high.0),
+                        (pos.1, low.1, high.1),
+                        (pos.2, low.2, high.2),
+                    ]
+                    .iter()
+                    .any(|&(v, from, to)| v == from || v == to);
+                    let block = match fill.mode {
+                        FillMode::Outline if !edge => None,
+                        FillMode::Hollow if !edge => Some((data.air, &[][..])),
+                        _ => Some((fill.block.state, &fill.block.defined[..])),
+                    };
+                    let changed = block.is_some_and(|(state, defined)| {
+                        placement::command_place(
+                            data,
+                            view,
+                            pos,
+                            state,
+                            defined,
+                            fill.strict,
+                            &mut random,
+                        )
+                    });
+                    if changed || destroyed {
+                        count += 1;
+                    }
+                    if changed && !fill.strict {
+                        done.push((pos, old));
+                    }
+                }
+                done
+            });
+            self.random = random;
+            let Some((done, edited)) = result else {
+                return Err(error("argument.pos.unloaded"));
+            };
+            self.publish(edited);
+            placed.push((chunk, done));
+        }
+        // соседи узнают о новых блоках, когда поставлены все
+        for (chunk, done) in placed {
+            if done.is_empty() {
+                continue;
+            }
+            let random = &mut self.random;
+            let result = service.edit(chunk, |view| {
+                for (pos, old) in done {
+                    placement::command_placed(data, view, pos, old, random);
+                }
+            });
+            if let Some(((), edited)) = result {
+                self.publish(edited);
+            }
+        }
+        if count == 0 {
+            return Err(error("commands.fill.failed"));
+        }
+        Ok(count)
+    }
+}

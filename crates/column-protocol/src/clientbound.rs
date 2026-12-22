@@ -141,6 +141,8 @@ pub mod play {
     use super::{Tag, Writer};
     use crate::chunk::Light;
     use crate::ids::play_cb as id;
+    use crate::item::ItemStack;
+    use crate::text::Text;
 
     pub struct SpawnInfo<'a> {
         /// Номер в реестре типов измерений.
@@ -213,31 +215,90 @@ pub mod play {
         w.into_vec()
     }
 
-    /// Все ячейки окна сразу: номер предмета и количество. Курсор пуст.
-    pub fn container_set_content(container: i32, items: &[Option<(i32, i32)>]) -> Vec<u8> {
+    /// Все ячейки окна сразу и стопка в руке.
+    pub fn container_set_content(
+        container: i32,
+        state: i32,
+        items: &[Option<ItemStack>],
+        carried: Option<&ItemStack>,
+    ) -> Vec<u8> {
         let mut w = Writer::packet(id::CONTAINER_SET_CONTENT);
         w.varint(container);
-        w.varint(0);
+        w.varint(state);
         w.varint(items.len() as i32);
-        for &item in items {
-            item_stack(&mut w, item);
+        for item in items {
+            ItemStack::write(&mut w, item.as_ref());
         }
-        item_stack(&mut w, None);
+        ItemStack::write(&mut w, carried);
         w.into_vec()
     }
 
-    /// `ItemStack` без компонентов сверх обычных.
-    fn item_stack(w: &mut Writer, item: Option<(i32, i32)>) {
-        match item {
-            Some((item, count)) => {
-                w.varint(count);
-                w.varint(item);
-                // Компонентов не добавлено и не убрано.
-                w.varint(0);
-                w.varint(0);
-            }
-            None => w.varint(0),
+    pub fn container_set_slot(
+        container: i32,
+        state: i32,
+        slot: i16,
+        item: Option<&ItemStack>,
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(id::CONTAINER_SET_SLOT);
+        w.varint(container);
+        w.varint(state);
+        w.i16(slot);
+        ItemStack::write(&mut w, item);
+        w.into_vec()
+    }
+
+    /// Стопка в руке при открытом окне.
+    pub fn set_cursor_item(item: Option<&ItemStack>) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_CURSOR_ITEM);
+        ItemStack::write(&mut w, item);
+        w.into_vec()
+    }
+
+    /// Окно хранилища: номер, вид из реестра `menu` и заголовок.
+    pub fn open_screen(container: i32, menu: i32, title: &Tag) -> Vec<u8> {
+        let mut w = Writer::packet(id::OPEN_SCREEN);
+        w.varint(container);
+        w.varint(menu);
+        w.nbt(title);
+        w.into_vec()
+    }
+
+    pub fn container_close(container: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::CONTAINER_CLOSE);
+        w.varint(container);
+        w.into_vec()
+    }
+
+    /// Событие блока: крышка сундука и шалкера.
+    pub fn block_event(position: (i32, i32, i32), action: u8, value: u8, block: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::BLOCK_EVENT);
+        w.position(position.0, position.1, position.2);
+        w.u8(action);
+        w.u8(value);
+        w.varint(block);
+        w.into_vec()
+    }
+
+    /// Звук из реестра `sound_event` в точке мира. `source` это номер `SoundSource`.
+    pub fn sound(
+        sound: i32,
+        source: i32,
+        position: [f64; 3],
+        volume: f32,
+        pitch: f32,
+        seed: i64,
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(id::SOUND);
+        // ссылка на запись реестра: номер со сдвигом, ноль означал бы встроенный звук
+        w.varint(sound + 1);
+        w.varint(source);
+        for axis in position {
+            w.i32((axis * 8.0) as i32);
         }
+        w.f32(volume);
+        w.f32(pitch);
+        w.i64(seed);
+        w.into_vec()
     }
 
     pub fn change_difficulty(difficulty: i32, locked: bool) -> Vec<u8> {
@@ -271,6 +332,8 @@ pub mod play {
 
     /// Событие игры 13: клиент ждет чанки, прежде чем убрать экран загрузки.
     pub const LEVEL_CHUNKS_LOAD_START: u8 = 13;
+    /// Событие игры 4: конец игры, клиент показывает титры.
+    pub const WIN_GAME: u8 = 4;
 
     pub fn game_event(event: u8, value: f32) -> Vec<u8> {
         let mut w = Writer::packet(id::GAME_EVENT);
@@ -411,14 +474,15 @@ pub mod play {
     }
 
     /// Игровое время и часы измерений: (номер в реестре часов, тики, скорость).
-    pub fn set_time(game_time: i64, clocks: &[(i32, i64, f32)]) -> Vec<u8> {
+    /// Часы: номер, тиков всего, доля тика и скорость. Пустой список только сверяет время игры.
+    pub fn set_time(game_time: i64, clocks: &[(i32, i64, f32, f32)]) -> Vec<u8> {
         let mut w = Writer::packet(id::SET_TIME);
         w.i64(game_time);
         w.varint(clocks.len() as i32);
-        for &(clock, ticks, rate) in clocks {
+        for &(clock, ticks, partial, rate) in clocks {
             w.varint(clock);
             w.varlong(ticks);
-            w.f32(0.0);
+            w.f32(partial);
             w.f32(rate);
         }
         w.into_vec()
@@ -430,15 +494,51 @@ pub mod play {
         w.into_vec()
     }
 
-    pub fn disconnect(reason: &str) -> Vec<u8> {
+    pub fn disconnect(reason: &Text) -> Vec<u8> {
         let mut w = Writer::packet(id::DISCONNECT);
-        w.text(reason);
+        w.nbt(&reason.tag());
         w.into_vec()
     }
 
-    pub fn system_chat(text: &str, overlay: bool) -> Vec<u8> {
+    /// Узел дерева команд: флаги (тип 0 корень, 1 слово, 2 довод; 4 можно выполнить, 8 есть
+    /// переход, 32 ограничен правами), дети, переход, имя и разборщик с его свойствами.
+    pub struct CommandNode {
+        pub flags: u8,
+        pub children: Vec<i32>,
+        pub redirect: Option<i32>,
+        pub name: Option<String>,
+        /// Номер разборщика в реестре `command_argument_type` и его настройки.
+        pub parser: Option<(i32, Vec<u8>)>,
+    }
+
+    /// Дерево команд с корнем в узле `root`.
+    pub fn commands(nodes: &[CommandNode], root: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::COMMANDS);
+        w.varint(nodes.len() as i32);
+        for node in nodes {
+            w.u8(node.flags);
+            w.varint(node.children.len() as i32);
+            for &child in &node.children {
+                w.varint(child);
+            }
+            if let Some(redirect) = node.redirect {
+                w.varint(redirect);
+            }
+            if let Some(name) = &node.name {
+                w.string(name);
+            }
+            if let Some((parser, properties)) = &node.parser {
+                w.varint(*parser);
+                w.bytes(properties);
+            }
+        }
+        w.varint(root);
+        w.into_vec()
+    }
+
+    pub fn system_chat(text: &Text, overlay: bool) -> Vec<u8> {
         let mut w = Writer::packet(id::SYSTEM_CHAT);
-        w.text(text);
+        w.nbt(&text.tag());
         w.bool(overlay);
         w.into_vec()
     }
@@ -495,6 +595,16 @@ pub mod play {
         w.position(position.0, position.1, position.2);
         w.i32(data);
         w.bool(false);
+        w.into_vec()
+    }
+
+    /// Событие, которое слышно всему серверу (`ServerLevel.globalLevelEvent`).
+    pub fn global_level_event(event: i32, position: (i32, i32, i32), data: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::LEVEL_EVENT);
+        w.i32(event);
+        w.position(position.0, position.1, position.2);
+        w.i32(data);
+        w.bool(true);
         w.into_vec()
     }
 
@@ -669,13 +779,13 @@ pub mod play {
     }
 
     /// Вещи в руках: (`EquipmentSlot`, номер предмета и количество).
-    pub fn set_equipment(entity_id: i32, slots: &[(u8, Option<(i32, i32)>)]) -> Vec<u8> {
+    pub fn set_equipment(entity_id: i32, slots: &[(u8, Option<ItemStack>)]) -> Vec<u8> {
         let mut w = Writer::packet(id::SET_EQUIPMENT);
         w.varint(entity_id);
-        for (i, &(slot, item)) in slots.iter().enumerate() {
+        for (i, (slot, item)) in slots.iter().enumerate() {
             let more = if i + 1 < slots.len() { 0x80 } else { 0 };
             w.u8(slot | more);
-            item_stack(&mut w, item);
+            ItemStack::write(&mut w, item.as_ref());
         }
         w.into_vec()
     }

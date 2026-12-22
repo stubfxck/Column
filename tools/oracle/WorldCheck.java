@@ -151,8 +151,10 @@ final class WorldCheck {
       check(saved.options().seed() == 12345L, "зерно " + saved.options().seed());
       check(saved.dimensions().dimensions().size() == 3, "измерения " + saved.dimensions().dimensions().keySet());
       var clocks = PackedClockStates.CODEC.parse(ops, savedData(world, "world_clocks")).getOrThrow();
-      var ticks = clocks.clocks().values().stream().map(c -> c.totalTicks()).toList();
-      check(ticks.equals(java.util.List.of(200L)), "часы " + ticks);
+      var ticks = new java.util.TreeMap<String, Long>();
+      clocks.clocks().forEach((clock, state) -> ticks.put(clock.getRegisteredName(), state.totalTicks()));
+      var expected = java.util.Map.of("minecraft:overworld", 200L, "minecraft:the_end", 7L);
+      check(ticks.equals(expected), "часы " + ticks);
    }
 
    private static CompoundTag savedData(Path world, String name) throws IOException {

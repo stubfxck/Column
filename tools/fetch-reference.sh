@@ -34,11 +34,12 @@ import sys, zipfile
 ver = sys.argv[1]
 z = zipfile.ZipFile(f"server-{ver}.jar")
 z.extract(f"META-INF/versions/{ver}/server-{ver}.jar", "bundle")
-# Шаблоны построек (NBT) лежат только внутри вложенного jar.
+# Шаблоны построек (NBT) и строки перевода лежат только внутри вложенного jar.
 import io
 inner = zipfile.ZipFile(io.BytesIO(z.read(f"META-INF/versions/{ver}/server-{ver}.jar")))
 for n in inner.namelist():
-    if n.startswith("data/minecraft/structure/") and n.endswith(".nbt"):
+    structure = n.startswith("data/minecraft/structure/") and n.endswith(".nbt")
+    if structure or n == "assets/minecraft/lang/en_us.json":
         inner.extract(n, "vanilla-data")
 EOF
 

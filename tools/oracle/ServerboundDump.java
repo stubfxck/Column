@@ -18,6 +18,14 @@ import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket;
+import net.minecraft.network.protocol.game.ServerboundContainerClickPacket;
+import net.minecraft.network.protocol.game.ServerboundContainerClosePacket;
+import net.minecraft.network.HashedStack;
+import net.minecraft.network.chat.Component;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.inventory.ContainerInput;
+import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import net.minecraft.network.protocol.game.ServerboundSwingPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
@@ -60,6 +68,10 @@ final class ServerboundDump {
          new Named("player_command_stop_sprinting", command(300, ServerboundPlayerCommandPacket.Action.STOP_SPRINTING)),
          new Named("player_abilities_flying", new ServerboundPlayerAbilitiesPacket(flying)),
          new Named("use_item", new ServerboundUseItemPacket(InteractionHand.OFF_HAND, 300, -91.5F, 30.25F)),
+         new Named("set_creative_mode_slot_named", new ServerboundSetCreativeModeSlotPacket((short) 37, named())),
+         new Named("container_click", new ServerboundContainerClickPacket(3, 5, (short) 12, (byte) 1, ContainerInput.QUICK_CRAFT, changed(),
+            HashedStack.create(named(), component -> 12345))),
+         new Named("container_close", new ServerboundContainerClosePacket(3)),
       };
       for (Named named : packets) {
          ByteBuf buf = Unpooled.buffer();
@@ -70,6 +82,21 @@ final class ServerboundDump {
       }
       Files.createDirectories(file.getParent());
       Files.writeString(file, out.toString());
+   }
+
+   /** Стопка с добавленным и убранным компонентами. */
+   private static ItemStack named() {
+      var stack = new ItemStack(Items.DIAMOND_SWORD);
+      stack.set(DataComponents.CUSTOM_NAME, Component.literal("a"));
+      stack.remove(DataComponents.LORE);
+      return stack;
+   }
+
+   private static Int2ObjectMap<HashedStack> changed() {
+      var map = new Int2ObjectLinkedOpenHashMap<HashedStack>();
+      map.put(13, HashedStack.create(new ItemStack(Items.STONE, 10), component -> 0));
+      map.put(40, HashedStack.EMPTY);
+      return map;
    }
 
    /** Открытый конструктор требует сущность, поэтому пакет собирается конструктором чтения. */

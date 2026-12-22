@@ -20,7 +20,7 @@ use super::{
 };
 
 /// `BlockBehaviour.UPDATE_SHAPE_ORDER`: запад, восток, север, юг, вниз, вверх.
-const UPDATE_ORDER: [Pos; 6] = [
+pub(super) const UPDATE_ORDER: [Pos; 6] = [
     DIRECTIONS[4],
     DIRECTIONS[5],
     DIRECTIONS[2],
@@ -93,7 +93,7 @@ fn cascade(
 
 /// `Level.setBlock` с флагом 3: пишет блок, соседи узнают о нем (`neighborChanged`) и
 /// перестраиваются (`updateShape`).
-pub(super) fn replace(
+pub(crate) fn replace(
     data: &BlockData,
     view: &mut impl BlockView,
     pos: Pos,
@@ -202,7 +202,7 @@ pub(super) fn set_block(
 }
 
 /// `affectNeighborsAfterRemoval`: убранные механизмы будят соседей дальше своих.
-fn after_removal(
+pub(super) fn after_removal(
     data: &BlockData,
     view: &mut impl BlockView,
     pos: Pos,

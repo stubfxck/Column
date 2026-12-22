@@ -473,6 +473,14 @@ final class ClickOracle {
       public void levelEvent(Entity source, int type, BlockPos pos, int data) {
       }
 
+      /** Места общих событий: их ждет только открытие портала Края. */
+      List<BlockPos> globals;
+
+      @Override
+      public void globalLevelEvent(int type, BlockPos pos, int data) {
+         if (globals != null) globals.add(pos.immutable());
+      }
+
       @Override
       public void gameEvent(net.minecraft.core.Holder<net.minecraft.world.level.gameevent.GameEvent> event, Vec3 position,
             net.minecraft.world.level.gameevent.GameEvent.Context context) {
@@ -857,6 +865,157 @@ final class ClickOracle {
       errors.forEach((what, count) -> System.out.println("не выполнено " + count + ": " + what));
       Files.createDirectories(file.getParent());
       Files.writeString(file, out.toString());
+   }
+
+   /**
+    * Порталы Края: глаз в рамку кольца с поворотами и изъянами (вид 0) и обсидиановая площадка на
+    * случайном окружении (вид 1).
+    */
+   static void runEndPortal(Path file, int cases) throws IOException {
+      OracleWorld.boot();
+      noDrops();
+      MockLevel level = allocate(MockLevel.class);
+      defaults(level);
+      level.biome = biome(biomes(), "plains");
+      setFinal(net.minecraft.world.level.Level.class, level, "dimension", net.minecraft.world.level.Level.OVERWORLD);
+      level.dimension = new net.minecraft.world.level.dimension.DimensionType(false, true, false, false, 1.0, -64, 384, 384,
+         BuiltInRegistries.BLOCK.getOrThrow(net.minecraft.tags.BlockTags.INFINIBURN_OVERWORLD), 0.0F, null, null, null, null,
+         null, java.util.Optional.empty());
+      MockPlayer player = allocate(MockPlayer.class);
+      var abilities = new net.minecraft.world.entity.player.Abilities();
+      abilities.instabuild = true;
+      setFinal(Player.class, player, "abilities", abilities);
+      StringBuilder out = new StringBuilder("palette\n");
+      Map<String, Integer> errors = new TreeMap<>();
+      for (int n = 0; n < cases; n++) {
+         SplitMix random = new SplitMix(n);
+         level.queues = setTicks(level, "blockTicks", -2, 1);
+         level.fluidQueues = setTicks(level, "fluidTicks", -2, 1);
+         level.mockRandom = RandomSource.create(n);
+         level.lightCase = n;
+         level.blocks = new HashMap<>();
+         level.globals = new ArrayList<>();
+         try {
+            if (n % 4 == 3) {
+               platform(out, random, level, n);
+            } else {
+               eyeInFrame(out, random, level, player, n);
+            }
+         } catch (RuntimeException e) {
+            fail(errors, e);
+         }
+      }
+      errors.forEach((what, count) -> System.out.println("не выполнено " + count + ": " + what));
+      Files.createDirectories(file.getParent());
+      Files.writeString(file, out.toString());
+   }
+
+   /** Что попадается вокруг рамок и на месте площадки. Рельсов нет: подменный мир не слышит их соседей. */
+   private static BlockState debris(SplitMix random) {
+      Block[] blocks = {
+         Blocks.STONE, Blocks.END_STONE, Blocks.OBSIDIAN, Blocks.WATER, Blocks.LAVA, Blocks.TORCH, Blocks.SAND,
+         Blocks.OAK_FENCE, Blocks.GRASS_BLOCK, Blocks.SHORT_GRASS, Blocks.END_ROD, Blocks.CHORUS_PLANT, Blocks.GLASS,
+         Blocks.COBBLESTONE_WALL, Blocks.END_PORTAL_FRAME, Blocks.SNOW, Blocks.CACTUS
+      };
+      return blocks[random.below(blocks.length)].defaultBlockState();
+   }
+
+   private static void eyeInFrame(StringBuilder out, SplitMix random, MockLevel level, MockPlayer player, int n) {
+      Direction forwards = Direction.DOWN, up = Direction.SOUTH;
+      // часть колец стоит боком: поиск узора перебирает все повороты
+      if (random.below(8) == 0) {
+         do {
+            forwards = Direction.from3DDataValue(random.below(6));
+            up = Direction.from3DDataValue(random.below(6));
+         } while (forwards == up || forwards == up.getOpposite());
+      }
+      BlockPos start = new BlockPos(random.below(5), Y + random.below(3), random.below(5));
+      boolean damaged = random.below(3) == 0;
+      List<BlockPos> ring = new ArrayList<>();
+      for (int row = 0; row < 5; row++) {
+         for (int column = 0; column < 5; column++) {
+            boolean innerColumn = column > 0 && column < 4, innerRow = row > 0 && row < 4;
+            Direction facing = null;
+            if (row == 0 && innerColumn) facing = Direction.NORTH;
+            else if (row == 4 && innerColumn) facing = Direction.SOUTH;
+            else if (column == 0 && innerRow) facing = Direction.WEST;
+            else if (column == 4 && innerRow) facing = Direction.EAST;
+            BlockPos p = rotate(start, forwards, up, column, row);
+            if (facing == null) {
+               if (random.below(4) == 0) level.blocks.put(p, debris(random));
+               continue;
+            }
+            boolean eye = true;
+            if (damaged && random.below(10) == 0) facing = Direction.from2DDataValue(random.below(4));
+            if (damaged && random.below(10) == 0) eye = false;
+            if (damaged && random.below(30) == 0) {
+               if (random.below(2) == 0) level.blocks.put(p, debris(random));
+               continue;
+            }
+            level.blocks.put(p, Blocks.END_PORTAL_FRAME.defaultBlockState()
+               .setValue(net.minecraft.world.level.block.EndPortalFrameBlock.FACING, facing)
+               .setValue(net.minecraft.world.level.block.EndPortalFrameBlock.HAS_EYE, eye));
+            ring.add(p);
+         }
+      }
+      for (int i = 0; i < 12; i++) {
+         BlockPos p = start.offset(random.below(9) - 6, random.below(4) - 1, random.below(9) - 6);
+         level.blocks.putIfAbsent(p, debris(random));
+      }
+      BlockPos clicked = start.offset(random.below(3) - 1, 0, random.below(3) - 1);
+      if (!ring.isEmpty() && random.below(12) != 0) {
+         clicked = ring.get(random.below(ring.size()));
+         BlockState frame = level.blocks.get(clicked);
+         if (random.below(12) != 0) {
+            level.blocks.put(clicked, frame.setValue(net.minecraft.world.level.block.EndPortalFrameBlock.HAS_EYE, false));
+         }
+      }
+      Map<BlockPos, BlockState> before = new HashMap<>(level.blocks);
+      player.stack = new ItemStack(Items.ENDER_EYE, 16);
+      setField(player, "level", level);
+      var hit = new BlockHitResult(Vec3.atCenterOf(clicked), Direction.UP, clicked, false);
+      Items.ENDER_EYE.useOn(new net.minecraft.world.item.context.UseOnContext(
+         level, player, InteractionHand.MAIN_HAND, player.stack, hit) {
+      });
+      out.append(n).append(" 0 ").append(clicked.getX()).append(' ').append(clicked.getY()).append(' ').append(clicked.getZ());
+      for (BlockPos p : level.globals) {
+         out.append(' ').append(p.getX()).append(' ').append(p.getY()).append(' ').append(p.getZ());
+      }
+      out.append(" |");
+      changes(out, before, new HashMap<>());
+      out.append(" |");
+      changes(out, level.blocks, before);
+      ticks(out, level);
+   }
+
+   /** `BlockPattern.translateAndRotate` для плоского узора. */
+   private static BlockPos rotate(BlockPos origin, Direction forwards, Direction up, int right, int down) {
+      var side = new net.minecraft.core.Vec3i(forwards.getStepX(), forwards.getStepY(), forwards.getStepZ())
+         .cross(new net.minecraft.core.Vec3i(up.getStepX(), up.getStepY(), up.getStepZ()));
+      return origin.offset(
+         up.getStepX() * -down + side.getX() * right,
+         up.getStepY() * -down + side.getY() * right,
+         up.getStepZ() * -down + side.getZ() * right);
+   }
+
+   private static void platform(StringBuilder out, SplitMix random, MockLevel level, int n) {
+      BlockPos origin = new BlockPos(random.below(5) - 2, Y + random.below(3), random.below(5) - 2);
+      int density = 10 + random.below(70);
+      for (int y = -3; y <= 4; y++) {
+         for (int z = -4; z <= 4; z++) {
+            for (int x = -4; x <= 4; x++) {
+               if (random.below(100) < density) level.blocks.put(origin.offset(x, y, z), debris(random));
+            }
+         }
+      }
+      Map<BlockPos, BlockState> before = new HashMap<>(level.blocks);
+      net.minecraft.world.level.levelgen.feature.EndPlatformFeature.createEndPlatform(level, origin, true);
+      out.append(n).append(" 1 ").append(origin.getX()).append(' ').append(origin.getY()).append(' ').append(origin.getZ())
+         .append(" |");
+      changes(out, before, new HashMap<>());
+      out.append(" |");
+      changes(out, level.blocks, before);
+      ticks(out, level);
    }
 
    /**

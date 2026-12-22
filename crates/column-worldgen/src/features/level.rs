@@ -546,7 +546,9 @@ impl ChunkData {
         for m in [1, 3, 4, 5] {
             self.heights[m][col] = UNKNOWN;
         }
-        if data.reg.block_index_of(old) != data.reg.block_index_of(state) {
+        if data.reg.block_index_of(old) != data.reg.block_index_of(state)
+            && !keeps_block_entity(data.reg.name(old), data.reg.name(state))
+        {
             self.loot.remove(&(x, y, z));
             self.block_entity_nbt.remove(&(x, y, z));
         }
@@ -1160,6 +1162,14 @@ impl FeatureLevel<'_> {
     pub fn noise_biome(&mut self, qx: i32, qy: i32, qz: i32) -> &'static str {
         self.lookup().noise_biome(qx, qy, qz)
     }
+}
+
+/// `shouldChangedStateKeepBlockEntity`: медный сундук и статуя голема сохраняют свои данные, когда
+/// окисляются или натираются воском.
+fn keeps_block_entity(old: &str, new: &str) -> bool {
+    ["copper_chest", "copper_golem_statue"]
+        .iter()
+        .any(|end| old.ends_with(end) && new.ends_with(end))
 }
 
 impl FeatureLevel<'_> {

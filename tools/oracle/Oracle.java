@@ -615,6 +615,24 @@ public class Oracle {
          ClickOracle.runPortal(out, 4000, 400);
          return;
       }
+      if ("end_portal".equals(System.getenv("ORACLE_ONLY"))) {
+         Path golden = dir.resolve("../../../column-server/tests/golden/end_portal.txt").normalize();
+         Path out = System.getenv("OUT") == null ? golden : Path.of(System.getenv("OUT"));
+         ClickOracle.runEndPortal(out, Integer.parseInt(System.getenv().getOrDefault("CASES", "2000")));
+         return;
+      }
+      if ("menus".equals(System.getenv("ORACLE_ONLY"))) {
+         Path golden = dir.resolve("../../../column-server/tests/golden/menus.txt").normalize();
+         Path out = System.getenv("OUT") == null ? golden : Path.of(System.getenv("OUT"));
+         MenuOracle.run(out, Integer.parseInt(System.getenv().getOrDefault("CASES", "3000")));
+         return;
+      }
+      if ("commands".equals(System.getenv("ORACLE_ONLY"))) {
+         Path golden = dir.resolve("../../../column-server/tests/golden/commands.txt").normalize();
+         Path out = System.getenv("OUT") == null ? golden : Path.of(System.getenv("OUT"));
+         CommandOracle.run(out, Integer.parseInt(System.getenv().getOrDefault("CASES", "6000")));
+         return;
+      }
       if ("spawn".equals(System.getenv("ORACLE_ONLY"))) {
          spawnSearch();
          Files.writeString(dir.resolve("spawn.txt"), OUT.toString());

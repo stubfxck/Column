@@ -36,6 +36,7 @@ use crate::features::level::{
 use crate::features::providers::Vertical;
 use crate::fxhash::FxHashMap;
 use crate::light::{self, Change, ChunkLight, Sections, Window};
+use crate::nbt::Tag;
 use crate::pipeline::{Pipeline, footprint};
 use crate::ticks::{self, TickPos, Ticks};
 
@@ -630,6 +631,21 @@ impl EditView<'_> {
         self.players = Some(players);
     }
 
+    /// Данные блока-сущности в позиции, если у него есть хоть какие-то.
+    pub fn block_entity(&self, pos: (i32, i32, i32)) -> Option<Arc<Tag>> {
+        let chunk = &self.chunks[self.slot(pos.0, pos.2)?];
+        chunk.block_entity_nbt.get(&pos).cloned()
+    }
+
+    /// Меняет данные блока-сущности. Вне окна 3x3 не делает ничего.
+    pub fn set_block_entity(&mut self, pos: (i32, i32, i32), nbt: Arc<Tag>) {
+        if let Some(i) = self.slot(pos.0, pos.2) {
+            Arc::make_mut(&mut self.chunks[i])
+                .block_entity_nbt
+                .insert(pos, nbt);
+        }
+    }
+
     /// Номер чанка в окне 3x3.
     fn slot(&self, x: i32, z: i32) -> Option<usize> {
         let (dx, dz) = ((x >> 4) - self.center.0, (z >> 4) - self.center.1);
@@ -976,12 +992,13 @@ impl ChunkService<'_> {
                 events,
                 ..Edited::default()
             };
-            // блоки те же, но могли сняться пометки
-            let middle = view.chunks[4].clone();
-            if !Arc::ptr_eq(&middle, &window[4].0) {
-                edited
-                    .chunks
-                    .push(st.store(center, middle, window[4].1.clone()));
+            // блоки те же, но могли сняться пометки или смениться данные блоков-сущностей
+            let chunks = view.chunks;
+            for (i, pos) in footprint(center.0, center.1).into_iter().enumerate() {
+                if !Arc::ptr_eq(&chunks[i], &window[i].0) {
+                    let light = window[i].1.clone();
+                    edited.chunks.push(st.store(pos, chunks[i].clone(), light));
+                }
             }
             return Some((result, edited));
         }

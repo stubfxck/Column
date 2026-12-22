@@ -1,0 +1,218 @@
+use column_protocol::text::{Content, Text};
+use column_worldgen::data::DataDir;
+use column_worldgen::features::level::BlockData;
+
+use super::args::Context;
+use super::tree::{Step, Tree, Value};
+use super::{Command, Coord, Coords, ParseError, Selector, Teleport, TimeAction, parse};
+
+fn run(input: &str, level: u8) -> Option<Result<Command, (String, usize)>> {
+    let data = BlockData::load(&DataDir::vanilla()?).unwrap();
+    let resources = |_: &str, name: &str| {
+        ["minecraft:overworld", "minecraft:the_end", "minecraft:day"].contains(&name)
+    };
+    let context = Context {
+        data: &data,
+        selectors: level >= 2,
+        resources: &resources,
+    };
+    let parsed = parse(&Tree::new(), input, level, &context);
+    Some(parsed.map_err(|e| {
+        let key = match e.message {
+            Text {
+                content: Content::Translate(key, _),
+                ..
+            } => key,
+            other => format!("{other:?}"),
+        };
+        (key, e.cursor)
+    }))
+}
+
+fn absolute(value: f64) -> Coord {
+    Coord {
+        value,
+        relative: false,
+    }
+}
+
+#[test]
+fn builds_commands_from_the_tree() {
+    let Some(parsed) = run("tp Steve 10 64 -3", 2) else {
+        return;
+    };
+    let expected = Teleport::ToPos {
+        targets: Some(Selector::Name("Steve".into())),
+        location: Coords::World([absolute(10.5), absolute(64.0), absolute(-2.5)]),
+        rotation: None,
+        facing: None,
+    };
+    assert_eq!(parsed, Ok(Command::Teleport(expected)));
+
+    // одно имя это цель, а не список телепортируемых
+    let to = Teleport::ToEntity {
+        targets: None,
+        destination: Selector::Name("Alex".into()),
+    };
+    assert_eq!(run("tp Alex", 2), Some(Ok(Command::Teleport(to))));
+
+    let add = Command::Time {
+        clock: Some(1),
+        action: TimeAction::Add(24_000),
+    };
+    assert_eq!(run("time of the_end add 1d", 2), Some(Ok(add)));
+}
+
+#[test]
+fn reports_errors_like_brigadier() {
+    let Some(unknown) = run("tp 1 2 3", 0) else {
+        return;
+    };
+    assert_eq!(unknown, Err(("command.unknown.command".into(), 0)));
+    let error = |input| run(input, 4).unwrap().unwrap_err();
+    assert_eq!(error("time"), ("command.unknown.command".into(), 4));
+    assert_eq!(error("time set "), ("command.unknown.argument".into(), 8));
+    assert_eq!(
+        error("weather snow"),
+        ("command.unknown.argument".into(), 8)
+    );
+    assert_eq!(error("seed 1"), ("command.unknown.argument".into(), 5));
+}
+
+/// Записи реестров ванили, на которые ссылаются доводы `resource`.
+fn resources(registry: &str, name: &str) -> bool {
+    let known: &[&str] = match registry {
+        "minecraft:world_clock" => &["overworld", "the_end"],
+        "minecraft:timeline" => &["day", "early_game", "moon", "villager_schedule"],
+        _ => &[],
+    };
+    name.strip_prefix("minecraft:")
+        .is_some_and(|n| known.contains(&n))
+}
+
+/// Значение довода так, как его пишет эталон.
+fn value(data: &BlockData, step: &Step) -> Option<String> {
+    let origin = [0.0; 3];
+    Some(match step.value.as_ref()? {
+        Value::Coords(coords) => {
+            let at = coords.resolve(origin, (0.0, 0.0));
+            if ["pos", "from", "to"].contains(&step.name) {
+                let [x, y, z] = at.map(|v| v.floor() as i32);
+                format!("{x} {y} {z}")
+            } else {
+                let [x, y, z] = at;
+                format!("{x:.4} {y:.4} {z:.4}")
+            }
+        }
+        Value::Rotation(yaw, pitch) => {
+            format!("{:.4} {:.4}", yaw.value as f32, pitch.value as f32)
+        }
+        Value::Int(v) => v.to_string(),
+        Value::Float(v) => format!("{v:.6}"),
+        Value::Text(t) => t.clone(),
+        Value::Anchor(eyes) => if *eyes { "eyes" } else { "feet" }.to_string(),
+        Value::Block(block) => data.reg.format_state(block.state),
+        Value::Selector(_) | Value::Message(_) | Value::Filter(_) => "*".to_string(),
+    })
+}
+
+fn failure(level: u8, input: &str, error: &ParseError) -> String {
+    let Content::Translate(key, args) = &error.message.content else {
+        return format!("parse\t{level}\t{input}\tother\t{:?}", error.message);
+    };
+    let args: Vec<&str> = args
+        .iter()
+        .map(|a| match &a.content {
+            Content::Literal(text) => text.as_str(),
+            Content::Translate(key, _) => key.as_str(),
+        })
+        .collect();
+    // ваниль у слишком длинного сообщения не называет место
+    let cursor = error.cursor;
+    format!(
+        "parse\t{level}\t{input}\terror\t{key}\t{cursor}\t{}",
+        args.join("|")
+    )
+}
+
+#[test]
+fn matches_the_vanilla_dispatcher() {
+    let golden = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/commands.txt");
+    let (Some(data), Ok(golden)) = (DataDir::vanilla(), std::fs::read_to_string(golden)) else {
+        return;
+    };
+    let data = BlockData::load(&data).unwrap();
+    let tree = Tree::new();
+    let context = |level: u8| Context {
+        data: &data,
+        selectors: level >= 2,
+        resources: &resources,
+    };
+    let lines: Vec<&str> = golden.lines().collect();
+
+    for level in 0..5u8 {
+        let prefix = format!("tree\t{level}\t");
+        let expected: Vec<&str> = lines
+            .iter()
+            .copied()
+            .filter(|l| l.starts_with(&prefix))
+            .collect();
+        assert_eq!(tree.dump(level), expected, "дерево уровня {level}");
+
+        let prefix = format!("help\t{level}\t");
+        let expected: Vec<&str> = lines
+            .iter()
+            .filter_map(|l| l.strip_prefix(&prefix))
+            .collect();
+        let mut asked: Vec<&str> = Vec::new();
+        for line in &expected {
+            let command = line.split('\t').next().unwrap_or("-");
+            if command != "-" && !asked.contains(&command) {
+                asked.push(command);
+            }
+        }
+        let mut got: Vec<String> = tree
+            .usage(level)
+            .into_iter()
+            .map(|line| format!("-\t{line}"))
+            .collect();
+        for command in asked {
+            match tree.help(command, level, &context(level)) {
+                Some(found) => got.extend(found.iter().map(|l| format!("{command}\t{l}"))),
+                None => got.push(format!("{command}\t?")),
+            }
+        }
+        assert_eq!(got, expected, "help уровня {level}");
+    }
+
+    let mut wrong = Vec::new();
+    let mut total = 0;
+    for line in lines.iter().filter(|l| l.starts_with("parse\t")) {
+        total += 1;
+        let mut fields = line.split('\t').skip(1);
+        let level: u8 = fields.next().unwrap().parse().unwrap();
+        let input = fields.next().unwrap();
+        let got = match tree.parse(input, level, &context(level)) {
+            Ok(path) => {
+                let nodes: Vec<&str> = path.iter().map(|s| s.name).collect();
+                let values: Vec<String> = path.iter().filter_map(|s| value(&data, s)).collect();
+                format!(
+                    "parse\t{level}\t{input}\tok\t{}\t{}",
+                    nodes.join(" "),
+                    values.join("|")
+                )
+            }
+            Err(error) => failure(level, input, &error),
+        };
+        if got != *line {
+            wrong.push(format!("ваниль  {line}\nсервер  {got}"));
+        }
+    }
+    let shown: Vec<&str> = wrong.iter().take(12).map(String::as_str).collect();
+    assert!(
+        wrong.is_empty(),
+        "расходятся {} из {total}:\n{}",
+        wrong.len(),
+        shown.join("\n")
+    );
+}

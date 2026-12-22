@@ -19,13 +19,61 @@ const WEATHER: &str = "data/minecraft/weather.dat";
 const LEVEL: &str = "level.dat";
 
 /// Что сервер помнит о мире между запусками.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LevelInfo {
     pub seed: i64,
     pub spawn: Option<(i32, i32, i32)>,
+    /// Куда смотрит появившийся: `yaw`, `pitch`.
+    pub spawn_angle: (f32, f32),
     pub game_time: i64,
-    pub day_time: i64,
+    /// Часы в порядке [`CLOCK_NAMES`].
+    pub clocks: [ClockData; 2],
     pub weather: WeatherData,
+}
+
+/// Часы мира, какие есть у ванили.
+pub const CLOCK_NAMES: [&str; 2] = ["minecraft:overworld", "minecraft:the_end"];
+
+/// Состояние часов, как его хранит ваниль (`ClockState`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClockData {
+    pub total_ticks: i64,
+    /// Накопленная доля тика при скорости не в один тик за тик.
+    pub partial_tick: f32,
+    pub rate: f32,
+    pub paused: bool,
+}
+
+impl ClockData {
+    /// Идущие часы, показывающие `total_ticks`.
+    pub fn at(total_ticks: i64) -> Self {
+        Self {
+            total_ticks,
+            partial_tick: 0.0,
+            rate: 1.0,
+            paused: false,
+        }
+    }
+
+    fn from_nbt(tag: Option<&Tag>) -> Self {
+        let number = |name: &str, default: f32| match tag.and_then(|t| t.get(name)) {
+            Some(&Tag::Float(v)) => v,
+            _ => default,
+        };
+        Self {
+            total_ticks: tag
+                .and_then(|t| t.get("total_ticks"))
+                .and_then(Tag::as_long)
+                .unwrap_or(0),
+            partial_tick: number("partial_tick", 0.0),
+            rate: number("rate", 1.0),
+            paused: tag
+                .and_then(|t| t.get("paused"))
+                .and_then(Tag::as_int)
+                .unwrap_or(0)
+                != 0,
+        }
+    }
 }
 
 /// Погода, как ее хранит ваниль (`WeatherData`): счетчики тиков до перемен.
@@ -232,22 +280,25 @@ impl WorldDir {
             Some(Tag::IntArray(p)) if p.len() == 3 => Some((p[0], p[1], p[2])),
             _ => None,
         };
+        let angle = |name: &str| match data.and_then(|d| d.get("spawn")).and_then(|s| s.get(name)) {
+            Some(&Tag::Float(v)) => v,
+            _ => 0.0,
+        };
+        let spawn_angle = (angle("yaw"), angle("pitch"));
         let clocks = self.read(CLOCKS)?;
-        let day_time = clocks
-            .as_ref()
-            .and_then(|c| c.get("data"))
-            .and_then(|d| d.get("minecraft:overworld"))
-            .and_then(|c| c.get("total_ticks"))
-            .and_then(Tag::as_long)
-            .unwrap_or(0);
+        let clocks = CLOCK_NAMES.map(|name| {
+            let saved = clocks.as_ref().and_then(|c| c.get("data"));
+            ClockData::from_nbt(saved.and_then(|d| d.get(name)))
+        });
         Ok(Some(LevelInfo {
             seed,
             spawn,
+            spawn_angle,
             game_time: data
                 .and_then(|d| d.get("Time"))
                 .and_then(Tag::as_long)
                 .unwrap_or(0),
-            day_time,
+            clocks,
             weather: WeatherData::from_nbt(
                 self.read(WEATHER)?.as_ref().and_then(|w| w.get("data")),
             ),
@@ -274,14 +325,15 @@ impl WorldDir {
 
         let clocks = self.read(CLOCKS)?;
         let mut all = fields(clocks.as_ref().and_then(|c| c.get("data")));
-        let mut overworld = fields(
-            clocks
-                .as_ref()
-                .and_then(|c| c.get("data"))
-                .and_then(|d| d.get("minecraft:overworld")),
-        );
-        set(&mut overworld, "total_ticks", Tag::Long(info.day_time));
-        set(&mut all, "minecraft:overworld", Tag::Compound(overworld));
+        for (name, clock) in CLOCK_NAMES.into_iter().zip(info.clocks) {
+            let saved = clocks.as_ref().and_then(|c| c.get("data"));
+            let mut one = fields(saved.and_then(|d| d.get(name)));
+            set(&mut one, "total_ticks", Tag::Long(clock.total_ticks));
+            set(&mut one, "partial_tick", Tag::Float(clock.partial_tick));
+            set(&mut one, "rate", Tag::Float(clock.rate));
+            set(&mut one, "paused", Tag::Byte(i8::from(clock.paused)));
+            set(&mut all, name, Tag::Compound(one));
+        }
         self.write(CLOCKS, &versioned(Tag::Compound(all)))?;
         self.write(WEATHER, &versioned(info.weather.to_nbt()))?;
 
@@ -309,8 +361,8 @@ impl WorldDir {
             let spawn = compound(vec![
                 ("dimension", text("minecraft:overworld")),
                 ("pos", Tag::IntArray(vec![x, y, z])),
-                ("yaw", Tag::Float(0.0)),
-                ("pitch", Tag::Float(0.0)),
+                ("yaw", Tag::Float(info.spawn_angle.0)),
+                ("pitch", Tag::Float(info.spawn_angle.1)),
             ]);
             set(&mut data, "spawn", spawn);
         }

@@ -1,0 +1,489 @@
+//! Команды сервера: разбор строки как у ванили (`Commands`) и дерево для подсказок клиента.
+//! Разбор ничего не делает с миром, исполнение в `game/commands.rs`.
+
+pub mod args;
+mod reader;
+pub mod tree;
+
+#[cfg(test)]
+mod tests;
+
+use column_protocol::text::{Content, Text};
+use column_worldgen::blocks::StateId;
+use column_worldgen::jmath::{mth_cos, mth_sin};
+
+use args::Context;
+use tree::{Step, Tree};
+
+/// Часы мира, которыми управляет `/time`.
+pub const CLOCKS: [&str; 2] = ["minecraft:overworld", "minecraft:the_end"];
+
+/// Значение довода.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    Text(String),
+    Message(Message),
+    Selector(Selector),
+    Int(i32),
+    Float(f32),
+    Coords(Coords),
+    /// `yaw pitch`.
+    Rotation(Coord, Coord),
+    /// `true` у глаз, `false` у ног.
+    Anchor(bool),
+    Block(BlockInput),
+    Filter(BlockFilter),
+}
+
+/// Сообщение и места в нем, где стоят селекторы: они заменяются именами при отправке.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub text: String,
+    /// Начало, конец и селектор.
+    pub parts: Vec<(usize, usize, Selector)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    Help(Option<String>),
+    List {
+        uuids: bool,
+    },
+    Seed,
+    Me(Message),
+    Say(Message),
+    Msg(Selector, Message),
+    Teleport(Teleport),
+    /// Часы из `of <часы>` или часы измерения того, кто вызвал.
+    Time {
+        clock: Option<usize>,
+        action: TimeAction,
+    },
+    Weather(Sky, Option<i32>),
+    Kick(Selector, Option<Message>),
+    Stop,
+    SaveAll,
+    Op(Selector),
+    Deop(Selector),
+    SetBlock {
+        pos: Coords,
+        block: BlockInput,
+        mode: SetMode,
+        strict: bool,
+    },
+    Fill {
+        from: Coords,
+        to: Coords,
+        block: BlockInput,
+        mode: FillMode,
+        filter: Option<BlockFilter>,
+        strict: bool,
+    },
+    /// Точка и `yaw pitch`.
+    SetWorldSpawn(Option<Coords>, Option<(Coord, Coord)>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Teleport {
+    ToEntity {
+        targets: Option<Selector>,
+        destination: Selector,
+    },
+    ToPos {
+        targets: Option<Selector>,
+        location: Coords,
+        /// `yaw pitch`.
+        rotation: Option<(Coord, Coord)>,
+        facing: Option<Facing>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Facing {
+    Pos(Coords),
+    /// Ноги или глаза сущности.
+    Entity {
+        target: Selector,
+        eyes: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TimeAction {
+    Set(i32),
+    Marker(String),
+    Add(i32),
+    QueryGametime,
+    QueryTime,
+    /// Время или число повторов по расписанию.
+    QueryTimeline {
+        timeline: String,
+        repetition: bool,
+    },
+    Pause,
+    Resume,
+    Rate(f32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sky {
+    Clear,
+    Rain,
+    Thunder,
+}
+
+/// Кого называют: имя, UUID или селектор без настроек в `[...]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Selector {
+    Name(String),
+    Uuid(u128),
+    /// `@s`
+    Source,
+    /// `@p` и `@n`
+    Nearest,
+    /// `@a`
+    Players,
+    /// `@r`
+    Random,
+    /// `@e`: пока из сущностей есть только игроки.
+    Entities,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Coord {
+    pub value: f64,
+    pub relative: bool,
+}
+
+impl Coord {
+    pub fn resolve(self, base: f64) -> f64 {
+        if self.relative {
+            base + self.value
+        } else {
+            self.value
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Coords {
+    World([Coord; 3]),
+    /// `^влево ^вверх ^вперед` относительно взгляда.
+    Local([f64; 3]),
+}
+
+impl Coords {
+    /// Точка для того, кто стоит в `origin` и смотрит по `(yaw, pitch)`.
+    pub fn resolve(&self, origin: [f64; 3], (yaw, pitch): (f32, f32)) -> [f64; 3] {
+        match self {
+            Self::World(c) => std::array::from_fn(|i| c[i].resolve(origin[i])),
+            // `Vec3.applyLocalCoordinatesToRotation`: углы и произведения в одинарной точности,
+            // синус из таблицы, как у ванили
+            Self::Local([left, up, forward]) => {
+                let radians = std::f32::consts::PI / 180.0;
+                let turn = |angle: f32| {
+                    let angle = f64::from(angle * radians);
+                    (mth_sin(angle), mth_cos(angle))
+                };
+                let (ys, yc) = turn(yaw + 90.0);
+                let (xs, xc) = turn(-pitch);
+                let (us, uc) = turn(-pitch + 90.0);
+                let ahead = [yc * xc, xs, ys * xc].map(f64::from);
+                let above = [yc * uc, us, ys * uc].map(f64::from);
+                let side = [
+                    -(ahead[1] * above[2] - ahead[2] * above[1]),
+                    -(ahead[2] * above[0] - ahead[0] * above[2]),
+                    -(ahead[0] * above[1] - ahead[1] * above[0]),
+                ];
+                std::array::from_fn(|i| {
+                    ahead[i] * forward + above[i] * up + side[i] * left + origin[i]
+                })
+            }
+        }
+    }
+}
+
+/// Блок команды и свойства, названные явно: они не меняются по соседям.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockInput {
+    pub state: StateId,
+    pub defined: Vec<(String, String)>,
+}
+
+/// Что заменяет `fill ... replace <фильтр>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockFilter {
+    /// Блок по номеру или тег.
+    pub block: Option<u32>,
+    pub tag: Option<String>,
+    pub properties: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetMode {
+    Replace,
+    Keep,
+    Destroy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FillMode {
+    Replace,
+    Keep,
+    Destroy,
+    Hollow,
+    Outline,
+}
+
+/// Ошибка разбора: что сказать и где в строке споткнулись.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParseError {
+    pub message: Text,
+    pub cursor: usize,
+}
+
+impl ParseError {
+    pub fn new(key: &str, cursor: usize) -> Self {
+        Self::with(key, Vec::new(), cursor)
+    }
+
+    pub fn with(key: &str, args: Vec<Text>, cursor: usize) -> Self {
+        Self {
+            message: Text::translate(key, args),
+            cursor,
+        }
+    }
+
+    pub fn is_unknown_selector(&self) -> bool {
+        matches!(&self.message.content, Content::Translate(key, _)
+            if key == "argument.entity.selector.unknown" || key == "argument.entity.selector.missing")
+    }
+
+    fn too_long(&self) -> bool {
+        matches!(&self.message.content, Content::Translate(key, _)
+            if key == "argument.message.too_long")
+    }
+
+    /// Две строки, как у ванили: сама ошибка и место, где разбор остановился.
+    pub fn report(&self, input: &str) -> Vec<Text> {
+        let message = self.message.clone().colored("red");
+        // слишком длинное сообщение называется без места
+        if self.too_long() {
+            return vec![message];
+        }
+        let cursor = self.cursor.min(input.len());
+        let mut from = cursor.saturating_sub(10);
+        while !input.is_char_boundary(from) {
+            from -= 1;
+        }
+        let mut line = Text::literal("").colored("gray");
+        if cursor > 10 {
+            line = line.append("...".into());
+        }
+        line = line.append(input[from..cursor].into());
+        let rest = &input[cursor..];
+        if !rest.is_empty() {
+            line = line.append(Text::literal(rest).colored("red").underlined());
+        }
+        let here = Text::translate("command.context.here", Vec::new());
+        vec![message, line.append(here.colored("red").italic())]
+    }
+}
+
+/// Разбирает команду без начальной черты для того, чей уровень прав `context.level`.
+pub fn parse(
+    tree: &Tree,
+    input: &str,
+    level: u8,
+    context: &Context,
+) -> Result<Command, ParseError> {
+    let path = tree.parse(input, level, context)?;
+    Ok(build(tree.command_name(&path), &path))
+}
+
+/// Довод узла `name`.
+fn find<'a>(path: &'a [Step], name: &str) -> Option<&'a Value> {
+    path.iter()
+        .rev()
+        .find(|s| s.name == name)
+        .and_then(|s| s.value.as_ref())
+}
+
+fn has(path: &[Step], word: &str) -> bool {
+    path.iter().any(|s| s.name == word && s.value.is_none())
+}
+
+fn selector(path: &[Step], name: &str) -> Option<Selector> {
+    match find(path, name) {
+        Some(Value::Selector(s)) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+fn message(path: &[Step], name: &str) -> Option<Message> {
+    match find(path, name) {
+        Some(Value::Message(m)) => Some(m.clone()),
+        _ => None,
+    }
+}
+
+fn coords(path: &[Step], name: &str) -> Option<Coords> {
+    match find(path, name) {
+        Some(Value::Coords(c)) => Some(c.clone()),
+        _ => None,
+    }
+}
+
+fn rotation(path: &[Step]) -> Option<(Coord, Coord)> {
+    match find(path, "rotation") {
+        Some(&Value::Rotation(yaw, pitch)) => Some((yaw, pitch)),
+        _ => None,
+    }
+}
+
+fn number(path: &[Step], name: &str) -> Option<i32> {
+    match find(path, name) {
+        Some(&Value::Int(v)) => Some(v),
+        _ => None,
+    }
+}
+
+fn text(path: &[Step], name: &str) -> Option<String> {
+    match find(path, name) {
+        Some(Value::Text(t)) => Some(t.clone()),
+        _ => None,
+    }
+}
+
+/// Команда по пройденным узлам. Дерево гарантирует, что нужные доводы на месте.
+fn build(name: &str, path: &[Step]) -> Command {
+    const ARGUMENT: &str = "довод есть в дереве";
+    let targets = || selector(path, "targets").expect(ARGUMENT);
+    match name {
+        "help" => Command::Help(text(path, "command")),
+        "list" => Command::List {
+            uuids: has(path, "uuids"),
+        },
+        "seed" => Command::Seed,
+        "stop" => Command::Stop,
+        "save-all" => Command::SaveAll,
+        "me" => Command::Me(message(path, "action").expect(ARGUMENT)),
+        "say" => Command::Say(message(path, "message").expect(ARGUMENT)),
+        "msg" => Command::Msg(targets(), message(path, "message").expect(ARGUMENT)),
+        "kick" => Command::Kick(targets(), message(path, "reason")),
+        "op" => Command::Op(targets()),
+        "deop" => Command::Deop(targets()),
+        "teleport" => Command::Teleport(teleport(path)),
+        "time" => time(path),
+        "weather" => {
+            let sky = if has(path, "clear") {
+                Sky::Clear
+            } else if has(path, "rain") {
+                Sky::Rain
+            } else {
+                Sky::Thunder
+            };
+            Command::Weather(sky, number(path, "duration"))
+        }
+        "setworldspawn" => Command::SetWorldSpawn(coords(path, "pos"), rotation(path)),
+        "setblock" => {
+            let mode = if has(path, "destroy") {
+                SetMode::Destroy
+            } else if has(path, "keep") {
+                SetMode::Keep
+            } else {
+                SetMode::Replace
+            };
+            let Some(Value::Block(block)) = find(path, "block") else {
+                unreachable!("{ARGUMENT}");
+            };
+            Command::SetBlock {
+                pos: coords(path, "pos").expect(ARGUMENT),
+                block: block.clone(),
+                mode,
+                strict: has(path, "strict"),
+            }
+        }
+        "fill" => {
+            let mode = if has(path, "destroy") {
+                FillMode::Destroy
+            } else if has(path, "hollow") {
+                FillMode::Hollow
+            } else if has(path, "outline") {
+                FillMode::Outline
+            } else if has(path, "keep") {
+                FillMode::Keep
+            } else {
+                FillMode::Replace
+            };
+            let Some(Value::Block(block)) = find(path, "block") else {
+                unreachable!("{ARGUMENT}");
+            };
+            let filter = match find(path, "filter") {
+                Some(Value::Filter(f)) => Some(f.clone()),
+                _ => None,
+            };
+            Command::Fill {
+                from: coords(path, "from").expect(ARGUMENT),
+                to: coords(path, "to").expect(ARGUMENT),
+                block: block.clone(),
+                mode,
+                filter,
+                strict: has(path, "strict"),
+            }
+        }
+        _ => unreachable!("команда {name} есть в дереве"),
+    }
+}
+
+fn teleport(path: &[Step]) -> Teleport {
+    // ветка с `targets` телепортирует названных, без нее того, кто вызвал
+    let targets = selector(path, "targets");
+    if let Some(destination) = selector(path, "destination") {
+        return Teleport::ToEntity {
+            targets,
+            destination,
+        };
+    }
+    let rotation = rotation(path);
+    let facing = selector(path, "facingEntity")
+        .map(|target| Facing::Entity {
+            target,
+            eyes: matches!(find(path, "facingAnchor"), Some(Value::Anchor(true))),
+        })
+        .or_else(|| coords(path, "facingLocation").map(Facing::Pos));
+    Teleport::ToPos {
+        targets,
+        location: coords(path, "location").expect("точка есть в дереве"),
+        rotation,
+        facing,
+    }
+}
+
+fn time(path: &[Step]) -> Command {
+    let clock = text(path, "clock").and_then(|name| CLOCKS.iter().position(|&c| c == name));
+    let action = if has(path, "set") {
+        match text(path, "timemarker") {
+            Some(marker) => TimeAction::Marker(marker),
+            None => TimeAction::Set(number(path, "time").unwrap_or(0)),
+        }
+    } else if has(path, "add") {
+        TimeAction::Add(number(path, "time").unwrap_or(0))
+    } else if has(path, "pause") {
+        TimeAction::Pause
+    } else if has(path, "resume") {
+        TimeAction::Resume
+    } else if let Some(&Value::Float(rate)) = find(path, "rate") {
+        TimeAction::Rate(rate)
+    } else if has(path, "gametime") {
+        TimeAction::QueryGametime
+    } else if let Some(timeline) = text(path, "timeline") {
+        TimeAction::QueryTimeline {
+            timeline,
+            repetition: has(path, "repetition"),
+        }
+    } else {
+        TimeAction::QueryTime
+    };
+    Command::Time { clock, action }
+}

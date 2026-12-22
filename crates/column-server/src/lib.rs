@@ -2,8 +2,13 @@
 //! мир, отдает его вокруг игроков и хранит на диске.
 
 mod chunk;
+mod command;
 mod connection;
 mod game;
+mod items;
+mod language;
+mod menu;
+mod ops;
 mod placement;
 mod registries;
 mod tracking;
@@ -11,18 +16,23 @@ mod world;
 
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use column_storage::{LevelInfo, WorldDir, WorldStore};
+use column_storage::{ClockData, LevelInfo, WorldDir, WorldStore};
 use column_worldgen::data::DataDir;
 use column_worldgen::dimension::Dimension;
 use column_worldgen::fxhash::FxHashMap;
+use items::Items;
 
 use crate::chunk::ChunkEncoder;
+use crate::command::tree::{PARSERS, Tree};
 use crate::connection::Event;
+use crate::game::Timelines;
+use crate::language::Language;
+use crate::ops::Ops;
 use crate::placement::BlockItem;
 use crate::registries::Registries;
 use crate::world::World;
@@ -58,6 +68,8 @@ pub struct Config {
     pub threads: usize,
     /// Пакеты не короче этого сжимаются.
     pub compression: usize,
+    /// Файл списка операторов; `None`, чтобы держать его только в памяти.
+    pub ops_file: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -74,6 +86,7 @@ impl Default for Config {
             motd: "Column".into(),
             threads: std::thread::available_parallelism().map_or(1, usize::from),
             compression: 256,
+            ops_file: None,
         }
     }
 }
@@ -86,9 +99,17 @@ struct Shared {
     encoder: ChunkEncoder,
     /// Предметы, ставящие блоки, по номерам.
     items: FxHashMap<i32, BlockItem>,
+    /// Дерево команд и пакет с ним для каждого уровня прав.
+    commands: Tree,
+    command_packets: [Vec<u8>; 5],
+    ops: Mutex<Ops>,
+    timelines: Timelines,
+    language: Language,
     /// Номер типа сущности игрока.
     player_type: i32,
     falling_type: i32,
+    /// Имена и стопки предметов.
+    item_table: Items,
     online: AtomicUsize,
     connections: AtomicUsize,
     /// Номера сущностей и перемещений общие на все измерения.
@@ -133,6 +154,20 @@ pub struct Stopper {
     stopping: Arc<AtomicBool>,
 }
 
+/// Отдает серверу команды с правами консоли.
+#[derive(Clone)]
+pub struct Console {
+    events: SyncSender<Event>,
+}
+
+impl Console {
+    /// Команда как ее набирают, с чертой или без. `false`, если сервер уже остановлен.
+    pub fn run(&self, line: &str) -> bool {
+        let line = line.trim().trim_start_matches('/').to_string();
+        self.events.send(Event::Console(line)).is_ok()
+    }
+}
+
 impl Stopper {
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::Release);
@@ -158,8 +193,9 @@ impl Server {
         let level = known.unwrap_or_else(|| LevelInfo {
             seed: config.seed.unwrap_or_else(random_seed),
             spawn: None,
+            spawn_angle: (0.0, 0.0),
             game_time: 0,
-            day_time: 1000,
+            clocks: [ClockData::at(1000), ClockData::at(0)],
             weather: Default::default(),
         });
         if let Some(given) = config.seed.filter(|&s| s != level.seed) {
@@ -185,8 +221,19 @@ impl Server {
         let items = placement::block_items(&world.data, &world.blocks, |name| {
             registries.id("item", name)
         })?;
+        let commands = Tree::new();
+        let parsers = PARSERS
+            .iter()
+            .map(|&name| Ok((name, registries.id("command_argument_type", name)?)))
+            .collect::<Result<FxHashMap<_, _>>>()?;
+        let command_packets =
+            std::array::from_fn(|level| commands.packet(level as u8, &|name| parsers[name]));
+        let ops = Mutex::new(Ops::load(config.ops_file.clone())?);
+        let timelines = Timelines::load(&world.data)?;
+        let language = Language::load(&world.data);
         let player_type = registries.id("entity_type", "minecraft:player")?;
         let falling_type = registries.id("entity_type", "minecraft:falling_block")?;
+        let item_table = Items::load(&world.data, &registries)?;
         let fail = |e: std::io::Error| format!("{}: {e}", config.address);
         let listener = TcpListener::bind(&config.address).map_err(fail)?;
         let address = listener.local_addr().map_err(fail)?;
@@ -202,8 +249,14 @@ impl Server {
                 registries,
                 encoder,
                 items,
+                commands,
+                command_packets,
+                ops,
+                timelines,
+                language,
                 player_type,
                 falling_type,
+                item_table,
                 online: AtomicUsize::new(0),
                 connections: AtomicUsize::new(0),
                 entities: AtomicI32::new(1),
@@ -221,6 +274,13 @@ impl Server {
 
     pub fn seed(&self) -> i64 {
         self.level.seed
+    }
+
+    /// Принимает команды с консоли.
+    pub fn console(&self) -> Console {
+        Console {
+            events: self.events.clone(),
+        }
     }
 
     pub fn stopper(&self) -> Stopper {

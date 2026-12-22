@@ -1,0 +1,307 @@
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.ParseResults;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.context.CommandContextBuilder;
+import com.mojang.brigadier.context.ContextChain;
+import com.mojang.brigadier.context.ParsedCommandNode;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.mojang.brigadier.tree.ArgumentCommandNode;
+import com.mojang.brigadier.tree.CommandNode;
+import io.netty.buffer.Unpooled;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Random;
+import net.minecraft.SharedConstants;
+import net.minecraft.commands.CommandBuildContext;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.blocks.BlockInput;
+import net.minecraft.commands.arguments.blocks.BlockStateParser;
+import net.minecraft.commands.arguments.coordinates.Coordinates;
+import net.minecraft.commands.synchronization.ArgumentTypeInfo;
+import net.minecraft.commands.synchronization.ArgumentTypeInfos;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.server.permissions.LevelBasedPermissionSet;
+import net.minecraft.server.permissions.PermissionLevel;
+import net.minecraft.world.flag.FeatureFlags;
+
+/**
+ * Эталон команд (`ORACLE_ONLY=commands`): дерево с доводами, строки `/help` и разбор случайных строк
+ * настоящим диспетчером ванили.
+ */
+final class CommandOracle {
+   /** Команды, которые умеет сервер, в порядке регистрации. */
+   private static final List<String> COMMANDS = List.of(
+      "me", "fill", "help", "kick", "list", "msg", "tell", "w", "say", "seed", "setblock",
+      "setworldspawn", "teleport", "tp", "time", "weather", "deop", "op", "save-all", "stop");
+
+   private static final String[] NAMES = {
+      "Steve", "Alex", "\"Steve\"", "\"two words\"", "abcdefghijklmnop", "abcdefghijklmnopq", "100",
+      "@a", "@p", "@s", "@e", "@r", "@n", "@x", "@", "1-2-3-4-5", "~", "\"open"
+   };
+   private static final String[] NUMBERS = {
+      "0", "1", "-1", "100", "64", "-30.5", "2.0", ".5", "~", "~1", "~-2.5", "~0.5", "^", "^1", "^-2",
+      "1e3", "--1", "x", "~x", "1.2.3", "99999999999"
+   };
+   private static final String[] TIMES = {
+      "0", "1", "10t", "5s", "1d", "0.5d", "-1", "-5s", "3x", "day", "1.5", "2147483647"
+   };
+   private static final String[] FLOATS = {"1", "0.5", "1000", "1001", "0", "0.000001", "-1", "abc", "2.5"};
+   private static final String[] RESOURCES = {
+      "minecraft:overworld", "overworld", "the_end", "minecraft:the_end", "nether", "minecraft:day",
+      "day", "moon", "early_game", "villager_schedule", "Bad", "a:b:c", ":x", "noon"
+   };
+   private static final String[] LOCATIONS = {
+      "noon", "day", "night", "midnight", "minecraft:noon", "wake_up_from_sleep", "nothing", "a:b:c", "UP"
+   };
+   private static final String[] BLOCKS = {
+      "stone", "minecraft:stone", "air", "oak_log", "oak_log[axis=x]", "oak_log[axis=q]", "oak_log[x=1]",
+      "oak_log[axis=x,axis=y]", "oak_log[ axis = z ]", "oak_log[axis]", "oak_log[axis=x", "oak_log[",
+      "oak_log[]", "oak_stairs[facing=east,half=top]", "water[level=3]", "redstone_wire[power=15]",
+      "no_such_block", "#logs", "#minecraft:no_such_tag", "stone[]", "stone[a=b]", "Stone", "lever[powered=true"
+   };
+   private static final String[] WORDS = {
+      "hello", "world", "@a", "@x", "@", "destroy", "keep", "replace", "strict", "hollow", "outline",
+      "facing", "entity", "eyes", "feet", "uuids", "flush", "of", "time", "gametime", "repetition", "1"
+   };
+
+   private static final StringBuilder OUT = new StringBuilder();
+
+   static void run(Path out, int cases) throws IOException {
+      SharedConstants.tryDetectVersion();
+      Bootstrap.bootStrap();
+      CommandBuildContext context = CommandBuildContext.simple(VanillaRegistries.createLookup(), FeatureFlags.VANILLA_SET);
+      CommandDispatcher<CommandSourceStack> dispatcher =
+         new Commands(Commands.CommandSelection.DEDICATED, context).getDispatcher();
+      CommandSourceStack[] sources = new CommandSourceStack[5];
+      for (int level = 0; level < 5; level++) {
+         var permissions = LevelBasedPermissionSet.forLevel(PermissionLevel.byId(level));
+         sources[level] = Commands.createCompilationContext(permissions);
+      }
+      for (int level = 0; level < 5; level++) {
+         for (String name : COMMANDS) {
+            tree(dispatcher.getRoot().getChild(name), name, level, sources[level]);
+         }
+         help(dispatcher, level, sources[level]);
+      }
+      Random random = new Random(7);
+      for (int i = 0; i < cases; i++) {
+         int level = random.nextInt(4) == 0 ? random.nextInt(5) : 4;
+         parse(dispatcher, input(dispatcher, random), level, sources[level]);
+      }
+      Files.writeString(out, OUT.toString());
+   }
+
+   private static void line(String... fields) {
+      OUT.append(String.join("\t", fields)).append('\n');
+   }
+
+   private static void tree(CommandNode<CommandSourceStack> node, String path, int level, CommandSourceStack source) {
+      if (!node.canUse(source)) {
+         return;
+      }
+      String type = "literal";
+      if (node instanceof ArgumentCommandNode<?, ?> argument) {
+         ArgumentTypeInfo.Template<?> template = ArgumentTypeInfos.unpack(argument.getType());
+         FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+         write(template, buffer);
+         StringBuilder hex = new StringBuilder();
+         while (buffer.isReadable()) {
+            hex.append(String.format("%02x", buffer.readByte() & 255));
+         }
+         type = BuiltInRegistries.COMMAND_ARGUMENT_TYPE.getKey(template.type()) + ":" + hex;
+      }
+      String redirect = node.getRedirect() == null ? "-" : node.getRedirect().getName();
+      line("tree", String.valueOf(level), path, type, node.getCommand() == null ? "-" : "run", redirect);
+      for (CommandNode<CommandSourceStack> child : node.getChildren()) {
+         tree(child, path + " " + child.getName(), level, source);
+      }
+   }
+
+   @SuppressWarnings("unchecked")
+   private static <T extends ArgumentTypeInfo.Template<?>> void write(T template, FriendlyByteBuf buffer) {
+      ArgumentTypeInfo<?, T> info = (ArgumentTypeInfo<?, T>) template.type();
+      info.serializeToNetwork(template, buffer);
+   }
+
+   private static void help(CommandDispatcher<CommandSourceStack> dispatcher, int level, CommandSourceStack source) {
+      var usage = dispatcher.getSmartUsage(dispatcher.getRoot(), source);
+      usage.forEach((node, text) -> {
+         if (COMMANDS.contains(node.getName())) {
+            line("help", String.valueOf(level), "-", text);
+         }
+      });
+      List<String> asked = new ArrayList<>(COMMANDS);
+      asked.addAll(List.of(
+         "time of the_end", "time of the_end query", "time query", "tp Steve", "teleport Steve 1 2 3",
+         "teleport Steve 1 2 3 facing", "fill 1 2 3 4 5 6 stone", "fill 1 2 3 4 5 6 stone replace",
+         "setblock 1 2 3 stone", "weather rain", "msg Steve", "tell Steve hi", "nothing", "time junk",
+         "setworldspawn 1 2 3", "list uuids", "help help"));
+      for (String command : asked) {
+         var parsed = dispatcher.parse(command, source);
+         if (parsed.getContext().getNodes().isEmpty()) {
+            line("help", String.valueOf(level), command, "?");
+            continue;
+         }
+         List<ParsedCommandNode<CommandSourceStack>> nodes = parsed.getContext().getNodes();
+         var lines = dispatcher.getSmartUsage(nodes.get(nodes.size() - 1).getNode(), source);
+         for (String text : lines.values()) {
+            line("help", String.valueOf(level), command, parsed.getReader().getString() + " " + text);
+         }
+      }
+   }
+
+   private static String pick(Random random, String[] pool) {
+      return pool[random.nextInt(pool.length)];
+   }
+
+   private static String coordinates(Random random, int count) {
+      boolean local = random.nextInt(6) == 0;
+      StringBuilder out = new StringBuilder();
+      for (int i = 0; i < count; i++) {
+         if (i > 0) {
+            out.append(' ');
+         }
+         if (random.nextInt(8) == 0) {
+            out.append(pick(random, NUMBERS));
+         } else if (local) {
+            out.append('^').append(random.nextBoolean() ? "" : String.valueOf(random.nextInt(9) - 4));
+         } else if (random.nextInt(3) == 0) {
+            out.append('~').append(random.nextBoolean() ? "" : String.valueOf(random.nextInt(9) - 4));
+         } else {
+            out.append(random.nextInt(200) - 100);
+            if (random.nextInt(6) == 0) {
+               out.append('.').append(random.nextInt(100));
+            }
+         }
+      }
+      return out.toString();
+   }
+
+   /** Строка по дереву со случайными доводами и порчей. */
+   private static String input(CommandDispatcher<CommandSourceStack> dispatcher, Random random) {
+      StringBuilder out = new StringBuilder();
+      CommandNode<CommandSourceStack> node = dispatcher.getRoot().getChild(COMMANDS.get(random.nextInt(COMMANDS.size())));
+      out.append(random.nextInt(40) == 0 ? "nothing" : node.getName());
+      for (int depth = 0; depth < 9; depth++) {
+         CommandNode<CommandSourceStack> at = node.getRedirect() == null ? node : node.getRedirect();
+         List<CommandNode<CommandSourceStack>> children = new ArrayList<>(at.getChildren());
+         if (children.isEmpty() || random.nextInt(node.getCommand() == null ? 25 : 3) == 0) {
+            break;
+         }
+         node = children.get(random.nextInt(children.size()));
+         out.append(' ');
+         if (!(node instanceof ArgumentCommandNode<?, ?> argument)) {
+            out.append(node.getName());
+            continue;
+         }
+         String type = argument.getType().getClass().getSimpleName();
+         switch (type) {
+            case "EntityArgument", "GameProfileArgument" -> out.append(pick(random, NAMES));
+            case "Vec3Argument", "BlockPosArgument" -> out.append(coordinates(random, random.nextInt(12) == 0 ? 2 : 3));
+            case "RotationArgument" -> out.append(coordinates(random, random.nextInt(8) == 0 ? 1 : 2));
+            case "TimeArgument" -> out.append(pick(random, TIMES));
+            case "FloatArgumentType" -> out.append(pick(random, FLOATS));
+            case "ResourceArgument" -> out.append(pick(random, RESOURCES));
+            case "IdentifierArgument" -> out.append(pick(random, LOCATIONS));
+            case "BlockStateArgument", "BlockPredicateArgument" -> out.append(pick(random, BLOCKS));
+            case "EntityAnchorArgument" -> out.append(random.nextInt(4) == 0 ? "knees" : random.nextBoolean() ? "eyes" : "feet");
+            default -> {
+               out.append(pick(random, WORDS));
+               while (random.nextBoolean()) {
+                  out.append(' ').append(pick(random, WORDS));
+               }
+            }
+         }
+      }
+      String text = out.toString();
+      return switch (random.nextInt(20)) {
+         case 0 -> text.substring(0, random.nextInt(text.length() + 1));
+         case 1 -> text + " " + pick(random, WORDS);
+         case 2 -> text + " ";
+         case 3 -> {
+            int space = text.indexOf(' ', random.nextInt(text.length()));
+            yield space < 0 ? text + pick(random, WORDS) : text.substring(0, space) + " " + text.substring(space);
+         }
+         default -> text;
+      };
+   }
+
+   private static void parse(CommandDispatcher<CommandSourceStack> dispatcher, String input, int level, CommandSourceStack source) {
+      ParseResults<CommandSourceStack> parsed = dispatcher.parse(input, source);
+      CommandSyntaxException error = Commands.getParseException(parsed);
+      if (error == null && ContextChain.tryFlatten(parsed.getContext().build(input)).isEmpty()) {
+         error = CommandSyntaxException.BUILT_IN_EXCEPTIONS.dispatcherUnknownCommand().createWithContext(parsed.getReader());
+      }
+      if (error != null) {
+         Component message = (Component) error.getRawMessage();
+         TranslatableContents contents = (TranslatableContents) message.getContents();
+         List<String> args = new ArrayList<>();
+         for (Object arg : contents.getArgs()) {
+            args.add(arg instanceof Component component ? component.getString() : String.valueOf(arg));
+         }
+         line("parse", String.valueOf(level), input, "error", contents.getKey(), String.valueOf(error.getCursor()), String.join("|", args));
+         return;
+      }
+      List<String> nodes = new ArrayList<>();
+      List<String> values = new ArrayList<>();
+      for (CommandContextBuilder<CommandSourceStack> at = parsed.getContext(); at != null; at = at.getChild()) {
+         CommandContext<CommandSourceStack> built = at.build(input);
+         for (ParsedCommandNode<CommandSourceStack> node : at.getNodes()) {
+            nodes.add(node.getNode().getName());
+            if (node.getNode() instanceof ArgumentCommandNode<?, ?> argument) {
+               String name = argument.getName();
+               values.add(value(built, name, source));
+            }
+         }
+      }
+      line("parse", String.valueOf(level), input, "ok", String.join(" ", nodes), String.join("|", values));
+   }
+
+   private static String value(CommandContext<CommandSourceStack> context, String name, CommandSourceStack source) {
+      Object value = context.getArgument(name, Object.class);
+      if (value instanceof Coordinates coordinates) {
+         if (name.equals("rotation")) {
+            var rotation = coordinates.getRotation(source);
+            return String.format(Locale.ROOT, "%.4f %.4f", rotation.y, rotation.x);
+         }
+         var position = coordinates.getPosition(source);
+         if (name.equals("pos") || name.equals("from") || name.equals("to")) {
+            BlockPos block = BlockPos.containing(position);
+            return block.getX() + " " + block.getY() + " " + block.getZ();
+         }
+         return String.format(Locale.ROOT, "%.4f %.4f %.4f", position.x, position.y, position.z);
+      }
+      if (value instanceof Integer || value instanceof String) {
+         return value.toString();
+      }
+      if (value instanceof Float number) {
+         return String.format(Locale.ROOT, "%.6f", number);
+      }
+      if (value instanceof BlockInput block) {
+         return BlockStateParser.serialize(block.getState());
+      }
+      if (value instanceof Holder.Reference<?> holder) {
+         return holder.key().identifier().toString();
+      }
+      if (value instanceof net.minecraft.resources.Identifier identifier) {
+         return identifier.toString();
+      }
+      if (value instanceof net.minecraft.commands.arguments.EntityAnchorArgument.Anchor anchor) {
+         return anchor.name().toLowerCase(Locale.ROOT);
+      }
+      // селекторы, фильтры и сообщения сверяются только разбором
+      return "*";
+   }
+}

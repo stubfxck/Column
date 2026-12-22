@@ -7,6 +7,8 @@
 //! механизмы не получают сигнала, песок не падает.
 
 mod bucket;
+mod command;
+mod end;
 mod falling;
 mod fire;
 mod fluid;
@@ -32,6 +34,8 @@ use column_worldgen::random::Random;
 
 use crate::Result;
 pub use bucket::{Bucket, Eyes, Poured, use_bucket};
+pub use command::{command_place, command_placed};
+pub use end::{PLATFORM, end_platform, insert_eye, is_end_portal};
 pub use falling::Falling;
 pub use fire::{ignite, is_fire};
 pub use fluid::fluid_tick;
@@ -44,7 +48,8 @@ pub use portal::is_portal;
 pub use random_tick::{Effect, bone_meal, random_tick};
 use state::state_for;
 pub use tick::{Ticked, post_process, tick};
-use update::{notify, notify_attached, replace, set_block, survives, update_around};
+pub(crate) use update::replace;
+use update::{notify, notify_attached, set_block, survives, update_around};
 pub use weather::precipitation;
 
 pub type Pos = (i32, i32, i32);
@@ -163,7 +168,7 @@ fn fall_delay(data: &BlockData, state: StateId) -> Option<i32> {
     }
 }
 
-fn kind(data: &BlockData, state: StateId) -> &str {
+pub(crate) fn kind(data: &BlockData, state: StateId) -> &str {
     let kind = data.reg.block_of(state).kind.as_str();
     kind.strip_prefix("minecraft:").unwrap_or(kind)
 }
@@ -197,7 +202,10 @@ fn water_source(data: &BlockData, state: StateId) -> bool {
 
 /// Что остается на месте убранного блока: его жидкость или воздух.
 fn emptied(data: &BlockData, state: StateId) -> StateId {
-    if water_source(data, state) {
+    // сама жидкость никуда не девается, ни источник, ни поток
+    if kind(data, state) == "liquid" {
+        state
+    } else if water_source(data, state) {
         data.reg
             .default_state("minecraft:water")
             .unwrap_or(data.air)

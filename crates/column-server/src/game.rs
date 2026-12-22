@@ -2,6 +2,9 @@
 //! состояние измерения принадлежит его [`Game`].
 
 mod actions;
+mod clock;
+mod commands;
+mod containers;
 mod dimensions;
 mod entities;
 mod falling;
@@ -9,6 +12,7 @@ mod spawn;
 mod travel;
 mod weather;
 
+pub use clock::Timelines;
 pub use dimensions::run;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -17,7 +21,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use column_protocol::clientbound::play;
 use column_protocol::serverbound::Play;
-use column_storage::{LevelInfo, load_portals};
+use column_protocol::text::Text;
+use column_storage::{ClockData, LevelInfo, load_portals};
 use column_worldgen::biome_source::obfuscate_seed;
 use column_worldgen::dimension::Dimension;
 use column_worldgen::fxhash::{FxBuild, FxHashMap};
@@ -26,6 +31,7 @@ use column_worldgen::service::{ChunkPos, ChunkService, FullChunk};
 
 use crate::chunk::CachedChunk;
 use crate::connection::{Joined, Outbox};
+use crate::items::Stack;
 use crate::placement::{self, Pos};
 use crate::tracking::Tracker;
 use crate::{Saved, Shared};
@@ -104,8 +110,14 @@ struct Player {
     teleport: Option<i32>,
     keep_alive_at: Instant,
     keep_alive_pending: Option<i64>,
-    /// Инвентарь в номерах `InventoryMenu`: номер предмета и количество.
-    inventory: [Option<(i32, i32)>; 46],
+    /// Инвентарь в номерах `InventoryMenu`.
+    inventory: [Option<Stack>; 46],
+    /// Открытое окно хранилища, стопка в руке при нем и номер последнего окна.
+    window: Option<containers::Window>,
+    carried: Option<Stack>,
+    windows: i32,
+    /// Эндер-сундук свой у каждого игрока и пока живет, только пока игрок на сервере.
+    ender: Vec<Option<Stack>>,
     /// Выбранная ячейка пояса, 0..9.
     held: usize,
     sneaking: bool,
@@ -121,6 +133,9 @@ struct Player {
     /// Сколько тиков портал еще не действует и ждет ли игрок перехода.
     portal_cooldown: i32,
     travelling: bool,
+    /// Клиент показывает титры после Края: игрока в мире нет, пока он не вернется.
+    won: bool,
+    seen_credits: bool,
 }
 
 /// Зерно случайных чисел мира: ваниль берет его из часов.
@@ -150,8 +165,10 @@ pub struct Game<'a> {
     /// Чанки, которым, возможно, пора пройти постобработку.
     unfinished: Vec<ChunkPos>,
     spawn: [f64; 3],
+    spawn_angle: (f32, f32),
     game_time: i64,
-    day_time: i64,
+    /// Копия общих часов, их ведет координатор измерений.
+    clocks: [ClockData; 2],
     weather: weather::Weather,
     /// Падающие блоки в полете.
     falling: Vec<falling::Thrown>,
@@ -165,6 +182,14 @@ pub struct Game<'a> {
     cell_seed: i32,
     /// Пакеты для всех игроков сервера, их разошлет общий цикл.
     outgoing: Vec<Vec<u8>>,
+    /// Команды игроков, исполняет их общий цикл: они касаются всех измерений.
+    commands: Vec<(u64, String)>,
+    /// Досмотревшие титры, их забирает Верхний мир.
+    respawns: Vec<u64>,
+    /// Закрытые окна, о которых блоки еще не знают.
+    closing: Vec<(containers::Storage, Vec<Pos>)>,
+    /// События, слышные всему серверу: номер и место.
+    heard: Vec<(i32, (i32, i32, i32))>,
     /// Порталы измерения и чанки, где их список еще не записан.
     portals: BTreeSet<Pos>,
     changed_portals: BTreeSet<ChunkPos>,
@@ -187,8 +212,9 @@ impl<'a> Game<'a> {
             requested: HashSet::default(),
             dirty: Vec::new(),
             spawn: [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
+            spawn_angle: level.spawn_angle,
             game_time: level.game_time,
-            day_time: level.day_time,
+            clocks: level.clocks,
             weather: weather::Weather::new(level.weather),
             falling: Vec::new(),
             focus_changed: false,
@@ -197,6 +223,10 @@ impl<'a> Game<'a> {
             random: LegacyRandom::new(seed_now()),
             cell_seed: seed_now() as i32,
             outgoing: Vec::new(),
+            commands: Vec::new(),
+            respawns: Vec::new(),
+            closing: Vec::new(),
+            heard: Vec::new(),
             portals: saved.map_or_else(BTreeSet::new, |saved| {
                 load_portals(&saved.dir.poi_dir(dimension)).unwrap_or_else(|e| {
                     eprintln!("порталы не прочитаны: {e}");
@@ -210,7 +240,16 @@ impl<'a> Game<'a> {
     /// Часы служб чанков перед первым тиком.
     fn start(&self, service: &ChunkService) {
         service.set_time(self.game_time);
-        service.set_day_time(self.day_time);
+        service.set_day_time(self.day_time());
+    }
+
+    /// Какие из общих часов идут в этом измерении: у Края свои, остальные смотрят на Верхний мир.
+    fn clock_index(&self) -> usize {
+        usize::from(self.dimension.index() == Dimension::END.index())
+    }
+
+    fn day_time(&self) -> i64 {
+        self.clocks[self.clock_index()].total_ticks
     }
 
     fn game_time(&self) -> i64 {
@@ -255,8 +294,9 @@ impl<'a> Game<'a> {
         LevelInfo {
             seed: self.shared.world.seed,
             spawn: Some(self.spawn_block()),
+            spawn_angle: self.spawn_angle,
             game_time: self.game_time,
-            day_time: self.day_time,
+            clocks: self.clocks,
             weather: self.weather.data,
         }
     }
@@ -287,13 +327,13 @@ impl<'a> Game<'a> {
             service.set_weather(rain, thunder);
         }
         self.game_time += 1;
-        self.day_time += 1;
         service.set_time(self.game_time);
-        service.set_day_time(self.day_time);
+        service.set_day_time(self.day_time());
         self.run_block_ticks(service);
         self.run_fluid_ticks(service);
         self.run_random_ticks(service);
         self.run_falling(service);
+        self.check_windows(service);
         self.sync_requests(service);
         for chunk in service.poll() {
             self.chunk_ready(chunk);
@@ -303,7 +343,8 @@ impl<'a> Game<'a> {
 
         let now = Instant::now();
         let mut silent = Vec::new();
-        let time = (self.game_time % 20 == 0).then(|| self.time_packet());
+        // часы клиент ведет сам, раз в секунду сверяется только время игры
+        let time = (self.game_time % 20 == 0).then(|| play::set_time(self.game_time, &[]));
         for (&id, player) in &mut self.players {
             if now.duration_since(player.keep_alive_at) >= KEEP_ALIVE {
                 if player.keep_alive_pending.is_some() {
@@ -341,7 +382,8 @@ impl<'a> Game<'a> {
     /// Сообщает службе генерации, какие чанки стали нужны и ненужны, и где стоят игроки.
     fn sync_requests(&mut self, service: &ChunkService) {
         if std::mem::take(&mut self.focus_changed) {
-            let focus: Vec<ChunkPos> = self.players.values().map(|p| p.tracker.center()).collect();
+            let present = self.players.values().filter(|p| !p.won);
+            let focus: Vec<ChunkPos> = present.map(|p| p.tracker.center()).collect();
             service.set_focus(&focus);
         }
         let mut request = Vec::new();
@@ -416,7 +458,7 @@ impl<'a> Game<'a> {
     /// Приводит набор чанков игрока в соответствие с его местом и дальностью.
     fn update_view(&mut self, id: u64) {
         let limit = self.shared.config.view_distance;
-        let Some(player) = self.players.get_mut(&id) else {
+        let Some(player) = self.players.get_mut(&id).filter(|p| !p.won) else {
             return;
         };
         let view = player.view_distance.clamp(2, limit.max(2));
@@ -447,13 +489,17 @@ impl<'a> Game<'a> {
         }
     }
 
+    /// Номер часов в реестре клиента.
+    fn clock_id(&self, clock: usize) -> i32 {
+        let name = column_storage::CLOCK_NAMES[clock];
+        self.shared.registries.id("world_clock", name).unwrap_or(0)
+    }
+
+    /// Все часы разом, для вошедшего в измерение.
     fn time_packet(&self) -> Vec<u8> {
-        let clock = self
-            .shared
-            .registries
-            .id("world_clock", Dimension::OVERWORLD.id)
-            .unwrap_or(0);
-        play::set_time(self.game_time, &[(clock, self.day_time, 1.0)])
+        let clocks: [_; 2] =
+            std::array::from_fn(|i| clock::network(self.clock_id(i), &self.clocks[i]));
+        play::set_time(self.game_time, &clocks)
     }
 
     fn broadcast(&self, packet: &[u8]) {
@@ -470,9 +516,30 @@ impl<'a> Game<'a> {
         }
     }
 
-    fn announce(&mut self, text: &str) {
-        println!("{text}");
+    fn announce(&mut self, text: &Text) {
+        println!("{}", self.shared.language.render(text));
         self.outgoing.push(play::system_chat(text, false));
+    }
+
+    /// Уровень прав игрока.
+    fn permission(&self, uuid: u128) -> u8 {
+        self.shared
+            .ops
+            .lock()
+            .expect("список операторов")
+            .level(uuid)
+    }
+
+    /// Сообщает клиенту его уровень прав и дерево доступных команд
+    /// (`PlayerList.sendPlayerPermissionLevel`).
+    fn send_permissions(&self, player: &Player) {
+        let level = self.permission(player.uuid);
+        // события сущности 24..28 это уровни прав 0..4
+        player
+            .out
+            .packet(play::entity_event(player.entity_id, 24 + level));
+        let tree = &self.shared.command_packets[usize::from(level)];
+        player.out.packet(tree.clone());
     }
 
     fn info(uuid: u128, name: &str) -> play::PlayerInfo<'_> {
@@ -510,8 +577,8 @@ impl<'a> Game<'a> {
         out.packet(play::set_default_spawn_position(
             Dimension::OVERWORLD.id,
             self.spawn_block(),
-            0.0,
-            0.0,
+            self.spawn_angle.0,
+            self.spawn_angle.1,
         ));
         for packet in self.weather.greeting() {
             out.packet(packet);
@@ -529,13 +596,17 @@ impl<'a> Game<'a> {
             entity_id,
             out: joined.out,
             position: self.spawn,
-            rotation: (0.0, 0.0),
+            rotation: self.spawn_angle,
             tracker: Tracker::default(),
             view_distance: joined.settings.view_distance,
             teleport: Some(teleport),
             keep_alive_at: Instant::now(),
             keep_alive_pending: None,
-            inventory: [None; 46],
+            inventory: std::array::from_fn(|_| None),
+            window: None,
+            carried: None,
+            windows: 0,
+            ender: vec![None; 27],
             held: 0,
             sneaking: false,
             sprinting: false,
@@ -551,6 +622,8 @@ impl<'a> Game<'a> {
             ),
             portal_cooldown: 0,
             travelling: false,
+            won: false,
+            seen_credits: false,
         };
         let config = &self.shared.config;
         let view = player.view_distance.clamp(2, config.view_distance.max(2));
@@ -573,14 +646,13 @@ impl<'a> Game<'a> {
         out.packet(play::change_difficulty(2, false));
         out.packet(play::player_abilities(CREATIVE_ABILITIES, 0.05, 0.1));
         out.packet(play::set_held_slot(0));
-        // 24: уровень прав 0.
-        out.packet(play::entity_event(player.entity_id, 24));
+        self.send_permissions(&player);
         out.packet(play::player_position(
             teleport,
             player.position,
             [0.0; 3],
-            0.0,
-            0.0,
+            player.rotation.0,
+            player.rotation.1,
             0,
         ));
 
@@ -600,6 +672,7 @@ impl<'a> Game<'a> {
     }
 
     fn leave(&mut self, id: u64) {
+        self.drop_window(id);
         let Some(player) = self.players.remove(&id) else {
             return;
         };
@@ -609,15 +682,33 @@ impl<'a> Game<'a> {
         self.focus_changed = true;
         self.forget_player(id, &player);
         self.outgoing.push(play::player_info_remove(&[player.uuid]));
-        self.announce(&format!("{} выходит", player.name));
+        let name = Text::literal(player.name);
+        let left = Text::translate("multiplayer.player.left", vec![name]);
+        self.announce(&left.colored("yellow"));
     }
 
-    fn kick(&mut self, id: u64, reason: &str) {
+    fn kick(&mut self, id: u64, reason: impl Into<Text>) {
         if let Some(player) = self.players.get(&id) {
-            player.out.packet(play::disconnect(reason));
+            player.out.packet(play::disconnect(&reason.into()));
             player.out.close();
             self.leave(id);
         }
+    }
+
+    /// Переносит игрока в пределах измерения.
+    fn teleport(&mut self, id: u64, position: [f64; 3], rotation: (f32, f32)) {
+        let teleport = self.shared.teleport_id();
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        player.position = position;
+        player.rotation = rotation;
+        player.teleport = Some(teleport);
+        let (yaw, pitch) = rotation;
+        player.out.packet(play::player_position(
+            teleport, position, [0.0; 3], yaw, pitch, 0,
+        ));
+        self.update_view(id);
     }
 
     fn packet(&mut self, id: u64, packet: Play, service: &ChunkService) {
@@ -649,7 +740,7 @@ impl<'a> Game<'a> {
                 rotation,
                 flags,
             } => {
-                if player.teleport.is_some() {
+                if player.teleport.is_some() || player.won {
                     return;
                 }
                 player.on_ground = flags & 1 != 0;
@@ -675,13 +766,20 @@ impl<'a> Game<'a> {
                 }
             }
             Play::Chat(text) => {
-                let line = format!("<{}> {text}", player.name);
-                self.announce(&line);
+                let args = vec![player.name.clone().into(), text.into()];
+                self.announce(&Text::translate("chat.type.text", args));
             }
-            Play::Command(command) => {
-                let text = format!("Неизвестная команда: {command}");
-                player.out.packet(play::system_chat(&text, false));
+            Play::Command(command) => self.commands.push((id, command)),
+            Play::Respawn => {
+                if player.won {
+                    self.respawns.push(id);
+                }
             }
+            // пока идут титры, в мире игрок ничего не делает
+            Play::Action(_) | Play::UseItemOn(_) | Play::UseItem(_) | Play::ContainerClick(_)
+                if player.won => {}
+            Play::ContainerClick(click) => self.container_click(id, click, service),
+            Play::ContainerClose(window) => self.close_window_by(id, window, service),
             Play::Action(action) => self.dig(id, action, service),
             Play::UseItemOn(click) => self.use_item_on(id, click, service),
             Play::UseItem(used) => self.use_item(id, used, service),
@@ -692,7 +790,11 @@ impl<'a> Game<'a> {
             }
             Play::SetCreativeSlot { slot, item } => {
                 // Ячейка 0 это результат крафта, отрицательные выбрасывают предмет.
-                if let Ok(slot @ 1..=actions::OFFHAND) = usize::try_from(slot) {
+                let item = item.map(Stack::from_wire);
+                let fits = item.as_ref().is_none_or(|s| self.shared.item_table.fits(s));
+                if let Ok(slot @ 1..=actions::OFFHAND) = usize::try_from(slot)
+                    && fits
+                {
                     player.inventory[slot] = item;
                 }
             }

@@ -5,7 +5,9 @@ pub mod chunk;
 pub mod clientbound;
 pub mod frame;
 pub mod ids;
+pub mod item;
 pub mod serverbound;
+pub mod text;
 pub mod wire;
 
 /// Номер версии протокола.

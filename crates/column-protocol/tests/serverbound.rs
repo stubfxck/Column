@@ -2,7 +2,8 @@
 
 use std::collections::HashMap;
 
-use column_protocol::serverbound::{Play, play};
+use column_protocol::item::ItemStack;
+use column_protocol::serverbound::{Claim, Play, play};
 
 #[test]
 fn vanilla_packets_parse() {
@@ -50,13 +51,10 @@ fn vanilla_packets_parse() {
     };
     assert_eq!((used.hand, used.sequence), (1, 300));
     assert_eq!((used.yaw, used.pitch), (-91.5, 30.25));
-    assert!(matches!(
-        parse("set_creative_mode_slot"),
-        Play::SetCreativeSlot {
-            slot: 36,
-            item: Some((1, 64))
-        }
-    ));
+    let Play::SetCreativeSlot { slot, item } = parse("set_creative_mode_slot") else {
+        panic!("не ячейка");
+    };
+    assert_eq!((slot, item), (36, Some(ItemStack::new(1, 64))));
     assert!(matches!(
         parse("set_creative_mode_slot_empty"),
         Play::SetCreativeSlot {
@@ -78,4 +76,40 @@ fn vanilla_packets_parse() {
         parse("player_abilities_flying"),
         Play::Abilities { flying: true }
     ));
+
+    // значение своего имени это NBT строки, убранный компонент только номером
+    let Play::SetCreativeSlot {
+        slot: 37,
+        item: Some(sword),
+    } = parse("set_creative_mode_slot_named")
+    else {
+        panic!("не меч");
+    };
+    assert_eq!(sword.components.added.len(), 1);
+    assert_eq!(sword.components.added[0].1, [8, 0, 1, b'a']);
+    assert_eq!(sword.components.removed.len(), 1);
+    let (name, lore) = (sword.components.added[0].0, sword.components.removed[0]);
+
+    let Play::ContainerClick(click) = parse("container_click") else {
+        panic!("не клик");
+    };
+    assert_eq!((click.container, click.state), (3, 5));
+    assert_eq!((click.slot, click.button, click.input), (12, 1, 5));
+    let stone = Claim {
+        item: 1,
+        count: 10,
+        added: Vec::new(),
+        removed: Vec::new(),
+    };
+    assert_eq!(click.changed, [(13, Some(stone)), (40, None)]);
+    assert_eq!(
+        click.carried,
+        Some(Claim {
+            item: sword.item,
+            count: 1,
+            added: vec![name],
+            removed: vec![lore],
+        })
+    );
+    assert!(matches!(parse("container_close"), Play::ContainerClose(3)));
 }

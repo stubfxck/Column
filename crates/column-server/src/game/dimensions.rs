@@ -2,15 +2,16 @@
 //! своих потоках. Здесь то, что у них общее: вход и выход игроков, чат, переходы через порталы,
 //! сведения о мире и автосохранение.
 
-use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use column_protocol::clientbound::play;
-use column_storage::LevelInfo;
+use column_protocol::text::Text;
+use column_storage::{ClockData, LevelInfo};
 use column_worldgen::dimension::Dimension;
 use column_worldgen::service::{ChunkService, ChunkStore};
 
+use super::clock;
 use super::travel::Journey;
 use super::{AUTOSAVE_EVERY, Game, spawn};
 use crate::connection::{Event, Joined};
@@ -18,14 +19,18 @@ use crate::{Saved, Shared};
 
 const TICK: Duration = Duration::from_millis(50);
 
-struct Dimensions<'a, 's> {
-    shared: &'a Shared,
+pub(super) struct Dimensions<'a, 's> {
+    pub(super) shared: &'a Shared,
     saved: Option<&'a Saved>,
     /// В порядке [`Dimension::ALL`].
-    services: [&'a ChunkService<'s>; 3],
-    games: [Game<'a>; 3],
+    pub(super) services: [&'a ChunkService<'s>; 3],
+    pub(super) games: [Game<'a>; 3],
+    /// Часы мира, измерения получают их копии.
+    pub(super) clocks: [ClockData; 2],
     /// Игроки на пути через порталы.
     journeys: Vec<Journey>,
+    /// Команда `stop` уже получена.
+    pub(super) stopping: bool,
 }
 
 impl Dimensions<'_, '_> {
@@ -35,10 +40,10 @@ impl Dimensions<'_, '_> {
             game.start(service);
         }
         let mut next = Instant::now() + TICK;
-        loop {
+        while !self.stopping {
             loop {
                 let now = Instant::now();
-                if now >= next {
+                if now >= next || self.stopping {
                     break;
                 }
                 match events.recv_timeout(next - now) {
@@ -74,9 +79,23 @@ impl Dimensions<'_, '_> {
                     self.games[at].leave(id);
                 }
             }
+            Event::Console(line) => self.console_command(&line),
             Event::Shutdown => {}
         }
         self.settle();
+        self.run_commands();
+        self.respawn();
+    }
+
+    /// Возвращает в Верхний мир тех, кто досмотрел титры.
+    fn respawn(&mut self) {
+        for at in 0..self.games.len() {
+            for id in std::mem::take(&mut self.games[at].respawns) {
+                if let Some(player) = self.games[at].take(id) {
+                    self.games[0].homecoming(id, player);
+                }
+            }
+        }
     }
 
     fn join(&mut self, joined: Joined) {
@@ -100,12 +119,13 @@ impl Dimensions<'_, '_> {
         for game in &self.games {
             game.broadcast_except(id, &entry);
         }
-        self.games[0].announce(&format!("{name} заходит на сервер"));
+        let joined = Text::translate("multiplayer.player.joined", vec![name.into()]);
+        self.games[0].announce(&joined.colored("yellow"));
         self.count();
     }
 
     /// Рассылает всем измерениям то, что одно из них хочет сказать всему серверу.
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         let mut said = Vec::new();
         for game in &mut self.games {
             said.append(&mut game.outgoing);
@@ -115,12 +135,14 @@ impl Dimensions<'_, '_> {
                 game.broadcast(packet);
             }
         }
+        for at in 0..self.games.len() {
+            for (event, pos) in std::mem::take(&mut self.games[at].heard) {
+                for (other, game) in self.games.iter().enumerate() {
+                    game.hear(event, pos, at == other);
+                }
+            }
+        }
         self.count();
-    }
-
-    fn count(&self) {
-        let online = self.games.iter().map(Game::player_count).sum();
-        self.shared.online.store(online, Ordering::Relaxed);
     }
 
     /// Измерения не трогают друг друга в свой тик, поэтому занятые тикают одновременно. Первое из
@@ -146,6 +168,12 @@ impl Dimensions<'_, '_> {
     }
 
     fn tick(&mut self) {
+        for clock in &mut self.clocks {
+            clock::advance(clock);
+        }
+        for game in &mut self.games {
+            game.clocks = self.clocks;
+        }
         self.tick_games();
         self.settle();
         self.travel();
@@ -173,7 +201,7 @@ impl Dimensions<'_, '_> {
             match self.games[to].exit(&mut journey, self.services[to]) {
                 Some(exit) => {
                     if let Some(player) = self.games[from].take(journey.id) {
-                        self.games[to].receive(journey.id, player, exit);
+                        self.games[to].receive_from_portal(journey.id, player, exit);
                     }
                     // теперь чанки держит сам игрок
                     self.games[to].release(&mut journey);
@@ -189,7 +217,7 @@ impl Dimensions<'_, '_> {
     }
 
     /// Сведения о мире и порталы; чанки пишутся порциями самими измерениями.
-    fn save(&mut self) {
+    pub(super) fn save(&mut self) {
         if let Some(saved) = self.saved
             && let Err(e) = saved.dir.save_level(&self.games[0].level())
         {
@@ -238,7 +266,9 @@ pub fn run(
                     saved,
                     services,
                     games,
+                    clocks: level.clocks,
                     journeys: Vec::new(),
+                    stopping: false,
                 };
                 dimensions.run(events);
                 dimensions.close()

@@ -44,6 +44,15 @@ const SYNCED: &[&str] = &[
 ];
 
 /// Встроенные реестры, для которых есть теги: номера их записей берутся из отчета.
+/// Встроенные реестры без тегов, номера из которых нужны серверу.
+const BUILTIN_PLAIN: &[&str] = &[
+    "command_argument_type",
+    "data_component_type",
+    "menu",
+    "mob_effect",
+    "sound_event",
+];
+
 const BUILTIN_TAGGED: &[&str] = &[
     "block",
     "entity_type",
@@ -75,7 +84,7 @@ impl Registries {
             ids.insert(registry, numbered);
         }
         let report = data.report("registries")?;
-        for &registry in BUILTIN_TAGGED {
+        for &registry in BUILTIN_PLAIN.iter().chain(BUILTIN_TAGGED) {
             ids.insert(registry, report_ids(&report, registry)?);
         }
 

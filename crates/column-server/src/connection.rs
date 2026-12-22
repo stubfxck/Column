@@ -62,6 +62,8 @@ pub enum Event {
     Join(Joined),
     Play(u64, Play),
     Left(u64),
+    /// Строка команды с консоли.
+    Console(String),
     Shutdown,
 }
 

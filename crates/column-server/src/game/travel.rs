@@ -1,20 +1,23 @@
-//! Переход через портал Нижнего мира (`Entity.handlePortal`): игрок входит в портал, измерение
-//! назначения готовит чанки и выход, затем игрок переезжает туда со всем своим.
+//! Переход через порталы Нижнего мира и Края (`Entity.handlePortal`): игрок входит в портал,
+//! измерение назначения готовит чанки и выход, затем игрок переезжает туда со всем своим.
 
 use std::collections::BTreeSet;
 
 use column_protocol::clientbound::play;
 use column_storage::save_portals;
 use column_worldgen::blocks::StateId;
+use column_worldgen::dimension::Dimension;
 use column_worldgen::features::level::Heightmap;
 use column_worldgen::service::{ChunkPos, ChunkService};
 
 use super::{CREATIVE_ABILITIES, Game, Player, around, chunk_of, entities, hold, unhold};
+use crate::items::Stack;
 use crate::placement::{self, Pos, Rectangle};
 use crate::tracking::Tracker;
 
 /// `getDimensionChangingDelay` игрока: столько тиков вне портала, прежде чем он снова сработает.
 const COOLDOWN: i32 = 10;
+const PORTAL_TRAVEL: i32 = 1032;
 /// Ширина и высота игрока; в ванили они одинарной точности.
 const WIDTH: f64 = 0.6f32 as f64;
 const HEIGHT: f64 = 1.8f32 as f64;
@@ -25,22 +28,46 @@ pub(super) struct Journey {
     pub id: u64,
     pub from: usize,
     pub to: usize,
-    /// Расчетная точка выхода в измерении назначения.
-    target: Pos,
-    /// Ось входного портала и место игрока в нем.
-    x_axis: bool,
-    offset: [f64; 3],
-    size: (f64, f64),
-    /// Чанки измерения назначения, что держатся до перехода, и найденный там портал.
+    route: Route,
+    /// Чанки измерения назначения, что держатся до перехода.
     held: Vec<ChunkPos>,
-    found: Option<Pos>,
+}
+
+enum Route {
+    Nether {
+        /// Расчетная точка выхода в измерении назначения.
+        target: Pos,
+        /// Ось входного портала и место игрока в нем.
+        x_axis: bool,
+        offset: [f64; 3],
+        size: (f64, f64),
+        /// Найденный в измерении назначения портал.
+        found: Option<Pos>,
+    },
+    /// Через портал Края на площадку в Краю.
+    Platform,
+    /// Из Края в точку появления.
+    Home,
 }
 
 /// Куда ставить прибывшего.
 pub(super) struct Exit {
     position: [f64; 3],
-    /// На сколько повернуть взгляд: порталы на разных осях.
-    turn: f32,
+    facing: Facing,
+}
+
+enum Facing {
+    /// Повернуть взгляд на столько градусов: порталы Нижнего мира на разных осях.
+    Turn(f32),
+    /// Сменить только поворот по горизонтали.
+    Yaw(f32),
+    Set(f32, f32),
+}
+
+/// Что задела коробка игрока.
+enum Touched {
+    Nether(Pos),
+    End,
 }
 
 impl Journey {
@@ -68,7 +95,7 @@ fn block_of(position: [f64; 3]) -> Pos {
 
 impl Game<'_> {
     /// Состояние блока в загруженном чанке; вне его и вне высоты воздух.
-    fn block(&self, (x, y, z): Pos) -> StateId {
+    pub(super) fn block(&self, (x, y, z): Pos) -> StateId {
         let vert = self.dimension.vert;
         let air = self.shared.world.blocks.air;
         if y < vert.min_y || y >= vert.min_y + vert.height {
@@ -86,7 +113,7 @@ impl Game<'_> {
     }
 
     /// Портал, который задевает коробка игрока.
-    fn touched_portal(&self, player: &Player) -> Option<Pos> {
+    fn touched_portal(&self, player: &Player) -> Option<Touched> {
         const DEFLATE: f64 = 1.0e-5;
         let (width, height) = player.size();
         let [x, y, z] = player.position;
@@ -104,7 +131,16 @@ impl Game<'_> {
         (low.1..=high.1)
             .flat_map(|y| (low.2..=high.2).map(move |z| (y, z)))
             .flat_map(|(y, z)| (low.0..=high.0).map(move |x| (x, y, z)))
-            .find(|&pos| placement::is_portal(data, self.block(pos)))
+            .find_map(|pos| {
+                let state = self.block(pos);
+                if placement::is_portal(data, state) {
+                    return Some(Touched::Nether(pos));
+                }
+                // у портала Края действует только слой от 6 до 12 шестнадцатых клетки
+                let floor = f64::from(pos.1);
+                let inside = y + DEFLATE < floor + 0.75 && y + height - DEFLATE > floor + 0.375;
+                (inside && placement::is_end_portal(data, state)).then_some(Touched::End)
+            })
     }
 
     /// Раз в тик: кто из игроков уходит через портал.
@@ -112,15 +148,26 @@ impl Game<'_> {
         let from = self.dimension.index();
         let mut entered = Vec::new();
         for (&id, player) in &self.players {
-            if player.teleport.is_none() && !player.travelling {
+            if player.teleport.is_none() && !player.travelling && !player.won {
                 entered.push((id, self.touched_portal(player)));
             }
         }
         let mut journeys = Vec::new();
         for (id, touched) in entered {
+            // первый выход из Края идет через титры, задержка портала ему не помеха
+            let ending =
+                matches!(touched, Some(Touched::End)) && self.dimension.id == Dimension::END.id;
+            if ending && !self.players[&id].seen_credits {
+                self.show_credits(id);
+                continue;
+            }
             let journey = touched
+                .as_ref()
                 .filter(|_| self.players[&id].portal_cooldown == 0)
-                .map(|entry| self.journey(id, from, entry));
+                .map(|touched| match *touched {
+                    Touched::Nether(entry) => self.journey(id, from, entry),
+                    Touched::End => self.end_journey(id, from),
+                });
             let Some(player) = self.players.get_mut(&id) else {
                 continue;
             };
@@ -152,20 +199,66 @@ impl Game<'_> {
             id,
             from,
             to: to.index(),
-            target: block_of([x * scale, y, z * scale]),
-            x_axis,
-            offset: placement::relative(inside, x_axis, player.position, size),
-            size,
+            route: Route::Nether {
+                target: block_of([x * scale, y, z * scale]),
+                x_axis,
+                offset: placement::relative(inside, x_axis, player.position, size),
+                size,
+                found: None,
+            },
             held: Vec::new(),
-            found: None,
+        }
+    }
+
+    fn end_journey(&self, id: u64, from: usize) -> Journey {
+        let home = self.dimension.id == Dimension::END.id;
+        let to = if home {
+            Dimension::OVERWORLD
+        } else {
+            Dimension::END
+        };
+        Journey {
+            id,
+            from,
+            to: to.index(),
+            route: if home { Route::Home } else { Route::Platform },
+            held: Vec::new(),
+        }
+    }
+
+    /// `ServerPlayer.showEndCredits`: игрок пропадает из мира, пока клиент показывает титры.
+    fn show_credits(&mut self, id: u64) {
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        player.won = true;
+        player.seen_credits = true;
+        player.out.packet(play::game_event(play::WIN_GAME, 0.0));
+        for pos in std::mem::take(&mut player.tracker).tracked() {
+            unhold(&mut self.slots, &mut self.dirty, pos);
+        }
+        let watchers = std::mem::take(&mut player.watchers);
+        let entity = play::remove_entities(&[player.entity_id]);
+        self.focus_changed = true;
+        for (&other, seen) in &mut self.players {
+            if watchers.contains(&other) {
+                seen.out.packet(entity.clone());
+            }
+            seen.watchers.remove(&id);
         }
     }
 
     /// Держит чанки, нужные для выхода; `true`, когда все они на месте.
     pub(super) fn prepare(&mut self, journey: &mut Journey) -> bool {
         if journey.held.is_empty() {
-            journey.found = self.nearest_portal(journey.target);
-            let (x, _, z) = journey.found.unwrap_or(journey.target);
+            let (x, _, z) = match &mut journey.route {
+                Route::Nether { target, found, .. } => {
+                    *found = self.nearest_portal(*target);
+                    found.unwrap_or(*target)
+                }
+                Route::Platform => placement::PLATFORM,
+                Route::Home => self.spawn_block(),
+            };
             journey.held = around((x >> 4, z >> 4)).collect();
             for &pos in &journey.held {
                 hold(&mut self.slots, &mut self.dirty, pos);
@@ -204,7 +297,24 @@ impl Game<'_> {
     pub(super) fn exit(&mut self, journey: &mut Journey, service: &ChunkService) -> Option<Exit> {
         let shared = self.shared;
         let data = &shared.world.blocks;
-        let (rectangle, x_axis) = if let Some(found) = journey.found {
+        let (target, entry_axis, offset, size, found) = match journey.route {
+            Route::Nether {
+                target,
+                x_axis,
+                offset,
+                size,
+                found,
+            } => (target, x_axis, offset, size, found),
+            Route::Platform => return self.platform(service),
+            Route::Home => {
+                let (yaw, pitch) = self.spawn_angle;
+                return Some(Exit {
+                    position: self.spawn,
+                    facing: Facing::Set(yaw, pitch),
+                });
+            }
+        };
+        let (rectangle, x_axis) = if let Some(found) = found {
             let state = self.block(found);
             if !placement::is_portal(data, state) {
                 self.forget_portal(found);
@@ -215,21 +325,42 @@ impl Game<'_> {
             let rectangle = placement::rectangle(|p| self.block(p) == state, found, x_axis);
             (rectangle, x_axis)
         } else {
-            (self.build_portal(journey, service)?, journey.x_axis)
+            let built = self.build_portal(&journey.held, target, entry_axis, service)?;
+            (built, entry_axis)
         };
         Some(Exit {
-            position: placement::arrival(rectangle, x_axis, journey.offset, journey.size),
-            turn: if x_axis == journey.x_axis { 0.0 } else { 90.0 },
+            position: placement::arrival(rectangle, x_axis, offset, size),
+            facing: Facing::Turn(if x_axis == entry_axis { 0.0 } else { 90.0 }),
         })
     }
 
-    fn build_portal(&mut self, journey: &Journey, service: &ChunkService) -> Option<Rectangle> {
+    /// Обсидиановая площадка заново и место на ней.
+    fn platform(&mut self, service: &ChunkService) -> Option<Exit> {
+        let data = &self.shared.world.blocks;
+        let (x, y, z) = placement::PLATFORM;
+        let random = &mut self.random;
+        let ((), edited) = service.edit((x >> 4, z >> 4), |view| {
+            placement::end_platform(data, view, placement::PLATFORM, random);
+        })?;
+        self.publish(edited);
+        Some(Exit {
+            position: [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
+            facing: Facing::Yaw(90.0),
+        })
+    }
+
+    fn build_portal(
+        &mut self,
+        held: &[ChunkPos],
+        target: Pos,
+        x_axis: bool,
+        service: &ChunkService,
+    ) -> Option<Rectangle> {
         let shared = self.shared;
         let data = &shared.world.blocks;
         let dimension = self.dimension;
         // карты высот нужны по всему квадрату поиска, считаются один раз на чанк
-        let heights: std::collections::HashMap<ChunkPos, [u16; 256]> = journey
-            .held
+        let heights: std::collections::HashMap<ChunkPos, [u16; 256]> = held
             .iter()
             .flat_map(|&p| around(p))
             .filter_map(|p| {
@@ -246,14 +377,8 @@ impl Game<'_> {
             let top = heights.get(&(x >> 4, z >> 4)).map_or(0, |h| h[column]);
             dimension.vert.min_y + i32::from(top)
         };
-        let spot = placement::find_spot(
-            data,
-            dimension,
-            |p| self.block(p),
-            height,
-            journey.target,
-            journey.x_axis,
-        )?;
+        let spot =
+            placement::find_spot(data, dimension, |p| self.block(p), height, target, x_axis)?;
         let (x, _, z) = spot.corner;
         let random = &mut self.random;
         let ((), edited) = service.edit((x >> 4, z >> 4), |view| {
@@ -269,6 +394,7 @@ impl Game<'_> {
 
     /// Забирает игрока из этого измерения.
     pub(super) fn take(&mut self, id: u64) -> Option<Player> {
+        self.drop_window(id);
         let player = self.players.remove(&id)?;
         for pos in player.tracker.tracked() {
             unhold(&mut self.slots, &mut self.dirty, pos);
@@ -279,10 +405,41 @@ impl Game<'_> {
     }
 
     /// Принимает игрока из другого измерения (`ServerPlayer.teleport`).
-    pub(super) fn receive(&mut self, id: u64, mut player: Player, exit: Exit) {
+    pub(super) fn receive(&mut self, id: u64, player: Player, exit: Exit) {
+        // `KEEP_ALL_DATA`: смена измерения без смерти
+        self.settle_in(id, player, exit, 3);
+    }
+
+    /// Переход через портал: после него прибывший слышит свой портал.
+    pub(super) fn receive_from_portal(&mut self, id: u64, player: Player, exit: Exit) {
+        self.receive(id, player, exit);
+        if let Some(player) = self.players.get(&id) {
+            player
+                .out
+                .packet(play::level_event(PORTAL_TRAVEL, (0, 0, 0), 0));
+        }
+    }
+
+    /// Конец титров (`PlayerList.respawn`): игрок возвращается в точку появления.
+    pub(super) fn homecoming(&mut self, id: u64, mut player: Player) {
+        player.won = false;
+        let (yaw, pitch) = self.spawn_angle;
+        let exit = Exit {
+            position: self.spawn,
+            facing: Facing::Set(yaw, pitch),
+        };
+        // `KEEP_ATTRIBUTE_MODIFIERS`
+        self.settle_in(id, player, exit, 1);
+    }
+
+    fn settle_in(&mut self, id: u64, mut player: Player, exit: Exit, keep: u8) {
         let teleport = self.shared.teleport_id();
         player.position = exit.position;
-        player.rotation.0 += exit.turn;
+        match exit.facing {
+            Facing::Turn(turn) => player.rotation.0 += turn,
+            Facing::Yaw(yaw) => player.rotation.0 = yaw,
+            Facing::Set(yaw, pitch) => player.rotation = (yaw, pitch),
+        }
         player.teleport = Some(teleport);
         player.travelling = false;
         player.portal_cooldown = COOLDOWN;
@@ -292,9 +449,10 @@ impl Game<'_> {
         player.sent = entities::Sent::new(player.position, player.skin_parts, player.main_hand);
 
         let out = &player.out;
-        out.packet(play::respawn(&self.spawn_info(), 3));
+        out.packet(play::respawn(&self.spawn_info(), keep));
         out.packet(play::change_difficulty(2, false));
-        out.packet(play::entity_event(player.entity_id, 24));
+        let level = self.permission(player.uuid);
+        out.packet(play::entity_event(player.entity_id, 24 + level));
         let (yaw, pitch) = player.rotation;
         out.packet(play::player_position(
             teleport,
@@ -306,7 +464,12 @@ impl Game<'_> {
         ));
         out.packet(play::player_abilities(CREATIVE_ABILITIES, 0.05, 0.1));
         self.send_level_info(&player);
-        out.packet(play::container_set_content(0, &player.inventory));
+        let inventory: Vec<_> = player
+            .inventory
+            .iter()
+            .map(|s| s.as_ref().map(Stack::wire))
+            .collect();
+        out.packet(play::container_set_content(0, 0, &inventory, None));
         out.packet(play::set_held_slot(player.held as i32));
         let center = chunk_of(player.position);
         out.packet(play::set_chunk_cache_center(center.0, center.1));
@@ -314,6 +477,29 @@ impl Game<'_> {
         self.players.insert(id, player);
         self.focus_changed = true;
         self.update_view(id);
+    }
+
+    /// Переносит сюда игрока из другого измерения командой: задержка портала у него прежняя.
+    pub(super) fn arrive(
+        &mut self,
+        id: u64,
+        mut player: Player,
+        position: [f64; 3],
+        rotation: (f32, f32),
+    ) {
+        let cooldown = player.portal_cooldown;
+        player.rotation = rotation;
+        self.receive(
+            id,
+            player,
+            Exit {
+                position,
+                facing: Facing::Turn(0.0),
+            },
+        );
+        if let Some(player) = self.players.get_mut(&id) {
+            player.portal_cooldown = cooldown;
+        }
     }
 
     /// Переход сорвался: игрок остается здесь.

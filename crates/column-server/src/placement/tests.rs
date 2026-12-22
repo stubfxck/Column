@@ -21,8 +21,8 @@ use column_worldgen::random::{LegacyRandom, Random, XoroshiroRandom};
 
 use super::{
     Bucket, Click, Eyes, Falling, NORTH, Pos, Poured, Ticked, at, block_items, bone_meal, dig,
-    fluid_tick, grow_tree, ignite, post_process, precipitation, random_tick, shape_rules, tick,
-    use_bucket, use_on,
+    end_platform, fluid_tick, grow_tree, ignite, insert_eye, post_process, precipitation,
+    random_tick, shape_rules, tick, use_bucket, use_on,
 };
 use super::{build_portal, destroy, find_spot, rectangle, relative, update};
 
@@ -1289,5 +1289,60 @@ fn portals_match_vanilla() {
         }
     }
     eprintln!("порталов в пустоте: {floating}");
+    report(checked, &failures);
+}
+
+/// Глаз Края в рамку и обсидиановая площадка.
+#[test]
+fn end_portals_match_vanilla() {
+    let Some((_, data)) = vanilla_data() else {
+        return;
+    };
+    let (_, lines) = golden(&data, "END_PORTALS", "end_portal.txt");
+    let filter = std::env::var("END_CASE").ok();
+    let (mut checked, mut opened, mut failures) = (0, 0, Vec::new());
+    for line in lines.lines() {
+        // `случай вид место [середина портала] | клетки | изменения | тики`
+        let parts: Vec<&str> = line.split(" |").collect();
+        let [head, cells, changes, ticks] = parts[..] else {
+            panic!("строка эталона: {line}");
+        };
+        let f: Vec<i32> = head.split(' ').map(|s| s.parse().unwrap()).collect();
+        let (case, kind) = (f[0], f[1]);
+        if filter.as_deref().is_some_and(|c| c != case.to_string()) {
+            continue;
+        }
+        let mut start = HashMap::new();
+        overlay(&mut start, cells);
+        let mut view = Patch {
+            data: &data,
+            blocks: start.clone(),
+            ticks: Vec::new(),
+            day_time: 0,
+            light: Some(case as u64),
+            spreads: true,
+            biome: "minecraft:plains".to_string(),
+            rain: false,
+            nether: false,
+        };
+        let mut random = LegacyRandom::new(i64::from(case));
+        let pos = (f[2], f[3], f[4]);
+        let mut wrong = None;
+        if kind == 0 {
+            let expected = (f.len() > 5).then(|| (f[5], f[6], f[7]));
+            let got = insert_eye(&data, &mut view, pos, &mut random).flatten();
+            opened += usize::from(got.is_some());
+            if got != expected {
+                wrong = Some(format!("  портал ванили {expected:?}, сервера {got:?}"));
+            }
+        } else {
+            end_platform(&data, &mut view, pos, &mut random);
+        }
+        checked += 1;
+        if let Some(wrong) = wrong.or_else(|| difference(&data, &start, &view, changes, ticks)) {
+            failures.push(format!("случай {case}: вид {kind}\n{wrong}"));
+        }
+    }
+    eprintln!("открыто порталов: {opened}");
     report(checked, &failures);
 }

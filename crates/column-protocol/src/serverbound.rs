@@ -2,6 +2,7 @@
 
 use crate::Result;
 use crate::ids;
+use crate::item::ItemStack;
 use crate::wire::Reader;
 
 fn split(packet: &[u8]) -> Result<(i32, Reader<'_>)> {
@@ -177,20 +178,101 @@ pub enum Play {
     TickEnd,
     Chat(String),
     Command(String),
+    /// Кнопка возрождения и конец титров.
+    Respawn,
     Action(PlayerAction),
     UseItemOn(UseItemOn),
     UseItem(UseItem),
     /// Выбранная ячейка пояса.
     SetCarriedItem(i16),
-    /// Предмет в ячейку инвентаря в творческом режиме; `None` очищает ячейку. Компоненты предмета
-    /// не разбираются.
+    /// Предмет в ячейку инвентаря в творческом режиме; `None` очищает ячейку.
     SetCreativeSlot {
         slot: i16,
-        item: Option<(i32, i32)>,
+        item: Option<ItemStack>,
     },
+    ContainerClick(ContainerClick),
+    ContainerClose(i32),
     /// Нажатые клавиши (`Input`), бит 32: приседание.
     PlayerInput(u8),
     Other(i32),
+}
+
+/// Что клиент считает лежащим в слоте после своего клика (`HashedStack`). Значения компонентов
+/// заменены хешами, серверу хватает их типов.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Claim {
+    pub item: i32,
+    pub count: i32,
+    pub added: Vec<i32>,
+    pub removed: Vec<i32>,
+}
+
+/// Клик по слоту открытого окна.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContainerClick {
+    pub container: i32,
+    /// Номер состояния окна, какой видел клиент.
+    pub state: i32,
+    pub slot: i16,
+    pub button: i8,
+    pub input: i32,
+    pub changed: Vec<(i16, Option<Claim>)>,
+    pub carried: Option<Claim>,
+}
+
+fn claim(r: &mut Reader) -> Result<Option<Claim>> {
+    if r.u8()? == 0 {
+        return Ok(None);
+    }
+    let item = r.varint()?;
+    let count = r.varint()?;
+    let mut added = Vec::new();
+    for _ in 0..limited(r.varint()?, 256)? {
+        added.push(r.varint()?);
+        r.i32()?;
+    }
+    let mut removed = Vec::new();
+    for _ in 0..limited(r.varint()?, 256)? {
+        removed.push(r.varint()?);
+    }
+    added.sort_unstable();
+    removed.sort_unstable();
+    Ok(Some(Claim {
+        item,
+        count,
+        added,
+        removed,
+    }))
+}
+
+/// Длина списка из пакета не больше заданной.
+fn limited(len: i32, most: i32) -> Result<i32> {
+    if (0..=most).contains(&len) {
+        Ok(len)
+    } else {
+        Err(format!("список из {len} элементов"))
+    }
+}
+
+fn container_click(r: &mut Reader) -> Result<ContainerClick> {
+    let container = r.varint()?;
+    let state = r.varint()?;
+    let slot = r.i16()?;
+    let button = r.u8()? as i8;
+    let input = r.varint()?;
+    let mut changed = Vec::new();
+    for _ in 0..limited(r.varint()?, 128)? {
+        changed.push((r.i16()?, claim(r)?));
+    }
+    Ok(ContainerClick {
+        container,
+        state,
+        slot,
+        button,
+        input,
+        changed,
+        carried: claim(r)?,
+    })
 }
 
 pub fn play(packet: &[u8]) -> Result<Play> {
@@ -226,7 +308,13 @@ pub fn play(packet: &[u8]) -> Result<Play> {
         sb::PLAYER_LOADED => Play::PlayerLoaded,
         sb::CLIENT_TICK_END => Play::TickEnd,
         sb::CHAT => Play::Chat(r.string(256)?),
-        sb::CHAT_COMMAND => Play::Command(r.string(32767)?),
+        // подписи сообщений в командах не проверяются, нужна сама строка
+        sb::CHAT_COMMAND | sb::CHAT_COMMAND_SIGNED => Play::Command(r.string(32767)?),
+        // `PERFORM_RESPAWN`, прочие действия статистики и правил нам не нужны
+        sb::CLIENT_COMMAND => match r.varint()? {
+            0 => Play::Respawn,
+            _ => Play::Other(sb::CLIENT_COMMAND),
+        },
         sb::PLAYER_ACTION => Play::Action(PlayerAction {
             action: r.varint()?,
             position: r.position()?,
@@ -256,16 +344,12 @@ pub fn play(packet: &[u8]) -> Result<Play> {
             pitch: r.f32()?,
         }),
         sb::SET_CARRIED_ITEM => Play::SetCarriedItem(r.i16()?),
-        sb::SET_CREATIVE_MODE_SLOT => {
-            let slot = r.i16()?;
-            let count = r.varint()?;
-            let item = if count > 0 {
-                Some((r.varint()?, count))
-            } else {
-                None
-            };
-            Play::SetCreativeSlot { slot, item }
-        }
+        sb::SET_CREATIVE_MODE_SLOT => Play::SetCreativeSlot {
+            slot: r.i16()?,
+            item: ItemStack::read_untrusted(&mut r)?,
+        },
+        sb::CONTAINER_CLICK => Play::ContainerClick(container_click(&mut r)?),
+        sb::CONTAINER_CLOSE => Play::ContainerClose(r.varint()?),
         sb::PLAYER_INPUT => Play::PlayerInput(r.u8()?),
         sb::SWING => Play::Swing(r.varint()?),
         sb::PLAYER_ABILITIES => Play::Abilities {

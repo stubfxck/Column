@@ -15,3 +15,6 @@ column-protocol = { path = "../column-protocol" }
 column-storage = { path = "../column-storage" }
 column-worldgen = { path = "../column-worldgen" }
 serde_json = "1.0.157"
+
+[dev-dependencies]
+column-nbt = { path = "../column-nbt" }

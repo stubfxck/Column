@@ -621,6 +621,16 @@ public class Oracle {
          ClickOracle.runEndPortal(out, Integer.parseInt(System.getenv().getOrDefault("CASES", "2000")));
          return;
       }
+      if ("loot".equals(System.getenv("ORACLE_ONLY"))) {
+         Path golden = dir.resolve("../../../column-server/tests/golden/loot.txt").normalize();
+         Path out = System.getenv("OUT") == null ? golden : Path.of(System.getenv("OUT"));
+         try {
+            LootOracle.run(out, Integer.parseInt(System.getenv().getOrDefault("CASES", "40")));
+         } catch (Exception e) {
+            throw new IllegalStateException(e);
+         }
+         return;
+      }
       if ("menus".equals(System.getenv("ORACLE_ONLY"))) {
          Path golden = dir.resolve("../../../column-server/tests/golden/menus.txt").normalize();
          Path out = System.getenv("OUT") == null ? golden : Path.of(System.getenv("OUT"));

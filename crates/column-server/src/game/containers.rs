@@ -4,16 +4,16 @@
 
 use super::actions::{HOTBAR, OFFHAND, chunk_of_block};
 use super::{Game, Player};
-use crate::items::Stack;
+use crate::items::{Items, Stack};
 use crate::menu::{Drag, Input, Menu, PLAYER_SLOTS};
 use crate::placement::{self, Pos};
 use column_protocol::clientbound::play;
 use column_protocol::serverbound::{Claim, ContainerClick};
 use column_protocol::text::Text;
-use column_worldgen::features::level::flag;
+use column_worldgen::features::level::{BlockView, flag};
 use column_worldgen::nbt::Tag;
 use column_worldgen::random::Random;
-use column_worldgen::service::ChunkService;
+use column_worldgen::service::{ChunkService, EditView};
 use std::sync::Arc;
 
 /// Первая ячейка основной части инвентаря в номерах `InventoryMenu`: она и полоска под ней идут в
@@ -143,6 +143,34 @@ fn send_all(window: &mut Window, player: &Player, items: &[Option<Stack>]) {
     window.known_carried = Some(player.carried.clone());
 }
 
+/// Слоты одного блока из списка `Items` его данных.
+fn read_items(table: &Items, nbt: Option<&Tag>, size: usize) -> Vec<Option<Stack>> {
+    let mut items = vec![None; size];
+    if let Some(Tag::List(list)) = nbt.and_then(|n| n.get("Items")) {
+        for (slot, stack) in list.iter().filter_map(|t| table.read(t)) {
+            if let Some(place) = items.get_mut(slot) {
+                *place = Some(stack);
+            }
+        }
+    }
+    items
+}
+
+/// Записывает слоты блока в `Items`, остальные его данные не трогает.
+fn write_items(table: &Items, view: &mut EditView, pos: Pos, items: &[Option<Stack>]) {
+    let stacks = items.iter().enumerate();
+    let list = stacks
+        .filter_map(|(i, s)| Some(table.write(i, s.as_ref()?)))
+        .collect();
+    let mut fields = match view.block_entity(pos).as_deref() {
+        Some(Tag::Compound(fields)) => fields.clone(),
+        _ => Vec::new(),
+    };
+    fields.retain(|(name, _)| name != "Items");
+    fields.push(("Items".to_string(), Tag::List(list)));
+    view.set_block_entity(pos, Arc::new(Tag::Compound(fields)));
+}
+
 fn distance_to_block(eye: [f64; 3], pos: Pos) -> f64 {
     let low = [pos.0, pos.1, pos.2].map(f64::from);
     (0..3)
@@ -239,20 +267,8 @@ impl Game<'_> {
         for &pos in blocks {
             let slot = self.slots.get(&chunk_of_block(pos))?;
             let chunk = &slot.chunk.as_ref()?.full.chunk;
-            let start = items.len();
-            items.resize(start + storage.size(), None);
-            let list = chunk
-                .block_entity_nbt
-                .get(&pos)
-                .and_then(|nbt| nbt.get("Items"));
-            let Some(Tag::List(list)) = list else {
-                continue;
-            };
-            for (slot, stack) in list.iter().filter_map(|t| self.shared.item_table.read(t)) {
-                if slot < storage.size() {
-                    items[start + slot] = Some(stack);
-                }
-            }
+            let nbt = chunk.block_entity_nbt.get(&pos).map(|t| &**t);
+            items.extend(read_items(&self.shared.item_table, nbt, storage.size()));
         }
         Some(items)
     }
@@ -266,27 +282,41 @@ impl Game<'_> {
         service: &ChunkService,
     ) {
         let table = &self.shared.item_table;
-        let lists: Vec<Tag> = items
-            .chunks(storage.size())
-            .map(|part| {
-                let stacks = part.iter().enumerate();
-                Tag::List(
-                    stacks
-                        .filter_map(|(i, s)| Some(table.write(i, s.as_ref()?)))
-                        .collect(),
-                )
-            })
-            .collect();
         let result = service.edit(chunk_of_block(blocks[0]), |view| {
-            for (&pos, list) in blocks.iter().zip(lists) {
-                let mut fields = match view.block_entity(pos).as_deref() {
-                    Some(Tag::Compound(fields)) => fields.clone(),
-                    _ => Vec::new(),
-                };
-                fields.retain(|(name, _)| name != "Items");
-                fields.push(("Items".to_string(), list));
-                view.set_block_entity(pos, Arc::new(Tag::Compound(fields)));
+            for (&pos, part) in blocks.iter().zip(items.chunks(storage.size())) {
+                write_items(table, view, pos, part);
             }
+        });
+        if let Some(((), edited)) = result {
+            self.publish(edited);
+        }
+    }
+
+    /// `unpackLootTable`: добыча постройки раскладывается при первом открытии.
+    fn unpack_loot(&mut self, pos: Pos, size: usize, service: &ChunkService) {
+        let pending = self
+            .slots
+            .get(&chunk_of_block(pos))
+            .and_then(|s| s.chunk.as_ref())
+            .and_then(|c| c.full.chunk.loot.get(&pos));
+        let shared = self.shared;
+        if !pending.is_some_and(|(table, _)| shared.loot.has(table)) {
+            return;
+        }
+        let fresh = self.random.next_long();
+        let result = service.edit(chunk_of_block(pos), |view| {
+            let Some((table, seed)) = view.take_loot(pos) else {
+                return;
+            };
+            let seed = if seed == 0 { fresh } else { seed };
+            let nbt = view.block_entity(pos);
+            let mut slots = read_items(&shared.item_table, nbt.as_deref(), size);
+            let biome = view.block_biome(pos.0, pos.1, pos.2).to_string();
+            let items = &shared.item_table;
+            shared
+                .loot
+                .fill(items, &table, seed, Some(&biome), &mut slots);
+            write_items(items, view, pos, &slots);
         });
         if let Some(((), edited)) = result {
             self.publish(edited);
@@ -337,6 +367,9 @@ impl Game<'_> {
             return true;
         }
         self.close_window(id, service);
+        for &p in &blocks {
+            self.unpack_loot(p, storage.size(), service);
+        }
         let player = &self.players[&id];
         let Some(items) = self.contents(player, storage, &blocks) else {
             return true;

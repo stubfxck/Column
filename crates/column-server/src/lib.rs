@@ -7,6 +7,7 @@ mod connection;
 mod game;
 mod items;
 mod language;
+mod loot;
 mod menu;
 mod ops;
 mod placement;
@@ -26,6 +27,7 @@ use column_worldgen::data::DataDir;
 use column_worldgen::dimension::Dimension;
 use column_worldgen::fxhash::FxHashMap;
 use items::Items;
+use loot::Loot;
 
 use crate::chunk::ChunkEncoder;
 use crate::command::tree::{PARSERS, Tree};
@@ -110,6 +112,7 @@ struct Shared {
     falling_type: i32,
     /// Имена и стопки предметов.
     item_table: Items,
+    loot: Loot,
     online: AtomicUsize,
     connections: AtomicUsize,
     /// Номера сущностей и перемещений общие на все измерения.
@@ -234,6 +237,7 @@ impl Server {
         let player_type = registries.id("entity_type", "minecraft:player")?;
         let falling_type = registries.id("entity_type", "minecraft:falling_block")?;
         let item_table = Items::load(&world.data, &registries)?;
+        let loot = Loot::load(&world.data, &registries, &item_table)?;
         let fail = |e: std::io::Error| format!("{}: {e}", config.address);
         let listener = TcpListener::bind(&config.address).map_err(fail)?;
         let address = listener.local_addr().map_err(fail)?;
@@ -257,6 +261,7 @@ impl Server {
                 player_type,
                 falling_type,
                 item_table,
+                loot,
                 online: AtomicUsize::new(0),
                 connections: AtomicUsize::new(0),
                 entities: AtomicI32::new(1),

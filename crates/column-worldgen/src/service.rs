@@ -637,6 +637,13 @@ impl EditView<'_> {
         chunk.block_entity_nbt.get(&pos).cloned()
     }
 
+    /// Забирает таблицу добычи и ее зерно: контейнер наполняется один раз.
+    pub fn take_loot(&mut self, pos: (i32, i32, i32)) -> Option<(String, i64)> {
+        let i = self.slot(pos.0, pos.2)?;
+        self.chunks[i].loot.get(&pos)?;
+        Arc::make_mut(&mut self.chunks[i]).loot.remove(&pos)
+    }
+
     /// Меняет данные блока-сущности. Вне окна 3x3 не делает ничего.
     pub fn set_block_entity(&mut self, pos: (i32, i32, i32), nbt: Arc<Tag>) {
         if let Some(i) = self.slot(pos.0, pos.2) {

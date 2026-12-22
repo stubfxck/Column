@@ -1892,5 +1892,96 @@ fn containers_keep_items_and_show_them_to_everyone() {
     drop(bot);
     stopper.stop();
     running.join().unwrap().unwrap();
+
+    // сундуку постройки достается таблица добычи, как при генерации
+    let (table, seed, expected) = plain_loot_case();
+    give_loot(data_dir, &dir, right, &table, seed);
+    let server = Server::bind(config()).unwrap();
+    let address = server.address();
+    let stopper = server.stopper();
+    let running = std::thread::spawn(move || server.run());
+    let mut bot = Bot::join(address, "Keeper");
+    bot.expect(ids::play_cb::LOGIN);
+    let mut world = new_world();
+    play_until(&mut bot, &mut world, |w| {
+        w.loaded.len() == visible((0, 0)).len()
+    });
+    click_top(&mut bot, right, 1);
+    play_until(&mut bot, &mut world, |w| w.window.len() == 63);
+    let registry = |name: &str| registry("minecraft:item", name);
+    for (slot, shown) in world.window[..27].iter().enumerate() {
+        let want = expected.iter().find(|e| e.0 == slot);
+        let want = want.map(|(_, item, count)| (registry(item), *count));
+        assert_eq!(*shown, want, "слот {slot}");
+    }
+    drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Случай эталона добычи без компонентов и занятых слотов: таблица, зерно и что где лежит.
+fn plain_loot_case() -> (String, i64, Vec<(usize, String, i32)>) {
+    let golden = include_str!("golden/loot.txt");
+    for line in golden.lines() {
+        let parts: Vec<&str> = line.split(' ').collect();
+        if parts[2] != "27" || parts[3] != "-" || parts.len() < 8 {
+            continue;
+        }
+        let stacks: Vec<Vec<&str>> = parts[4..].iter().map(|p| p.split(':').collect()).collect();
+        if stacks.iter().any(|s| s[4] != "0000") {
+            continue;
+        }
+        let expected = stacks
+            .iter()
+            .map(|s| {
+                let name = format!("{}:{}", s[1], s[2]);
+                (s[0].parse().unwrap(), name, s[3].parse().unwrap())
+            })
+            .collect();
+        return (parts[0].to_string(), parts[1].parse().unwrap(), expected);
+    }
+    panic!("в эталоне нет подходящего случая");
+}
+
+/// Записывает в сохраненный чанк таблицу добычи для сундука.
+fn give_loot(
+    data_dir: &str,
+    world: &std::path::Path,
+    pos: (i32, i32, i32),
+    table: &str,
+    seed: i64,
+) {
+    use column_worldgen::dimension::Dimension;
+    use column_worldgen::service::ChunkStore;
+    let data = column_worldgen::data::DataDir::new(data_dir);
+    let blocks = column_worldgen::features::level::BlockData::load(&data).unwrap();
+    let format = column_storage::ChunkFormat::new(
+        std::sync::Arc::new(blocks),
+        &data,
+        &Dimension::OVERWORLD,
+        every_biome(data_dir),
+    )
+    .unwrap();
+    let dir = column_storage::WorldDir::open(world).unwrap();
+    let region = dir.region_dir(&Dimension::OVERWORLD);
+    let store = column_storage::WorldStore::new(region, format).unwrap();
+    let mut chunk = store.load((pos.0 >> 4, pos.2 >> 4)).expect("чанк сохранен");
+    // сундук снова пуст, как только что построенный
+    chunk.chunk.block_entity_nbt.remove(&pos);
+    chunk.chunk.loot.insert(pos, (table.to_string(), seed));
+    store.save(chunk);
+    assert_eq!(store.close(), 0);
+}
+
+/// Имена всех биомов без пространства: формат чанков держит их всю программу.
+fn every_biome(data_dir: &str) -> Vec<&'static str> {
+    let dir = format!("{data_dir}/data/minecraft/worldgen/biome");
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| {
+            let name = e.unwrap().file_name().into_string().unwrap();
+            &*name.trim_end_matches(".json").to_string().leak()
+        })
+        .collect()
 }

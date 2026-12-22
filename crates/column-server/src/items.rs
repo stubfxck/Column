@@ -101,6 +101,15 @@ impl Items {
         })
     }
 
+    pub fn id(&self, name: &str) -> Option<i32> {
+        self.ids.get(name).copied()
+    }
+
+    /// Имена предметов по порядку номеров.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.names.iter().map(String::as_str)
+    }
+
     pub fn name(&self, item: i32) -> &str {
         usize::try_from(item)
             .ok()

@@ -6,6 +6,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use super::beardifier::{Adjustment, Beardifier};
@@ -22,6 +23,8 @@ use crate::noise_chunk::WorldNoise;
 
 /// Радиус поиска ссылок: самые дальние старты, чьи части могут достичь чанка (`createReferences`).
 const REFERENCE_RANGE: i32 = 8;
+/// Сторона окна ссылок в чанках.
+const WINDOW: usize = 2 * REFERENCE_RANGE as usize + 1;
 
 /// Старт и "живое" состояние его частей, меняющееся при размещении (см. `place`).
 pub struct StartEntry {
@@ -51,7 +54,16 @@ impl StartEntry {
     }
 }
 
-type Cell = Arc<OnceLock<Arc<Vec<Arc<StartEntry>>>>>;
+/// Старты одного чанка.
+#[derive(Default)]
+struct StartCell {
+    /// Взят потоком на расчет: подсказка остальным, что значение уже в работе.
+    claimed: AtomicBool,
+    starts: OnceLock<Starts>,
+}
+
+type Cell = Arc<StartCell>;
+type Starts = Arc<Vec<Arc<StartEntry>>>;
 
 pub struct StructureWorld {
     sets: StructureSets,
@@ -102,26 +114,54 @@ impl StructureWorld {
     }
 
     /// Старты, созданные в чанке (`ChunkAccess.getAllStarts`): общий кэш всех потоков.
-    pub fn starts_in(&self, generator: &Generator, cx: i32, cz: i32) -> Arc<Vec<Arc<StartEntry>>> {
-        let cell = {
-            let mut map = self.starts.lock().unwrap();
-            map.entry((cx, cz)).or_default().clone()
+    fn fill(&self, cell: &StartCell, generator: &Generator, cx: i32, cz: i32) -> Starts {
+        cell.starts
+            .get_or_init(|| {
+                let mut out = Vec::new();
+                for (index, set) in self.sets.sets.iter().enumerate() {
+                    if !self.structures.set_supported(set)
+                        || !self.sets.is_structure_chunk(index, cx, cz)
+                    {
+                        continue;
+                    }
+                    if let Some(start) = self.structures.create_for_set(generator, set, cx, cz) {
+                        out.push(Arc::new(StartEntry::new(start)));
+                    }
+                }
+                Arc::new(out)
+            })
+            .clone()
+    }
+
+    /// Старты чанков окна ссылок вокруг `(cx, cz)`: по `z`, внутри по `x`. Сначала поток считает
+    /// ничьи чанки и только потом ждет те, что взяли другие.
+    fn window(&self, generator: &Generator, cx: i32, cz: i32) -> Vec<Starts> {
+        let at = |i: usize| {
+            (
+                cx - REFERENCE_RANGE + (i % WINDOW) as i32,
+                cz - REFERENCE_RANGE + (i / WINDOW) as i32,
+            )
         };
-        cell.get_or_init(|| {
-            let mut out = Vec::new();
-            for (index, set) in self.sets.sets.iter().enumerate() {
-                if !self.structures.set_supported(set)
-                    || !self.sets.is_structure_chunk(index, cx, cz)
-                {
-                    continue;
-                }
-                if let Some(start) = self.structures.create_for_set(generator, set, cx, cz) {
-                    out.push(Arc::new(StartEntry::new(start)));
-                }
+        let cells: Vec<Cell> = {
+            let mut map = self.starts.lock().unwrap();
+            (0..WINDOW * WINDOW)
+                .map(|i| map.entry(at(i)).or_default().clone())
+                .collect()
+        };
+        for (i, cell) in cells.iter().enumerate() {
+            if !cell.claimed.swap(true, Ordering::Relaxed) {
+                let (x, z) = at(i);
+                self.fill(cell, generator, x, z);
             }
-            Arc::new(out)
-        })
-        .clone()
+        }
+        cells
+            .iter()
+            .enumerate()
+            .map(|(i, cell)| {
+                let (x, z) = at(i);
+                self.fill(cell, generator, x, z)
+            })
+            .collect()
     }
 
     /// Старты, ссылающиеся на чанк, у которых подгонка рельефа не `none`
@@ -134,20 +174,18 @@ impl StructureWorld {
     ) -> Vec<(Arc<Start>, Adjustment)> {
         let (min_x, min_z) = (cx * 16, cz * 16);
         let mut out = Vec::new();
-        for sz in cz - REFERENCE_RANGE..=cz + REFERENCE_RANGE {
-            for sx in cx - REFERENCE_RANGE..=cx + REFERENCE_RANGE {
-                for entry in self.starts_in(generator, sx, sz).iter() {
-                    let start = &entry.start;
-                    let adjustment = self.adjustments[&start.structure];
-                    if adjustment == Adjustment::None {
-                        continue;
-                    }
-                    if start
-                        .bounding_box()
-                        .intersects_xz(min_x, min_z, min_x + 15, min_z + 15)
-                    {
-                        out.push((start.clone(), adjustment));
-                    }
+        for starts in self.window(generator, cx, cz) {
+            for entry in starts.iter() {
+                let start = &entry.start;
+                let adjustment = self.adjustments[&start.structure];
+                if adjustment == Adjustment::None {
+                    continue;
+                }
+                if start
+                    .bounding_box()
+                    .intersects_xz(min_x, min_z, min_x + 15, min_z + 15)
+                {
+                    out.push((start.clone(), adjustment));
                 }
             }
         }
@@ -166,9 +204,10 @@ impl StructureWorld {
         // `LongOpenHashSet`, и старты отдаются в порядке обхода этого множества.
         let mut by_structure: Vec<(Vec<(i32, i32)>, Vec<Arc<StartEntry>>)> = Vec::new();
         let mut index: HashMap<String, usize> = HashMap::new();
-        for sx in cx - REFERENCE_RANGE..=cx + REFERENCE_RANGE {
-            for sz in cz - REFERENCE_RANGE..=cz + REFERENCE_RANGE {
-                for entry in self.starts_in(generator, sx, sz).iter() {
+        let window = self.window(generator, cx, cz);
+        for (dx, sx) in (cx - REFERENCE_RANGE..=cx + REFERENCE_RANGE).enumerate() {
+            for (dz, sz) in (cz - REFERENCE_RANGE..=cz + REFERENCE_RANGE).enumerate() {
+                for entry in window[dz * WINDOW + dx].iter() {
                     if !entry.start.bounding_box().intersects_xz(
                         min_x,
                         min_z,

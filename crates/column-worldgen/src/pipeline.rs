@@ -19,6 +19,7 @@ use crate::data::DataDir;
 use crate::features::Decorator;
 use crate::features::level::{BlockData, ChunkData, FeatureLevel};
 use crate::features::providers::Vertical;
+use crate::light::{ChunkLight, Region, light_region};
 use crate::noise_chunk::{NoiseChunk, WorldNoise};
 use crate::structure::generate::Generator;
 use crate::structure::place::PlaceEnv;
@@ -30,6 +31,7 @@ use crate::surface::SurfaceWorld;
 pub struct Timing {
     pub pre_features: AtomicU64,
     pub decorate: AtomicU64,
+    pub light: AtomicU64,
 }
 
 /// Общее неизменяемое состояние мира для всех потоков.
@@ -64,6 +66,9 @@ struct State {
     /// Состояние FEATURES по индексам `order`.
     decor: Vec<Status>,
     decor_left: usize,
+    /// Состояние LIGHT по индексам `order`.
+    light: Vec<Status>,
+    light_left: usize,
 }
 
 impl<'a> Pipeline<'a> {
@@ -154,7 +159,27 @@ impl<'a> Pipeline<'a> {
                 chunks.insert((c.x, c.z), c);
             }
         }
+        for &(cx, cz) in order {
+            let region = self.gather_light(footprint(cx, cz).iter().map(|k| &chunks[k]));
+            let light = self.light(&region);
+            chunks.get_mut(&(cx, cz)).unwrap().light = Some(Box::new(light));
+        }
         chunks
+    }
+
+    fn gather_light<'c>(&self, chunks: impl Iterator<Item = &'c ChunkData>) -> Region {
+        let blocks: Vec<&[u16]> = chunks.map(|c| c.blocks.as_slice()).collect();
+        Region::gather(self.blocks, &blocks, self.vert.height)
+    }
+
+    /// LIGHT центра по собранной области.
+    pub fn light(&self, region: &Region) -> ChunkLight {
+        let started = Instant::now();
+        let light = light_region(self.blocks, region);
+        self.timing
+            .light
+            .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        light
     }
 
     /// Параллельная генерация. Результат равен `generate_sequential(order)` при любом `threads`.
@@ -179,6 +204,8 @@ impl<'a> Pipeline<'a> {
             pre: queue.iter().map(|&(k, _)| (k, Status::Waiting)).collect(),
             decor: vec![Status::Waiting; n],
             decor_left: n,
+            light: vec![Status::Waiting; n],
+            light_left: n,
         });
         let cv = Condvar::new();
         std::thread::scope(|scope| {
@@ -201,12 +228,13 @@ impl<'a> Pipeline<'a> {
         enum Task {
             Pre((i32, i32)),
             Decorate(usize, Vec<ChunkData>),
+            Light(usize, Region),
         }
         loop {
             let task = {
                 let mut st = state.lock().unwrap();
                 loop {
-                    if st.decor_left == 0 {
+                    if st.decor_left == 0 && st.light_left == 0 {
                         return;
                     }
                     if let Some(i) = ready_decoration(order, index, &st) {
@@ -217,6 +245,13 @@ impl<'a> Pipeline<'a> {
                             .map(|k| st.chunks.remove(k).expect("чанк охвата отсутствует"))
                             .collect();
                         break Task::Decorate(i, taken);
+                    }
+                    if let Some(i) = ready_light(order, index, &st) {
+                        let (cx, cz) = order[i];
+                        st.light[i] = Status::Running;
+                        let region =
+                            self.gather_light(footprint(cx, cz).iter().map(|k| &st.chunks[k]));
+                        break Task::Light(i, region);
                     }
                     if let Some(&(k, _)) = queue.iter().find(|(k, _)| st.pre[k] == Status::Waiting)
                     {
@@ -241,6 +276,16 @@ impl<'a> Pipeline<'a> {
                     }
                     st.decor[i] = Status::Done;
                     st.decor_left -= 1;
+                }
+                Task::Light(i, region) => {
+                    let light = self.light(&region);
+                    let mut st = state.lock().unwrap();
+                    st.chunks
+                        .get_mut(&order[i])
+                        .expect("чанк света отсутствует")
+                        .light = Some(Box::new(light));
+                    st.light[i] = Status::Done;
+                    st.light_left -= 1;
                 }
             }
             cv.notify_all();
@@ -280,6 +325,33 @@ fn ready_decoration(
             }
         }
         return Some(i);
+    }
+    None
+}
+
+/// Первая по порядку задача LIGHT, которую можно начинать: блоки области 3×3 окончательны, когда
+/// завершены все FEATURES центров на расстоянии Чебышёва ≤ 2.
+fn ready_light(
+    order: &[(i32, i32)],
+    index: &HashMap<(i32, i32), usize>,
+    st: &State,
+) -> Option<usize> {
+    'tasks: for (i, &(cx, cz)) in order.iter().enumerate() {
+        if st.light[i] != Status::Waiting {
+            continue;
+        }
+        for dz in -2..=2 {
+            for dx in -2..=2 {
+                if let Some(&j) = index.get(&(cx + dx, cz + dz)) {
+                    if st.decor[j] != Status::Done {
+                        continue 'tasks;
+                    }
+                }
+            }
+        }
+        if footprint(cx, cz).iter().all(|k| st.chunks.contains_key(k)) {
+            return Some(i);
+        }
     }
     None
 }

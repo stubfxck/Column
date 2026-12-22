@@ -95,6 +95,14 @@ fn parallel_equals_sequential() {
                 got[key].blocks == chunk.blocks,
                 "чанк {key:?} отличается при потоков {threads}"
             );
+            let (a, b) = (got[key].light.as_deref(), chunk.light.as_deref());
+            assert_eq!(a.is_some(), b.is_some(), "свет {key:?}, потоков {threads}");
+            if let (Some(a), Some(b)) = (a, b) {
+                assert!(
+                    a.sky == b.sky && a.block == b.block,
+                    "свет чанка {key:?} отличается при потоков {threads}"
+                );
+            }
         }
     }
 }
@@ -190,9 +198,10 @@ fn scaling() {
             c.swap(0, std::sync::atomic::Ordering::Relaxed) as f64 / 1e6
         };
         eprintln!(
-            "  чистые стадии {:.0} мс, декорация {:.0} мс (сумма по потокам)",
+            "  чистые стадии {:.0} мс, декорация {:.0} мс, свет {:.0} мс (сумма по потокам)",
             ms(&pipeline.timing.pre_features),
-            ms(&pipeline.timing.decorate)
+            ms(&pipeline.timing.decorate),
+            ms(&pipeline.timing.light)
         );
         eprintln!(
             "потоков {threads:2}: {secs:7.2} с, {:6.1} чанков/с (охват {}), ускорение {:.2}x",

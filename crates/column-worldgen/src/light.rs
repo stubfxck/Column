@@ -128,28 +128,48 @@ pub struct ChunkLight {
 
 const W: usize = 48;
 
-/// Считает свет центрального чанка по блокам области 3×3 (`blocks[dz * 3 + dx]`, порядок `y, z, x`).
-pub fn light_chunk(data: &BlockData, blocks: &[&[u16]], min_y: i32, height: i32) -> ChunkLight {
-    assert_eq!(blocks.len(), 9);
-    let tables = data.light();
-    let air = data.air;
-    let h = height as usize;
-    // Область по высоте: секция под миром, мир, секция над миром.
-    let ry = h + 32;
-    let base_y = min_y - 16;
-    let idx = |x: usize, y: usize, z: usize| (y * W + z) * W + x;
-    let total = W * W * ry;
-    let mut state = vec![air; total];
-    for (c, chunk) in blocks.iter().enumerate() {
-        let (cx, cz) = (c % 3, c / 3);
-        for y in 0..h {
-            for z in 0..16 {
-                let src = (y << 8) | (z << 4);
-                let dst = idx(cx * 16, y + 16, cz * 16 + z);
-                state[dst..dst + 16].copy_from_slice(&chunk[src..src + 16]);
+/// Блоки области 3×3, собранные в одну плотную сетку 48×48 по горизонтали и `height + 32` по высоте
+/// (секция под миром и над ним — воздух). Собирать можно под замком: это только копирование.
+pub struct Region {
+    state: Vec<StateId>,
+    ry: usize,
+}
+
+impl Region {
+    /// `blocks[dz * 3 + dx]` — блоки чанков, порядок `y, z, x`.
+    pub fn gather(data: &BlockData, blocks: &[&[u16]], height: i32) -> Self {
+        assert_eq!(blocks.len(), 9);
+        let h = height as usize;
+        let ry = h + 32;
+        let idx = |x: usize, y: usize, z: usize| (y * W + z) * W + x;
+        let mut state = vec![data.air; W * W * ry];
+        for (c, chunk) in blocks.iter().enumerate() {
+            let (cx, cz) = (c % 3, c / 3);
+            for y in 0..h {
+                for z in 0..16 {
+                    let src = (y << 8) | (z << 4);
+                    let dst = idx(cx * 16, y + 16, cz * 16 + z);
+                    state[dst..dst + 16].copy_from_slice(&chunk[src..src + 16]);
+                }
             }
         }
+        Self { state, ry }
     }
+}
+
+/// Считает свет центрального чанка по блокам области 3×3 (`blocks[dz * 3 + dx]`, порядок `y, z, x`).
+pub fn light_chunk(data: &BlockData, blocks: &[&[u16]], _min_y: i32, height: i32) -> ChunkLight {
+    light_region(data, &Region::gather(data, blocks, height))
+}
+
+/// Свет центрального чанка собранной области.
+pub fn light_region(data: &BlockData, region: &Region) -> ChunkLight {
+    let tables = data.light();
+    let air = data.air;
+    let ry = region.ry;
+    let state = &region.state;
+    let idx = |x: usize, y: usize, z: usize| (y * W + z) * W + x;
+    let total = W * W * ry;
 
     let emission = |s: StateId| -> i32 { data.light_emission(s) as i32 };
     let mut block_level = vec![0u8; total];
@@ -165,7 +185,7 @@ pub fn light_chunk(data: &BlockData, blocks: &[&[u16]], min_y: i32, height: i32)
                 buckets[e as usize].push(i as u32);
             }
         }
-        propagate(tables, &state, &mut block_level, &mut buckets, ry);
+        propagate(tables, state, &mut block_level, &mut buckets, ry);
     }
 
     // Небесный свет: источники по колонкам.
@@ -214,7 +234,7 @@ pub fn light_chunk(data: &BlockData, blocks: &[&[u16]], min_y: i32, height: i32)
                 }
             }
         }
-        propagate(tables, &state, &mut sky_level, &mut buckets, ry);
+        propagate(tables, state, &mut sky_level, &mut buckets, ry);
     }
 
     // Выгрузка центрального чанка: секции от -1 до последней над миром.
@@ -232,7 +252,6 @@ pub fn light_chunk(data: &BlockData, blocks: &[&[u16]], min_y: i32, height: i32)
             }
         }
     }
-    let _ = base_y;
     ChunkLight { sky, block }
 }
 

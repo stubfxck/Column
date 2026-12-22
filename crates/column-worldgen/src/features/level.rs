@@ -253,6 +253,8 @@ pub struct ChunkData {
     /// Данные блоков-сущностей из шаблонов построек: позиция → NBT.
     pub block_entity_nbt:
         std::collections::HashMap<(i32, i32, i32), std::sync::Arc<crate::nbt::Tag>>,
+    /// Свет чанка: появляется, когда все блоки области 3×3 окончательны (стадия LIGHT).
+    pub light: Option<Box<crate::light::ChunkLight>>,
 }
 
 impl ChunkData {
@@ -273,6 +275,7 @@ impl ChunkData {
             block_ticks: std::collections::HashSet::new(),
             loot: std::collections::HashMap::new(),
             block_entity_nbt: std::collections::HashMap::new(),
+            light: None,
         };
         for col in 0..256 {
             c.heights[0][col] = c.scan(Heightmap::WorldSurfaceWg, col, data, min_y);

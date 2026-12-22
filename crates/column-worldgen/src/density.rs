@@ -798,9 +798,23 @@ impl Noises {
     pub fn new(graph: &Graph, seed: i64, legacy: bool) -> Result<Self> {
         let mut normal = Vec::with_capacity(graph.noises.len());
         let mut blended = Vec::with_capacity(graph.blended.len());
+        // Шумы биомов Нижнего мира инициализируются по-старому из зерна и зерна + 1 (RandomState).
+        let legacy_nether = |id: &str| match id {
+            "minecraft:nether/temperature" => Some(0),
+            "minecraft:nether/vegetation" => Some(1),
+            _ => None,
+        };
         if legacy {
             let root = LegacyRandom::new(seed).fork_positional();
             for def in &graph.noises {
+                if let Some(offset) = legacy_nether(&def.id) {
+                    normal.push(NormalNoise::create_legacy_nether(
+                        &mut LegacyRandom::new(seed.wrapping_add(offset)),
+                        def.first_octave,
+                        &def.amplitudes,
+                    ));
+                    continue;
+                }
                 normal.push(NormalNoise::create(
                     &mut root.named(&def.id),
                     def.first_octave,
@@ -813,6 +827,14 @@ impl Noises {
         } else {
             let root = XoroshiroRandom::new(seed).fork_positional();
             for def in &graph.noises {
+                if let Some(offset) = legacy_nether(&def.id) {
+                    normal.push(NormalNoise::create_legacy_nether(
+                        &mut LegacyRandom::new(seed.wrapping_add(offset)),
+                        def.first_octave,
+                        &def.amplitudes,
+                    ));
+                    continue;
+                }
                 normal.push(NormalNoise::create(
                     &mut root.named(&def.id),
                     def.first_octave,

@@ -565,6 +565,17 @@ public class Oracle {
          BlockFlagsDump.dump(Path.of(args[1], "block_flags.txt"));
          return;
       }
+      if ("dimension".equals(System.getenv("ORACLE_ONLY"))) {
+         String dim = System.getenv("DIM");
+         if (args.length > 1) BlockFlagsDump.dump(Path.of(args[1], "block_flags.txt"));
+         DimensionOracle.run(dim, dir.resolve(dim + ".skip"), (head, values) -> {
+            List<Long> list = new ArrayList<>();
+            for (long v : values) list.add(v);
+            emit(head, list);
+         });
+         if (System.getenv("DUMP") == null) Files.writeString(dir.resolve("dim_" + dim + ".txt"), OUT.toString());
+         return;
+      }
       if ("features".equals(System.getenv("ORACLE_ONLY"))) {
          if (args.length > 1) BlockFlagsDump.dump(Path.of(args[1], "block_flags.txt"));
          featuresOnly(dir);

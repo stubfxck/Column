@@ -67,11 +67,23 @@ final class OracleWorld {
       booted = true;
    }
 
+   /** Измерение: overworld, nether или the_end. */
+   final String dim;
+
    OracleWorld(long seed) {
+      this(seed, "overworld");
+   }
+
+   OracleWorld(long seed, String dim) {
       boot();
+      this.dim = dim;
       this.seed = seed;
       lookup = VanillaRegistries.createLookup();
-      settingsHolder = lookup.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD);
+      settingsHolder = lookup.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(switch (dim) {
+         case "nether" -> NoiseGeneratorSettings.NETHER;
+         case "the_end" -> NoiseGeneratorSettings.END;
+         default -> NoiseGeneratorSettings.OVERWORLD;
+      });
       settings = settingsHolder.value();
       noises = lookup.lookupOrThrow(Registries.NOISE);
       ns = settings.noiseSettings();
@@ -91,7 +103,7 @@ final class OracleWorld {
       int sea = seaLevel;
       picker = (x, y, z) -> y < Math.min(-54, sea) ? lavaStatus : seaStatus;
       overworld = net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList.knownPresets()
-         .get(net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD);
+         .get(dim.equals("nether") ? net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList.Preset.NETHER : net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD);
       rs = RandomState.create(settings, noises, seed);
       sampler = rs.sampler();
       net.minecraft.world.level.biome.BiomeManager.NoiseBiomeSource source = this::noiseBiome;
@@ -201,7 +213,7 @@ final class OracleWorld {
       chunk.setPersistedStatus(ChunkStatus.SURFACE);
       BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
       for (int i = 0; i < states.length; i++) {
-         if (states[i].isAir()) continue;
+         if (states[i].is(net.minecraft.world.level.block.Blocks.AIR)) continue;
          chunk.setBlockState(pos.set(cx * 16 + (i & 15), ns.minY() + (i >> 8), cz * 16 + ((i >> 4) & 15)), states[i], 0);
       }
       chunk.setPersistedStatus(ChunkStatus.CARVERS);

@@ -72,6 +72,8 @@ struct Common {
 }
 
 struct CaveConfig {
+    /// `NetherWorldCarver`: свои границы, толщина, вертикальный масштаб и заполнение.
+    nether: bool,
     common: Common,
     y_scale: FloatProvider,
     floor_level: FloatProvider,
@@ -104,6 +106,7 @@ pub struct Carvers {
     min_gen_y: i32,
     gen_depth: i32,
     lava: BlockId,
+    cave_air: BlockId,
     grass: BlockId,
     mycelium: BlockId,
     dirt: BlockId,
@@ -196,7 +199,8 @@ impl Carvers {
                 let cfg = json.get("config").ok_or("нет config")?;
                 let kind = json.get("type").and_then(Value::as_str).unwrap_or("");
                 let carver = match kind {
-                    "minecraft:cave" => Carver::Cave(CaveConfig {
+                    "minecraft:cave" | "minecraft:nether_cave" => Carver::Cave(CaveConfig {
+                        nether: kind == "minecraft:nether_cave",
                         common: common(data, &world.states, cfg, min_y, height)?,
                         y_scale: FloatProvider::parse(cfg.get("yScale").ok_or("нет yScale")?)?,
                         floor_level: FloatProvider::parse(
@@ -255,6 +259,7 @@ impl Carvers {
             min_gen_y: min_y,
             gen_depth: height,
             lava: s.lava,
+            cave_air: s.intern("minecraft:cave_air"),
             grass: s.intern("minecraft:grass_block"),
             mycelium: s.intern("minecraft:mycelium"),
             dirt: s.intern("minecraft:dirt"),
@@ -306,6 +311,7 @@ impl Carvers {
                             aquifer: &mut aquifer,
                             mask: &mut mask,
                             replaceable: self.replaceable_table(carver),
+                            nether: matches!(carver, Carver::Cave(c) if c.nether),
                             lava_level: match carver {
                                 Carver::Cave(c) => c.common.lava_level,
                                 Carver::Canyon(c) => c.common.lava_level,
@@ -366,6 +372,8 @@ struct Work<'a, 'b> {
     mask: &'a mut Mask,
     replaceable: &'a [bool],
     lava_level: i32,
+    /// Заполнение `NetherWorldCarver`: лава у дна, иначе пещерный воздух.
+    nether: bool,
 }
 
 fn can_reach(
@@ -455,6 +463,23 @@ impl Work<'_, '_> {
     fn carve_block(&mut self, x: i32, y: i32, z: i32, has_grass: &mut bool) -> bool {
         let c = self.carvers;
         let state = self.run.get_block(x, y, z);
+        if self.nether {
+            if !self
+                .replaceable
+                .get(state as usize)
+                .copied()
+                .unwrap_or(false)
+            {
+                return false;
+            }
+            let new_state = if y <= c.min_gen_y + 31 {
+                c.lava
+            } else {
+                c.cave_air
+            };
+            self.run.set_block(x, y, z, new_state);
+            return true;
+        }
         if state == c.grass || state == c.mycelium {
             *has_grass = true;
         }
@@ -502,7 +527,7 @@ impl Work<'_, '_> {
         sz: i32,
     ) {
         let max_distance = (4 * 2 - 1) * 16;
-        let a = random.next_int_bounded(15);
+        let a = random.next_int_bounded(if cfg.nether { 10 } else { 15 });
         let b = random.next_int_bounded(a + 1);
         let cave_count = random.next_int_bounded(b + 1);
         for _ in 0..cave_count {
@@ -528,7 +553,9 @@ impl Work<'_, '_> {
                 let horizontal_rotation = random.next_float() * (PI_F * 2.0);
                 let vertical_rotation = (random.next_float() - 0.5f32) / 4.0f32;
                 let mut thickness = random.next_float() * 2.0f32 + random.next_float();
-                if random.next_int_bounded(10) == 0 {
+                if cfg.nether {
+                    thickness *= 2.0f32;
+                } else if random.next_int_bounded(10) == 0 {
                     thickness *= random.next_float() * random.next_float() * 3.0f32 + 1.0f32;
                 }
                 let distance = max_distance - random.next_int_bounded(max_distance / 4);
@@ -543,7 +570,7 @@ impl Work<'_, '_> {
                     vertical_rotation,
                     0,
                     distance,
-                    1.0,
+                    if cfg.nether { 5.0 } else { 1.0 },
                     skip,
                 );
             }

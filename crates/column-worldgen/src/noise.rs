@@ -234,6 +234,33 @@ impl PerlinNoise {
         Self::assemble(levels, amplitudes, first_octave)
     }
 
+    /// «Старая» схема для шумов биомов Нижнего мира (`createLegacyForLegacyNetherBiome`): слои идут из
+    /// одного генератора подряд — нулевая октава, затем всё более низкие частоты; пропущенные октавы
+    /// тратят по 262 шага генератора.
+    pub fn create_legacy_nether<R: Random>(
+        random: &mut R,
+        first_octave: i32,
+        amplitudes: &[f64],
+    ) -> Self {
+        let n = amplitudes.len();
+        let zero_index = -first_octave;
+        let mut levels: Vec<Option<ImprovedNoise>> = (0..n).map(|_| None).collect();
+        let zero = ImprovedNoise::new(random);
+        if zero_index >= 0 && (zero_index as usize) < n && amplitudes[zero_index as usize] != 0.0 {
+            levels[zero_index as usize] = Some(zero);
+        }
+        for i in (0..zero_index).rev() {
+            let i = i as usize;
+            if i < n && amplitudes[i] != 0.0 {
+                levels[i] = Some(ImprovedNoise::new(random));
+            } else {
+                random.consume_count(262);
+            }
+        }
+        assert!(zero_index >= n as i32 - 1, "положительные октавы отключены");
+        Self::assemble(levels, amplitudes, first_octave)
+    }
+
     /// «Старая» схема для BlendedNoise: октавы `-(n-1)..=0`, все амплитуды 1.
     /// Слои берутся из одного генератора подряд: сначала нулевая октава, затем
     /// всё более низкие частоты.
@@ -341,6 +368,24 @@ impl NormalNoise {
     pub fn create<R: Random>(random: &mut R, first_octave: i32, amplitudes: &[f64]) -> Self {
         let first = PerlinNoise::create(random, first_octave, amplitudes);
         let second = PerlinNoise::create(random, first_octave, amplitudes);
+        let value_factor = Self::value_factor_of(amplitudes);
+        let max_value = (first.max_value() + second.max_value()) * value_factor;
+        Self {
+            value_factor,
+            first,
+            second,
+            max_value,
+        }
+    }
+
+    /// `NormalNoise.createLegacyNetherBiome`.
+    pub fn create_legacy_nether<R: Random>(
+        random: &mut R,
+        first_octave: i32,
+        amplitudes: &[f64],
+    ) -> Self {
+        let first = PerlinNoise::create_legacy_nether(random, first_octave, amplitudes);
+        let second = PerlinNoise::create_legacy_nether(random, first_octave, amplitudes);
         let value_factor = Self::value_factor_of(amplitudes);
         let max_value = (first.max_value() + second.max_value()) * value_factor;
         Self {

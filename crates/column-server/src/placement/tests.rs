@@ -1,18 +1,21 @@
 //! Щелчки, ломание и тики блоков против настоящих `BlockItem.place`,
 //! `ServerPlayerGameMode.destroyBlock`, `BlockState.tick` и `BlockState.randomTick`
 //! (`ORACLE_ONLY=clicks`): та же случайная окрестность и то же действие дают те же изменения блоков
-//! и те же поставленные тики.
+//! и те же поставленные тики. Рост деревьев сверяется с `SaplingBlock.advanceTree`.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
 use column_worldgen::blocks::StateId;
 use column_worldgen::data::DataDir;
-use column_worldgen::features::level::{BlockData, BlockView};
+use column_worldgen::features::FRandom;
+use column_worldgen::features::growth::{self, Trees};
+use column_worldgen::features::level::{BlockData, BlockView, ChunkData, FeatureLevel, Live};
+use column_worldgen::features::providers::Vertical;
 use column_worldgen::features::survival::DIRECTIONS;
-use column_worldgen::random::LegacyRandom;
+use column_worldgen::random::{LegacyRandom, XoroshiroRandom};
 
-use super::{Click, Pos, block_items, dig, random_tick, tick, use_on};
+use super::{Click, Pos, block_items, dig, grow_tree, random_tick, shape_rules, tick, use_on};
 
 const Y: i32 = 64;
 const RADIUS: i32 = 2;
@@ -468,4 +471,104 @@ fn creaking_heart_wakes_at_night() {
             format!("minecraft:creaking_heart[axis=y,creaking_heart_state={state},natural=false]")
         );
     }
+}
+
+#[test]
+fn trees_grow_like_vanilla() {
+    let Some((dir, data)) = vanilla_data() else {
+        return;
+    };
+    let path = std::env::var("TREES")
+        .unwrap_or_else(|_| format!("{}/tests/golden/grow_trees.txt", env!("CARGO_MANIFEST_DIR")));
+    let text = std::fs::read_to_string(path).unwrap();
+    let vert = Vertical {
+        min_y: -64,
+        height: 384,
+    };
+    let trees = Trees::load(&dir, &data, vert).unwrap();
+    let filter = std::env::var("TREE_CASE").ok();
+    let numbers = |text: &str| -> Vec<i32> {
+        text.split_whitespace()
+            .map(|s| s.parse().unwrap())
+            .collect()
+    };
+    let (mut checked, mut failures) = (0, Vec::new());
+    for line in text.lines() {
+        // `случай земля x y z зерно | клетки поверх земли и воздуха | изменения | тики`
+        let parts: Vec<&str> = line.split(" |").collect();
+        let [head, cells, changes, ticks] = parts[..] else {
+            panic!("строка эталона: {line}");
+        };
+        let f: Vec<i64> = head.split(' ').map(|s| s.parse().unwrap()).collect();
+        let [case, ground, x, y, z, seed] = f[..] else {
+            panic!("строка эталона: {line}");
+        };
+        if filter.as_deref().is_some_and(|c| c != case.to_string()) {
+            continue;
+        }
+        let at = (x as i32, y as i32, z as i32);
+        let center = (at.0 >> 4, at.2 >> 4);
+        let chunks = (-1..=1)
+            .flat_map(|dz| (-1..=1).map(move |dx| (center.0 + dx, center.1 + dz)))
+            .map(|(cx, cz)| ChunkData::new(cx, cz, vec![data.air; 384 * 256], &data, vert.min_y))
+            .collect();
+        let live = Live {
+            rules: shape_rules(),
+            light: Vec::new(),
+            day_time: 0,
+        };
+        let mut level = FeatureLevel::live(&data, vert, center, chunks, live);
+        for gx in -8..=8 {
+            for gz in -8..=8 {
+                for gy in 61..64 {
+                    level.set(gx, gy, gz, ground as StateId);
+                }
+            }
+        }
+        for c in numbers(cells).chunks(4) {
+            level.set(c[0], c[1], c[2], c[3] as StateId);
+        }
+        let before = level.chunks().to_vec();
+        let mut random = FRandom::new(XoroshiroRandom::new(seed));
+        grow_tree(&data, &trees, &mut level, at, &mut random);
+        let before: Vec<&ChunkData> = before.iter().collect();
+        let mut blocks = growth::changes(&level, &before);
+        blocks.sort_by_key(|&((x, y, z), _)| (y, z, x));
+        let got: Vec<i32> = blocks
+            .iter()
+            .flat_map(|&((x, y, z), state)| [x, y, z, state as i32])
+            .collect();
+        let got_ticks: Vec<String> = level
+            .live_ticks()
+            .iter()
+            .map(|&((x, y, z), block, delay)| {
+                format!("{x} {y} {z} {} {delay}", data.reg.block(block).name)
+            })
+            .collect();
+        let words: Vec<&str> = ticks.split_whitespace().collect();
+        let want_ticks: Vec<String> = words.chunks(5).map(|t| t.join(" ")).collect();
+        checked += 1;
+        if got != numbers(changes) || got_ticks != want_ticks {
+            let want = numbers(changes);
+            let first = got
+                .chunks(4)
+                .zip(want.chunks(4))
+                .find(|(a, b)| a != b)
+                .map(|(a, b)| (a.to_vec(), b.to_vec()));
+            failures.push(format!(
+                "случай {case}: блоков {} против {}, первое отличие {first:?}, тиков {} против {}",
+                got.len() / 4,
+                want.len() / 4,
+                got_ticks.len(),
+                want_ticks.len(),
+            ));
+        }
+    }
+    assert!(checked > 0);
+    assert!(
+        failures.is_empty(),
+        "расхождений {} из {checked}:\n{}",
+        failures.len(),
+        failures[..failures.len().min(12)].join("\n")
+    );
 }

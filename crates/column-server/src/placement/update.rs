@@ -480,7 +480,7 @@ fn coral_dies(
 
 /// `BlockState.updateShape`: что станет с блоком в `pos` после изменения соседа со стороны `dir`;
 /// `neighbour`: новое состояние этого соседа.
-fn updated(
+pub(super) fn updated(
     data: &BlockData,
     view: &mut impl BlockView,
     state: StateId,

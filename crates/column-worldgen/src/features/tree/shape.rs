@@ -2,8 +2,9 @@
 
 use super::Bounds;
 use crate::blocks::StateId;
+use crate::features::FRandom;
 use crate::features::jset::Pos;
-use crate::features::level::BlockView;
+use crate::features::level::{BlockView, FeatureLevel};
 use crate::features::survival;
 
 /// Грани формы в порядке `DiscreteVoxelShape.forAllFaces`: (направление к соседу, позиция клетки).
@@ -60,7 +61,12 @@ fn for_all_faces(shape: &[bool], size: (i32, i32, i32), mut f: impl FnMut((i32, 
     }
 }
 
-pub fn update_shape_at_edge(level: &mut impl BlockView, shape: &[bool], bounds: &Bounds) {
+pub fn update_shape_at_edge(
+    level: &mut FeatureLevel,
+    random: &mut FRandom,
+    shape: &[bool],
+    bounds: &Bounds,
+) {
     let size = bounds.span();
     let min = bounds.min;
     let mut faces = Vec::new();
@@ -70,14 +76,14 @@ pub fn update_shape_at_edge(level: &mut impl BlockView, shape: &[bool], bounds: 
         let npos = (pos.0 + d.0, pos.1 + d.1, pos.2 + d.2);
         let state = level.get(pos.0, pos.1, pos.2);
         let nstate = level.get(npos.0, npos.1, npos.2);
-        let new_state = update_shape(level, state, pos, d, npos, nstate);
+        let new_state = level.edge_shape(random, state, pos, d, npos, nstate);
         if state != new_state {
-            level.set(pos.0, pos.1, pos.2, new_state);
+            level.edge_set(random, pos, new_state);
         }
         let opposite = (-d.0, -d.1, -d.2);
-        let new_neighbor = update_shape(level, nstate, npos, opposite, pos, new_state);
+        let new_neighbor = level.edge_shape(random, nstate, npos, opposite, pos, new_state);
         if nstate != new_neighbor {
-            level.set(npos.0, npos.1, npos.2, new_neighbor);
+            level.edge_set(random, npos, new_neighbor);
         }
     }
 }
@@ -118,6 +124,15 @@ pub fn update_shape(
     let data = level.data();
     let kind = data.reg.block_of(state).kind.as_str();
     match kind {
+        // `LeavesBlock.updateShape`: расстояние до ствола пересчитает тик.
+        _ if data.is_leaves(state) => {
+            let from = data.leaf_distance(nstate).unwrap_or(7) + 1;
+            if from != 1 || data.leaf_distance(state).unwrap_or(7) != from {
+                let block = data.reg.block_index_of(state);
+                level.schedule_block_tick(pos.0, pos.1, pos.2, block, 1);
+            }
+            state
+        }
         // Растения: не выжившее без опоры превращается в воздух.
         "minecraft:flower"
         | "minecraft:tall_grass"

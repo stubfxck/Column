@@ -1,7 +1,7 @@
 //! Случайный тик блока (`BlockState.randomTick`) по классам. Порядок обращений к случайным числам
 //! тот же, что у ванили.
 //!
-//! Пока нет: огня от лавы, спауна из портала, черепах из яиц и деревьев из саженцев.
+//! Пока нет: огня от лавы, спауна из портала и черепах из яиц.
 
 use column_worldgen::blocks::StateId;
 use column_worldgen::features::level::{BlockData, BlockView, Weathering, flag};
@@ -57,14 +57,21 @@ pub(super) fn fill_cauldron(
     Tick { data, view, random }.fill_cauldron(state, pos);
 }
 
-/// Выполняет случайный тик блока в `pos`. Возвращает разрушенное состояние, о котором игрокам
-/// сообщают звуком и частицами.
+/// Что после случайного тика остается сделать серверу.
+pub enum Effect {
+    /// Блок разрушен: игрокам идут звук и частицы.
+    Broke(StateId),
+    /// Саженец созрел: растить дерево ([`grow_tree`](super::grow_tree)).
+    Grow,
+}
+
+/// Выполняет случайный тик блока в `pos`.
 pub fn random_tick(
     data: &BlockData,
     view: &mut impl BlockView,
     pos: Pos,
     random: &mut impl Random,
-) -> Option<StateId> {
+) -> Option<Effect> {
     let state = at(view, pos);
     if !data.has(state, flag::RANDOM_TICKS) {
         return None;
@@ -142,7 +149,7 @@ pub fn random_tick(
         "eyeblossom" => {
             change_eyeblossom(data, tick.view, pos, state, tick.random);
         }
-        "turtle_egg" => return tick.turtle_egg(state, pos),
+        "turtle_egg" => return tick.turtle_egg(state, pos).map(Effect::Broke),
         "dried_ghast" => {
             let block = data.reg.block_index_of(state);
             let wet = get(data, state, "waterlogged") == Some("true");
@@ -153,14 +160,14 @@ pub fn random_tick(
         }
         "sapling" => {
             if tick.local_brightness(offset(pos, UP)) >= 9 && tick.random.next_int_bounded(7) == 0 {
-                tick.advance_tree(state, pos);
+                return tick.advance_tree(state, pos);
             }
         }
         "mangrove_propagule" => {
             if get(data, state, "hanging") == Some("true") {
                 tick.grow_age(state, pos, 4);
             } else if tick.random.next_int_bounded(7) == 0 {
-                tick.advance_tree(state, pos);
+                return tick.advance_tree(state, pos);
             }
         }
         "pointed_dripstone" => {
@@ -898,12 +905,14 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
         Some(state)
     }
 
-    fn advance_tree(&mut self, state: StateId, pos: Pos) {
-        // со стадии 1 вырастает дерево, это еще не сделано
-        if get(self.data, state, "stage") == Some("0") {
-            let new = self.set(state, "stage", "1");
-            self.put(pos, new);
+    /// `advanceTree`: сначала саженец дозревает, потом из него растет дерево.
+    fn advance_tree(&mut self, state: StateId, pos: Pos) -> Option<Effect> {
+        if get(self.data, state, "stage") != Some("0") {
+            return Some(Effect::Grow);
         }
+        let new = self.set(state, "stage", "1");
+        self.put(pos, new);
+        None
     }
 
     fn weather(&mut self, state: StateId, pos: Pos, copper: Weathering) {

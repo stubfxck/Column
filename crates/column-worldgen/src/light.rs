@@ -151,6 +151,15 @@ pub struct ChunkLight {
     pub block: Vec<u8>,
 }
 
+impl ChunkLight {
+    /// Небесный и блочный свет клетки: `y` от низа мира, `x` и `z` мировые. `None` вне колонки.
+    pub fn at(&self, y: i32, x: i32, z: i32) -> Option<(u8, u8)> {
+        let below = usize::try_from(y + 16).ok()?;
+        let at = (below << 8) | (((z & 15) << 4) | (x & 15)) as usize;
+        Some((*self.sky.get(at)?, *self.block.get(at)?))
+    }
+}
+
 const W: usize = 48;
 
 /// Блоки области 3x3, собранные в одну плотную сетку 48x48 по горизонтали и `height + 32` по высоте

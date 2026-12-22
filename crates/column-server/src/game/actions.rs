@@ -7,12 +7,14 @@ use column_protocol::chunk::Light;
 use column_protocol::clientbound::play;
 use column_protocol::serverbound::{PlayerAction, UseItemOn};
 use column_worldgen::blocks::StateId;
+use column_worldgen::features::FRandom;
 use column_worldgen::features::survival::DIRECTIONS;
+use column_worldgen::random::{Random, XoroshiroRandom};
 use column_worldgen::service::{ChunkPos, ChunkService, Edited};
 
 use super::{Game, Player};
 use crate::chunk::CachedChunk;
-use crate::placement::{self, Pos};
+use crate::placement::{self, Effect, Pos};
 use crate::world::VERTICAL;
 
 /// Дальность действия в творческом режиме с запасом, как проверяет ваниль.
@@ -233,14 +235,38 @@ impl Game<'_> {
                 cells
                     .iter()
                     .filter_map(|&pos| {
-                        placement::random_tick(data, view, pos, random).map(|old| (pos, old))
+                        placement::random_tick(data, view, pos, random).map(|effect| (pos, effect))
                     })
                     .collect::<Vec<_>>()
             });
-            let Some((broken, edited)) = result else {
+            let Some((effects, edited)) = result else {
                 continue;
             };
+            let (mut broken, mut saplings) = (Vec::new(), Vec::new());
+            for (pos, effect) in effects {
+                match effect {
+                    Effect::Broke(old) => broken.push((pos, old)),
+                    Effect::Grow => saplings.push(pos),
+                }
+            }
             self.broke(&broken);
+            self.publish(edited);
+            for pos in saplings {
+                self.grow(service, pos);
+            }
+        }
+    }
+
+    /// Растит дерево из созревшего саженца. Мир меняется, только если готовы все чанки под деревом.
+    fn grow(&mut self, service: &ChunkService, pos: Pos) {
+        let (data, trees) = (&self.shared.world.blocks, &self.shared.world.trees);
+        // фичам нужен свой вид генератора, его зерно берется из потока мира
+        let mut random = FRandom::new(XoroshiroRandom::new(self.random.next_long()));
+        let rules = placement::shape_rules();
+        let edited = service.feature_edit(chunk_of_block(pos), rules, |level| {
+            placement::grow_tree(data, trees, level, pos, &mut random);
+        });
+        for edited in edited.into_iter().flatten() {
             self.publish(edited);
         }
     }

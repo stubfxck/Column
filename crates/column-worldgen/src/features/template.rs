@@ -1572,7 +1572,7 @@ impl Template {
                 let (x, y, z) = (p.0 - min.0, p.1 - min.1, p.2 - min.2);
                 shape[(((x * sy) + y) * sz + z) as usize] = true;
             }
-            update_shape_at_edge(level, &shape, &bounds);
+            update_shape_at_edge(level, random, &shape, &bounds);
             for p in &placed {
                 let state = level.get(p.0, p.1, p.2);
                 let new_state = update_from_neighbour_shapes(level, state, *p);

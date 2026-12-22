@@ -519,6 +519,9 @@ struct Ids {
     cactus_item: i32,
     dirt: i32,
     farmland_item: i32,
+    sapling_item: i32,
+    /// Ствол березы стоймя.
+    log: i32,
 }
 
 fn ids_from_reports(data_dir: &str) -> Ids {
@@ -554,6 +557,8 @@ fn ids_from_reports(data_dir: &str) -> Ids {
         cactus_item: item("minecraft:cactus"),
         dirt: states("minecraft:dirt")[0],
         farmland_item: item("minecraft:farmland"),
+        sapling_item: item("minecraft:birch_sapling"),
+        log: states("minecraft:birch_log")[1],
     }
 }
 
@@ -880,9 +885,9 @@ fn client_joins_loads_chunks_moves_and_chats() {
     std::fs::remove_dir_all(&world_dir).unwrap();
 }
 
-/// Случайные тики идут на сервере: грядка без воды становится землей.
+/// Случайные тики идут на сервере: грядка без воды становится землей, а саженец на ней деревом.
 #[test]
-fn random_ticks_dry_farmland() {
+fn random_ticks_run_on_the_server() {
     let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
     if !std::path::Path::new(data_dir).join("data").is_dir() {
         eprintln!("reference/vanilla-data не найден, тест пропущен");
@@ -895,7 +900,7 @@ fn random_ticks_dry_farmland() {
         view_distance: VIEW,
         simulation_distance: 2,
         // намного чаще ванильных трех, чтобы не ждать минуту
-        random_tick_speed: 200,
+        random_tick_speed: 400,
         ..Config::default()
     })
     .unwrap();
@@ -916,6 +921,12 @@ fn random_ticks_dry_farmland() {
     click_top(&mut bot, bed, 1);
     play_until(&mut bot, &mut world, |w| {
         w.blocks.get(&bed) == Some(&ids_.dirt)
+    });
+    let trunk = (bed.0, bed.1 + 1, bed.2);
+    hold(&mut bot, ids_.sapling_item);
+    click_top(&mut bot, bed, 2);
+    play_until(&mut bot, &mut world, |w| {
+        w.blocks.get(&trunk) == Some(&ids_.log)
     });
     stopper.stop();
     running.join().unwrap().unwrap();

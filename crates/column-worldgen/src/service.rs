@@ -18,14 +18,19 @@
 //!
 //! Изменения блоков идут через [`ChunkService::edit`]: правка готовых чанков 3x3 вместе с
 //! пересчетом их света. Отложенные тики готовых чанков служба держит в [`Ticks`] и отдает в
-//! порядке выполнения через [`ChunkService::due_ticks`].
+//! порядке выполнения через [`ChunkService::due_ticks`]. Фичи вне генерации (деревья из
+//! саженцев) идут через [`ChunkService::feature_edit`].
 
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BTreeMap, BinaryHeap};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use crate::blocks::StateId;
-use crate::features::level::{BlockData, BlockView, ChunkData, flag};
+use crate::features::growth;
+use crate::features::level::{
+    BlockData, BlockView, ChunkData, FeatureLevel, Live, ShapeRules, flag,
+};
+use crate::features::providers::Vertical;
 use crate::fxhash::FxHashMap;
 use crate::light::{self, Change, ChunkLight, Sections, Window};
 use crate::pipeline::{Pipeline, footprint};
@@ -641,18 +646,9 @@ impl BlockView for EditView<'_> {
 
     /// Свет самой правки еще не пересчитан; над миром и вне окна полный небесный.
     fn light(&self, x: i32, y: i32, z: i32) -> (u8, u8) {
-        let below = y - self.min_y + 16;
-        match self.slot(x, z) {
-            Some(i) if below >= 0 => {
-                let at = ((below as usize) << 8) | (((z & 15) << 4) | (x & 15)) as usize;
-                let light = &self.light[i];
-                match (light.sky.get(at), light.block.get(at)) {
-                    (Some(&sky), Some(&block)) => (sky, block),
-                    _ => (15, 0),
-                }
-            }
-            _ => (15, 0),
-        }
+        self.slot(x, z)
+            .and_then(|i| self.light[i].at(y - self.min_y, x, z))
+            .unwrap_or((15, 0))
     }
 
     fn has_block_tick(&self, x: i32, y: i32, z: i32, block: u32) -> bool {
@@ -893,6 +889,64 @@ impl ChunkService<'_> {
             edited.chunks.push(full);
         }
         Some((result, edited))
+    }
+
+    /// Фича в живом мире (дерево из саженца): `f` видит копию готовых чанков 3x3 глазами генератора,
+    /// а ее изменения переносятся правками по чанкам. `None`, если какой-то из нужных чанков не
+    /// готов: тогда мир не меняется.
+    pub fn feature_edit(
+        &self,
+        center: ChunkPos,
+        rules: ShapeRules,
+        f: impl FnOnce(&mut FeatureLevel),
+    ) -> Option<Vec<Edited>> {
+        let (window, day_time) = {
+            let st = self.shared.lock();
+            (st.window(center)?, st.day_time)
+        };
+        let live = Live {
+            rules,
+            light: window.iter().map(|(_, light)| light.clone()).collect(),
+            day_time,
+        };
+        let vert = Vertical {
+            min_y: self.min_y,
+            height: (window[4].0.blocks.len() >> 8) as i32,
+        };
+        let chunks = window.iter().map(|(chunk, _)| (**chunk).clone()).collect();
+        let mut level = FeatureLevel::live(self.blocks, vert, center, chunks, live);
+        f(&mut level);
+        let before: Vec<&ChunkData> = window.iter().map(|(chunk, _)| &**chunk).collect();
+        // свет каждого чанка пересчитывается в его окне 3x3, поэтому правки идут по чанкам
+        let mut parts: BTreeMap<ChunkPos, Vec<_>> = BTreeMap::new();
+        for (pos, state) in growth::changes(&level, &before) {
+            let chunk = (pos.0 >> 4, pos.2 >> 4);
+            parts.entry(chunk).or_default().push((pos, state));
+        }
+        {
+            let st = self.shared.lock();
+            if !parts.keys().all(|&pos| st.window(pos).is_some()) {
+                return None;
+            }
+        }
+        let edited: Vec<Edited> = parts
+            .into_iter()
+            .filter_map(|(pos, blocks)| {
+                let (_, edited) = self.edit(pos, |view| {
+                    for ((x, y, z), state) in blocks {
+                        view.set(x, y, z, state);
+                    }
+                })?;
+                Some(edited)
+            })
+            .collect();
+        // все тики ставятся разом из центра, чтобы сохранить их порядок
+        self.edit(center, |view| {
+            for &((x, y, z), block, delay) in level.live_ticks() {
+                view.schedule_block_tick(x, y, z, block, delay);
+            }
+        });
+        Some(edited)
     }
 
     /// Чанки, в которых стоят игроки: от них считается приоритет задач.

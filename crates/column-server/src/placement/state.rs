@@ -171,15 +171,7 @@ fn same_axis(a: Pos, b: Pos) -> bool {
 
 /// `LeavesBlock.getOptionalDistanceAt`: расстояние до ствола, известное соседу.
 pub(super) fn leaf_distance(data: &BlockData, state: StateId) -> u8 {
-    if tagged(data, "minecraft:prevents_nearby_leaf_decay", state) {
-        0
-    } else if kind(data, state).ends_with("_leaves") {
-        get(data, state, "distance")
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(7)
-    } else {
-        7
-    }
+    data.leaf_distance(state).unwrap_or(7)
 }
 
 /// `SpeleothemBlock.getStateForPlacement`: острие смотрит от опоры, против взгляда по вертикали.

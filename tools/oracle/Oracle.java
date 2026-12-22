@@ -577,6 +577,8 @@ public class Oracle {
          ClickOracle.run(clicks.resolveSibling("block_ticks.txt"), cases, true);
          int random = Integer.parseInt(System.getenv().getOrDefault("RANDOM_CASES", String.valueOf(cases / 2)));
          ClickOracle.runRandom(clicks.resolveSibling("random_ticks.txt"), random);
+         int trees = Integer.parseInt(System.getenv().getOrDefault("TREE_CASES", String.valueOf(cases / 50)));
+         GrowOracle.run(clicks.resolveSibling("grow_trees.txt"), trees);
          return;
       }
       if ("world".equals(System.getenv("ORACLE_ONLY"))) {

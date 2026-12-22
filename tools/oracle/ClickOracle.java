@@ -140,6 +140,8 @@ final class ClickOracle {
       List<LevelChunkTicks<Block>> queues;
       /** Режим случайных тиков: свет по номеру случая, атрибуты по времени суток, сундуки. */
       boolean random;
+      /** Режим роста деревьев: ульям нужна блок-сущность. */
+      boolean growing;
       long lightCase;
       int skyDarken;
       net.minecraft.world.attribute.EnvironmentAttributeSystem attributes;
@@ -208,6 +210,10 @@ final class ClickOracle {
       @Override
       public BlockEntity getBlockEntity(BlockPos pos) {
          BlockState state = getBlockState(pos);
+         // Пчелы селятся в улей сразу при росте дерева; без мира он никому об этом не сообщает.
+         if (growing && state.getBlock() instanceof net.minecraft.world.level.block.BeehiveBlock) {
+            return new net.minecraft.world.level.block.entity.BeehiveBlockEntity(pos, state);
+         }
          if (!random || !(state.getBlock() instanceof net.minecraft.world.level.block.ChestBlock)) return null;
          var chest = new net.minecraft.world.level.block.entity.ChestBlockEntity(pos, state);
          chest.setLevel(this);
@@ -216,6 +222,8 @@ final class ClickOracle {
 
       @Override
       public int getBrightness(net.minecraft.world.level.LightLayer layer, BlockPos pos) {
+         // деревья растут под открытым небом: света вокруг хватает всему
+         if (growing) return layer == net.minecraft.world.level.LightLayer.SKY ? 15 : 0;
          int[] light = light(lightCase, pos);
          return light[layer == net.minecraft.world.level.LightLayer.SKY ? 0 : 1];
       }
@@ -265,6 +273,19 @@ final class ClickOracle {
       @Override
       public net.minecraft.world.flag.FeatureFlagSet enabledFeatures() {
          return net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS;
+      }
+
+      @Override
+      public int getHeight(net.minecraft.world.level.levelgen.Heightmap.Types type, int x, int z) {
+         var pos = new BlockPos.MutableBlockPos();
+         for (int y = getMaxY(); y >= getMinY(); y--) {
+            if (type.isOpaque().test(getBlockState(pos.set(x, y, z)))) return y + 1;
+         }
+         return getMinY();
+      }
+
+      @Override
+      public void sendBlockUpdated(BlockPos pos, BlockState old, BlockState current, int flags) {
       }
 
       @Override

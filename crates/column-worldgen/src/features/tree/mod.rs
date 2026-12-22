@@ -141,7 +141,6 @@ pub struct Tables {
     pub replaceable_by_trees: Arc<Vec<bool>>,
     pub leaves: Arc<Vec<bool>>,
     pub logs: Arc<Vec<bool>>,
-    pub prevents_leaf_decay: Arc<Vec<bool>>,
     pub vine: Arc<Vec<bool>>,
 }
 
@@ -151,7 +150,6 @@ impl Tables {
             replaceable_by_trees: data.tag("minecraft:replaceable_by_trees")?,
             leaves: data.tag("minecraft:leaves")?,
             logs: data.tag("minecraft:logs")?,
-            prevents_leaf_decay: data.tag("minecraft:prevents_nearby_leaf_decay")?,
             vine: block_table(data, &Value::String("minecraft:vine".into()))?,
         })
     }
@@ -256,7 +254,7 @@ impl TreeConfig {
             return false;
         };
         let shape = tree.update_leaves(&bounds);
-        shape::update_shape_at_edge(tree.level, &shape, &bounds);
+        shape::update_shape_at_edge(tree.level, tree.random, &shape, &bounds);
         true
     }
 }
@@ -530,7 +528,7 @@ impl Tree<'_, '_> {
                             continue;
                         }
                         let ns = self.state(n);
-                        if let Some(dist) = self.leaf_distance(ns) {
+                        if let Some(dist) = self.data().leaf_distance(ns).map(i32::from) {
                             let new = dist.min(smallest as i32 + 1);
                             if new < 7 {
                                 let new = new as usize;
@@ -543,16 +541,5 @@ impl Tree<'_, '_> {
             }
             smallest += 1;
         }
-    }
-
-    /// `LeavesBlock.getOptionalDistanceAt`.
-    fn leaf_distance(&self, state: StateId) -> Option<i32> {
-        if self.cfg.tables.prevents_leaf_decay[state as usize] {
-            return Some(0);
-        }
-        self.data()
-            .reg
-            .property(state, "distance")
-            .and_then(|v| v.parse().ok())
     }
 }

@@ -6,6 +6,7 @@ pub mod coral;
 pub mod end;
 pub mod feature;
 pub mod geode;
+pub mod growth;
 pub mod ice;
 pub mod jset;
 pub mod lake;

@@ -9,11 +9,14 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
+use super::FRandom;
 use super::providers::Vertical;
+use super::tree::shape::update_shape;
 use crate::biome_source::BiomeLookup;
 use crate::blocks::{BlockRegistry, StateId};
 use crate::data::{DataDir, Result};
 use crate::day::{DayCycle, Daytime};
+use crate::light::ChunkLight;
 use crate::noise_chunk::{AnyRandom, Factory};
 use crate::ticks::{self, SavedTick};
 
@@ -121,6 +124,8 @@ pub struct BlockData {
     data: DataDir,
     tags: Mutex<HashMap<String, Arc<Vec<bool>>>>,
     leaves: Vec<bool>,
+    /// Расстояние до ствола, известное соседним листьям; [`NO_DISTANCE`] у прочих блоков.
+    leaf_distance: Vec<u8>,
     weathering: HashMap<u32, Weathering>,
     day: DayCycle,
     water_block: u32,
@@ -176,7 +181,8 @@ impl BlockData {
             .collect();
         let weathering = parse_weathering(&data.derived("weathering")?, &reg)?;
         let day = DayCycle::parse(&data.derived("day_cycle")?)?;
-        Ok(Self {
+        let mut loaded = Self {
+            leaf_distance: Vec::new(),
             weathering,
             day,
             water_block: reg.block_index("minecraft:water").ok_or("нет water")?,
@@ -192,7 +198,27 @@ impl BlockData {
             light,
             data: data.clone(),
             tags: Mutex::new(HashMap::new()),
-        })
+        };
+        let logs = loaded.tag("minecraft:prevents_nearby_leaf_decay")?;
+        loaded.leaf_distance = (0..loaded.reg.state_count())
+            .map(|s| {
+                if logs[s] {
+                    return 0;
+                }
+                let distance = loaded.reg.property(s as StateId, "distance");
+                distance
+                    .filter(|_| loaded.leaves[s])
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(NO_DISTANCE)
+            })
+            .collect();
+        Ok(loaded)
+    }
+
+    /// `LeavesBlock.getOptionalDistanceAt`: бревна дают ноль, листья свое расстояние.
+    #[inline]
+    pub fn leaf_distance(&self, state: StateId) -> Option<u8> {
+        Some(self.leaf_distance[state as usize]).filter(|&d| d != NO_DISTANCE)
     }
 
     /// Окисление блока с номером `block`, если это медь без воска.
@@ -297,6 +323,7 @@ impl Heightmap {
 }
 
 const UNKNOWN: i16 = i16::MIN;
+const NO_DISTANCE: u8 = u8::MAX;
 
 /// Чанк области: блоки и карты высот (первое свободное `y` в колонке).
 #[derive(Clone)]
@@ -554,19 +581,66 @@ impl BlockView for FeatureLevel<'_> {
         FeatureLevel::set(self, x, y, z, state)
     }
 
-    /// Свет чанка в стадии FEATURES еще не посчитан.
-    fn light(&self, _: i32, _: i32, _: i32) -> (u8, u8) {
-        (0, 0)
+    /// Свет чанка в стадии FEATURES еще не посчитан, у живого мира он взят из снимка.
+    fn light(&self, x: i32, y: i32, z: i32) -> (u8, u8) {
+        let Some(live) = &self.live else {
+            return (0, 0);
+        };
+        let (dx, dz) = ((x >> 4) - self.center_x + 1, (z >> 4) - self.center_z + 1);
+        let inside = (0..3).contains(&dx) && (0..3).contains(&dz);
+        inside
+            .then(|| live.light.get((dz * 3 + dx) as usize))
+            .flatten()
+            .and_then(|light| light.at(y - self.vert.min_y, x, z))
+            .unwrap_or((15, 0))
+    }
+
+    fn day_time(&self) -> i64 {
+        self.live.as_ref().map_or(0, |live| live.day_time)
     }
 
     fn has_block_tick(&self, x: i32, y: i32, z: i32, block: u32) -> bool {
-        FeatureLevel::has_block_tick(self, x, y, z, block)
+        self.live_ticks
+            .iter()
+            .any(|&(pos, of, _)| pos == (x, y, z) && of == block)
+            || FeatureLevel::has_block_tick(self, x, y, z, block)
     }
 
     /// Во время генерации задержка не запоминается (`ProtoChunkTicks.schedule`).
-    fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, block: u32, _: i32) {
-        FeatureLevel::schedule_block_tick(self, x, y, z, block)
+    fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, block: u32, delay: i32) {
+        if self.live.is_none() {
+            FeatureLevel::schedule_block_tick(self, x, y, z, block);
+        } else if !BlockView::has_block_tick(self, x, y, z, block) {
+            self.live_ticks.push(((x, y, z), block, delay));
+        }
     }
+}
+
+/// Правила блоков сервера для краев дерева в живом мире: там может оказаться любой блок, а
+/// изменения расходятся по соседям (`StructureTemplate.updateShapeAtEdge`).
+#[derive(Clone, Copy)]
+pub struct ShapeRules {
+    /// `BlockState.updateShape`: состояние, позиция, сторона соседа и его состояние.
+    pub update: ShapeUpdate,
+    /// `Level.setBlock` с флагом 2.
+    pub set: fn(&mut FeatureLevel, &mut FRandom, (i32, i32, i32), StateId),
+}
+
+pub type ShapeUpdate = fn(
+    &mut FeatureLevel,
+    &mut FRandom,
+    StateId,
+    (i32, i32, i32),
+    (i32, i32, i32),
+    StateId,
+) -> StateId;
+
+/// Чем снимок готовых чанков отличается от области генерации.
+pub struct Live {
+    pub rules: ShapeRules,
+    /// Свет тех же чанков, в том же порядке; пусто, если его не считают.
+    pub light: Vec<Arc<ChunkLight>>,
+    pub day_time: i64,
 }
 
 /// Область генерации: чанки `centre +- radius`, все записывается через нее.
@@ -579,9 +653,13 @@ pub struct FeatureLevel<'a> {
     center_z: i32,
     radius: i32,
     chunks: Vec<ChunkData>,
-    biomes: BiomeLookup<'a>,
+    /// Нет у мира из готовых чанков: фичи, что ставятся там, биомы не спрашивают.
+    biomes: Option<BiomeLookup<'a>>,
     /// `WorldGenRegion.getRandom()`: общий поток на область, не зависит от ГСЧ фичи.
     region_random: AnyRandom,
+    live: Option<Live>,
+    /// Тики, поставленные в живом мире, по порядку: позиция, блок, задержка.
+    live_ticks: Vec<((i32, i32, i32), u32, i32)>,
 }
 
 impl<'a> FeatureLevel<'a> {
@@ -603,11 +681,72 @@ impl<'a> FeatureLevel<'a> {
             center_z: center.1,
             radius: 1,
             chunks,
-            biomes,
+            biomes: Some(biomes),
             region_random: Factory::root(seed, false)
                 .named("minecraft:worldgen_region_random")
                 .fork_positional()
                 .at(center.0 * 16, 0, center.1 * 16),
+            live: None,
+            live_ticks: Vec::new(),
+        }
+    }
+
+    /// Снимок готовых чанков 3x3 для фич вне генерации (деревья из саженцев): без биомов и зерна.
+    pub fn live(
+        data: &'a BlockData,
+        vert: Vertical,
+        center: (i32, i32),
+        chunks: Vec<ChunkData>,
+        live: Live,
+    ) -> Self {
+        Self {
+            data,
+            vert,
+            seed: 0,
+            sea_level: 63,
+            center_x: center.0,
+            center_z: center.1,
+            radius: 1,
+            chunks,
+            biomes: None,
+            region_random: Factory::root(0, false)
+                .named("minecraft:worldgen_region_random")
+                .fork_positional()
+                .at(center.0 * 16, 0, center.1 * 16),
+            live: Some(live),
+            live_ticks: Vec::new(),
+        }
+    }
+
+    /// Тики, поставленные в живом мире.
+    pub fn live_ticks(&self) -> &[((i32, i32, i32), u32, i32)] {
+        &self.live_ticks
+    }
+
+    /// `updateShape` у края дерева или постройки. В живом мире случайность идет из потока того, кто
+    /// ставит: у ванили это `level.getRandom()`.
+    pub(crate) fn edge_shape(
+        &mut self,
+        random: &mut FRandom,
+        state: StateId,
+        pos: (i32, i32, i32),
+        dir: (i32, i32, i32),
+        next: (i32, i32, i32),
+        neighbour: StateId,
+    ) -> StateId {
+        match &self.live {
+            Some(live) => (live.rules.update)(self, random, state, pos, dir, neighbour),
+            None => update_shape(self, state, pos, dir, next, neighbour),
+        }
+    }
+
+    /// Запись изменения у края: в живом мире она обновляет соседей.
+    pub(crate) fn edge_set(&mut self, random: &mut FRandom, pos: (i32, i32, i32), state: StateId) {
+        match &self.live {
+            Some(live) => (live.rules.set)(self, random, pos, state),
+            None => {
+                self.set(pos.0, pos.1, pos.2, state);
+            }
         }
     }
 
@@ -730,7 +869,11 @@ impl<'a> FeatureLevel<'a> {
     }
 
     pub fn biome(&mut self, x: i32, y: i32, z: i32) -> &'static str {
-        self.biomes.biome_at(x, y, z)
+        self.lookup().biome_at(x, y, z)
+    }
+
+    fn lookup(&mut self) -> &mut BiomeLookup<'a> {
+        self.biomes.as_mut().expect("у снимка чанков нет биомов")
     }
 
     pub fn is_air(&self, x: i32, y: i32, z: i32) -> bool {
@@ -749,7 +892,7 @@ impl BlockData {
 impl FeatureLevel<'_> {
     /// Биом квартовой ячейки без зума: именно его хранит чанк.
     pub fn noise_biome(&mut self, qx: i32, qy: i32, qz: i32) -> &'static str {
-        self.biomes.noise_biome(qx, qy, qz)
+        self.lookup().noise_biome(qx, qy, qz)
     }
 }
 

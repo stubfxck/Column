@@ -7,6 +7,7 @@ use column_worldgen::biome_source::MultiNoiseBiomes;
 use column_worldgen::carver::Carvers;
 use column_worldgen::data::DataDir;
 use column_worldgen::features::Decorator;
+use column_worldgen::features::growth::Trees;
 use column_worldgen::features::level::BlockData;
 use column_worldgen::features::providers::Vertical;
 use column_worldgen::noise_chunk::WorldNoise;
@@ -30,6 +31,7 @@ pub struct World {
     pub sea_level: i32,
     pub biomes: MultiNoiseBiomes,
     decorator: Decorator,
+    pub trees: Trees,
     noise: WorldNoise,
     surface: SurfaceWorld,
     carvers: Carvers,
@@ -47,6 +49,7 @@ impl World {
             }
         }
         let decorator = Decorator::new(&data, &blocks, VERTICAL, &names)?;
+        let trees = Trees::load(&data, &blocks, VERTICAL)?;
         let settings = "minecraft:overworld";
         let mut noise = WorldNoise::new(&data, settings, seed)?;
         let surface = SurfaceWorld::new(&data, settings, &mut noise, seed, &biomes)?;
@@ -60,6 +63,7 @@ impl World {
             sea_level,
             biomes,
             decorator,
+            trees,
             noise,
             surface,
             carvers,

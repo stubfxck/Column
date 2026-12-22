@@ -436,6 +436,7 @@ impl PositionalRandom for XoroshiroPositional {
 // WorldgenRandom
 
 /// Обертка из генерации мира: все методы идут через `next(bits)` обернутого генератора.
+#[derive(Clone)]
 pub struct WorldgenRandom<R: Random> {
     inner: R,
     gauss: Gauss,

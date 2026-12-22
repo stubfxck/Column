@@ -24,7 +24,7 @@ pub struct World {
     pub blocks: BlockData,
     pub seed: i64,
     pub sea_level: i32,
-    biomes: MultiNoiseBiomes,
+    pub biomes: MultiNoiseBiomes,
     decorator: Decorator,
     noise: WorldNoise,
     surface: SurfaceWorld,

@@ -150,19 +150,21 @@ fn parse_chunk(body: &[u8]) -> (i32, i32) {
         r.take(n * 8).unwrap();
         n
     }
-    fn container(r: &mut Reader, entries: usize, indirect_up_to: u8) {
+    // Возвращает номера из палитры; для прямой записи палитры нет.
+    fn container(r: &mut Reader, entries: usize, indirect_up_to: u8) -> Vec<i32> {
         let bits = r.u8().unwrap();
         if bits == 0 {
-            r.varint().unwrap();
-            return;
+            return vec![r.varint().unwrap()];
         }
+        let mut palette = Vec::new();
         if bits <= indirect_up_to {
             for _ in 0..r.varint().unwrap() {
-                r.varint().unwrap();
+                palette.push(r.varint().unwrap());
             }
         }
         r.take(entries.div_ceil(64 / usize::from(bits)) * 8)
             .unwrap();
+        palette
     }
     let mut r = Reader::new(body);
     let pos = (r.i32().unwrap(), r.i32().unwrap());
@@ -175,13 +177,19 @@ fn parse_chunk(body: &[u8]) -> (i32, i32) {
     let len = r.varint().unwrap() as usize;
     let mut sections = Reader::new(r.take(len).unwrap());
     let mut blocks = 0;
+    let mut biomes = Vec::new();
     for _ in 0..24 {
         blocks += i32::from(sections.i16().unwrap());
         sections.i16().unwrap();
         container(&mut sections, 4096, 8);
-        container(&mut sections, 64, 3);
+        biomes.extend(container(&mut sections, 64, 3));
     }
     assert_eq!(sections.remaining(), 0);
+    // Номер 0 это badlands: в мире с этим зерном у точки входа их нет.
+    assert!(
+        biomes.iter().any(|&b| b != 0),
+        "биомы чанка {pos:?} потерялись"
+    );
     assert!(blocks > 4096, "в чанке {pos:?} почти нет блоков");
     for _ in 0..r.varint().unwrap() {
         r.u8().unwrap();

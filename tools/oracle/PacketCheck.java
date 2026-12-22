@@ -28,6 +28,8 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.tags.TagKey;
 import net.minecraft.util.SimpleBitStorage;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.biome.BiomeSource;
+import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainerFactory;
@@ -35,7 +37,8 @@ import net.minecraft.world.level.levelgen.Heightmap;
 
 /**
  * Читает пакеты, которые прислал сервер (строки `протокол hex`), кодеками клиента ванили. Пакет обязан
- * разобраться целиком, а реестры, теги и чанки совпасть с тем, что видит сама ваниль.
+ * разобраться целиком, а реестры, теги и чанки совпасть с тем, что видит сама ваниль. Биомы чанков
+ * сверяются с источником биомов ванили для зерна из `PACKET_SEED`.
  */
 final class PacketCheck {
    private static final int MIN_Y = -64;
@@ -45,6 +48,9 @@ final class PacketCheck {
       RegistryAccess.Frozen access = StructureOracle.registries();
       var factory = PalettedContainerFactory.create(access);
       var play = GameProtocols.CLIENTBOUND_TEMPLATE.bind(RegistryFriendlyByteBuf.decorator(access));
+      var world = StructureOracle.setup(Long.parseLong(System.getenv().getOrDefault("PACKET_SEED", "12345")));
+      var source = world.generator().getBiomeSource();
+      var sampler = world.rs().sampler();
       Map<String, Integer> seen = new TreeMap<>();
       List<String> registries = new ArrayList<>();
       int line = 0;
@@ -76,7 +82,7 @@ final class PacketCheck {
                   check(clock.unwrapKey().orElseThrow().identifier().getPath().equals("overworld"), "часы " + clock);
                }
             } else if (packet instanceof ClientboundLevelChunkWithLightPacket chunk) {
-               checkChunk(factory, chunk);
+               checkChunk(factory, chunk, source, sampler);
                seen.merge("чанки с проверенными секциями", 1, Integer::sum);
             }
          } catch (RuntimeException e) {
@@ -124,7 +130,7 @@ final class PacketCheck {
       }
    }
 
-   private static void checkChunk(PalettedContainerFactory factory, ClientboundLevelChunkWithLightPacket packet) {
+   private static void checkChunk(PalettedContainerFactory factory, ClientboundLevelChunkWithLightPacket packet, BiomeSource source, Climate.Sampler sampler) {
       var data = packet.getChunkData();
       var buf = data.getReadBuffer();
       var sections = new LevelChunkSection[HEIGHT / 16];
@@ -137,6 +143,12 @@ final class PacketCheck {
          sections[s].recalcBlockCounts();
          check(nonEmpty == count(sections[s], "nonEmptyBlockCount"), "секция " + s + ": число блоков " + nonEmpty);
          check(fluid == count(sections[s], "fluidCount"), "секция " + s + ": число жидкостей " + fluid);
+         for (int i = 0; i < 64; i++) {
+            int qx = i & 3, qz = (i >> 2) & 3, qy = i >> 4;
+            var expected = source.getNoiseBiome(packet.getX() * 4 + qx, (MIN_Y >> 2) + s * 4 + qy, packet.getZ() * 4 + qz, sampler).unwrapKey();
+            var sent = sections[s].getNoiseBiome(qx, qy, qz).unwrapKey();
+            check(sent.equals(expected), "секция " + s + ", четверть " + qx + "," + qy + "," + qz + ": биом " + sent + ", у ванили " + expected);
+         }
          for (int i = 0; i < 4096; i++) {
             if (sections[s].getBlockState(i & 15, i >> 8, (i >> 4) & 15).hasBlockEntity()) blockEntities++;
          }

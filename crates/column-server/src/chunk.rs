@@ -31,10 +31,16 @@ pub struct ChunkEncoder {
 
 impl ChunkEncoder {
     pub fn new(world: &World, registries: &Registries) -> Result<Self> {
-        let biomes = registries
+        // В чанке биомы названы без пространства имен.
+        let biomes: FxHashMap<String, u32> = registries
             .entries("worldgen/biome")
-            .map(|(name, id)| (name.to_string(), id as u32))
+            .map(|(name, id)| (name.trim_start_matches("minecraft:").to_string(), id as u32))
             .collect();
+        for &(_, name) in world.biomes.list().values() {
+            if !biomes.contains_key(name) {
+                return Err(format!("в реестре биомов нет {name}"));
+            }
+        }
         let mut block_entities = FxHashMap::default();
         for line in world.data.derived("block_entities")?.lines() {
             let (name, kind) = line
@@ -89,7 +95,7 @@ impl ChunkEncoder {
             paletted(&states, Container::Blocks { global }, &mut sections);
             let biomes: Vec<u32> = chunk.biomes[s * 64..(s + 1) * 64]
                 .iter()
-                .map(|&b| self.biomes.get(b).copied().unwrap_or(0))
+                .map(|&b| self.biomes[b])
                 .collect();
             let global = biome_count;
             paletted(&biomes, Container::Biomes { global }, &mut sections);

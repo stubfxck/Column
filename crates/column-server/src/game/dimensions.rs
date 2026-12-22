@@ -1,5 +1,6 @@
-//! Три измерения под одним тиком: у каждого свой [`Game`] и своя служба чанков. Здесь то, что у них
-//! общее: вход и выход игроков, чат, сведения о мире и автосохранение.
+//! Три измерения под одним тиком: у каждого свой [`Game`] и своя служба чанков, занятые тикают в
+//! своих потоках. Здесь то, что у них общее: вход и выход игроков, чат, переходы через порталы,
+//! сведения о мире и автосохранение.
 
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -122,10 +123,30 @@ impl Dimensions<'_, '_> {
         self.shared.online.store(online, Ordering::Relaxed);
     }
 
+    /// Измерения не трогают друг друга в свой тик, поэтому занятые тикают одновременно. Первое из
+    /// них идет в этом потоке: пока играют в одном мире, потоки не заводятся.
+    fn tick_games(&mut self) {
+        let games = &mut self.games;
+        let services = self.services;
+        std::thread::scope(|scope| {
+            let mut own = None;
+            for (game, service) in games.iter_mut().zip(services) {
+                if game.idle() {
+                    game.tick(service);
+                } else if own.is_none() {
+                    own = Some((game, service));
+                } else {
+                    scope.spawn(move || game.tick(service));
+                }
+            }
+            if let Some((game, service)) = own {
+                game.tick(service);
+            }
+        });
+    }
+
     fn tick(&mut self) {
-        for (game, service) in self.games.iter_mut().zip(self.services) {
-            game.tick(service);
-        }
+        self.tick_games();
         self.settle();
         self.travel();
         if self.games[0].game_time() % AUTOSAVE_EVERY == 0 {

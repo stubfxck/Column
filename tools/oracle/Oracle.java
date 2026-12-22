@@ -602,10 +602,17 @@ public class Oracle {
          ClickOracle.runFalling(clicks.resolveSibling("falling.txt"), cases);
          ClickOracle.runFire(clicks.resolveSibling("fire.txt"), cases);
          ClickOracle.runWeather(clicks.resolveSibling("weather.txt"), cases);
+         ClickOracle.runPortal(clicks.resolveSibling("portal.txt"), cases / 5, cases / 50);
          int random = Integer.parseInt(System.getenv().getOrDefault("RANDOM_CASES", String.valueOf(cases / 2)));
          ClickOracle.runRandom(clicks.resolveSibling("random_ticks.txt"), random);
          int trees = Integer.parseInt(System.getenv().getOrDefault("TREE_CASES", String.valueOf(cases / 50)));
          GrowOracle.run(clicks.resolveSibling("grow_trees.txt"), trees);
+         return;
+      }
+      if ("portal".equals(System.getenv("ORACLE_ONLY"))) {
+         Path golden = dir.resolve("../../../column-server/tests/golden/portal.txt").normalize();
+         Path out = System.getenv("OUT") == null ? golden : Path.of(System.getenv("OUT"));
+         ClickOracle.runPortal(out, 4000, 400);
          return;
       }
       if ("spawn".equals(System.getenv("ORACLE_ONLY"))) {

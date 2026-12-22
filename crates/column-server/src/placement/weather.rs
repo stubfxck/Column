@@ -7,7 +7,6 @@ use column_worldgen::random::Random;
 
 use super::update::replace;
 use super::{Pos, at, get, same_block, set};
-use crate::world::VERTICAL;
 
 /// Правило `max_snow_accumulation_height`: сколько слоев снега наметает.
 const SNOW_HEIGHT: i32 = 1;
@@ -50,7 +49,8 @@ pub fn precipitation(
 
 /// Клетка в пределах мира и без яркого света блоков: здесь вода и снег не тают.
 fn lit_dark(view: &impl BlockView, (x, y, z): Pos) -> bool {
-    (VERTICAL.min_y..VERTICAL.min_y + VERTICAL.height).contains(&y) && view.light(x, y, z).1 < 10
+    let vert = view.dimension().vert;
+    (vert.min_y..vert.min_y + vert.height).contains(&y) && view.light(x, y, z).1 < 10
 }
 
 fn put(

@@ -1,12 +1,12 @@
 //! Точка появления нового мира (`MinecraftServer.setInitialSpawn`): от лучшего по климату
 //! места по спирали чанков до первого, где есть твердая сухая опора.
 
+use column_worldgen::dimension::Dimension;
 use column_worldgen::features::level::{BlockData, ChunkData, Heightmap, flag};
 use column_worldgen::service::{ChunkPos, ChunkService, FullChunk};
 
 use crate::Shared;
 use crate::placement::Pos;
-use crate::world::VERTICAL;
 
 /// Сторона квадрата чанков, который обходит спираль.
 const SIDE: i32 = 11;
@@ -66,7 +66,8 @@ fn in_chunk(data: &BlockData, chunk: &ChunkData) -> Option<Pos> {
                 }
                 if data.has(state, flag::COLLISION_FULL_UP) {
                     let at = (chunk.x * 16 + x as i32, chunk.z * 16 + z as i32);
-                    return Some((at.0, VERTICAL.min_y + y as i32 + 1, at.1));
+                    let min_y = Dimension::OVERWORLD.vert.min_y;
+                    return Some((at.0, min_y + y as i32 + 1, at.1));
                 }
             }
         }

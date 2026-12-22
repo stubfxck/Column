@@ -205,6 +205,41 @@ pub mod play {
         w.into_vec()
     }
 
+    /// Смена мира. `keep`: 1 атрибуты, 2 данные сущности.
+    pub fn respawn(spawn: &SpawnInfo, keep: u8) -> Vec<u8> {
+        let mut w = Writer::packet(id::RESPAWN);
+        spawn_info(&mut w, spawn);
+        w.u8(keep);
+        w.into_vec()
+    }
+
+    /// Все ячейки окна сразу: номер предмета и количество. Курсор пуст.
+    pub fn container_set_content(container: i32, items: &[Option<(i32, i32)>]) -> Vec<u8> {
+        let mut w = Writer::packet(id::CONTAINER_SET_CONTENT);
+        w.varint(container);
+        w.varint(0);
+        w.varint(items.len() as i32);
+        for &item in items {
+            item_stack(&mut w, item);
+        }
+        item_stack(&mut w, None);
+        w.into_vec()
+    }
+
+    /// `ItemStack` без компонентов сверх обычных.
+    fn item_stack(w: &mut Writer, item: Option<(i32, i32)>) {
+        match item {
+            Some((item, count)) => {
+                w.varint(count);
+                w.varint(item);
+                // Компонентов не добавлено и не убрано.
+                w.varint(0);
+                w.varint(0);
+            }
+            None => w.varint(0),
+        }
+    }
+
     pub fn change_difficulty(difficulty: i32, locked: bool) -> Vec<u8> {
         let mut w = Writer::packet(id::CHANGE_DIFFICULTY);
         w.varint(difficulty);
@@ -640,16 +675,7 @@ pub mod play {
         for (i, &(slot, item)) in slots.iter().enumerate() {
             let more = if i + 1 < slots.len() { 0x80 } else { 0 };
             w.u8(slot | more);
-            match item {
-                Some((item, count)) => {
-                    w.varint(count);
-                    w.varint(item);
-                    // Компонентов не добавлено и не убрано.
-                    w.varint(0);
-                    w.varint(0);
-                }
-                None => w.varint(0),
-            }
+            item_stack(&mut w, item);
         }
         w.into_vec()
     }

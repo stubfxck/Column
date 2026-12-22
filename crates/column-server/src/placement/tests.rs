@@ -8,19 +8,23 @@ use std::collections::{BTreeMap, HashMap};
 
 use column_worldgen::blocks::StateId;
 use column_worldgen::data::DataDir;
+use column_worldgen::dimension::Dimension;
 use column_worldgen::features::FRandom;
 use column_worldgen::features::growth::{self, Trees};
-use column_worldgen::features::level::{BlockData, BlockView, ChunkData, FeatureLevel, Live};
+use column_worldgen::features::level::{
+    BlockData, BlockView, ChunkData, FeatureLevel, Heightmap, Live,
+};
 use column_worldgen::features::providers::Vertical;
 use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::fluid::{self, Fluid};
 use column_worldgen::random::{LegacyRandom, Random, XoroshiroRandom};
 
 use super::{
-    Bucket, Click, Eyes, Falling, Pos, Poured, Ticked, at, block_items, bone_meal, dig, fluid_tick,
-    grow_tree, ignite, post_process, precipitation, random_tick, shape_rules, tick, use_bucket,
-    use_on,
+    Bucket, Click, Eyes, Falling, NORTH, Pos, Poured, Ticked, at, block_items, bone_meal, dig,
+    fluid_tick, grow_tree, ignite, post_process, precipitation, random_tick, shape_rules, tick,
+    use_bucket, use_on,
 };
+use super::{build_portal, destroy, find_spot, rectangle, relative, update};
 
 const Y: i32 = 64;
 /// Сколько падающих блоков дописывает оракул в конец палитры.
@@ -45,6 +49,8 @@ struct Patch<'a> {
     biome: String,
     /// Идет ли дождь.
     rain: bool,
+    /// Высота и свойства Нижнего мира.
+    nether: bool,
 }
 
 impl BlockView for Patch<'_> {
@@ -59,8 +65,17 @@ impl BlockView for Patch<'_> {
             .unwrap_or(self.data.air)
     }
 
+    fn dimension(&self) -> &'static Dimension {
+        if self.nether {
+            &Dimension::NETHER
+        } else {
+            &Dimension::OVERWORLD
+        }
+    }
+
     fn set(&mut self, x: i32, y: i32, z: i32, state: StateId) -> bool {
-        if !(-64..320).contains(&y) {
+        let vert = self.dimension().vert;
+        if !(vert.min_y..vert.min_y + vert.height).contains(&y) {
             return false;
         }
         self.blocks.insert((x, y, z), state);
@@ -347,6 +362,7 @@ fn clicks_match_vanilla() {
             spreads: true,
             biome: String::new(),
             rain: false,
+            nether: false,
         };
         let click = Click {
             pos,
@@ -436,6 +452,7 @@ fn block_ticks_match_vanilla() {
             spreads: true,
             biome: String::new(),
             rain: false,
+            nether: false,
         };
         let block = data.reg.block_index_of(start[&pos]);
         tick(
@@ -487,6 +504,7 @@ fn random_ticks_match_vanilla() {
             spreads: true,
             biome: String::new(),
             rain: false,
+            nether: false,
         };
         random_tick(&data, &mut view, pos, &mut LegacyRandom::new(seed));
         checked += 1;
@@ -534,6 +552,7 @@ fn bone_meal_matches_vanilla() {
             spreads: true,
             biome: String::new(),
             rain: false,
+            nether: false,
         };
         let fed = bone_meal(&data, &mut view, pos, &mut LegacyRandom::new(seed));
         checked += 1;
@@ -585,6 +604,7 @@ fn fire_matches_vanilla() {
             spreads: spreads == 1,
             biome: biome.to_string(),
             rain: rain == 1,
+            nether: false,
         };
         let mut random = LegacyRandom::new(i64::from(case));
         let state = start.get(&pos).copied().unwrap_or(data.air);
@@ -605,10 +625,17 @@ fn fire_matches_vanilla() {
                     biome: view.biome.clone(),
                     ..view
                 };
-                if ignite(&data, &mut trial, pos, face, &mut LegacyRandom::new(0)) {
+                if ignite(
+                    &data,
+                    &mut trial,
+                    pos,
+                    face,
+                    NORTH,
+                    &mut LegacyRandom::new(0),
+                ) {
                     random.next_float();
                 }
-                ignite(&data, &mut view, pos, face, &mut random);
+                ignite(&data, &mut view, pos, face, NORTH, &mut random);
             }
         }
         checked += 1;
@@ -653,6 +680,7 @@ fn weather_matches_vanilla() {
             spreads: true,
             biome: biome.to_string(),
             rain: rain == 1,
+            nether: false,
         };
         let mut random = LegacyRandom::new(i64::from(case));
         if kind == 0 {
@@ -706,6 +734,7 @@ fn falling_blocks_match_vanilla() {
             spreads: true,
             biome: String::new(),
             rain: false,
+            nether: false,
         };
         let block = data.reg.block_index_of(start[&pos]);
         let mut random = LegacyRandom::new(seed);
@@ -804,6 +833,7 @@ fn check_cells(
             spreads: true,
             biome: String::new(),
             rain: false,
+            nether: false,
         };
         act(&data, &mut view, pos, &mut LegacyRandom::new(case));
         checked += 1;
@@ -859,6 +889,7 @@ fn buckets_match_vanilla() {
             spreads: true,
             biome: String::new(),
             rain: false,
+            nether: false,
         };
         let mut random = LegacyRandom::new(case as i64);
         let got = match use_bucket(&data, &mut view, bucket, &eyes, &mut random) {
@@ -895,6 +926,7 @@ fn creaking_heart_wakes_at_night() {
             spreads: true,
             biome: String::new(),
             rain: false,
+            nether: false,
         };
         let block = data.reg.block_index_of(heart);
         tick(
@@ -1012,4 +1044,250 @@ fn trees_grow_like_vanilla() {
         failures.len(),
         failures[..failures.len().min(12)].join("\n")
     );
+}
+
+/// Рельеф для выходного портала (`ClickOracle.terrain`).
+fn terrain(
+    data: &BlockData,
+    random: &mut SplitMix,
+    floor: i32,
+    style: usize,
+) -> HashMap<Pos, StateId> {
+    let state = |name: &str| data.reg.default_state(name).unwrap();
+    let stone = state("minecraft:stone");
+    let water = state("minecraft:water");
+    let mut blocks = HashMap::new();
+    for z in -19..=19 {
+        for x in -19..=19 {
+            let roll = random.below(100);
+            let mut top = floor;
+            let mut ground = true;
+            match style {
+                0 => {
+                    if roll < 12 {
+                        top += random.below(3) as i32 - 1;
+                    }
+                }
+                1 => top += random.below(5) as i32 - 2,
+                2 => {
+                    ground = roll < 30;
+                    top += random.below(2) as i32;
+                }
+                4 => ground = roll < 3,
+                _ => top -= 1,
+            }
+            if ground {
+                for y in top - 3..=top {
+                    blocks.insert((x, y, z), stone);
+                }
+            }
+            if style == 3 && roll < 70 {
+                blocks.insert((x, top + 1, z), water);
+            }
+            let extra = random.below(200);
+            let above = top + 1;
+            let mut put = |y: i32, block: StateId| {
+                blocks.insert((x, y, z), block);
+            };
+            match extra {
+                0..6 => put(above, state("minecraft:short_grass")),
+                6..9 => {
+                    put(above, water);
+                    put(above + 1, water);
+                }
+                9 => put(above, state("minecraft:lava")),
+                10..16 => put(above + 1 + random.below(6) as i32, stone),
+                16..18 => put(
+                    above + random.below(3) as i32,
+                    state("minecraft:oak_leaves"),
+                ),
+                18..20 => put(above, state("minecraft:torch")),
+                20..22 => put(above, state("minecraft:smooth_stone_slab")),
+                22 => put(above + 2, state("minecraft:sand")),
+                23 => put(above, state("minecraft:fire")),
+                24..30 => {
+                    put(above + 7, stone);
+                    put(above + 8, stone);
+                }
+                _ => {}
+            }
+        }
+    }
+    blocks
+}
+
+/// Прямоугольник портала вокруг клетки и место игрока в нем: `ось x y z поза | клетки | угол и
+/// размеры | позиция и доли`.
+fn wrong_rectangle(f: &[i32], cells: &str, found: &str, place: &str) -> Option<String> {
+    let numbers =
+        |s: &str| -> Vec<i32> { s.split_whitespace().map(|v| v.parse().unwrap()).collect() };
+    let x_axis = f[2] == 1;
+    let inside: std::collections::HashSet<Pos> = numbers(cells)
+        .chunks(3)
+        .map(|c| (c[0], c[1], c[2]))
+        .collect();
+    let got = rectangle(|p| inside.contains(&p), (f[3], f[4], f[5]), x_axis);
+    let got_list = [
+        got.corner.0,
+        got.corner.1,
+        got.corner.2,
+        got.width,
+        got.height,
+    ];
+    let expected = numbers(found);
+    if got_list[..] != expected[..] {
+        return Some(format!(
+            "  прямоугольник ванили {expected:?}, сервера {got_list:?}"
+        ));
+    }
+    let place: Vec<f64> = place
+        .split_whitespace()
+        .map(|v| v.parse().unwrap())
+        .collect();
+    // размеры игрока в ванили одинарной точности
+    let body = if f[6] == 0 { 1.8f32 } else { 1.5 };
+    let size = (f64::from(0.6f32), f64::from(body));
+    let offset = relative(got, x_axis, [place[0], place[1], place[2]], size);
+    let close = offset
+        .iter()
+        .zip(&place[3..])
+        .all(|(a, b)| (a - b).abs() < 1e-9);
+    (!close).then(|| format!("  место ванили {:?}, сервера {offset:?}", &place[3..]))
+}
+
+/// Рамка портала, огниво, поломка и постройка выходного портала.
+#[test]
+fn portals_match_vanilla() {
+    let Some((_, data)) = vanilla_data() else {
+        return;
+    };
+    let (_, lines) = golden(&data, "PORTALS", "portal.txt");
+    let filter = std::env::var("PORTAL_CASE").ok();
+    let (mut checked, mut floating, mut failures) = (0, 0, Vec::new());
+    for line in lines.lines() {
+        // `случай вид ... | клетки или угол | изменения | тики`
+        let parts: Vec<&str> = line.split(" |").collect();
+        let [head, cells, changes, ticks] = parts[..] else {
+            panic!("строка эталона: {line}");
+        };
+        let f: Vec<i32> = head.split(' ').map(|s| s.parse().unwrap()).collect();
+        let (case, kind) = (f[0], f[1]);
+        if filter.as_deref().is_some_and(|c| c != case.to_string()) {
+            continue;
+        }
+        if kind == 3 {
+            checked += 1;
+            if let Some(wrong) = wrong_rectangle(&f, cells, changes, ticks) {
+                failures.push(format!("случай {case}: вид 3\n{wrong}"));
+            }
+            continue;
+        }
+        let mut start = HashMap::new();
+        let mut nether = false;
+        if kind == 2 {
+            let mut shared = SplitMix(case as u64);
+            // те же броски, что у оракула перед рельефом
+            nether = shared.below(3) == 0;
+            let floor = if nether {
+                if shared.below(4) == 0 {
+                    112 + shared.below(16) as i32
+                } else {
+                    30 + shared.below(60) as i32
+                }
+            } else if shared.below(6) == 0 {
+                -61 + shared.below(6) as i32
+            } else if shared.below(8) == 0 {
+                300 + shared.below(18) as i32
+            } else {
+                55 + shared.below(30) as i32
+            };
+            let style = shared.below(5);
+            start = terrain(&data, &mut shared, floor, style);
+        } else {
+            overlay(&mut start, cells);
+        }
+        let mut view = Patch {
+            data: &data,
+            blocks: start.clone(),
+            ticks: Vec::new(),
+            day_time: 0,
+            light: Some(case as u64),
+            spreads: true,
+            biome: "minecraft:plains".to_string(),
+            rain: false,
+            nether,
+        };
+        let mut random = LegacyRandom::new(i64::from(case));
+        let wrong = match kind {
+            0 => {
+                let pos = (f[2], f[3], f[4]);
+                let face = DIRECTIONS[f[5] as usize];
+                let facing = DIRECTIONS[f[6] as usize];
+                // ваниль тратит число на высоту звука, только если поджигает
+                let mut trial = Patch {
+                    blocks: start.clone(),
+                    ticks: Vec::new(),
+                    biome: view.biome.clone(),
+                    ..view
+                };
+                if ignite(
+                    &data,
+                    &mut trial,
+                    pos,
+                    face,
+                    facing,
+                    &mut LegacyRandom::new(0),
+                ) {
+                    random.next_float();
+                }
+                ignite(&data, &mut view, pos, face, facing, &mut random);
+                None
+            }
+            1 => {
+                let pos = (f[2], f[3], f[4]);
+                if f[5] < 0 {
+                    destroy(&data, &mut view, pos, &mut random);
+                } else {
+                    update::replace(&data, &mut view, pos, f[5] as StateId, &mut random);
+                }
+                None
+            }
+            _ => {
+                let origin = (f[2], f[3], f[4]);
+                let x_axis = f[5] == 1;
+                let vert = view.dimension().vert;
+                let height = |x: i32, z: i32| {
+                    (vert.min_y..vert.min_y + vert.height)
+                        .rev()
+                        .find(|&y| Heightmap::MotionBlocking.matches(view.get(x, y, z), &data))
+                        .map_or(vert.min_y, |y| y + 1)
+                };
+                let spot = find_spot(
+                    &data,
+                    view.dimension(),
+                    |p| at(&view, p),
+                    height,
+                    origin,
+                    x_axis,
+                );
+                let corner: Vec<i32> = cells
+                    .split_whitespace()
+                    .map(|s| s.parse().unwrap())
+                    .collect();
+                let got = spot.map(|s| vec![s.corner.0, s.corner.1, s.corner.2]);
+                let expected = (!corner.is_empty()).then_some(corner);
+                floating += usize::from(spot.is_some_and(|s| s.floating));
+                if let Some(spot) = spot {
+                    build_portal(&data, &mut view, spot, &mut random);
+                }
+                (got != expected).then(|| format!("  угол ванили {expected:?}, сервера {got:?}"))
+            }
+        };
+        checked += 1;
+        if let Some(wrong) = wrong.or_else(|| difference(&data, &start, &view, changes, ticks)) {
+            failures.push(format!("случай {case}: вид {kind}\n{wrong}"));
+        }
+    }
+    eprintln!("порталов в пустоте: {floating}");
+    report(checked, &failures);
 }

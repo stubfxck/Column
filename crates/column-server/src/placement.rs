@@ -10,7 +10,9 @@ mod bucket;
 mod falling;
 mod fire;
 mod fluid;
+mod forcer;
 mod grow;
+mod portal;
 mod random_tick;
 mod ray;
 mod state;
@@ -33,7 +35,12 @@ pub use bucket::{Bucket, Eyes, Poured, use_bucket};
 pub use falling::Falling;
 pub use fire::{ignite, is_fire};
 pub use fluid::fluid_tick;
+pub use forcer::{
+    Rectangle, arrival, build as build_portal, find_spot, other_side, portal_x_axis, rectangle,
+    relative, search_radius,
+};
 pub use grow::{grow_tree, shape_rules};
+pub use portal::is_portal;
 pub use random_tick::{Effect, bone_meal, random_tick};
 use state::state_for;
 pub use tick::{Ticked, post_process, tick};
@@ -85,10 +92,15 @@ struct Context {
     pub sneaking: bool,
 }
 
+/// `getHorizontalDirection`: сторона света, куда повернут взгляд.
+pub fn horizontal(yaw: f32) -> Pos {
+    HORIZONTAL[(floor(f64::from(yaw) / 90.0 + 0.5) & 3) as usize]
+}
+
 impl Context {
     /// `getHorizontalDirection`.
     fn horizontal(&self) -> Pos {
-        HORIZONTAL[(floor(f64::from(self.yaw) / 90.0 + 0.5) & 3) as usize]
+        horizontal(self.yaw)
     }
 
     /// `Direction.orderedByNearest`: шесть направлений по близости к взгляду.

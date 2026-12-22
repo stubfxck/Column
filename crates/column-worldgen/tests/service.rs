@@ -77,6 +77,7 @@ impl Fixture {
             vert: VERT,
             seed: SEED,
             sea_level: 63,
+            dimension: &column_worldgen::dimension::Dimension::OVERWORLD,
             structures: Some((&self.structures, &self.data)),
             timing: Default::default(),
         }

@@ -18,6 +18,7 @@ use crate::blocks::{BlockRegistry, StateId};
 use crate::collision::Collision;
 use crate::data::{DataDir, Result};
 use crate::day::{DayCycle, Daytime};
+use crate::dimension::Dimension;
 use crate::light::ChunkLight;
 use crate::noise_chunk::{AnyRandom, Factory};
 use crate::ticks::{self, SavedTick};
@@ -715,6 +716,10 @@ pub trait BlockView {
     fn sea_level(&self) -> i32 {
         63
     }
+    /// Измерение, в котором идут правила.
+    fn dimension(&self) -> &'static Dimension {
+        &Dimension::OVERWORLD
+    }
     /// `Level.precipitationAt`: что падает прямо в клетку.
     fn precipitation_at(&self, x: i32, y: i32, z: i32) -> Precipitation {
         if !self.raining()
@@ -748,6 +753,10 @@ pub trait BlockView {
 impl BlockView for FeatureLevel<'_> {
     fn data(&self) -> &BlockData {
         self.data
+    }
+
+    fn dimension(&self) -> &'static Dimension {
+        self.dimension
     }
 
     fn get(&self, x: i32, y: i32, z: i32) -> StateId {
@@ -847,6 +856,8 @@ pub struct Live {
 /// Область генерации: чанки `centre +- radius`, все записывается через нее.
 pub struct FeatureLevel<'a> {
     pub data: &'a BlockData,
+    /// Измерение для правил блоков в живом мире.
+    pub dimension: &'static Dimension,
     pub vert: Vertical,
     pub seed: i64,
     pub sea_level: i32,
@@ -879,6 +890,7 @@ impl<'a> FeatureLevel<'a> {
     ) -> Self {
         Self {
             data,
+            dimension: &Dimension::OVERWORLD,
             vert,
             seed,
             sea_level,
@@ -908,6 +920,7 @@ impl<'a> FeatureLevel<'a> {
     ) -> Self {
         Self {
             data,
+            dimension: &Dimension::OVERWORLD,
             vert,
             seed: 0,
             sea_level: 63,

@@ -1,11 +1,12 @@
 //! Жидкости: растекание по тику (`FlowingFluid`, `LavaFluid`), ответ блоков воды и лавы на
 //! соседей (`LiquidBlock`) и губка (`SpongeBlock`). Порядок обхода сторон и записей тот же, что у
-//! ванили. Лава ведет себя как в Верхнем мире: Нижнего мира на сервере еще нет.
+//! ванили.
 
 use std::collections::{HashSet, VecDeque};
 
 use column_worldgen::blocks::StateId;
 use column_worldgen::collision::covered;
+use column_worldgen::dimension::Dimension;
 use column_worldgen::features::level::{BlockData, BlockView, flag};
 use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::fluid::{self, Fluid};
@@ -29,13 +30,18 @@ const FIZZ: i32 = 1501;
 /// Стока не найдено.
 const FAR: u32 = 1000;
 
-fn tick_delay(lava: bool) -> i32 {
-    if lava { 30 } else { 5 }
+fn tick_delay(dimension: &Dimension, lava: bool) -> i32 {
+    match (lava, dimension.fast_lava) {
+        (false, _) => 5,
+        (true, false) => 30,
+        (true, true) => 10,
+    }
 }
 
 /// Тик неподвижной воды: им залитый блок отвечает на изменения рядом.
 pub(super) fn schedule_water(view: &mut impl BlockView, pos: Pos) {
-    view.schedule_fluid_tick(pos.0, pos.1, pos.2, fluid::WATER, tick_delay(false));
+    let delay = tick_delay(view.dimension(), false);
+    view.schedule_fluid_tick(pos.0, pos.1, pos.2, fluid::WATER, delay);
 }
 
 /// `LiquidBlock.updateShape`: тик растекания, когда источник тут или у соседа.
@@ -49,7 +55,8 @@ pub(super) fn source_updated(
     if let Some(fluid) = Fluid::of(data, state)
         && (fluid.source || data.has(neighbour, flag::SOURCE))
     {
-        view.schedule_fluid_tick(pos.0, pos.1, pos.2, fluid.kind(), tick_delay(fluid.lava));
+        let delay = tick_delay(view.dimension(), fluid.lava);
+        view.schedule_fluid_tick(pos.0, pos.1, pos.2, fluid.kind(), delay);
     }
 }
 
@@ -96,12 +103,20 @@ impl<V: BlockView, R: Random> Flow<'_, V, R> {
     }
 
     fn drop_off(&self) -> u8 {
-        if self.lava { 2 } else { 1 }
+        if self.lava && !self.view.dimension().fast_lava {
+            2
+        } else {
+            1
+        }
     }
 
     /// Дальше стольких шагов сток не ищется (`getSlopeFindDistance`).
     fn slope_find(&self) -> u32 {
-        if self.lava { 2 } else { 4 }
+        if self.lava && !self.view.dimension().fast_lava {
+            2
+        } else {
+            4
+        }
     }
 
     /// `FlowingFluid.tick`.
@@ -134,7 +149,7 @@ impl<V: BlockView, R: Random> Flow<'_, V, R> {
 
     /// `getSpreadDelay`: прибывающая лава чаще всего ждет вчетверо дольше.
     fn spread_delay(&mut self, pos: Pos, old: Fluid, new: Option<Fluid>) -> i32 {
-        let delay = tick_delay(self.lava);
+        let delay = tick_delay(self.view.dimension(), self.lava);
         let rising = self.lava
             && new.is_some_and(|new| !old.falling && !new.falling && new.amount > old.amount)
             && self.same(self.state(offset(pos, UP))).is_none();
@@ -442,7 +457,8 @@ pub(super) fn liquid_changed(
         return;
     };
     if !fluid.lava || settle(data, view, pos, random) {
-        view.schedule_fluid_tick(pos.0, pos.1, pos.2, fluid.kind(), tick_delay(fluid.lava));
+        let delay = tick_delay(view.dimension(), fluid.lava);
+        view.schedule_fluid_tick(pos.0, pos.1, pos.2, fluid.kind(), delay);
     }
     if is_water_source(data, state) && column_below(data, at(view, offset(pos, DOWN))).is_some() {
         schedule(data, view, state, pos, 20);

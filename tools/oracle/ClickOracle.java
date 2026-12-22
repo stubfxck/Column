@@ -200,6 +200,8 @@ final class ClickOracle {
       boolean random;
       /** Режим роста деревьев: ульям нужна блок-сущность. */
       boolean growing;
+      /** Порталам: высота измерения Нижнего мира. */
+      boolean nether;
       long lightCase;
       int skyDarken;
       net.minecraft.world.attribute.EnvironmentAttributeSystem attributes;
@@ -380,12 +382,12 @@ final class ClickOracle {
 
       @Override
       public int getMinY() {
-         return -64;
+         return nether ? 0 : -64;
       }
 
       @Override
       public int getHeight() {
-         return 384;
+         return nether ? 256 : 384;
       }
 
       @Override
@@ -629,10 +631,14 @@ final class ClickOracle {
 
    /** Пустые очереди тиков для четырех чанков вокруг начала координат. */
    static <T> List<LevelChunkTicks<T>> setTicks(net.minecraft.server.level.ServerLevel level, String name) {
+      return setTicks(level, name, -1, 0);
+   }
+
+   static <T> List<LevelChunkTicks<T>> setTicks(net.minecraft.server.level.ServerLevel level, String name, int from, int to) {
       LevelTicks<T> ticks = new LevelTicks<>(pos -> true);
       List<LevelChunkTicks<T>> queues = new ArrayList<>();
-      for (int cx = -1; cx <= 0; cx++) {
-         for (int cz = -1; cz <= 0; cz++) {
+      for (int cx = from; cx <= to; cx++) {
+         for (int cz = from; cz <= to; cz++) {
             LevelChunkTicks<T> queue = new LevelChunkTicks<>();
             ticks.addContainer(new ChunkPos(cx, cz), queue);
             queues.add(queue);
@@ -778,6 +784,263 @@ final class ClickOracle {
     * Смытое водой и впитанное губкой не роняет вещей: таблиц добычи у подменного мира нет. Вода
     * смывает и то, чего не было в палитре: например камень, в который только что застыла лава.
     */
+   /** Порталы: щелчки огнивом по рамке, поломка открытого портала, постройка выхода и поиск рамки. */
+   static void runPortal(Path file, int cases, int terrains) throws IOException {
+      OracleWorld.boot();
+      noDrops();
+      MockLevel level = allocate(MockLevel.class);
+      defaults(level);
+      // порталу от измерения нужны название и высота для построек
+      var overworld = new net.minecraft.world.level.dimension.DimensionType(false, true, false, false, 1.0, -64, 384, 384,
+         BuiltInRegistries.BLOCK.getOrThrow(net.minecraft.tags.BlockTags.INFINIBURN_OVERWORLD), 0.0F, null, null, null, null,
+         null, java.util.Optional.empty());
+      var nether = new net.minecraft.world.level.dimension.DimensionType(false, false, true, false, 8.0, 0, 256, 128,
+         BuiltInRegistries.BLOCK.getOrThrow(net.minecraft.tags.BlockTags.INFINIBURN_NETHER), 0.1F, null, null, null, null,
+         null, java.util.Optional.empty());
+      level.biome = biome(biomes(), "plains");
+      MockPlayer player = allocate(MockPlayer.class);
+      var abilities = new net.minecraft.world.entity.player.Abilities();
+      abilities.instabuild = true;
+      setFinal(Player.class, player, "abilities", abilities);
+      setField(player, "position", new Vec3(64.5, Y, 64.5));
+      setField(player, "blockPosition", new BlockPos(64, Y, 64));
+      StringBuilder out = new StringBuilder("palette\n");
+      Map<String, Integer> errors = new TreeMap<>();
+      for (int n = 0; n < cases + terrains; n++) {
+         SplitMix random = new SplitMix(n);
+         int kind = n < cases ? n % 2 : 2;
+         boolean inNether = kind == 2 && random.below(3) == 0;
+         level.nether = inNether;
+         level.dimension = inNether ? nether : overworld;
+         setFinal(net.minecraft.world.level.Level.class, level, "dimension",
+            inNether ? net.minecraft.world.level.Level.NETHER : net.minecraft.world.level.Level.OVERWORLD);
+         // в Нижнем мире лава быстрая: это атрибут измерения
+         level.attributes = net.minecraft.world.attribute.EnvironmentAttributeSystem.builder()
+            .addConstantLayer(net.minecraft.world.attribute.EnvironmentAttributes.FAST_LAVA, base -> inNether)
+            .build();
+         level.queues = setTicks(level, "blockTicks", -2, 1);
+         level.fluidQueues = setTicks(level, "fluidTicks", -2, 1);
+         level.mockRandom = RandomSource.create(n);
+         level.lightCase = n;
+         try {
+            if (kind == 2) {
+               int floor;
+               if (inNether) floor = random.below(4) == 0 ? 112 + random.below(16) : 30 + random.below(60);
+               else if (random.below(6) == 0) floor = -61 + random.below(6);
+               else floor = random.below(8) == 0 ? 300 + random.below(18) : 55 + random.below(30);
+               int style = random.below(5);
+               level.blocks = terrain(random, floor, style);
+               Map<BlockPos, BlockState> before = new HashMap<>(level.blocks);
+               BlockPos origin = new BlockPos(random.below(7) - 3, floor + random.below(13) - 4, random.below(7) - 3);
+               boolean xAxis = random.below(2) == 0;
+               var made = new net.minecraft.world.level.portal.PortalForcer(level)
+                  .createPortal(origin, xAxis ? Direction.Axis.X : Direction.Axis.Z);
+               out.append(n).append(" 2 ").append(origin.getX()).append(' ').append(origin.getY()).append(' ')
+                  .append(origin.getZ()).append(' ').append(xAxis ? 1 : 0).append(' ').append(inNether ? 1 : 0).append(" |");
+               if (made.isPresent()) {
+                  BlockPos corner = made.get().minCorner;
+                  out.append(' ').append(corner.getX()).append(' ').append(corner.getY()).append(' ').append(corner.getZ());
+               }
+               out.append(" |");
+               changes(out, level.blocks, before);
+               ticks(out, level);
+               continue;
+            }
+            portalFrame(out, random, level, player, n, kind);
+         } catch (RuntimeException e) {
+            fail(errors, e);
+         }
+      }
+      for (int n = cases + terrains; n < cases + terrains + cases; n++) {
+         portalRectangle(out, new SplitMix(n), n);
+      }
+      errors.forEach((what, count) -> System.out.println("не выполнено " + count + ": " + what));
+      Files.createDirectories(file.getParent());
+      Files.writeString(file, out.toString());
+   }
+
+   /**
+    * Вид 3: наибольший прямоугольник из клеток в плоскости портала и место игрока в нем
+    * (`BlockUtil.getLargestRectangleAround`, `PortalShape.getRelativePosition`).
+    */
+   static void portalRectangle(StringBuilder out, SplitMix random, int n) {
+      boolean xAxis = random.below(2) == 0;
+      int width = random.below(10) == 0 ? 20 + random.below(6) : 1 + random.below(7);
+      int height = random.below(10) == 0 ? 20 + random.below(6) : 1 + random.below(7);
+      int density = 60 + random.below(41);
+      var cells = new java.util.LinkedHashSet<BlockPos>();
+      for (int v = 0; v < height; v++) {
+         for (int u = 0; u < width; u++) {
+            if (random.below(100) < density) cells.add(framed(xAxis, u, v, 0));
+         }
+      }
+      BlockPos center = framed(xAxis, random.below(width), random.below(height), 0);
+      cells.add(center);
+      Direction.Axis axis = xAxis ? Direction.Axis.X : Direction.Axis.Z;
+      var found = net.minecraft.util.BlockUtil.getLargestRectangleAround(center, axis, 21, Direction.Axis.Y, 21, cells::contains);
+      // координаты и размеры игрока в тысячных долях блока
+      int[] at = {random.below(6000) - 2000, random.below(6000) - 1000, random.below(3000) - 1000};
+      BlockPos corner = found.minCorner;
+      Vec3 position = new Vec3(
+         (xAxis ? corner.getX() * 1000 + at[0] : corner.getX() * 1000 + at[2]) / 1000.0,
+         (corner.getY() * 1000 + at[1]) / 1000.0,
+         (xAxis ? corner.getZ() * 1000 + at[2] : corner.getZ() * 1000 + at[0]) / 1000.0);
+      float body = random.below(2) == 0 ? 1.8F : 1.5F;
+      Vec3 relative = net.minecraft.world.level.portal.PortalShape.getRelativePosition(
+         found, axis, position, net.minecraft.world.entity.EntityDimensions.scalable(0.6F, body));
+      out.append(n).append(" 3 ").append(xAxis ? 1 : 0).append(' ').append(center.getX()).append(' ').append(center.getY())
+         .append(' ').append(center.getZ()).append(' ').append(body == 1.8F ? 0 : 1).append(" |");
+      for (BlockPos p : cells) out.append(' ').append(p.getX()).append(' ').append(p.getY()).append(' ').append(p.getZ());
+      out.append(" |").append(' ').append(corner.getX()).append(' ').append(corner.getY()).append(' ').append(corner.getZ())
+         .append(' ').append(found.axis1Size).append(' ').append(found.axis2Size)
+         .append(" |").append(' ').append(position.x).append(' ').append(position.y).append(' ').append(position.z)
+         .append(' ').append(relative.x).append(' ').append(relative.y).append(' ').append(relative.z).append('\n');
+   }
+
+   /** Рамка с дырами и помехами, затем огниво (вид 0) или поломка клетки открытого портала (вид 1). */
+   static void portalFrame(StringBuilder out, SplitMix random, MockLevel level, MockPlayer player, int n, int kind) {
+      boolean xAxis = random.below(2) == 0;
+      int width = random.below(8) == 0 ? 19 + random.below(4) : 1 + random.below(5);
+      int height = random.below(8) == 0 ? 19 + random.below(4) : 2 + random.below(4);
+      if (width > 4 && height > 5) height = 2 + random.below(4);
+      BlockState obsidian = Blocks.OBSIDIAN.defaultBlockState();
+      BlockState portal = Blocks.NETHER_PORTAL.defaultBlockState()
+         .setValue(net.minecraft.world.level.block.NetherPortalBlock.AXIS, xAxis ? Direction.Axis.X : Direction.Axis.Z);
+      level.blocks = new HashMap<>();
+      // у части рамок выбиты блоки, у части внутри что-то лежит
+      boolean damaged = random.below(4) == 0;
+      boolean cluttered = random.below(5) == 0;
+      for (int v = -1; v <= height; v++) {
+         for (int u = -1; u <= width; u++) {
+            boolean sideU = u == -1 || u == width;
+            boolean sideV = v == -1 || v == height;
+            BlockPos p = framed(xAxis, u, v, 0);
+            BlockState state = null;
+            if (sideU || sideV) {
+               if (sideU && sideV && random.below(2) == 0) continue;
+               int roll = damaged ? random.below(12) : 2;
+               if (roll != 0) state = roll == 1 ? Blocks.STONE.defaultBlockState() : obsidian;
+            } else if (kind == 1) {
+               if (random.below(60) != 0) state = portal;
+            } else if (cluttered) {
+               int roll = random.below(20);
+               if (roll == 0) state = Blocks.FIRE.defaultBlockState();
+               else if (roll == 1) state = portal;
+               else if (roll == 2) state = Blocks.STONE.defaultBlockState();
+               else if (roll == 3) state = Blocks.SHORT_GRASS.defaultBlockState();
+               else if (roll == 4) state = Blocks.WATER.defaultBlockState();
+            }
+            if (state != null) level.blocks.put(p, state);
+         }
+      }
+      for (int i = 0; i < 6; i++) {
+         BlockPos p = framed(xAxis, random.below(width + 4) - 2, random.below(height + 4) - 2, random.below(3) - 1);
+         BlockState state = random.below(3) == 0 ? Blocks.STONE.defaultBlockState() : obsidian;
+         // внутрь рамки помехи не кладутся
+         int u = xAxis ? p.getX() : p.getZ(), v = p.getY() - Y, w = xAxis ? p.getZ() : p.getX();
+         if (w == 0 && u >= 0 && u < width && v >= 0 && v < height) continue;
+         level.blocks.putIfAbsent(p, state);
+      }
+      Map<BlockPos, BlockState> before = new HashMap<>(level.blocks);
+      out.append(n).append(' ').append(kind);
+      if (kind == 0) {
+         BlockPos target = framed(xAxis, random.below(width), random.below(3) == 0 ? random.below(height) : 0, 0);
+         if (random.below(8) == 0) target = target.relative(Direction.from3DDataValue(random.below(6)));
+         int face = random.below(6);
+         BlockPos clicked = target.relative(Direction.from3DDataValue(face).getOpposite());
+         setRotation(player, "yRot", random.below(3600) / 10.0F - 180.0F);
+         player.stack = new ItemStack(Items.FLINT_AND_STEEL);
+         setField(player, "level", level);
+         var hit = new BlockHitResult(Vec3.atCenterOf(clicked), Direction.from3DDataValue(face), clicked, false);
+         Items.FLINT_AND_STEEL.useOn(new net.minecraft.world.item.context.UseOnContext(
+            level, player, InteractionHand.MAIN_HAND, player.stack, hit) {
+         });
+         out.append(' ').append(clicked.getX()).append(' ').append(clicked.getY()).append(' ').append(clicked.getZ())
+            .append(' ').append(face).append(' ').append(player.getDirection().get3DDataValue());
+      } else {
+         BlockPos target = framed(xAxis, random.below(width + 2) - 1, random.below(height + 2) - 1,
+            random.below(6) == 0 ? random.below(3) - 1 : 0);
+         int action = random.below(6);
+         BlockState state = switch (action) {
+            case 2 -> Blocks.STONE.defaultBlockState();
+            case 3 -> obsidian;
+            case 4 -> Blocks.WATER.defaultBlockState();
+            case 5 -> portal.setValue(net.minecraft.world.level.block.NetherPortalBlock.AXIS,
+               xAxis ? Direction.Axis.Z : Direction.Axis.X);
+            default -> null;
+         };
+         if (state == null) level.destroyBlock(target, false);
+         else level.setBlock(target, state, 3);
+         out.append(' ').append(target.getX()).append(' ').append(target.getY()).append(' ').append(target.getZ())
+            .append(' ').append(state == null ? -1 : Block.BLOCK_STATE_REGISTRY.getId(state));
+      }
+      out.append(" |");
+      changes(out, before, new HashMap<>());
+      out.append(" |");
+      changes(out, level.blocks, before);
+      ticks(out, level);
+   }
+
+   /** Клетка рамки: вдоль портала, вверх и поперек него. */
+   static BlockPos framed(boolean xAxis, int u, int v, int w) {
+      return new BlockPos(xAxis ? u : w, Y + v, xAxis ? w : u);
+   }
+
+   /** Рельеф для выходного портала; тот же строит тест сервера. */
+   static Map<BlockPos, BlockState> terrain(SplitMix random, int floor, int style) {
+      Map<BlockPos, BlockState> blocks = new HashMap<>();
+      BlockState stone = Blocks.STONE.defaultBlockState();
+      for (int z = -19; z <= 19; z++) {
+         for (int x = -19; x <= 19; x++) {
+            int roll = random.below(100);
+            int top = floor;
+            boolean ground = true;
+            if (style == 0) {
+               if (roll < 12) top += random.below(3) - 1;
+            } else if (style == 1) {
+               top += random.below(5) - 2;
+            } else if (style == 2) {
+               ground = roll < 30;
+               top += random.below(2);
+            } else if (style == 4) {
+               ground = roll < 3;
+            } else {
+               top -= 1;
+            }
+            if (ground) {
+               for (int y = top - 3; y <= top; y++) blocks.put(new BlockPos(x, y, z), stone);
+            }
+            if (style == 3 && roll < 70) blocks.put(new BlockPos(x, top + 1, z), Blocks.WATER.defaultBlockState());
+            int extra = random.below(200);
+            BlockPos above = new BlockPos(x, top + 1, z);
+            if (extra < 6) {
+               blocks.put(above, Blocks.SHORT_GRASS.defaultBlockState());
+            } else if (extra < 9) {
+               blocks.put(above, Blocks.WATER.defaultBlockState());
+               blocks.put(above.above(), Blocks.WATER.defaultBlockState());
+            } else if (extra < 10) {
+               blocks.put(above, Blocks.LAVA.defaultBlockState());
+            } else if (extra < 16) {
+               blocks.put(above.above(1 + random.below(6)), stone);
+            } else if (extra < 18) {
+               blocks.put(above.above(random.below(3)), Blocks.OAK_LEAVES.defaultBlockState());
+            } else if (extra < 20) {
+               blocks.put(above, Blocks.TORCH.defaultBlockState());
+            } else if (extra < 22) {
+               blocks.put(above, Blocks.SMOOTH_STONE_SLAB.defaultBlockState());
+            } else if (extra < 23) {
+               blocks.put(above.above(2), Blocks.SAND.defaultBlockState());
+            } else if (extra < 24) {
+               blocks.put(above, Blocks.FIRE.defaultBlockState());
+            } else if (extra < 30) {
+               blocks.put(above.above(7), stone);
+               blocks.put(above.above(8), stone);
+            }
+         }
+      }
+      return blocks;
+   }
+
    static void noDrops() {
       for (Block block : BuiltInRegistries.BLOCK) {
          setFinal(BlockBehaviour.class, block, "drops", java.util.Optional.empty());

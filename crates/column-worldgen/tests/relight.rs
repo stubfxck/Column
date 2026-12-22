@@ -135,6 +135,7 @@ fn updated_light_equals_recomputed() {
             let blocks: [&[StateId]; 9] =
                 std::array::from_fn(|i| world[(1 + i / 3) * SIDE + 1 + i % 3].as_slice());
             let mut window = Window {
+                sky: true,
                 blocks,
                 light: std::array::from_fn(|i| light[i].clone()),
             };

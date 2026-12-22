@@ -108,6 +108,10 @@ fn pour(
     if !(data.is_air_state(state) || fits && !sneaking) {
         return None;
     }
+    // в Нижнем мире вода сразу испаряется, ведро при этом пустеет
+    if bucket == Bucket::Water && view.dimension().water_evaporates {
+        return Some(true);
+    }
     if bucket == Bucket::Water && fluid::is_container(data, state) {
         if accepts(data, state, bucket) && get(data, state, "waterlogged") == Some("false") {
             let mut wet = set(data, state, "waterlogged", "true");

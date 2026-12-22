@@ -7,7 +7,7 @@ use crate::random::Random;
 use crate::surface::resolve_anchor;
 
 /// Мир по вертикали: нужен якорям высоты (`WorldGenerationContext`).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Vertical {
     pub min_y: i32,
     pub height: i32,

@@ -1,6 +1,7 @@
 //! Клиент-бот проходит весь путь настоящего клиента по сети: статус, вход, настройка, чанки,
 //! движение, чат, постройка и копание на глазах у второго игрока, кактус без песка рассыпается
-//! тиками. После перезапуска сервер отдает тот же мир с диска, вместе с изменениями.
+//! тиками. После перезапуска сервер отдает тот же мир с диска, вместе с изменениями. Отдельный бот
+//! ходит через портал в Нижний мир и обратно.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufReader, Write};
@@ -202,13 +203,13 @@ fn parse_chunk(body: &[u8]) -> (i32, i32) {
     let mut sections = Reader::new(r.take(len).unwrap());
     let mut blocks = 0;
     let mut biomes = Vec::new();
-    for _ in 0..24 {
+    // 24 секции в Верхнем мире, 16 в Нижнем
+    while sections.remaining() > 0 {
         blocks += i32::from(sections.i16().unwrap());
         sections.i16().unwrap();
         container(&mut sections, 4096, 8);
         biomes.extend(container(&mut sections, 64, 3));
     }
-    assert_eq!(sections.remaining(), 0);
     // Номер 0 это badlands: в мире с этим зерном у точки входа их нет.
     assert!(
         biomes.iter().any(|&b| b != 0),
@@ -260,6 +261,8 @@ struct World {
     /// Вещи в руках: (номер сущности, ячейка) и предмет.
     gear: BTreeMap<(i32, u8), Option<i32>>,
     swings: Vec<(i32, u8)>,
+    /// Измерение после последней смены мира.
+    dimension: String,
     /// Появившиеся падающие блоки: номер сущности, состояние блока и клетка, где начал падать.
     falling: Vec<(i32, i32, (i32, i32, i32))>,
 }
@@ -288,6 +291,15 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 let mut w = Writer::packet(ids::play_sb::ACCEPT_TELEPORTATION);
                 w.varint(teleport);
                 bot.send(w);
+            }
+            cb::RESPAWN => {
+                // клиент забывает весь прежний мир
+                r.varint().unwrap();
+                world.dimension = r.string(64).unwrap().to_string();
+                world.loaded.clear();
+                world.packets.clear();
+                world.blocks.clear();
+                world.entities.clear();
             }
             cb::CHUNK_BATCH_START => world.in_batch = 0,
             cb::LEVEL_CHUNK_WITH_LIGHT => {
@@ -455,6 +467,7 @@ fn new_world() -> World {
         data: BTreeMap::new(),
         gear: BTreeMap::new(),
         swings: Vec::new(),
+        dimension: "minecraft:overworld".into(),
         falling: Vec::new(),
     }
 }
@@ -522,7 +535,7 @@ fn chunk_blocks(body: &[u8]) -> Vec<i32> {
             .collect()
     };
     let mut blocks = Vec::with_capacity(24 * 4096);
-    for _ in 0..24 {
+    while sections.remaining() > 0 {
         sections.i16().unwrap();
         sections.i16().unwrap();
         blocks.extend(container(&mut sections, 4096, 8));
@@ -1131,4 +1144,163 @@ fn random_ticks_run_on_the_server() {
     });
     stopper.stop();
     running.join().unwrap().unwrap();
+}
+
+/// Щелчок по грани блока: 1 верхняя, 5 восточная.
+fn click_face(bot: &mut Bot, (x, y, z): (i32, i32, i32), face: i32, sequence: i32) {
+    let mut w = Writer::packet(ids::play_sb::USE_ITEM_ON);
+    w.varint(0);
+    w.position(x, y, z);
+    w.varint(face);
+    w.f32(if face == 5 { 1.0 } else { 0.5 });
+    w.f32(if face == 1 { 1.0 } else { 0.5 });
+    w.f32(0.5);
+    w.bool(false);
+    w.bool(false);
+    w.varint(sequence);
+    bot.send(w);
+}
+
+/// Состояние блока под точкой в присланном чанке; `min_y` это низ измерения.
+fn block_at(world: &World, position: [f64; 3], min_y: i32) -> i32 {
+    let [x, y, z] = position.map(|v| v.floor() as i32);
+    let body = &world.packets[&(x >> 4, z >> 4)];
+    let at = ((y - min_y) as usize) << 8 | ((z & 15) as usize) << 4 | (x & 15) as usize;
+    chunk_blocks(body)[at]
+}
+
+/// Портал: рамка из обсидиана, огниво, переход в Нижний мир и обратно к той же рамке.
+#[test]
+fn portals_lead_to_the_nether_and_back() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let world_dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("portal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&world_dir);
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        world_dir: Some(world_dir.clone()),
+        seed: Some(12345),
+        view_distance: VIEW,
+        random_tick_speed: 0,
+        ..Config::default()
+    })
+    .unwrap();
+    let address = server.address();
+    let stopper = server.stopper();
+    let running = std::thread::spawn(move || server.run());
+
+    let mut bot = Bot::join(address, "Traveller");
+    bot.expect(ids::play_cb::LOGIN);
+    let mut world = new_world();
+    play_until(&mut bot, &mut world, |w| {
+        w.loaded.len() == visible((0, 0)).len()
+    });
+    let ids_ = ids_from_reports(data_dir);
+    let report = std::path::Path::new(data_dir).join("reports");
+    let read = |name: &str| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(report.join(name)).unwrap()).unwrap()
+    };
+    let obsidian =
+        read("registries.json")["minecraft:item"]["entries"]["minecraft:obsidian"]["protocol_id"]
+            .as_i64()
+            .unwrap() as i32;
+    let portal: Vec<i32> = read("blocks.json")["minecraft:nether_portal"]["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|state| state["id"].as_i64().unwrap() as i32)
+        .collect();
+
+    // рамка стоит над землей: столбик, нижняя перекладина, стенки и верх
+    let home = world.center;
+    let chunk = world.packets[&home].clone();
+    let bottom = (9..=12).map(|x| free_above(&chunk, x, 8)).max().unwrap() + 1;
+    let (x, z) = (home.0 * 16 + 9, home.1 * 16 + 8);
+    let front = [f64::from(x) + 2.0, f64::from(bottom), f64::from(z) + 2.5];
+    move_to(&mut bot, front);
+    let mut sequence = 0;
+    let mut next = || {
+        sequence += 1;
+        sequence
+    };
+    for up in 0..5 {
+        for across in 0..4 {
+            dig(&mut bot, (x + across, bottom + up, z), next());
+        }
+    }
+    hold(&mut bot, obsidian);
+    for y in free_above(&chunk, 9, 8)..=bottom {
+        click_face(&mut bot, (x, y - 1, z), 1, next());
+    }
+    for across in 0..3 {
+        click_face(&mut bot, (x + across, bottom, z), 5, next());
+    }
+    for up in 0..4 {
+        click_face(&mut bot, (x, bottom + up, z), 1, next());
+        click_face(&mut bot, (x + 3, bottom + up, z), 1, next());
+    }
+    for across in 0..2 {
+        click_face(&mut bot, (x + across, bottom + 4, z), 5, next());
+    }
+    hold(&mut bot, ids_.flint);
+    click_face(&mut bot, (x + 1, bottom, z), 1, next());
+    let inside: Vec<(i32, i32, i32)> = (1..4)
+        .flat_map(|up| [(x + 1, bottom + up, z), (x + 2, bottom + up, z)])
+        .collect();
+    play_until(&mut bot, &mut world, |w| {
+        inside
+            .iter()
+            .all(|p| w.blocks.get(p).is_some_and(|s| portal.contains(s)))
+    });
+
+    // шаг в портал переносит в Нижний мир, в новый портал
+    let in_portal = [
+        f64::from(x) + 2.0,
+        f64::from(bottom + 1),
+        f64::from(z) + 0.5,
+    ];
+    move_to(&mut bot, in_portal);
+    let arrived = |name: &'static str| {
+        move |w: &World| {
+            w.dimension == name
+                && w.loaded == visible(chunk_of(w.spawn))
+                && w.center == chunk_of(w.spawn)
+        }
+    };
+    play_until(&mut bot, &mut world, arrived("minecraft:the_nether"));
+    let there = world.spawn;
+    assert!((there[0] * 8.0 - in_portal[0]).abs() < 160.0, "{there:?}");
+    assert!((there[2] * 8.0 - in_portal[2]).abs() < 160.0, "{there:?}");
+    assert!(there[1] > 0.0 && there[1] < 128.0, "{there:?}");
+    assert!(portal.contains(&block_at(&world, there, 0)), "{there:?}");
+
+    // стоя в портале обратно не уйти: сначала из него выходят
+    move_to(&mut bot, [there[0], there[1], there[2] + 2.0]);
+    std::thread::sleep(Duration::from_secs(1));
+    move_to(&mut bot, there);
+    play_until(&mut bot, &mut world, arrived("minecraft:overworld"));
+    let back = world.spawn;
+    assert!(portal.contains(&block_at(&world, back, -64)), "{back:?}");
+    assert!(
+        inside.contains(&(
+            back[0].floor() as i32,
+            back[1].floor() as i32,
+            back[2].floor() as i32
+        )),
+        "вернулись не в тот портал: {back:?}"
+    );
+
+    stopper.stop();
+    running.join().unwrap().unwrap();
+    let saved = |dimension: &str| {
+        let dir = world_dir.join(format!("dimensions/minecraft/{dimension}/poi"));
+        column_storage::load_portals(&dir).unwrap().len()
+    };
+    assert_eq!((saved("overworld"), saved("the_nether")), (6, 6));
+    std::fs::remove_dir_all(&world_dir).unwrap();
 }

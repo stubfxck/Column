@@ -6,9 +6,9 @@ use column_worldgen::features::level::{BlockData, BlockView, flag};
 use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::random::Random;
 
+use super::portal;
 use super::update::{replace, replace_quietly, schedule, survives};
 use super::{DOWN, Pos, UP, at, emptied, get, kind, offset, set, tagged};
-use crate::world::VERTICAL;
 
 /// Сложность мира (`Difficulty.NORMAL`), ее же сервер сообщает клиенту.
 const DIFFICULTY: i32 = 2;
@@ -82,7 +82,7 @@ pub(super) fn placed(
     state: StateId,
     random: &mut impl Random,
 ) {
-    if new_block && !survives(data, view, state, pos) {
+    if new_block && !portal::light(data, view, pos) && !survives(data, view, state, pos) {
         remove(data, view, pos, random);
     }
     if kind(data, state) == "fire" {
@@ -108,7 +108,7 @@ pub(super) fn tick(
         remove(data, view, pos, random);
     }
     let below = offset(pos, DOWN);
-    let eternal = tagged(data, "minecraft:infiniburn_overworld", at(view, below));
+    let eternal = tagged(data, view.dimension().infiniburn, at(view, below));
     let age = age(data, state);
     if !eternal
         && view.raining()
@@ -231,7 +231,8 @@ pub(super) fn lava_tick(
     if !view.fire_spreads(pos) {
         return;
     }
-    let inside = |y: i32| (VERTICAL.min_y..VERTICAL.min_y + VERTICAL.height).contains(&y);
+    let vert = view.dimension().vert;
+    let inside = |y: i32| (vert.min_y..vert.min_y + vert.height).contains(&y);
     let ignitable =
         |view: &_, pos: Pos| inside(pos.1) && data.has(at(view, pos), flag::IGNITED_BY_LAVA);
     let passes = random.next_int_bounded(3);
@@ -291,12 +292,14 @@ fn can_light(data: &BlockData, state: StateId) -> bool {
         && get(data, state, "waterlogged") != Some("true")
 }
 
-/// Огниво и огненный шар по блоку `pos` с грани `face`. Ложь, если поджечь нечего.
+/// Огниво и огненный шар по блоку `pos` с грани `face`; `facing`: куда смотрит игрок по
+/// горизонтали. Ложь, если поджечь нечего.
 pub fn ignite(
     data: &BlockData,
     view: &mut impl BlockView,
     pos: Pos,
     face: Pos,
+    facing: Pos,
     random: &mut impl Random,
 ) -> bool {
     let state = at(view, pos);
@@ -309,7 +312,7 @@ pub fn ignite(
         return false;
     }
     let fire = state_for(data, view, target);
-    if !survives(data, view, fire, target) {
+    if !survives(data, view, fire, target) && !portal::fits(data, view, target, facing) {
         return false;
     }
     replace(data, view, target, fire, random);

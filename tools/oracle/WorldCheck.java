@@ -41,9 +41,50 @@ final class WorldCheck {
    private static final int MIN_Y = -64;
    private static final int SECTIONS = 24;
 
+   /** Записи порталов из файлов POI против списка `column-portals.txt`. */
+   private static void checkPortals(Path world, RegistryAccess.Frozen access) throws IOException {
+      var ops = RegistryOps.create(NbtOps.INSTANCE, access);
+      var info = new RegionStorageInfo("column", Level.OVERWORLD, "poi");
+      Path regions = world.resolve("dimensions/minecraft/overworld/poi");
+      var found = new java.util.TreeSet<String>();
+      try (var files = Files.newDirectoryStream(regions, "r.*.mca")) {
+         for (Path file : files) {
+            String[] name = file.getFileName().toString().split("\\.");
+            int rx = Integer.parseInt(name[1]), rz = Integer.parseInt(name[2]);
+            try (var region = new RegionFile(info, file, regions, false)) {
+               for (int i = 0; i < 1024; i++) {
+                  var pos = new ChunkPos(rx * 32 + (i & 31), rz * 32 + (i >> 5));
+                  CompoundTag tag;
+                  try (DataInputStream in = region.getChunkDataInputStream(pos)) {
+                     if (in == null) continue;
+                     tag = NbtIo.read(in);
+                  }
+                  var sections = tag.getCompoundOrEmpty("Sections");
+                  for (String y : sections.keySet()) {
+                     var section = net.minecraft.world.entity.ai.village.poi.PoiSection.Packed.CODEC
+                        .parse(ops, sections.get(y)).getOrThrow();
+                     for (var record : section.records()) {
+                        check(record.poiType().is(net.minecraft.world.entity.ai.village.poi.PoiTypes.NETHER_PORTAL),
+                           pos + ": не тот тип записи");
+                        BlockPos p = record.pos();
+                        check(p.getX() >> 4 == pos.x() && p.getZ() >> 4 == pos.z() && p.getY() >> 4 == Integer.parseInt(y),
+                           pos + ": запись не в своей секции " + p);
+                        found.add(p.getX() + " " + p.getY() + " " + p.getZ());
+                     }
+                  }
+               }
+            }
+         }
+      }
+      var listed = new java.util.TreeSet<>(Files.readAllLines(world.resolve("column-portals.txt")));
+      check(found.equals(listed), "порталы: " + found + " вместо " + listed);
+      System.out.println("порталы в POI: " + found.size());
+   }
+
    static void run(Path world) throws IOException {
       RegistryAccess.Frozen access = StructureOracle.registries();
       checkLevel(world, access);
+      checkPortals(world, access);
       Map<ChunkPos, String> expected = new HashMap<>();
       for (String line : Files.readAllLines(world.resolve("column-check.txt"))) {
          String[] p = line.split(" ");

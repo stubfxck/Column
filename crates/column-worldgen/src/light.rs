@@ -169,6 +169,8 @@ pub struct Region {
     ry: usize,
     /// Первая строка, начиная с которой во всей области только воздух.
     top: usize,
+    /// Есть ли в измерении небесный свет.
+    pub sky: bool,
 }
 
 impl Region {
@@ -202,7 +204,12 @@ impl Region {
                 }
             }
         }
-        Self { state, ry, top }
+        Self {
+            state,
+            ry,
+            top,
+            sky: true,
+        }
     }
 }
 
@@ -238,7 +245,7 @@ pub fn light_region(data: &BlockData, region: &Region) -> ChunkLight {
     }
 
     // Небесный свет: источники по колонкам.
-    {
+    if region.sky {
         let mut lowest = vec![i32::MIN; W * W];
         for z in 0..W {
             for x in 0..W {
@@ -364,6 +371,8 @@ fn propagate(
 pub struct Window<'a> {
     pub blocks: [&'a [StateId]; 9],
     pub light: [Arc<ChunkLight>; 9],
+    /// Есть ли в измерении небесный свет.
+    pub sky: bool,
 }
 
 /// Изменившиеся световые секции чанка: бит `i` это секция `i` (0 лежит под миром).
@@ -397,6 +406,7 @@ pub struct Change {
 pub fn update(data: &BlockData, window: &mut Window, changes: &[Change]) -> [Sections; 9] {
     let before = window.light.clone();
     let height = window.blocks[0].len() / 256;
+    let has_sky = window.sky;
     let mut relight = Relight {
         tables: data.light(),
         air: data.air,
@@ -408,8 +418,10 @@ pub fn update(data: &BlockData, window: &mut Window, changes: &[Change]) -> [Sec
         touched: [Sections::default(); 9],
     };
     relight.block_light(changes);
-    relight.sky = true;
-    relight.sky_light(changes);
+    if has_sky {
+        relight.sky = true;
+        relight.sky_light(changes);
+    }
     let touched = relight.touched;
     std::array::from_fn(|c| {
         let (old, new) = (&before[c], &window.light[c]);

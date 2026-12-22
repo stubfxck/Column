@@ -27,6 +27,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use crate::biome_source::{obfuscate_seed, zoom_quart};
 use crate::blocks::StateId;
+use crate::dimension::Dimension;
 use crate::features::growth;
 use crate::features::level::Heightmap;
 use crate::features::level::{
@@ -600,6 +601,7 @@ impl State {
 /// центрального чанка (так свет пересчитывается без соседей за краем области).
 pub struct EditView<'d> {
     data: &'d BlockData,
+    dimension: &'static Dimension,
     min_y: i32,
     center: ChunkPos,
     chunks: [Arc<ChunkData>; 9],
@@ -688,6 +690,10 @@ impl BlockView for EditView<'_> {
     fn block_biome(&self, x: i32, y: i32, z: i32) -> &str {
         let (qx, qy, qz) = zoom_quart(self.zoom_seed, x, y, z);
         self.biome(qx << 2, qy << 2, qz << 2)
+    }
+
+    fn dimension(&self) -> &'static Dimension {
+        self.dimension
     }
 
     fn weather(&self) -> (f32, f32) {
@@ -860,6 +866,7 @@ pub struct ChunkService<'s> {
     blocks: &'s BlockData,
     min_y: i32,
     zoom_seed: i64,
+    dimension: &'static Dimension,
 }
 
 impl ChunkService<'_> {
@@ -948,6 +955,7 @@ impl ChunkService<'_> {
         let State { ticks, fluids, .. } = &mut *st;
         let mut view = EditView {
             data: self.blocks,
+            dimension: self.dimension,
             min_y: self.min_y,
             center,
             chunks: std::array::from_fn(|i| window[i].0.clone()),
@@ -990,6 +998,7 @@ impl ChunkService<'_> {
         let mut light = Window {
             blocks: std::array::from_fn(|i| view.chunks[i].blocks.as_slice()),
             light: std::array::from_fn(|i| window[i].1.clone()),
+            sky: self.dimension.sky_light,
         };
         let sections = light::update(self.blocks, &mut light, &changes);
         let relit = light.light;
@@ -1057,6 +1066,7 @@ impl ChunkService<'_> {
         };
         let chunks = window.iter().map(|(chunk, _)| (**chunk).clone()).collect();
         let mut level = FeatureLevel::live(self.blocks, vert, center, chunks, live);
+        level.dimension = self.dimension;
         f(&mut level);
         let before: Vec<&ChunkData> = window.iter().map(|(chunk, _)| &**chunk).collect();
         // свет каждого чанка пересчитывается в его окне 3x3, поэтому правки идут по чанкам
@@ -1255,6 +1265,7 @@ impl Pipeline<'_> {
                 blocks: self.blocks,
                 min_y: self.vert.min_y,
                 zoom_seed: obfuscate_seed(self.seed),
+                dimension: self.dimension,
             })
         })
     }

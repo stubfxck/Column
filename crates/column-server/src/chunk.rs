@@ -6,13 +6,14 @@ use column_protocol::chunk::{Container, Light, pack, paletted};
 use column_protocol::clientbound::play::{BlockEntity, level_chunk_with_light};
 use column_protocol::frame;
 use column_protocol::wire::Writer;
+use column_worldgen::dimension::Dimension;
 use column_worldgen::features::level::{BlockData, Heightmap, flag};
 use column_worldgen::fxhash::FxHashMap;
 use column_worldgen::service::FullChunk;
 
 use crate::Result;
 use crate::registries::Registries;
-use crate::world::{VERTICAL, World};
+use crate::world::World;
 
 /// Типы карт высот, которые получает клиент, с их номерами в протоколе.
 const HEIGHTMAPS: [(i32, Heightmap); 3] = [
@@ -36,9 +37,11 @@ impl ChunkEncoder {
             .entries("worldgen/biome")
             .map(|(name, id)| (name.trim_start_matches("minecraft:").to_string(), id as u32))
             .collect();
-        for &(_, name) in world.biomes.list().values() {
-            if !biomes.contains_key(name) {
-                return Err(format!("в реестре биомов нет {name}"));
+        for dimension in Dimension::ALL {
+            for &(_, name) in world.generation(dimension).biomes.list().values() {
+                if !biomes.contains_key(name) {
+                    return Err(format!("в реестре биомов нет {name}"));
+                }
             }
         }
         let mut block_entities = FxHashMap::default();
@@ -64,7 +67,7 @@ impl ChunkEncoder {
     }
 
     /// Пакет чанка без кадра.
-    pub fn encode(&self, blocks: &BlockData, full: &FullChunk) -> Vec<u8> {
+    pub fn encode(&self, blocks: &BlockData, dimension: &Dimension, full: &FullChunk) -> Vec<u8> {
         let chunk = &full.chunk;
         let biome_count = self.biomes.len();
         let mut sections = Writer::new();
@@ -83,7 +86,7 @@ impl ChunkEncoder {
                     block_entities.push(BlockEntity {
                         x: (i & 15) as u8,
                         z: ((i >> 4) & 15) as u8,
-                        y: (VERTICAL.min_y + (s * 16 + (i >> 8)) as i32) as i16,
+                        y: (dimension.vert.min_y + (s * 16 + (i >> 8)) as i32) as i16,
                         kind,
                         data: None,
                     });
@@ -101,12 +104,17 @@ impl ChunkEncoder {
             paletted(&biomes, Container::Biomes { global }, &mut sections);
         }
 
-        let height_bits = usize::BITS - (VERTICAL.height as usize).leading_zeros();
+        let height_bits = usize::BITS - (dimension.vert.height as usize).leading_zeros();
         let heightmaps = HEIGHTMAPS.map(|(id, map)| {
             let heights = chunk.surface_heights(map, blocks);
             (id, pack(heights.iter().map(|&h| u64::from(h)), height_bits))
         });
-        let light = Light::from_values(&full.light.sky, &full.light.block);
+        let sky: &[u8] = if dimension.sky_light {
+            &full.light.sky
+        } else {
+            &[]
+        };
+        let light = Light::from_values(sky, &full.light.block);
         level_chunk_with_light(
             full.pos.0,
             full.pos.1,
@@ -121,13 +129,15 @@ impl ChunkEncoder {
 /// Чанк в памяти сервера: кадр кодируется один раз тем потоком, которому первому понадобился.
 pub struct CachedChunk {
     pub full: FullChunk,
+    dimension: &'static Dimension,
     frame: OnceLock<Vec<u8>>,
 }
 
 impl CachedChunk {
-    pub fn new(full: FullChunk) -> Self {
+    pub fn new(full: FullChunk, dimension: &'static Dimension) -> Self {
         Self {
             full,
+            dimension,
             frame: OnceLock::new(),
         }
     }
@@ -143,7 +153,9 @@ impl CachedChunk {
 
     /// Кадр пакета чанка; `threshold` одинаков для всех соединений.
     pub fn frame(&self, encoder: &ChunkEncoder, blocks: &BlockData, threshold: usize) -> &[u8] {
-        self.frame
-            .get_or_init(|| frame::encode(&encoder.encode(blocks, &self.full), Some(threshold)))
+        self.frame.get_or_init(|| {
+            let packet = encoder.encode(blocks, self.dimension, &self.full);
+            frame::encode(&packet, Some(threshold))
+        })
     }
 }

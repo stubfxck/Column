@@ -48,6 +48,7 @@ fn parallel_equals_sequential() {
         vert,
         seed,
         sea_level: 63,
+        dimension: &column_worldgen::dimension::Dimension::OVERWORLD,
         structures: Some((&structures, &data)),
         timing: Default::default(),
     };
@@ -142,6 +143,7 @@ fn scaling() {
         vert,
         seed,
         sea_level: 63,
+        dimension: &column_worldgen::dimension::Dimension::OVERWORLD,
         structures: None,
         timing: Default::default(),
     };
@@ -247,6 +249,7 @@ fn stage_profile() {
         vert,
         seed,
         sea_level: 63,
+        dimension: &column_worldgen::dimension::Dimension::OVERWORLD,
         structures: None,
         timing: Default::default(),
     };

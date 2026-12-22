@@ -16,6 +16,7 @@ use std::time::Instant;
 use crate::biome_source::MultiNoiseBiomes;
 use crate::carver::Carvers;
 use crate::data::DataDir;
+use crate::dimension::Dimension;
 use crate::features::Decorator;
 use crate::features::level::{BlockData, ChunkData, FeatureLevel};
 use crate::features::providers::Vertical;
@@ -45,6 +46,8 @@ pub struct Pipeline<'a> {
     pub vert: Vertical,
     pub seed: i64,
     pub sea_level: i32,
+    /// Измерение: от него зависят свет и правила блоков.
+    pub dimension: &'static Dimension,
     /// Структуры мира и данные для их генерации; без них борода пуста.
     pub structures: Option<(&'a StructureWorld, &'a DataDir)>,
     pub timing: Timing,
@@ -195,7 +198,9 @@ impl<'a> Pipeline<'a> {
 
     pub(crate) fn gather_light<'c>(&self, chunks: impl Iterator<Item = &'c ChunkData>) -> Region {
         let blocks: Vec<&[u16]> = chunks.map(|c| c.blocks.as_slice()).collect();
-        Region::gather(self.blocks, &blocks, self.vert.height)
+        let mut region = Region::gather(self.blocks, &blocks, self.vert.height);
+        region.sky = self.dimension.sky_light;
+        region
     }
 
     /// LIGHT центра по собранной области.

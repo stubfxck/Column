@@ -12,12 +12,13 @@ mod world;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use column_storage::{LevelInfo, WorldDir, WorldStore};
 use column_worldgen::data::DataDir;
+use column_worldgen::dimension::Dimension;
 use column_worldgen::fxhash::FxHashMap;
 
 use crate::chunk::ChunkEncoder;
@@ -90,11 +91,25 @@ struct Shared {
     falling_type: i32,
     online: AtomicUsize,
     connections: AtomicUsize,
+    /// Номера сущностей и перемещений общие на все измерения.
+    entities: AtomicI32,
+    teleports: AtomicI32,
+}
+
+impl Shared {
+    fn entity_id(&self) -> i32 {
+        self.entities.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn teleport_id(&self) -> i32 {
+        self.teleports.fetch_add(1, Ordering::Relaxed)
+    }
 }
 
 /// Папка мира и хранилище чанков в ней.
 struct Saved {
-    store: WorldStore,
+    /// В порядке `Dimension::ALL`.
+    stores: Vec<WorldStore>,
     /// Замок папки держится, пока сервер жив.
     dir: WorldDir,
 }
@@ -158,8 +173,11 @@ impl Server {
                 if known.is_none() {
                     dir.save_level(&level)?;
                 }
-                let store = world.store(&dir, &registries)?;
-                Some(Saved { store, dir })
+                let stores = Dimension::ALL
+                    .into_iter()
+                    .map(|d| world.store(&dir, &registries, d))
+                    .collect::<Result<Vec<_>>>()?;
+                Some(Saved { stores, dir })
             }
             None => None,
         };
@@ -188,6 +206,8 @@ impl Server {
                 falling_type,
                 online: AtomicUsize::new(0),
                 connections: AtomicUsize::new(0),
+                entities: AtomicI32::new(1),
+                teleports: AtomicI32::new(1),
             }),
             events,
             queue,
@@ -229,7 +249,7 @@ impl Server {
         let _ = accept.join();
         if let Some(saved) = &self.saved {
             saved.dir.save_level(&level)?;
-            let lost = saved.store.close();
+            let lost: usize = saved.stores.iter().map(WorldStore::close).sum();
             if lost > 0 {
                 return Err(format!("не записано чанков: {lost}"));
             }

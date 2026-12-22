@@ -12,6 +12,7 @@ use column_storage::{ChunkFormat, LevelInfo, WeatherData, WorldDir, WorldStore};
 use column_worldgen::biome_source::MultiNoiseBiomes;
 use column_worldgen::carver::Carvers;
 use column_worldgen::data::DataDir;
+use column_worldgen::dimension::Dimension;
 use column_worldgen::features::Decorator;
 use column_worldgen::features::level::{BlockData, BlockView, ChunkData, Heightmap};
 use column_worldgen::features::providers::Vertical;
@@ -84,6 +85,7 @@ impl Fixture {
             vert: VERT,
             seed: SEED,
             sea_level: 63,
+            dimension: &column_worldgen::dimension::Dimension::OVERWORLD,
             structures: Some((&self.structures, &self.data)),
             timing: Default::default(),
         }
@@ -95,12 +97,11 @@ impl Fixture {
         let format = ChunkFormat::new(
             self.blocks.clone(),
             &self.data,
-            VERT.min_y,
-            VERT.height,
+            &Dimension::OVERWORLD,
             names,
         )
         .unwrap();
-        WorldStore::new(world.region_dir(), format).unwrap()
+        WorldStore::new(world.region_dir(&Dimension::OVERWORLD), format).unwrap()
     }
 }
 
@@ -279,6 +280,16 @@ fn unloading_and_restart_keep_the_world() {
         weather: Default::default(),
     };
     world.save_level(&info).unwrap();
+    // порталы в файлах POI, их тоже читает проверка кодом ванили
+    let portals = BTreeSet::from([(1, 64, 1), (1, 65, 1), (-17, -3, 40)]);
+    let chunks = portals.iter().map(|p| (p.0 >> 4, p.2 >> 4)).collect();
+    let poi = world.poi_dir(&Dimension::OVERWORLD);
+    column_storage::save_portals(&poi, &chunks, &portals).unwrap();
+    let listed: String = portals
+        .iter()
+        .map(|(x, y, z)| format!("{x} {y} {z}\n"))
+        .collect();
+    std::fs::write(path.join("column-portals.txt"), listed).unwrap();
     assert_eq!(run2.len(), wanted.len());
     assert!(
         order2.iter().all(|p| !order1.contains(p)),
@@ -369,7 +380,7 @@ fn a_chunk_that_cannot_be_read_is_not_overwritten() {
     assert!(back.chunk.blocks == stored().chunk.blocks);
     assert!(!back.decorated && back.light.is_none());
 
-    let region = world.region_dir().join("r.0.0.mca");
+    let region = world.region_dir(&Dimension::OVERWORLD).join("r.0.0.mca");
     let mut bytes = std::fs::read(&region).unwrap();
     bytes[2 * 4096 + 5..2 * 4096 + 40].fill(0xAB);
     std::fs::write(&region, &bytes).unwrap();

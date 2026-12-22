@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use column_nbt::Tag;
+use column_worldgen::dimension::Dimension;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 
@@ -168,9 +169,19 @@ impl WorldDir {
         })
     }
 
-    /// Каталог region-файлов верхнего мира.
-    pub fn region_dir(&self) -> PathBuf {
-        self.root.join("dimensions/minecraft/overworld/region")
+    /// Каталог region-файлов измерения.
+    pub fn region_dir(&self, dimension: &Dimension) -> PathBuf {
+        self.dimension_dir(dimension).join("region")
+    }
+
+    /// Каталог точек интереса измерения.
+    pub fn poi_dir(&self, dimension: &Dimension) -> PathBuf {
+        self.dimension_dir(dimension).join("poi")
+    }
+
+    fn dimension_dir(&self, dimension: &Dimension) -> PathBuf {
+        let name = dimension.id.trim_start_matches("minecraft:");
+        self.root.join("dimensions/minecraft").join(name)
     }
 
     /// Корень NBT-файла мира; `None`, если файла нет.

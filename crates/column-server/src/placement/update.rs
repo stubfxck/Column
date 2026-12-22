@@ -10,6 +10,7 @@ use column_worldgen::random::Random;
 
 use super::fire;
 use super::fluid;
+use super::portal;
 use super::state::leaf_distance;
 use super::tick::{is_water_source, scaffolding_distance, wet};
 use super::{
@@ -832,6 +833,13 @@ pub(super) fn updated(
                 checked(view)
             } else {
                 state
+            }
+        }
+        "nether_portal" => {
+            if portal::holds(data, view, state, pos, dir, neighbour) {
+                state
+            } else {
+                gone
             }
         }
         "coral" => {

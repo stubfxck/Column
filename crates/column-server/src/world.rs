@@ -1,17 +1,16 @@
-//! Неизменяемые данные генерации обычного мира: один набор на все потоки сервера.
+//! Неизменяемые данные генерации всех измерений: один набор на все потоки сервера.
 
 use std::sync::Arc;
 
 use column_storage::{ChunkFormat, WorldDir, WorldStore};
-use column_worldgen::biome_source::ClimateSampler;
-use column_worldgen::biome_source::MultiNoiseBiomes;
+use column_worldgen::biome_source::{ClimateSampler, MultiNoiseBiomes};
 use column_worldgen::carver::Carvers;
 use column_worldgen::climate::ParameterPoint;
 use column_worldgen::data::DataDir;
+use column_worldgen::dimension::Dimension;
 use column_worldgen::features::Decorator;
 use column_worldgen::features::growth::Trees;
 use column_worldgen::features::level::BlockData;
-use column_worldgen::features::providers::Vertical;
 use column_worldgen::noise_chunk::WorldNoise;
 use column_worldgen::pipeline::Pipeline;
 use column_worldgen::spawn;
@@ -21,98 +20,127 @@ use column_worldgen::surface::SurfaceWorld;
 use crate::Result;
 use crate::registries::Registries;
 
-/// Высоты обычного мира.
-pub const VERTICAL: Vertical = Vertical {
-    min_y: -64,
-    height: 384,
-};
-
-pub struct World {
-    pub data: DataDir,
-    pub blocks: Arc<BlockData>,
-    pub seed: i64,
+/// Все для генерации одного измерения.
+pub struct Generation {
+    pub dimension: &'static Dimension,
     pub sea_level: i32,
     pub biomes: MultiNoiseBiomes,
     decorator: Decorator,
-    pub trees: Trees,
     noise: WorldNoise,
     surface: SurfaceWorld,
     carvers: Carvers,
     structures: StructureWorld,
-    spawn_targets: Vec<ParameterPoint>,
 }
 
-impl World {
-    pub fn load(data: DataDir, seed: i64) -> Result<Self> {
-        let biomes = MultiNoiseBiomes::overworld();
-        let blocks = Arc::new(BlockData::load(&data)?);
+impl Generation {
+    fn load(
+        data: &DataDir,
+        blocks: &BlockData,
+        seed: i64,
+        dimension: &'static Dimension,
+    ) -> Result<Self> {
+        let biomes = match dimension.id {
+            "minecraft:the_nether" => MultiNoiseBiomes::nether(),
+            "minecraft:the_end" => MultiNoiseBiomes::the_end(),
+            _ => MultiNoiseBiomes::overworld(),
+        };
         let mut names: Vec<&str> = Vec::new();
         for (_, biome) in biomes.list().values() {
             if !names.contains(biome) {
                 names.push(biome);
             }
         }
-        let decorator = Decorator::new(&data, &blocks, VERTICAL, &names)?;
-        let trees = Trees::load(&data, &blocks, VERTICAL)?;
-        let settings = "minecraft:overworld";
-        let mut noise = WorldNoise::new(&data, settings, seed)?;
-        let surface = SurfaceWorld::new(&data, settings, &mut noise, seed, &biomes)?;
-        let carvers = Carvers::new(&data, &mut noise, seed, &biomes)?;
-        let structures = StructureWorld::new(&data, &noise, &biomes, seed)?;
+        let decorator = Decorator::new(data, blocks, dimension.vert, &names)?;
+        let settings = dimension.noise_settings;
+        let mut noise = WorldNoise::new(data, settings, seed)?;
+        let surface = SurfaceWorld::new(data, settings, &mut noise, seed, &biomes)?;
+        let carvers = Carvers::new(data, &mut noise, seed, &biomes)?;
+        let structures = StructureWorld::new(data, &noise, &biomes, seed)?;
         let sea_level = noise.settings.sea_level;
+        Ok(Self {
+            dimension,
+            sea_level,
+            biomes,
+            decorator,
+            noise,
+            surface,
+            carvers,
+            structures,
+        })
+    }
+}
+
+pub struct World {
+    pub data: DataDir,
+    pub blocks: Arc<BlockData>,
+    pub seed: i64,
+    pub trees: Trees,
+    /// В порядке [`Dimension::ALL`].
+    dimensions: Vec<Generation>,
+    spawn_targets: Vec<ParameterPoint>,
+}
+
+impl World {
+    pub fn load(data: DataDir, seed: i64) -> Result<Self> {
+        let blocks = Arc::new(BlockData::load(&data)?);
+        let trees = Trees::load(&data, &blocks, Dimension::OVERWORLD.vert)?;
+        let dimensions = Dimension::ALL
+            .into_iter()
+            .map(|d| Generation::load(&data, &blocks, seed, d))
+            .collect::<Result<Vec<_>>>()?;
+        let settings = Dimension::OVERWORLD.noise_settings;
         let spawn_targets = spawn::targets(&data.worldgen("noise_settings", settings)?)?;
         Ok(Self {
             data,
             blocks,
             seed,
-            sea_level,
-            biomes,
-            decorator,
             trees,
-            noise,
-            surface,
-            carvers,
-            structures,
+            dimensions,
             spawn_targets,
         })
     }
 
+    pub fn generation(&self, dimension: &Dimension) -> &Generation {
+        &self.dimensions[dimension.index()]
+    }
+
     /// Блоковые `x` и `z`, вокруг которых ваниль ищет точку появления.
     pub fn spawn_search(&self) -> (i32, i32) {
-        let noise = &self.noise;
+        let noise = &self.generation(&Dimension::OVERWORLD).noise;
         let sampler = ClimateSampler::new(&noise.graph, &noise.noises, noise.router);
         spawn::find(&self.spawn_targets, &sampler)
     }
 
-    /// Хранилище чанков мира из папки `dir`.
-    pub fn store(&self, dir: &WorldDir, registries: &Registries) -> Result<WorldStore> {
+    /// Хранилище чанков измерения из папки `dir`.
+    pub fn store(
+        &self,
+        dir: &WorldDir,
+        registries: &Registries,
+        dimension: &Dimension,
+    ) -> Result<WorldStore> {
         // Загруженные чанки держат имена биомов, поэтому они живут всю программу.
         let biomes: Vec<&'static str> = registries
             .entries("worldgen/biome")
             .map(|(name, _)| &*name.trim_start_matches("minecraft:").to_string().leak())
             .collect();
-        let format = ChunkFormat::new(
-            self.blocks.clone(),
-            &self.data,
-            VERTICAL.min_y,
-            VERTICAL.height,
-            biomes,
-        )?;
-        WorldStore::new(dir.region_dir(), format)
+        let format = ChunkFormat::new(self.blocks.clone(), &self.data, dimension, biomes)?;
+        WorldStore::new(dir.region_dir(dimension), format)
     }
 
-    pub fn pipeline(&self) -> Pipeline<'_> {
+    pub fn pipeline(&self, dimension: &Dimension) -> Pipeline<'_> {
+        let generation = self.generation(dimension);
         Pipeline {
-            world: &self.noise,
-            surface: &self.surface,
-            carvers: &self.carvers,
-            biomes: &self.biomes,
+            world: &generation.noise,
+            surface: &generation.surface,
+            carvers: &generation.carvers,
+            biomes: &generation.biomes,
             blocks: &self.blocks,
-            decorator: &self.decorator,
-            vert: VERTICAL,
+            decorator: &generation.decorator,
+            vert: generation.dimension.vert,
             seed: self.seed,
-            sea_level: self.sea_level,
-            structures: Some((&self.structures, &self.data)),
+            sea_level: generation.sea_level,
+            dimension: generation.dimension,
+            structures: Some((&generation.structures, &self.data)),
             timing: Default::default(),
         }
     }

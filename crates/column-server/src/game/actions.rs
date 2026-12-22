@@ -7,6 +7,7 @@ use column_protocol::chunk::Light;
 use column_protocol::clientbound::play;
 use column_protocol::serverbound::{PlayerAction, UseItem, UseItemOn};
 use column_worldgen::blocks::StateId;
+use column_worldgen::dimension::Dimension;
 use column_worldgen::features::FRandom;
 use column_worldgen::features::level::BlockView;
 use column_worldgen::features::survival::DIRECTIONS;
@@ -16,7 +17,6 @@ use column_worldgen::service::{ChunkPos, ChunkService, Edited, RandomCells};
 use super::{Game, Player, ticking};
 use crate::chunk::CachedChunk;
 use crate::placement::{self, Bucket, Effect, Eyes, Pos, Poured, Ticked};
-use crate::world::VERTICAL;
 
 /// Дальность действия в творческом режиме с запасом, как проверяет ваниль.
 const REACH: f64 = 5.0 + 1.0;
@@ -42,8 +42,9 @@ fn chunk_of_block(pos: Pos) -> ChunkPos {
     (pos.0 >> 4, pos.2 >> 4)
 }
 
-fn in_height(pos: Pos) -> bool {
-    pos.1 >= VERTICAL.min_y && pos.1 < VERTICAL.min_y + VERTICAL.height
+fn in_height(dimension: &Dimension, pos: Pos) -> bool {
+    let vert = dimension.vert;
+    pos.1 >= vert.min_y && pos.1 < vert.min_y + vert.height
 }
 
 /// Где у игрока глаза.
@@ -105,7 +106,11 @@ impl Game<'_> {
         };
         // 0: начал копать (в творческом блок ломается сразу), 2: закончил.
         let breaking = action.action == 0 || action.action == 2;
-        if breaking && player.teleport.is_none() && in_height(pos) && in_reach(player, pos) {
+        if breaking
+            && player.teleport.is_none()
+            && in_height(self.dimension, pos)
+            && in_reach(player, pos)
+        {
             let data = &self.shared.world.blocks;
             let random = &mut self.random;
             let result = service.edit(chunk_of_block(pos), |view| {
@@ -148,7 +153,7 @@ impl Game<'_> {
                 .iter()
                 .all(|&c| (f64::from(c) - 0.5).abs() < 1.000_000_1)
             && player.teleport.is_none()
-            && in_height(pos)
+            && in_height(self.dimension, pos)
             && in_reach(player, pos);
         if let Some(face) = face {
             if valid {
@@ -269,13 +274,14 @@ impl Game<'_> {
                     )
                 })
         };
+        let facing = placement::horizontal(use_.yaw);
         let center = chunk_of_block(placement::offset(click.position, face));
         let result = service.edit(center, |view| {
             if placement::use_on(data, view, item, &use_, blocked, random) {
                 return false;
             }
             if igniter {
-                placement::ignite(data, view, use_.pos, face, random);
+                placement::ignite(data, view, use_.pos, face, facing, random);
                 return false;
             }
             if !fertilizer {
@@ -479,11 +485,14 @@ impl Game<'_> {
 
     /// Рассылает изменения тем, кто видит чанки, и обновляет кадры чанков.
     pub(super) fn publish(&mut self, edited: Edited) {
+        for &(pos, state) in &edited.blocks {
+            self.note_block(pos, state);
+        }
         for full in edited.chunks {
             if let Some(slot) = self.slots.get_mut(&full.pos)
                 && slot.chunk.is_some()
             {
-                slot.chunk = Some(Arc::new(CachedChunk::new(full)));
+                slot.chunk = Some(Arc::new(CachedChunk::new(full, self.dimension)));
             }
         }
         for (pos, event, data) in edited.events {
@@ -520,13 +529,13 @@ impl Game<'_> {
         let Some(player) = self.players.get(&id) else {
             return;
         };
-        if !in_height(pos) || !player.tracker.has_sent(chunk) {
+        if !in_height(self.dimension, pos) || !player.tracker.has_sent(chunk) {
             return;
         }
         let Some(cached) = self.slots.get(&chunk).and_then(|s| s.chunk.as_ref()) else {
             return;
         };
-        let index = (((pos.1 - VERTICAL.min_y) as usize) << 8)
+        let index = (((pos.1 - self.dimension.vert.min_y) as usize) << 8)
             | (((pos.2 & 15) as usize) << 4)
             | (pos.0 & 15) as usize;
         let state = cached.full.chunk.blocks[index];

@@ -9,7 +9,6 @@ use column_worldgen::random::Random;
 
 use super::update::{replace, survives, touches_water};
 use super::{DOWN, Pos, at, destroy, fall_delay, get, kind, offset, set, tagged};
-use crate::world::VERTICAL;
 
 /// Половина ширины и высота коробки (`EntityType.FALLING_BLOCK`, размеры там во `float`).
 const HALF: f64 = (0.98f32 / 2.0) as f64;
@@ -65,7 +64,7 @@ pub(super) fn start(
 ) -> Option<StateId> {
     fall_delay(data, state)?;
     let below = at(view, offset(pos, DOWN));
-    (is_free(data, below) && pos.1 >= VERTICAL.min_y)
+    (is_free(data, below) && pos.1 >= view.dimension().vert.min_y)
         .then(|| detach(data, view, pos, state, random))
 }
 
@@ -145,7 +144,8 @@ impl Falling {
             return true;
         }
         self.speed *= DRAG;
-        let outside = pos.1 <= VERTICAL.min_y || pos.1 >= VERTICAL.min_y + VERTICAL.height;
+        let vert = view.dimension().vert;
+        let outside = pos.1 <= vert.min_y || pos.1 >= vert.min_y + vert.height;
         self.time > 100 && outside || self.time > 600
     }
 

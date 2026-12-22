@@ -3,11 +3,13 @@
 
 mod chunk;
 mod level;
+mod poi;
 mod region;
 mod store;
 
 pub use chunk::ChunkFormat;
 pub use level::{LevelInfo, WeatherData, WorldDir};
+pub use poi::{load_portals, save_portals};
 pub use store::WorldStore;
 
 pub type Result<T> = std::result::Result<T, String>;

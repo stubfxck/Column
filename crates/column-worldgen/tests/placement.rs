@@ -180,6 +180,10 @@ fn check_placement(
             vert,
             seed,
             sea_level,
+            dimension: column_worldgen::dimension::Dimension::ALL
+                .into_iter()
+                .find(|d| d.noise_settings == settings_id)
+                .unwrap(),
             structures: Some((&structures, &data)),
             timing: Default::default(),
         };

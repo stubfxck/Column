@@ -39,14 +39,13 @@ impl Game<'_> {
     pub(super) fn drop_block(&mut self, pos: Pos, state: u16) {
         let uuid = (self.random.next_long() as u128) << 64 | self.random.next_long() as u64 as u128;
         self.falling.push(Thrown {
-            entity_id: self.next_entity,
+            entity_id: self.shared.entity_id(),
             uuid,
             start: pos,
             body: Falling::new(&self.shared.world.blocks, pos, state),
             watchers: BTreeSet::new(),
             gone: false,
         });
-        self.next_entity += 1;
     }
 
     /// Показывает падающий блок тем, у кого есть его чанк, и убирает у остальных.

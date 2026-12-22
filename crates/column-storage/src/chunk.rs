@@ -10,6 +10,7 @@ use std::sync::Arc;
 use column_nbt::Tag;
 use column_worldgen::blocks::StateId;
 use column_worldgen::data::{DataDir, full_id};
+use column_worldgen::dimension::Dimension;
 use column_worldgen::features::level::{BlockData, ChunkData, Heightmap};
 use column_worldgen::fluid;
 use column_worldgen::fxhash::FxHashMap;
@@ -37,6 +38,8 @@ pub struct ChunkFormat {
     data: Arc<BlockData>,
     min_y: i32,
     height: usize,
+    /// Есть ли в измерении небесный свет.
+    sky: bool,
     /// Полное имя биома -> имя, под которым его хранит чанк.
     biomes: HashMap<String, &'static str>,
     /// Тип блок-сущности по номеру блока.
@@ -193,7 +196,7 @@ fn nibbles(values: &[u8]) -> Tag {
 
 /// Свет 26 секций из тегов секций. Ваниль не пишет небесный свет секций над самой верхней из
 /// сохраненных: там он полный.
-fn read_light(sections: &[Option<&Tag>]) -> Result<ChunkLight> {
+fn read_light(sections: &[Option<&Tag>], sky: bool) -> Result<ChunkLight> {
     let mut light = ChunkLight {
         sky: vec![0; sections.len() * 4096],
         block: vec![0; sections.len() * 4096],
@@ -214,7 +217,7 @@ fn read_light(sections: &[Option<&Tag>]) -> Result<ChunkLight> {
                     above &= key != "SkyLight";
                 }
                 Some(_) => return Err(format!("{key}: не 2048 байт")),
-                None if key == "SkyLight" && above => out.fill(15),
+                None if sky && key == "SkyLight" && above => out.fill(15),
                 None => {}
             }
         }
@@ -227,8 +230,7 @@ impl ChunkFormat {
     pub fn new(
         data: Arc<BlockData>,
         dir: &DataDir,
-        min_y: i32,
-        height: i32,
+        dimension: &Dimension,
         biomes: impl IntoIterator<Item = &'static str>,
     ) -> Result<Self> {
         let report = dir.report("registries")?;
@@ -250,8 +252,9 @@ impl ChunkFormat {
         }
         Ok(Self {
             data,
-            min_y,
-            height: height as usize,
+            min_y: dimension.vert.min_y,
+            height: dimension.vert.height as usize,
+            sky: dimension.sky_light,
             biomes: biomes.into_iter().map(|b| (full_id(b), b)).collect(),
             block_entities,
         })
@@ -320,7 +323,9 @@ impl ChunkFormat {
             if let Some(light) = &stored.light {
                 let at = i * 4096..(i + 1) * 4096;
                 section.push(("BlockLight", nibbles(&light.block[at.clone()])));
-                section.push(("SkyLight", nibbles(&light.sky[at])));
+                if self.sky {
+                    section.push(("SkyLight", nibbles(&light.sky[at])));
+                }
             }
             if section.len() > 1 {
                 sections.push(compound(section));
@@ -473,7 +478,7 @@ impl ChunkFormat {
         }
 
         let light = if full && int(tag, "isLightOn").unwrap_or(0) != 0 {
-            Some(read_light(&lit)?)
+            Some(read_light(&lit, self.sky)?)
         } else {
             None
         };
@@ -594,7 +599,7 @@ mod tests {
     #[test]
     fn missing_sky_above_the_highest_saved_is_full() {
         let section = compound(vec![("SkyLight", Tag::ByteArray(vec![0x21; 2048]))]);
-        let light = read_light(&[None, Some(&section), None]).unwrap();
+        let light = read_light(&[None, Some(&section), None], true).unwrap();
         assert_eq!(light.sky[0], 0);
         assert_eq!(&light.sky[4096..4098], &[1, 2]);
         assert_eq!(light.sky[2 * 4096], 15);

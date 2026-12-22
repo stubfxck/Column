@@ -236,7 +236,7 @@ const CORNER_CACHE: usize = 8192;
 /// но ячейки считаются лениво и точно: результат ячейки равен результату предыдущей, если та
 /// на том же наименьшем расстоянии, иначе первому листу обхода; при единственном лучшем листе
 /// история не нужна вовсе.
-type ChunkSlots = std::collections::HashMap<(i32, i32), std::sync::Arc<std::sync::Mutex<Vec<u16>>>>;
+type ChunkSlots = crate::fxhash::FxHashMap<(i32, i32), std::sync::Arc<std::sync::Mutex<Vec<u16>>>>;
 
 /// Число независимых частей таблицы чанков: потоки редко берут одну и ту же блокировку.
 const SHARDS: usize = 64;

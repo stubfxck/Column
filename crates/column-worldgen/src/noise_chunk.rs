@@ -3,7 +3,6 @@
 //! Это эталонная реализация: она повторяет порядок вычислений ванили, включая
 //! способы округления, и служит основой для проверки будущих быстрых вариантов.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -399,7 +398,7 @@ pub struct NoiseChunk<'a> {
     in_cell_z: i32,
     interpolating: bool,
     filling_cell: bool,
-    preliminary: HashMap<(i32, i32), i32>,
+    preliminary: crate::fxhash::FxHashMap<(i32, i32), i32>,
     aquifer: Aquifer,
     /// Подгонка рельефа под структуры; без неё добавка равна нулю.
     beard: Option<std::sync::Arc<crate::structure::beardifier::Beardifier>>,
@@ -459,7 +458,7 @@ impl<'a> NoiseChunk<'a> {
             in_cell_z: 0,
             interpolating: false,
             filling_cell: false,
-            preliminary: HashMap::new(),
+            preliminary: Default::default(),
             beard: None,
             aquifer: Aquifer {
                 enabled: s.aquifers_enabled,

@@ -11,6 +11,7 @@ pub mod climate;
 pub mod data;
 pub mod density;
 pub mod features;
+pub mod fxhash;
 pub mod jmath;
 pub mod light;
 mod math;

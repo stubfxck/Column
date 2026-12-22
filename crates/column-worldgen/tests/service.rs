@@ -228,13 +228,14 @@ fn chunks_near_players_come_first() {
 #[test]
 #[ignore]
 fn throughput() {
-    let Some(f) = Fixture::new() else {
-        return;
-    };
-    let pipeline = f.pipeline();
     let side: i32 = std::env::var("SIDE").map_or(24, |v| v.parse().unwrap());
     let centre = (side / 2, side / 2);
     for threads in [1, 2, 4, 8, 12] {
+        // свое состояние на каждый прогон: кеши стартов и биомов не должны переходить дальше
+        let Some(f) = Fixture::new() else {
+            return;
+        };
+        let pipeline = f.pipeline();
         let busy = || {
             let t = &pipeline.timing;
             [&t.pre_features, &t.decorate, &t.light].map(|v| v.load(Ordering::Relaxed))

@@ -714,6 +714,21 @@ pub fn overworld() -> Vec<Entry> {
     b.out
 }
 
+/// Биомы Энда в порядке `TheEndBiomeSource.collectPossibleBiomes` (параметры не используются: выбор по острову).
+pub fn the_end() -> Vec<Entry> {
+    let z = P::point(0.0);
+    [
+        "the_end",
+        "end_highlands",
+        "end_midlands",
+        "small_end_islands",
+        "end_barrens",
+    ]
+    .into_iter()
+    .map(|name| (ParameterPoint::new(z, z, z, z, z, z, 0.0), name))
+    .collect()
+}
+
 /// Список биомов Нижнего мира.
 pub fn nether() -> Vec<Entry> {
     let p = |t: f32, h: f32, o: f32, name: &'static str| {

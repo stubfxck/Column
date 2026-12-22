@@ -44,6 +44,8 @@ pub enum Modifier {
         max_steps: i32,
     },
     CountOnEveryLayer(IntProvider),
+    /// `FixedPlacement`: заданные позиции, лежащие в том же чанке, что и точка размещения.
+    Fixed(Vec<(i32, i32, i32)>),
     NoiseBasedCount {
         ratio: i32,
         factor: f64,
@@ -118,6 +120,18 @@ impl Modifier {
                 },
                 max_steps: int("max_steps")?,
             },
+            "fixed_placement" => Self::Fixed(
+                v.get("positions")
+                    .and_then(Value::as_array)
+                    .ok_or("нет positions")?
+                    .iter()
+                    .map(|p| {
+                        let c = p.as_array().filter(|c| c.len() == 3).ok_or("позиция")?;
+                        let n = |i: usize| c[i].as_i64().ok_or("координата").map(|v| v as i32);
+                        Ok((n(0)?, n(1)?, n(2)?))
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+            ),
             "count_on_every_layer" => {
                 Self::CountOnEveryLayer(IntProvider::parse(v.get("count").ok_or("нет count")?)?)
             }
@@ -234,6 +248,13 @@ impl PlacedFeature {
                 let n = p.sample(random);
                 for _ in 0..n {
                     self.run(idx + 1, shared, top, level, random, pos, placed);
+                }
+            }
+            Modifier::Fixed(positions) => {
+                for p in positions {
+                    if p.0 >> 4 == x >> 4 && p.2 >> 4 == z >> 4 {
+                        self.run(idx + 1, shared, top, level, random, *p, placed);
+                    }
                 }
             }
             Modifier::InSquare => {

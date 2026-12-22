@@ -340,9 +340,8 @@ final class FeatureOracle {
    static void decorate(OracleWorld w, Region region, Set<String> skip) {
       var generator = w.generator;
       var ids = idsOf(w);
-      var biomes = new LinkedHashSet<Holder<Biome>>();
-      for (var pair : w.overworld.values()) biomes.add(w.biomeKeys.getOrThrow(pair.getSecond()));
-      List<FeatureSorter.StepFeatureData> featureList = FeatureSorter.buildFeaturesPerStep(List.copyOf(biomes), b -> b.value().getGenerationSettings().features(), true);
+      var biomes = w.possibleBiomes();
+      List<FeatureSorter.StepFeatureData> featureList = FeatureSorter.buildFeaturesPerStep(biomes, b -> b.value().getGenerationSettings().features(), true);
       var level = region.level();
       int cx = region.centerX;
       int cz = region.centerZ;

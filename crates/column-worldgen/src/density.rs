@@ -787,10 +787,50 @@ impl BlendedNoise {
     }
 }
 
+/// `mth.sqrt(float)`: корень в double, результат во float.
+fn sqrt_f(v: f32) -> f32 {
+    (v as f64).sqrt() as f32
+}
+
+/// `EndIslandDensityFunction.getHeightValue`: вся арифметика во float, как в ванили.
+fn end_height_value(noise: &crate::simplex::SimplexNoise, section_x: i32, section_z: i32) -> f32 {
+    let chunk_x = section_x / 2;
+    let chunk_z = section_z / 2;
+    let sub_x = section_x % 2;
+    let sub_z = section_z % 2;
+    let mut doffs = 100.0f32 - sqrt_f((section_x * section_x + section_z * section_z) as f32) * 8.0;
+    doffs = doffs.clamp(-100.0, 80.0);
+    for xo in -12i32..=12 {
+        for zo in -12i32..=12 {
+            let total_x = (chunk_x + xo) as i64;
+            let total_z = (chunk_z + zo) as i64;
+            if total_x * total_x + total_z * total_z > 4096
+                && noise.value2(total_x as f64, total_z as f64) < -0.9f32 as f64
+            {
+                let island_size =
+                    ((total_x as f32).abs() * 3439.0 + (total_z as f32).abs() * 147.0) % 13.0 + 9.0;
+                let xd = (sub_x - xo * 2) as f32;
+                let zd = (sub_z - zo * 2) as f32;
+                let new_doffs =
+                    (100.0f32 - sqrt_f(xd * xd + zd * zd) * island_size).clamp(-100.0, 80.0);
+                doffs = doffs.max(new_doffs);
+            }
+        }
+    }
+    doffs
+}
+
+/// Значение `end_islands` в блоковой точке.
+fn end_islands_value(noise: &crate::simplex::SimplexNoise, x: i32, z: i32) -> f64 {
+    (end_height_value(noise, x / 8, z / 8) as f64 - 8.0) / 128.0
+}
+
 /// Все шумы мира для одного зерна.
 pub struct Noises {
     pub(crate) normal: Vec<NormalNoise>,
     pub(crate) blended: Vec<BlendedNoise>,
+    /// Шум островов Энда (`EndIslandDensityFunction`), если он есть в графе.
+    pub(crate) end_islands: Option<crate::simplex::SimplexNoise>,
 }
 
 impl Noises {
@@ -848,10 +888,20 @@ impl Noises {
                 ));
             }
         }
-        if graph.nodes.iter().any(|n| matches!(n, Node::EndIslands)) {
-            return Err("end_islands пока не реализован".into());
-        }
-        Ok(Self { normal, blended })
+        let end_islands = graph
+            .nodes
+            .iter()
+            .any(|n| matches!(n, Node::EndIslands))
+            .then(|| {
+                let mut random = LegacyRandom::new(seed);
+                random.consume_count(17292);
+                crate::simplex::SimplexNoise::new(&mut random)
+            });
+        Ok(Self {
+            normal,
+            blended,
+            end_islands,
+        })
     }
 }
 
@@ -1181,7 +1231,14 @@ impl Graph {
             Node::BlendOffset => 0.0,
             Node::Beardifier => 0.0,
             Node::BlendedNoise(i) => env.noises().blended[*i as usize].compute(x, y, z),
-            Node::EndIslands => unreachable!("Noises::new отклоняет end_islands"),
+            Node::EndIslands => end_islands_value(
+                env.noises()
+                    .end_islands
+                    .as_ref()
+                    .expect("шум островов Энда"),
+                x,
+                z,
+            ),
         }
     }
 }

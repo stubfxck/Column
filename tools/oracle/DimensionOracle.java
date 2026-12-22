@@ -46,17 +46,42 @@ final class DimensionOracle {
       return out;
    }
 
+   /** Шипы Энда для зерна: тот же кэш, что у фичи, но без мира (нужно лишь зерно). */
+   @SuppressWarnings("unchecked")
+   static java.util.List<net.minecraft.world.level.levelgen.feature.EndSpikeFeature.EndSpike> spikes(long seed) {
+      try {
+         long key = net.minecraft.util.RandomSource.createThreadLocalInstance(seed).nextLong() & 65535L;
+         var field = net.minecraft.world.level.levelgen.feature.EndSpikeFeature.class.getDeclaredField("SPIKE_CACHE");
+         field.setAccessible(true);
+         var cache = (com.google.common.cache.LoadingCache<Long, java.util.List<net.minecraft.world.level.levelgen.feature.EndSpikeFeature.EndSpike>>)field.get(null);
+         return cache.getUnchecked(key);
+      } catch (ReflectiveOperationException e) {
+         throw new IllegalStateException(e);
+      }
+   }
+
    static void run(String dim, Path skipFile, BiConsumer<String, long[]> emit) throws java.io.IOException {
       Set<String> skip = new HashSet<>(Files.readAllLines(skipFile));
       skip.remove("");
       long[] seeds = {0L, 12345L, -987654321L};
       String[] targets = switch (dim) {
          case "nether" -> new String[]{"nether_wastes", "soul_sand_valley", "crimson_forest", "warped_forest", "basalt_deltas"};
+         case "the_end" -> new String[]{"the_end", "end_highlands", "end_midlands", "small_end_islands", "end_barrens"};
          default -> new String[]{};
       };
       for (long seed : seeds) {
          var w = new OracleWorld(seed, dim);
-         var centers = w.pickChunks(targets, new int[][]{{0, 0}, {-3, 7}, {40, -25}});
+         var extras = new java.util.ArrayList<int[]>(java.util.List.of(new int[]{0, 0}, new int[]{-3, 7}, new int[]{40, -25}));
+         if (dim.equals("the_end")) {
+            // Шипы Энда: фича ставит шип только в чанке его центра; площадка появления в чанке (6, 0).
+            for (var spike : spikes(seed)) {
+               extras.add(new int[]{spike.getCenterX() >> 4, spike.getCenterZ() >> 4});
+            }
+            extras.add(new int[]{6, 0});
+            // Внешние острова: чанки вокруг кольца за 64 чанками от центра.
+            for (int i = 0; i < 40; i++) extras.add(new int[]{70 + i * 7 % 50, -60 + i * 13 % 90});
+         }
+         var centers = w.pickChunks(targets, extras.toArray(new int[0][]));
          Map<Long, OracleWorld.Gen> gens = new HashMap<>();
          for (long key : centers) {
             int cx = (int)(key >> 32);

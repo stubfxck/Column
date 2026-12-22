@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use super::FRandom;
 use super::coral::{Coral, CoralKind};
+use super::end::{ChorusPlant, EndGateway, EndIsland, EndPlatform, EndSpike};
 use super::geode::Geode;
 use super::ice::{BlueIce, Iceberg, Spike, UnderwaterMagma};
 use super::lake::Lake;
@@ -67,6 +68,11 @@ pub enum ConfiguredFeature {
     Iceberg(Box<Iceberg>),
     UnderwaterMagma(UnderwaterMagma),
     VegetationPatch(Box<VegetationPatch>),
+    EndPlatform(EndPlatform),
+    EndIsland(EndIsland),
+    EndGateway(EndGateway),
+    EndSpike(EndSpike),
+    ChorusPlant(ChorusPlant),
     GlowstoneBlob(GlowstoneBlob),
     BasaltPillar(BasaltPillar),
     BasaltColumns(BasaltColumns),
@@ -183,6 +189,11 @@ impl ConfiguredFeature {
             "minecraft:waterlogged_vegetation_patch" => {
                 Self::VegetationPatch(Box::new(VegetationPatch::parse(loader, config, true)?))
             }
+            "minecraft:end_platform" => Self::EndPlatform(EndPlatform::new(blocks)?),
+            "minecraft:end_island" => Self::EndIsland(EndIsland::new(blocks)?),
+            "minecraft:end_gateway" => Self::EndGateway(EndGateway::new(blocks, config)?),
+            "minecraft:end_spike" => Self::EndSpike(EndSpike::parse(blocks, config)?),
+            "minecraft:chorus_plant" => Self::ChorusPlant(ChorusPlant::new(blocks)?),
             "minecraft:glowstone_blob" => Self::GlowstoneBlob(GlowstoneBlob::new(blocks)?),
             "minecraft:basalt_pillar" => Self::BasaltPillar(BasaltPillar::new(blocks)?),
             "minecraft:basalt_columns" => {
@@ -284,6 +295,11 @@ impl ConfiguredFeature {
             Self::Iceberg(c) => c.place(level, random, origin),
             Self::UnderwaterMagma(c) => c.place(level, random, origin),
             Self::VegetationPatch(c) => c.place(shared, level, random, origin),
+            Self::EndPlatform(c) => c.place(level, origin),
+            Self::EndIsland(c) => c.place(level, random, origin),
+            Self::EndGateway(c) => c.place(level, origin),
+            Self::EndSpike(c) => c.place(level, origin),
+            Self::ChorusPlant(c) => c.place(level, random, origin),
             Self::GlowstoneBlob(c) => c.place(level, random, origin),
             Self::BasaltPillar(c) => c.place(level, random, origin),
             Self::BasaltColumns(c) => c.place(level, random, origin),

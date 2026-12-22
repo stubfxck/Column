@@ -246,3 +246,16 @@ fn nether_matches_vanilla() {
         },
     );
 }
+
+#[test]
+fn the_end_matches_vanilla() {
+    check_dimension(
+        "the_end",
+        "minecraft:end",
+        MultiNoiseBiomes::the_end(),
+        Vertical {
+            min_y: 0,
+            height: 128,
+        },
+    );
+}

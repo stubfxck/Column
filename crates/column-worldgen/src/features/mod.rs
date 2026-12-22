@@ -3,6 +3,7 @@
 pub mod block_shape;
 pub mod climate;
 pub mod coral;
+pub mod end;
 pub mod feature;
 pub mod geode;
 pub mod ice;

@@ -24,6 +24,13 @@ impl<'a> ClimateSampler<'a> {
         }
     }
 
+    /// Эрозия в блоковой точке без квантования (`sampler.erosion().compute`): так Энд выбирает биом.
+    pub fn erosion_at(&self, x: i32, y: i32, z: i32) -> f64 {
+        let mut memo = self.memo.borrow_mut();
+        self.graph
+            .compute_memo(self.noises, &mut memo, self.router.erosion, x, y, z)
+    }
+
     /// `Climate.Sampler.sample`: координаты в квартах, значения приводятся к f32 и квантуются.
     pub fn sample(&self, quart_x: i32, quart_y: i32, quart_z: i32) -> TargetPoint {
         let (x, y, z) = (quart_x << 2, quart_y << 2, quart_z << 2);
@@ -44,18 +51,61 @@ impl<'a> ClimateSampler<'a> {
 /// Биомы по таблице климатических параметров.
 pub struct MultiNoiseBiomes {
     list: ParameterList<&'static str>,
+    /// `TheEndBiomeSource`: биом выбирается по острову, а не по таблице (таблица хранит лишь список биомов).
+    end: bool,
 }
 
 impl MultiNoiseBiomes {
     pub fn overworld() -> Self {
         Self {
             list: ParameterList::new(overworld_biomes::overworld()),
+            end: false,
         }
     }
 
     pub fn nether() -> Self {
         Self {
             list: ParameterList::new(overworld_biomes::nether()),
+            end: false,
+        }
+    }
+
+    /// `TheEndBiomeSource`: пять биомов в порядке `collectPossibleBiomes`.
+    pub fn the_end() -> Self {
+        Self {
+            list: ParameterList::new(overworld_biomes::the_end()),
+            end: true,
+        }
+    }
+
+    pub fn is_end(&self) -> bool {
+        self.end
+    }
+
+    /// `TheEndBiomeSource.getNoiseBiome`.
+    pub fn end_biome_at(
+        &self,
+        sampler: &ClimateSampler,
+        quart_x: i32,
+        quart_y: i32,
+        quart_z: i32,
+    ) -> &'static str {
+        let (block_x, block_y, block_z) = (quart_x << 2, quart_y << 2, quart_z << 2);
+        let (chunk_x, chunk_z) = (block_x >> 4, block_z >> 4);
+        if (chunk_x as i64) * (chunk_x as i64) + (chunk_z as i64) * (chunk_z as i64) <= 4096 {
+            return "the_end";
+        }
+        let weird_x = (chunk_x * 2 + 1) * 8;
+        let weird_z = (chunk_z * 2 + 1) * 8;
+        let height = sampler.erosion_at(weird_x, block_y, weird_z);
+        if height > 0.25 {
+            "end_highlands"
+        } else if height >= -0.0625 {
+            "end_midlands"
+        } else if height < -0.21875 {
+            "small_end_islands"
+        } else {
+            "end_barrens"
         }
     }
 
@@ -71,6 +121,9 @@ impl MultiNoiseBiomes {
         quart_y: i32,
         quart_z: i32,
     ) -> &'static str {
+        if self.end {
+            return self.end_biome_at(sampler, quart_x, quart_y, quart_z);
+        }
         self.list
             .find(&sampler.sample(quart_x, quart_y, quart_z), searcher)
     }
@@ -249,6 +302,9 @@ impl BiomeStore {
         qz: i32,
     ) -> &'static str {
         let qy = qy.clamp(self.min_quart, self.max_quart());
+        if biomes.is_end() {
+            return biomes.end_biome_at(sampler, qx, qy, qz);
+        }
         let chunk = (qx >> 2, qz >> 2);
         let slot = {
             let mut map = self.shards[Self::shard_of(chunk)].lock().unwrap();

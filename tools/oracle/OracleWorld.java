@@ -43,6 +43,8 @@ final class OracleWorld {
    final net.minecraft.world.level.levelgen.Aquifer.FluidPicker picker;
    final Climate.ParameterList<net.minecraft.resources.ResourceKey<net.minecraft.world.level.biome.Biome>> overworld;
    final RandomState rs;
+   /** Источник биомов Энда (только для измерения the_end). */
+   net.minecraft.world.level.biome.TheEndBiomeSource endSource;
    final Climate.Sampler sampler;
    final BiomeManager manager;
    final int seaLevel;
@@ -104,6 +106,7 @@ final class OracleWorld {
       picker = (x, y, z) -> y < Math.min(-54, sea) ? lavaStatus : seaStatus;
       overworld = net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList.knownPresets()
          .get(dim.equals("nether") ? net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList.Preset.NETHER : net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD);
+      if (dim.equals("the_end")) endSource = net.minecraft.world.level.biome.TheEndBiomeSource.create(biomeKeys);
       rs = RandomState.create(settings, noises, seed);
       sampler = rs.sampler();
       net.minecraft.world.level.biome.BiomeManager.NoiseBiomeSource source = this::noiseBiome;
@@ -156,7 +159,7 @@ final class OracleWorld {
                   for (int z = 0; z < 4; z++) {
                      int qx = (cx << 2) + x;
                      int qz = (cz << 2) + z;
-                     out[((qy0 + y - minQ) << 4) | (z << 2) | x] = biomeKeys.getOrThrow(overworld.findValue(sampler.sample(qx, qy0 + y, qz)));
+                     out[((qy0 + y - minQ) << 4) | (z << 2) | x] = sourceBiome(qx, qy0 + y, qz);
                   }
                }
             }
@@ -166,6 +169,20 @@ final class OracleWorld {
       t.start();
       try { t.join(); } catch (InterruptedException e) { throw new IllegalStateException(e); }
       return out;
+   }
+
+   /** Биом источника в квартовой ячейке (таблица климата или остров Энда). */
+   net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> sourceBiome(int qx, int qy, int qz) {
+      if (endSource != null) return endSource.getNoiseBiome(qx, qy, qz, sampler);
+      return biomeKeys.getOrThrow(overworld.findValue(sampler.sample(qx, qy, qz)));
+   }
+
+   /** Биомы источника в порядке, в котором ваниль сортирует по ним шаги фич. */
+   java.util.List<net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome>> possibleBiomes() {
+      if (endSource != null) return List.copyOf(endSource.possibleBiomes());
+      var out = new java.util.LinkedHashSet<net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome>>();
+      for (var pair : overworld.values()) out.add(biomeKeys.getOrThrow(pair.getSecond()));
+      return List.copyOf(out);
    }
 
    /** Стадии noise, surface и carvers одного чанка настоящим кодом. */
@@ -229,7 +246,7 @@ final class OracleWorld {
          long sx = ((step * 7919L) % 257) - 128;
          long sz = ((step * 104729L) % 263) - 131;
          for (int qy : new int[]{16, 36}) {
-            String b = overworld.findValue(sampler.sample((int)(sx * 24), qy, (int)(sz * 24))).identifier().getPath();
+            String b = sourceBiome((int)(sx * 24), qy, (int)(sz * 24)).unwrapKey().orElseThrow().identifier().getPath();
             for (String t : targets) {
                if (t.equals(b) && !found.containsKey(t)) {
                   found.put(t, new long[]{(sx * 96) >> 4, (sz * 96) >> 4});

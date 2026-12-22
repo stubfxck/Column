@@ -1,16 +1,19 @@
+use std::io::BufRead;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use column_server::{Config, GAME_VERSION, Server};
+use column_server::{Config, GAME_VERSION, Server, Stopper};
 
 const USAGE: &str = "column [параметры]
   --address АДРЕС:ПОРТ  где слушать (127.0.0.1:25565)
   --data КАТАЛОГ        вывод генератора данных ванили (reference/vanilla-data)
-  --seed ЗЕРНО          зерно мира, число или строка (случайное)
+  --world КАТАЛОГ       папка мира (world)
+  --seed ЗЕРНО          зерно нового мира, число или строка (случайное)
   --view-distance N     дальность видимости в чанках, 2..32 (10)
   --max-players N       сколько игроков пускать (20)
   --threads N           потоки генерации (по числу ядер)
-  --motd ТЕКСТ          строка в списке серверов";
+  --motd ТЕКСТ          строка в списке серверов
+
+Команда stop или Ctrl+C останавливает сервер и сохраняет мир.";
 
 /// Строка как зерно: число берется как есть, иначе `String.hashCode`.
 fn parse_seed(text: &str) -> i64 {
@@ -22,17 +25,11 @@ fn parse_seed(text: &str) -> i64 {
     })
 }
 
-fn random_seed() -> i64 {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let hash = column_worldgen::md5(format!("{now}:{}", std::process::id()).as_bytes());
-    i64::from_le_bytes(hash[..8].try_into().expect("8 байт"))
-}
-
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Config, String> {
-    let mut config = Config::default();
-    let mut seed = None;
+    let mut config = Config {
+        world_dir: Some("world".into()),
+        ..Config::default()
+    };
     while let Some(name) = args.next() {
         let mut value = || args.next().ok_or(format!("{name}: нет значения"));
         let number = |v: String, min: i64, max: i64| {
@@ -44,7 +41,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Config, String> {
         match name.as_str() {
             "--address" => config.address = value()?,
             "--data" => config.data_dir = value()?.into(),
-            "--seed" => seed = Some(parse_seed(&value()?)),
+            "--world" => config.world_dir = Some(value()?.into()),
+            "--seed" => config.seed = Some(parse_seed(&value()?)),
             "--view-distance" => config.view_distance = number(value()?, 2, 32)? as i32,
             "--max-players" => config.max_players = number(value()?, 1, 10_000)? as u32,
             "--threads" => config.threads = number(value()?, 1, 1024)? as usize,
@@ -52,8 +50,62 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Config, String> {
             _ => return Err(format!("неизвестный параметр {name}")),
         }
     }
-    config.seed = seed.unwrap_or_else(random_seed);
     Ok(config)
+}
+
+/// Команда `stop` из консоли.
+fn console(stopper: Stopper) {
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else {
+                return;
+            };
+            match line.trim() {
+                "stop" => return stopper.stop(),
+                "" => {}
+                other => eprintln!("неизвестная команда {other}, есть только stop"),
+            }
+        }
+    });
+}
+
+/// Ctrl+C и SIGTERM останавливают сервер с сохранением мира, повторный сигнал убивает сразу.
+#[cfg(unix)]
+mod signals {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    use column_server::Stopper;
+
+    const SIGINT: i32 = 2;
+    const SIGTERM: i32 = 15;
+    const SIG_DFL: usize = 0;
+
+    static ASKED: AtomicBool = AtomicBool::new(false);
+
+    unsafe extern "C" {
+        fn signal(number: i32, handler: usize) -> usize;
+    }
+
+    extern "C" fn ask(number: i32) {
+        ASKED.store(true, Ordering::Release);
+        // SAFETY: signal разрешено вызывать из обработчика.
+        unsafe { signal(number, SIG_DFL) };
+    }
+
+    pub fn watch(stopper: Stopper) {
+        for number in [SIGINT, SIGTERM] {
+            // SAFETY: обработчик только пишет в атомарную переменную и зовет signal.
+            unsafe { signal(number, ask as *const () as usize) };
+        }
+        std::thread::spawn(move || {
+            while !ASKED.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            println!("остановка");
+            stopper.stop();
+        });
+    }
 }
 
 fn main() -> ExitCode {
@@ -64,7 +116,6 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let seed = config.seed;
     println!(
         "Column для Java Edition {GAME_VERSION}, данные из {}",
         config.data_dir.display()
@@ -76,7 +127,10 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    println!("зерно {seed}, слушаю {}", server.address());
+    println!("зерно {}, слушаю {}", server.seed(), server.address());
+    console(server.stopper());
+    #[cfg(unix)]
+    signals::watch(server.stopper());
     match server.run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

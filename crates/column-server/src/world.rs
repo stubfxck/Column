@@ -1,5 +1,8 @@
 //! Неизменяемые данные генерации обычного мира: один набор на все потоки сервера.
 
+use std::sync::Arc;
+
+use column_storage::{ChunkFormat, WorldDir, WorldStore};
 use column_worldgen::biome_source::MultiNoiseBiomes;
 use column_worldgen::carver::Carvers;
 use column_worldgen::data::DataDir;
@@ -12,6 +15,7 @@ use column_worldgen::structure::world::StructureWorld;
 use column_worldgen::surface::SurfaceWorld;
 
 use crate::Result;
+use crate::registries::Registries;
 
 /// Высоты обычного мира.
 pub const VERTICAL: Vertical = Vertical {
@@ -21,7 +25,7 @@ pub const VERTICAL: Vertical = Vertical {
 
 pub struct World {
     pub data: DataDir,
-    pub blocks: BlockData,
+    pub blocks: Arc<BlockData>,
     pub seed: i64,
     pub sea_level: i32,
     pub biomes: MultiNoiseBiomes,
@@ -35,7 +39,7 @@ pub struct World {
 impl World {
     pub fn load(data: DataDir, seed: i64) -> Result<Self> {
         let biomes = MultiNoiseBiomes::overworld();
-        let blocks = BlockData::load(&data)?;
+        let blocks = Arc::new(BlockData::load(&data)?);
         let mut names: Vec<&str> = Vec::new();
         for (_, biome) in biomes.list().values() {
             if !names.contains(biome) {
@@ -61,6 +65,23 @@ impl World {
             carvers,
             structures,
         })
+    }
+
+    /// Хранилище чанков мира из папки `dir`.
+    pub fn store(&self, dir: &WorldDir, registries: &Registries) -> Result<WorldStore> {
+        // Загруженные чанки держат имена биомов, поэтому они живут всю программу.
+        let biomes: Vec<&'static str> = registries
+            .entries("worldgen/biome")
+            .map(|(name, _)| &*name.trim_start_matches("minecraft:").to_string().leak())
+            .collect();
+        let format = ChunkFormat::new(
+            self.blocks.clone(),
+            &self.data,
+            VERTICAL.min_y,
+            VERTICAL.height,
+            biomes,
+        )?;
+        WorldStore::new(dir.region_dir(), format)
     }
 
     pub fn pipeline(&self) -> Pipeline<'_> {

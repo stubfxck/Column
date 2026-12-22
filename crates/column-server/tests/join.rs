@@ -1,7 +1,7 @@
 //! Клиент-бот проходит весь путь настоящего клиента по сети: статус, вход, настройка, чанки,
-//! движение, чат.
+//! движение, чат. После перезапуска сервер отдает тот же мир с диска.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufReader, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
@@ -218,6 +218,8 @@ struct World {
     info_updates: usize,
     /// Чанков в незавершенном пакете.
     in_batch: i32,
+    /// Последний присланный пакет каждого чанка.
+    packets: BTreeMap<(i32, i32), Vec<u8>>,
 }
 
 /// Читает пакеты игры, отвечая на них как клиент, пока `done` не станет истинным.
@@ -239,6 +241,7 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 let pos = parse_chunk(&body);
                 assert!(world.loaded.insert(pos), "чанк {pos:?} прислан дважды");
                 world.in_batch += 1;
+                world.packets.insert(pos, body.clone());
             }
             cb::CHUNK_BATCH_FINISHED => {
                 assert_eq!(r.varint().unwrap(), world.in_batch);
@@ -284,6 +287,7 @@ fn new_world() -> World {
         chat: Vec::new(),
         info_updates: 0,
         in_batch: 0,
+        packets: BTreeMap::new(),
     }
 }
 
@@ -294,15 +298,19 @@ fn client_joins_loads_chunks_moves_and_chats() {
         eprintln!("reference/vanilla-data не найден, тест пропущен");
         return;
     }
-    let server = Server::bind(Config {
+    let world_dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("join-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&world_dir);
+    let config = Config {
         address: "127.0.0.1:0".into(),
         data_dir: data_dir.into(),
-        seed: 12345,
+        world_dir: Some(world_dir.clone()),
+        seed: Some(12345),
         view_distance: 8,
         motd: "проверка".into(),
         ..Config::default()
-    })
-    .unwrap();
+    };
+    let server = Server::bind(config.clone()).unwrap();
     let address = server.address();
     let stopper = server.stopper();
     let running = std::thread::spawn(move || server.run());
@@ -321,7 +329,6 @@ fn client_joins_loads_chunks_moves_and_chats() {
 
     let mut first = Bot::join(address, "Bot");
     let login = first.expect(ids::play_cb::LOGIN);
-    assert!(!login.is_empty());
     let mut world = new_world();
     let spawn_view = visible((0, 0));
     play_until(&mut first, &mut world, |w| {
@@ -330,6 +337,8 @@ fn client_joins_loads_chunks_moves_and_chats() {
     assert_eq!(world.center, (0, 0));
     assert_eq!(world.loaded, spawn_view);
     assert!(world.spawn[1] > -64.0 && world.spawn[1] < 320.0);
+    let spawn = world.spawn;
+    let seen = world.packets.clone();
 
     // переход на три чанка на восток: дальние чанки забываются, новые приходят
     let mut w = Writer::packet(ids::play_sb::MOVE_PLAYER_POS);
@@ -365,4 +374,38 @@ fn client_joins_loads_chunks_moves_and_chats() {
     });
     stopper.stop();
     running.join().unwrap().unwrap();
+    assert!(world_dir.join("level.dat").is_file());
+    assert!(
+        world_dir
+            .join("dimensions/minecraft/overworld/region/r.0.0.mca")
+            .is_file()
+    );
+
+    // Перезапуск без зерна: мир, точка входа и чанки берутся с диска.
+    let server = Server::bind(Config {
+        seed: None,
+        ..config
+    })
+    .unwrap();
+    assert_eq!(server.seed(), 12345);
+    let address = server.address();
+    let stopper = server.stopper();
+    let running = std::thread::spawn(move || server.run());
+    let mut again = Bot::join(address, "Bot");
+    assert_eq!(again.expect(ids::play_cb::LOGIN), login);
+    let mut reloaded = new_world();
+    play_until(&mut again, &mut reloaded, |w| {
+        w.loaded.len() == spawn_view.len()
+    });
+    assert_eq!(reloaded.spawn, spawn);
+    for (pos, packet) in &reloaded.packets {
+        assert!(
+            seen[pos] == *packet,
+            "чанк {pos:?} изменился после перезапуска"
+        );
+    }
+    drop(again);
+    stopper.stop();
+    running.join().unwrap().unwrap();
+    std::fs::remove_dir_all(&world_dir).unwrap();
 }

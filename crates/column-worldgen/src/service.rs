@@ -11,8 +11,10 @@
 //! очередь, поэтому блоки определяются последовательностью вызовов и не зависят от числа потоков,
 //! пока ничего не отменяется. Из готовых задач первой берется ближайшая к игрокам.
 //!
-//! Данные чанков пока не выгружаются: для этого нужно сохранение на диск, потому что FEATURES
-//! соседей пишут и в недостроенные чанки.
+//! С хранилищем ([`ChunkStore`]) задача чистых стадий сначала пробует прочитать чанк, поэтому
+//! сохраненный чанк не строится заново. Ненужные чанки выгружает [`ChunkService::unload`],
+//! измененные уходят в хранилище, в том числе недостроенные: FEATURES соседей уже могли в них
+//! писать. Без хранилища ничего не выгружается.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -32,6 +34,26 @@ pub struct FullChunk {
     pub pos: ChunkPos,
     pub chunk: Arc<ChunkData>,
     pub light: Arc<ChunkLight>,
+}
+
+/// Постоянное хранилище чанков.
+pub trait ChunkStore: Sync {
+    /// Сохраненный чанк, если он есть. Вызывается из потоков генерации вместо чистых стадий.
+    fn load(&self, pos: ChunkPos) -> Option<StoredChunk>;
+
+    /// Принимает чанк на сохранение. Вызывается под замком службы, поэтому должна только поставить
+    /// чанк в очередь, а следующий `load` этой позиции обязан вернуть уже эту версию.
+    fn save(&self, chunk: StoredChunk);
+}
+
+/// Чанк с тем, что нужно для продолжения генерации: в таком виде он сохраняется и загружается.
+#[derive(Clone)]
+pub struct StoredChunk {
+    pub chunk: ChunkData,
+    /// FEATURES с центром в этом чанке уже выполнены.
+    pub decorated: bool,
+    /// Свет готового чанка; `None`, пока не посчитан.
+    pub light: Option<ChunkLight>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -62,6 +84,24 @@ struct Cell {
     /// `None`, пока чанк не построен или взят задачей FEATURES.
     chunk: Option<Arc<ChunkData>>,
     full_light: Option<Arc<ChunkLight>>,
+    /// Изменен после загрузки и еще не отдан в хранилище.
+    dirty: bool,
+    /// Билет выдан готовому чанку: соседи ради него не заказывались.
+    alone: bool,
+    /// Сколько проходов выгрузки подряд чанк никому не нужен.
+    idle: u32,
+}
+
+impl Cell {
+    /// Никому не нужен и не участвует в задачах.
+    fn unneeded(&self) -> bool {
+        self.tickets == 0
+            && self.want_pre == 0
+            && self.want_decor == 0
+            && ![self.pre, self.decor, self.light].contains(&Stage::Running)
+            // блоки взяты задачей FEATURES соседа
+            && !(self.pre == Stage::Done && self.chunk.is_none())
+    }
 }
 
 /// Вид задачи в порядке предпочтения при равном расстоянии: сначала то, что завершает чанк.
@@ -97,6 +137,10 @@ struct State {
     outstanding: usize,
     full: Vec<FullChunk>,
     commit_order: Vec<ChunkPos>,
+    /// Задачи, взятые потоками и еще не законченные.
+    running: usize,
+    /// Новые задачи не выдаются: служба закрывается.
+    closing: bool,
     shutdown: bool,
     failed: bool,
 }
@@ -161,6 +205,12 @@ impl State {
             if cell.light == Stage::Done {
                 self.emit(p);
             }
+            return;
+        }
+        if cell.light == Stage::Done {
+            // Готовый чанк окончателен: соседи ради него не нужны.
+            cell.alone = true;
+            self.emit(p);
             return;
         }
         for k in square(p, 3) {
@@ -240,11 +290,20 @@ impl State {
         if cell.tickets > 0 {
             return;
         }
+        let alone = std::mem::take(&mut cell.alone);
+        self.full.retain(|f| f.pos != p);
+        if !alone {
+            self.cancel_plan(p);
+        }
+    }
+
+    /// Снимает все, что заказано ради чанка `p`.
+    fn cancel_plan(&mut self, p: ChunkPos) {
+        let cell = self.cell(p);
         if cell.light == Stage::Queued {
             cell.light = Stage::Idle;
             self.outstanding -= 1;
         }
-        self.full.retain(|f| f.pos != p);
         // Сначала FEATURES, потом чистые стадии, которых они ждали.
         for c in square(p, 2) {
             let cell = self.cell(c);
@@ -285,11 +344,18 @@ impl State {
 
     /// Следующая задача по приоритету; записи об отмененных и уже взятых пропускаются.
     fn pop(&mut self) -> Option<Job> {
+        if self.closing {
+            return None;
+        }
         while let Some(Reverse(r)) = self.ready.pop() {
-            let cell = self.cells.get_mut(&r.pos).expect("задача без чанка");
+            // Запись об отмененной задаче могла пережить выгрузку чанка.
+            let Some(cell) = self.cells.get_mut(&r.pos) else {
+                continue;
+            };
             match r.kind {
                 Kind::Pre if cell.pre == Stage::Queued => {
                     cell.pre = Stage::Running;
+                    self.running += 1;
                     return Some(Job::Pre(r.pos));
                 }
                 Kind::Decorate
@@ -298,13 +364,19 @@ impl State {
                         && cell.decor_seq == r.seq =>
                 {
                     cell.decor = Stage::Running;
+                    self.running += 1;
                     self.commit_order.push(r.pos);
                     let chunks = footprint(r.pos.0, r.pos.1)
                         .into_iter()
                         .map(|k| {
-                            let shared = self.cell(k).chunk.take().expect("чанк 3x3 отсутствует");
-                            // После света своей области чанк раздается читателям и FEATURES его
-                            // больше не берут, поэтому здесь ссылка всегда одна.
+                            let cell = self.cell(k);
+                            // Готовый чанк не меняется. Задача соседа может дойти до него только
+                            // если на диске остался несогласованный набор: тогда она получает копию.
+                            if cell.light == Stage::Done {
+                                let shared = cell.chunk.as_ref().expect("чанк 3x3 отсутствует");
+                                return ChunkData::clone(shared);
+                            }
+                            let shared = cell.chunk.take().expect("чанк 3x3 отсутствует");
                             Arc::into_inner(shared).expect("чанк читают во время FEATURES")
                         })
                         .collect();
@@ -312,6 +384,7 @@ impl State {
                 }
                 Kind::Light if cell.light == Stage::Queued && cell.light_wait == 0 => {
                     cell.light = Stage::Running;
+                    self.running += 1;
                     let chunks = footprint(r.pos.0, r.pos.1)
                         .into_iter()
                         .map(|k| self.cells[&k].chunk.clone().expect("чанк 3x3 отсутствует"))
@@ -324,11 +397,17 @@ impl State {
         None
     }
 
-    fn finish_pre(&mut self, k: ChunkPos, chunk: ChunkData) {
+    /// Чистые стадии чанка `k` готовы: построены только что (`fresh`) или прочитаны из хранилища
+    /// вместе с тем, что с чанком успели сделать дальше.
+    fn finish_pre(&mut self, k: ChunkPos, got: StoredChunk, fresh: bool) {
         let cell = self.cell(k);
         cell.pre = Stage::Done;
-        cell.chunk = Some(Arc::new(chunk));
+        cell.chunk = Some(Arc::new(got.chunk));
+        cell.dirty = fresh;
         self.outstanding -= 1;
+        if got.decorated {
+            self.mark_decorated(k);
+        }
         for c in square(k, 1) {
             let Some(cell) = self.cells.get_mut(&c) else {
                 continue;
@@ -341,18 +420,26 @@ impl State {
                 }
             }
         }
+        if let Some(light) = got.light {
+            let cell = self.cell(k);
+            // Запрошенный чанк оказался готовым: соседи ради него не нужны.
+            if cell.tickets > 0 && !cell.alone {
+                cell.alone = true;
+                self.cancel_plan(k);
+            }
+            self.mark_lit(k, light);
+        }
     }
 
-    fn finish_decorate(&mut self, c: ChunkPos, chunks: Vec<ChunkData>) {
-        for chunk in chunks {
-            let pos = (chunk.x, chunk.z);
-            self.cell(pos).chunk = Some(Arc::new(chunk));
-        }
+    /// FEATURES с центром `c` больше не нужны: выполнены сейчас или раньше.
+    fn mark_decorated(&mut self, c: ChunkPos) {
         let cell = self.cell(c);
-        cell.decor = Stage::Done;
+        let was = std::mem::replace(&mut cell.decor, Stage::Done);
         let seq = cell.decor_seq;
-        self.outstanding -= 1;
-        self.unblock_later(c, seq);
+        if matches!(was, Stage::Queued | Stage::Running) {
+            self.outstanding -= 1;
+            self.unblock_later(c, seq);
+        }
         for p in square(c, 2) {
             let Some(cell) = self.cells.get_mut(&p) else {
                 continue;
@@ -367,15 +454,82 @@ impl State {
         }
     }
 
-    fn finish_light(&mut self, p: ChunkPos, light: ChunkLight) {
+    fn mark_lit(&mut self, p: ChunkPos, light: ChunkLight) {
         let cell = self.cell(p);
-        cell.light = Stage::Done;
+        let was = std::mem::replace(&mut cell.light, Stage::Done);
         cell.full_light = Some(Arc::new(light));
         let wanted = cell.tickets > 0;
-        self.outstanding -= 1;
+        if matches!(was, Stage::Queued | Stage::Running) {
+            self.outstanding -= 1;
+        }
         if wanted {
             self.emit(p);
         }
+    }
+
+    fn finish_decorate(&mut self, c: ChunkPos, chunks: Vec<ChunkData>) {
+        for chunk in chunks {
+            let cell = self.cell((chunk.x, chunk.z));
+            if cell.light != Stage::Done {
+                cell.chunk = Some(Arc::new(chunk));
+                cell.dirty = true;
+            }
+        }
+        self.cell(c).dirty = true;
+        self.mark_decorated(c);
+    }
+
+    fn finish_light(&mut self, p: ChunkPos, light: ChunkLight) {
+        self.cell(p).dirty = true;
+        self.mark_lit(p, light);
+    }
+
+    fn unload(&mut self, grace: u32, store: &dyn ChunkStore) -> usize {
+        let mut drop = Vec::new();
+        for (&pos, cell) in &mut self.cells {
+            if !cell.unneeded() {
+                cell.idle = 0;
+            } else if cell.idle >= grace {
+                drop.push(pos);
+            } else {
+                cell.idle += 1;
+            }
+        }
+        for &pos in &drop {
+            let Some(cell) = self.cells.remove(&pos) else {
+                continue;
+            };
+            if let Some(chunk) = cell.chunk.filter(|_| cell.dirty) {
+                store.save(StoredChunk {
+                    chunk: Arc::unwrap_or_clone(chunk),
+                    decorated: cell.decor == Stage::Done,
+                    light: cell.full_light.map(Arc::unwrap_or_clone),
+                });
+            }
+        }
+        drop.len()
+    }
+
+    /// Отдает в хранилище копии не более чем `limit` измененных чанков.
+    fn save_dirty(&mut self, limit: usize, store: &dyn ChunkStore) -> usize {
+        let mut saved = 0;
+        for cell in self.cells.values_mut() {
+            if saved == limit {
+                break;
+            }
+            // Чанк, взятый задачей FEATURES, останется измененным до следующего раза.
+            let Some(chunk) = cell.chunk.as_ref().filter(|_| cell.dirty) else {
+                continue;
+            };
+            store.save(StoredChunk {
+                chunk: ChunkData::clone(chunk),
+                decorated: cell.decor == Stage::Done,
+                light: cell.full_light.as_deref().cloned(),
+            });
+            cell.dirty = false;
+            saved += 1;
+        }
+        saved
     }
 
     fn refocus(&mut self, focus: &[ChunkPos]) {
@@ -431,6 +585,7 @@ impl Drop for FailOnPanic<'_> {
 /// Доступ к работающей службе (см. [`Pipeline::serve`]).
 pub struct ChunkService<'s> {
     shared: &'s Shared,
+    store: Option<&'s dyn ChunkStore>,
 }
 
 impl ChunkService<'_> {
@@ -458,6 +613,51 @@ impl ChunkService<'_> {
         drop(st);
         self.shared.work.notify_all();
         self.shared.done.notify_all();
+    }
+
+    /// Выгружает чанки, не нужные уже `grace` прошлых вызовов подряд; измененные отдает в
+    /// хранилище. Возвращает, сколько выгружено. Без хранилища ничего не делает.
+    pub fn unload(&self, grace: u32) -> usize {
+        let Some(store) = self.store else {
+            return 0;
+        };
+        self.shared.lock().unload(grace, store)
+    }
+
+    /// Отдает в хранилище не более `limit` измененных чанков, не выгружая их (автосохранение).
+    /// Возвращает, сколько отдано.
+    pub fn save_dirty(&self, limit: usize) -> usize {
+        let Some(store) = self.store else {
+            return 0;
+        };
+        self.shared.lock().save_dirty(limit, store)
+    }
+
+    /// Закрывает службу: новые задачи не начинаются, начатые дорабатывают, все измененное уходит
+    /// в хранилище, память освобождается. Дальше служба ничего не строит.
+    pub fn close(&self) {
+        let mut st = self.shared.lock();
+        st.closing = true;
+        while st.running > 0 && !st.failed {
+            st = self
+                .shared
+                .done
+                .wait(st)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        let Some(store) = self.store else {
+            return;
+        };
+        for cell in st.cells.values_mut() {
+            cell.idle = 0;
+            cell.tickets = 0;
+            cell.want_pre = 0;
+            cell.want_decor = 0;
+        }
+        st.unload(0, store);
+        st.full.clear();
+        st.ready.clear();
+        st.outstanding = 0;
     }
 
     /// Чанки, в которых стоят игроки: от них считается приоритет задач.
@@ -506,18 +706,31 @@ impl Pipeline<'_> {
     /// Держит службу генерации на `threads` потоках, пока выполняется `f`. Незаконченная к концу
     /// `f` работа бросается.
     pub fn serve<R>(&self, threads: usize, f: impl FnOnce(&ChunkService) -> R) -> R {
+        self.serve_stored(threads, None, f)
+    }
+
+    /// То же с хранилищем: сохраненные чанки читаются из него, выгруженные уходят в него.
+    pub fn serve_stored<R>(
+        &self,
+        threads: usize,
+        store: Option<&dyn ChunkStore>,
+        f: impl FnOnce(&ChunkService) -> R,
+    ) -> R {
         let shared = Shared::default();
         std::thread::scope(|scope| {
             let _stop = StopOnDrop(&shared);
             for _ in 0..threads.max(1) {
-                scope.spawn(|| worker(self, &shared));
+                scope.spawn(|| worker(self, &shared, store));
             }
-            f(&ChunkService { shared: &shared })
+            f(&ChunkService {
+                shared: &shared,
+                store,
+            })
         })
     }
 }
 
-fn worker(pipeline: &Pipeline, shared: &Shared) {
+fn worker(pipeline: &Pipeline, shared: &Shared, store: Option<&dyn ChunkStore>) {
     let _fail = FailOnPanic(shared);
     let generator = pipeline.generator();
     loop {
@@ -535,9 +748,15 @@ fn worker(pipeline: &Pipeline, shared: &Shared) {
         };
         let st = match job {
             Job::Pre((x, z)) => {
-                let chunk = pipeline.pre_features_with(generator.as_ref(), x, z);
+                let loaded = store.and_then(|s| s.load((x, z)));
+                let fresh = loaded.is_none();
+                let got = loaded.unwrap_or_else(|| StoredChunk {
+                    chunk: pipeline.pre_features_with(generator.as_ref(), x, z),
+                    decorated: false,
+                    light: None,
+                });
                 let mut st = shared.lock();
-                st.finish_pre((x, z), chunk);
+                st.finish_pre((x, z), got, fresh);
                 st
             }
             Job::Decorate(c, chunks) => {
@@ -555,7 +774,10 @@ fn worker(pipeline: &Pipeline, shared: &Shared) {
                 st
             }
         };
-        let (more, progress) = (st.ready.len(), !st.full.is_empty() || st.outstanding == 0);
+        let mut st = st;
+        st.running -= 1;
+        let more = st.ready.len();
+        let progress = !st.full.is_empty() || st.outstanding == 0 || st.closing;
         drop(st);
         // Одну из новых задач возьмет этот же поток, остальных надо разбудить.
         if more > 1 {

@@ -237,6 +237,7 @@ impl Heightmap {
 const UNKNOWN: i16 = i16::MIN;
 
 /// Чанк области: блоки и карты высот (первое свободное `y` в колонке).
+#[derive(Clone)]
 pub struct ChunkData {
     pub x: i32,
     pub z: i32,
@@ -299,6 +300,35 @@ impl ChunkData {
             Heightmap::MotionBlockingNoLeaves => {
                 f & (flag::BLOCKS_MOTION | flag::FLUID) != 0 && !data.is_leaves(state)
             }
+        }
+    }
+
+    /// Карты высот как есть, в порядке [`Heightmap`]: часть еще не посчитана, часть намеренно
+    /// отстает от блоков. Без них загруженный чанк вел бы себя не так, как не выгружавшийся.
+    pub fn saved_heights(&self) -> &[[i16; 256]; 6] {
+        &self.heights
+    }
+
+    pub fn restore_heights(&mut self, heights: [[i16; 256]; 6]) {
+        self.heights = heights;
+    }
+
+    /// Карта высот для сохранения (`x + z * 16`, от низа мира): посчитанные значения как есть,
+    /// остальные по блокам.
+    pub fn packed_heights(&self, map: Heightmap, data: &BlockData, min_y: i32) -> [u16; 256] {
+        std::array::from_fn(|col| {
+            let mut h = self.heights[map.index()][col];
+            if h == UNKNOWN {
+                h = self.scan(map, col, data, min_y);
+            }
+            (i32::from(h) - min_y) as u16
+        })
+    }
+
+    /// Обратное к [`ChunkData::packed_heights`].
+    pub fn set_packed_heights(&mut self, map: Heightmap, heights: &[u16; 256], min_y: i32) {
+        for (saved, &h) in self.heights[map.index()].iter_mut().zip(heights) {
+            *saved = (min_y + i32::from(h)) as i16;
         }
     }
 

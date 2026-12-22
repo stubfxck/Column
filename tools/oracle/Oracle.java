@@ -565,6 +565,10 @@ public class Oracle {
          PacketCheck.run(Path.of(System.getenv("PACKETS")));
          return;
       }
+      if ("world".equals(System.getenv("ORACLE_ONLY"))) {
+         WorldCheck.run(Path.of(System.getenv("WORLD")));
+         return;
+      }
       if ("flags".equals(System.getenv("ORACLE_ONLY"))) {
          BlockFlagsDump.dump(Path.of(args[1], "block_flags.txt"));
          return;

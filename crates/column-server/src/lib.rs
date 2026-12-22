@@ -1,5 +1,5 @@
 //! Сервер Column: принимает клиентов Java Edition в режиме без проверки учетных записей, строит
-//! мир и отдает его вокруг игроков.
+//! мир, отдает его вокруг игроков и хранит на диске.
 
 mod chunk;
 mod connection;
@@ -13,7 +13,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use column_storage::{LevelInfo, WorldDir, WorldStore};
 use column_worldgen::data::DataDir;
 
 use crate::chunk::ChunkEncoder;
@@ -35,7 +37,10 @@ pub struct Config {
     pub address: String,
     /// Каталог с выводом генератора данных ванили (`data`, `reports`, `derived`).
     pub data_dir: PathBuf,
-    pub seed: i64,
+    /// Папка мира; `None`, чтобы ничего не сохранять (тогда чанки и не выгружаются).
+    pub world_dir: Option<PathBuf>,
+    /// Зерно нового мира, `None` это случайное. У сохраненного мира зерно свое.
+    pub seed: Option<i64>,
     /// Наибольшая дальность видимости в чанках.
     pub view_distance: i32,
     pub max_players: u32,
@@ -51,7 +56,8 @@ impl Default for Config {
         Self {
             address: "127.0.0.1:25565".into(),
             data_dir: "reference/vanilla-data".into(),
-            seed: 0,
+            world_dir: None,
+            seed: None,
             view_distance: 10,
             max_players: 20,
             motd: "Column".into(),
@@ -71,7 +77,16 @@ struct Shared {
     connections: AtomicUsize,
 }
 
+/// Папка мира и хранилище чанков в ней.
+struct Saved {
+    store: WorldStore,
+    /// Замок папки держится, пока сервер жив.
+    dir: WorldDir,
+}
+
 pub struct Server {
+    saved: Option<Saved>,
+    level: LevelInfo,
     listener: TcpListener,
     address: SocketAddr,
     shared: Arc<Shared>,
@@ -98,17 +113,48 @@ impl Stopper {
 }
 
 impl Server {
-    /// Загружает данные мира и занимает порт.
+    /// Открывает мир, загружает данные и занимает порт.
     pub fn bind(config: Config) -> Result<Self> {
         let data = DataDir::new(&config.data_dir);
-        let world = World::load(data, config.seed)?;
+        let dir = config
+            .world_dir
+            .as_deref()
+            .map(WorldDir::open)
+            .transpose()?;
+        let known = match &dir {
+            Some(dir) => dir.level()?,
+            None => None,
+        };
+        let level = known.unwrap_or_else(|| LevelInfo {
+            seed: config.seed.unwrap_or_else(random_seed),
+            spawn: None,
+            game_time: 0,
+            day_time: 1000,
+        });
+        if let Some(given) = config.seed.filter(|&s| s != level.seed) {
+            eprintln!("зерно {given} не применяется: у мира свое {}", level.seed);
+        }
+        let world = World::load(data, level.seed)?;
         let registries = Registries::load(&world.data)?;
+        let saved = match dir {
+            Some(dir) => {
+                // Зерно нового мира записывается сразу, чтобы пережить и аварийную остановку.
+                if known.is_none() {
+                    dir.save_level(&level)?;
+                }
+                let store = world.store(&dir, &registries)?;
+                Some(Saved { store, dir })
+            }
+            None => None,
+        };
         let encoder = ChunkEncoder::new(&world, &registries)?;
         let fail = |e: std::io::Error| format!("{}: {e}", config.address);
         let listener = TcpListener::bind(&config.address).map_err(fail)?;
         let address = listener.local_addr().map_err(fail)?;
         let (events, queue) = mpsc::sync_channel(EVENT_QUEUE);
         Ok(Self {
+            saved,
+            level,
             listener,
             address,
             shared: Arc::new(Shared {
@@ -129,6 +175,10 @@ impl Server {
         self.address
     }
 
+    pub fn seed(&self) -> i64 {
+        self.level.seed
+    }
+
     pub fn stopper(&self) -> Stopper {
         Stopper {
             address: self.address,
@@ -137,7 +187,7 @@ impl Server {
         }
     }
 
-    /// Работает до [`Stopper::stop`].
+    /// Работает до [`Stopper::stop`], затем дописывает мир на диск.
     pub fn run(self) -> Result<()> {
         let stopper = self.stopper();
         let listener = self.listener;
@@ -148,13 +198,28 @@ impl Server {
             .name("net-accept".into())
             .spawn(move || accept_loop(&listener, &shared, &events, &stopping))
             .map_err(|e| format!("поток приема соединений: {e}"))?;
-        let result = game::run(&self.shared, &self.queue);
+        let level = game::run(&self.shared, &self.queue, self.saved.as_ref(), self.level);
         // Очередь закрывается, чтобы потоки соединений не ждали тика, которого не будет.
         drop(self.queue);
         stopper.stop();
         let _ = accept.join();
-        result
+        if let Some(saved) = &self.saved {
+            saved.dir.save_level(&level)?;
+            let lost = saved.store.close();
+            if lost > 0 {
+                return Err(format!("не записано чанков: {lost}"));
+            }
+        }
+        Ok(())
     }
+}
+
+fn random_seed() -> i64 {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let hash = column_worldgen::md5(format!("{now}:{}", std::process::id()).as_bytes());
+    i64::from_le_bytes(hash[..8].try_into().expect("8 байт"))
 }
 
 /// Уменьшает счетчик соединений, когда соединение закончено.

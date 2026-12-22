@@ -1,0 +1,284 @@
+//! Папка мира: замок `session.lock`, `level.dat`, настройки генерации и часы в `data/minecraft`.
+//! Чужие поля этих файлов при записи сохраняются.
+
+use std::fs::File;
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use column_nbt::Tag;
+use flate2::Compression;
+use flate2::write::GzEncoder;
+
+use crate::{DATA_VERSION, Result};
+
+const SETTINGS: &str = "data/minecraft/world_gen_settings.dat";
+const CLOCKS: &str = "data/minecraft/world_clocks.dat";
+const LEVEL: &str = "level.dat";
+
+/// Что сервер помнит о мире между запусками.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LevelInfo {
+    pub seed: i64,
+    pub spawn: Option<(i32, i32, i32)>,
+    pub game_time: i64,
+    pub day_time: i64,
+}
+
+/// Открытая папка мира; пока значение живо, другой сервер ее не откроет.
+pub struct WorldDir {
+    root: PathBuf,
+    _lock: File,
+}
+
+type Fields = Vec<(String, Tag)>;
+
+fn set(fields: &mut Fields, name: &str, value: Tag) {
+    match fields.iter_mut().find(|(n, _)| n == name) {
+        Some(field) => field.1 = value,
+        None => fields.push((name.to_string(), value)),
+    }
+}
+
+fn set_default(fields: &mut Fields, name: &str, value: Tag) {
+    if !fields.iter().any(|(n, _)| n == name) {
+        fields.push((name.to_string(), value));
+    }
+}
+
+fn fields(tag: Option<&Tag>) -> Fields {
+    match tag {
+        Some(Tag::Compound(fields)) => fields.clone(),
+        _ => Vec::new(),
+    }
+}
+
+fn compound(entries: Vec<(&str, Tag)>) -> Tag {
+    Tag::Compound(
+        entries
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), value))
+            .collect(),
+    )
+}
+
+fn text(s: &str) -> Tag {
+    Tag::String(s.to_string())
+}
+
+/// Настройки измерений обычного мира, как в пресете `minecraft:normal`.
+fn dimensions() -> Tag {
+    let dimension = |kind: &str, settings: &str, biomes: Tag| {
+        let generator = compound(vec![
+            ("type", text("minecraft:noise")),
+            ("settings", text(settings)),
+            ("biome_source", biomes),
+        ]);
+        compound(vec![("type", text(kind)), ("generator", generator)])
+    };
+    let preset = |name: &str| {
+        compound(vec![
+            ("type", text("minecraft:multi_noise")),
+            ("preset", text(name)),
+        ])
+    };
+    compound(vec![
+        (
+            "minecraft:overworld",
+            dimension(
+                "minecraft:overworld",
+                "minecraft:overworld",
+                preset("minecraft:overworld"),
+            ),
+        ),
+        (
+            "minecraft:the_nether",
+            dimension(
+                "minecraft:the_nether",
+                "minecraft:nether",
+                preset("minecraft:nether"),
+            ),
+        ),
+        (
+            "minecraft:the_end",
+            dimension(
+                "minecraft:the_end",
+                "minecraft:end",
+                compound(vec![("type", text("minecraft:the_end"))]),
+            ),
+        ),
+    ])
+}
+
+impl WorldDir {
+    /// Открывает (при необходимости создает) папку мира.
+    pub fn open(path: &Path) -> Result<Self> {
+        let fail = |e: std::io::Error| format!("{}: {e}", path.display());
+        std::fs::create_dir_all(path).map_err(fail)?;
+        let lock = File::options()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(path.join("session.lock"))
+            .map_err(fail)?;
+        lock.try_lock()
+            .map_err(|_| format!("мир {} уже открыт другим сервером", path.display()))?;
+        Ok(Self {
+            root: path.to_path_buf(),
+            _lock: lock,
+        })
+    }
+
+    /// Каталог region-файлов верхнего мира.
+    pub fn region_dir(&self) -> PathBuf {
+        self.root.join("dimensions/minecraft/overworld/region")
+    }
+
+    /// Корень NBT-файла мира; `None`, если файла нет.
+    fn read(&self, name: &str) -> Result<Option<Tag>> {
+        let path = self.root.join(name);
+        let data = match std::fs::read(&path) {
+            Ok(data) => data,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        column_nbt::parse_gzip(&data)
+            .map(Some)
+            .map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// Пишет файл целиком рядом и подменяет им старый, чтобы обрыв не оставил половину.
+    fn write(&self, name: &str, root: &Tag) -> Result<()> {
+        let path = self.root.join(name);
+        let fail = |e: std::io::Error| format!("{}: {e}", path.display());
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(fail)?;
+        }
+        let mut plain = Vec::new();
+        column_nbt::write_named(root, &mut plain);
+        let mut gzip = GzEncoder::new(Vec::new(), Compression::default());
+        let data = gzip
+            .write_all(&plain)
+            .and_then(|()| gzip.finish())
+            .map_err(fail)?;
+        let temp = path.with_extension("tmp");
+        std::fs::write(&temp, data).map_err(fail)?;
+        std::fs::rename(&temp, &path).map_err(fail)
+    }
+
+    /// `None` для нового мира.
+    pub fn level(&self) -> Result<Option<LevelInfo>> {
+        let Some(settings) = self.read(SETTINGS)? else {
+            return Ok(None);
+        };
+        let seed = settings
+            .get("data")
+            .and_then(|d| d.get("seed"))
+            .and_then(Tag::as_long)
+            .ok_or_else(|| format!("{SETTINGS}: нет зерна"))?;
+        let level = self.read(LEVEL)?;
+        let data = level.as_ref().and_then(|l| l.get("Data"));
+        let spawn = match data.and_then(|d| d.get("spawn")).and_then(|s| s.get("pos")) {
+            Some(Tag::IntArray(p)) if p.len() == 3 => Some((p[0], p[1], p[2])),
+            _ => None,
+        };
+        let clocks = self.read(CLOCKS)?;
+        let day_time = clocks
+            .as_ref()
+            .and_then(|c| c.get("data"))
+            .and_then(|d| d.get("minecraft:overworld"))
+            .and_then(|c| c.get("total_ticks"))
+            .and_then(Tag::as_long)
+            .unwrap_or(0);
+        Ok(Some(LevelInfo {
+            seed,
+            spawn,
+            game_time: data
+                .and_then(|d| d.get("Time"))
+                .and_then(Tag::as_long)
+                .unwrap_or(0),
+            day_time,
+        }))
+    }
+
+    /// Записывает сведения о мире. Настройки генерации пишутся только один раз.
+    pub fn save_level(&self, info: &LevelInfo) -> Result<()> {
+        let versioned = |data: Tag| {
+            compound(vec![
+                ("DataVersion", Tag::Int(DATA_VERSION)),
+                ("data", data),
+            ])
+        };
+        if self.read(SETTINGS)?.is_none() {
+            let settings = compound(vec![
+                ("seed", Tag::Long(info.seed)),
+                ("generate_structures", Tag::Byte(1)),
+                ("bonus_chest", Tag::Byte(0)),
+                ("dimensions", dimensions()),
+            ]);
+            self.write(SETTINGS, &versioned(settings))?;
+        }
+
+        let clocks = self.read(CLOCKS)?;
+        let mut all = fields(clocks.as_ref().and_then(|c| c.get("data")));
+        let mut overworld = fields(
+            clocks
+                .as_ref()
+                .and_then(|c| c.get("data"))
+                .and_then(|d| d.get("minecraft:overworld")),
+        );
+        set(&mut overworld, "total_ticks", Tag::Long(info.day_time));
+        set(&mut all, "minecraft:overworld", Tag::Compound(overworld));
+        self.write(CLOCKS, &versioned(Tag::Compound(all)))?;
+
+        let level = self.read(LEVEL)?;
+        let mut data = fields(level.as_ref().and_then(|l| l.get("Data")));
+        let name = self
+            .root
+            .file_name()
+            .map_or("world".into(), |n| n.to_string_lossy());
+        let version = compound(vec![
+            ("Id", Tag::Int(DATA_VERSION)),
+            ("Name", text("26.2")),
+            ("Series", text("main")),
+            ("Snapshot", Tag::Byte(0)),
+        ]);
+        set(&mut data, "DataVersion", Tag::Int(DATA_VERSION));
+        set(&mut data, "version", Tag::Int(19133));
+        set(&mut data, "Version", version);
+        set(&mut data, "Time", Tag::Long(info.game_time));
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as i64);
+        set(&mut data, "LastPlayed", Tag::Long(now));
+        if let Some((x, y, z)) = info.spawn {
+            let spawn = compound(vec![
+                ("dimension", text("minecraft:overworld")),
+                ("pos", Tag::IntArray(vec![x, y, z])),
+                ("yaw", Tag::Float(0.0)),
+                ("pitch", Tag::Float(0.0)),
+            ]);
+            set(&mut data, "spawn", spawn);
+        }
+        set_default(&mut data, "LevelName", Tag::String(name.into_owned()));
+        set_default(&mut data, "GameType", Tag::Int(1));
+        set_default(&mut data, "allowCommands", Tag::Byte(1));
+        set_default(&mut data, "initialized", Tag::Byte(1));
+        set_default(&mut data, "WasModded", Tag::Byte(0));
+        let difficulty = compound(vec![
+            ("difficulty", text("normal")),
+            ("hardcore", Tag::Byte(0)),
+            ("locked", Tag::Byte(0)),
+        ]);
+        set_default(&mut data, "difficulty_settings", difficulty);
+        let packs = compound(vec![
+            ("Enabled", Tag::List(vec![text("vanilla")])),
+            ("Disabled", Tag::List(Vec::new())),
+        ]);
+        set_default(&mut data, "DataPacks", packs);
+        let features = Tag::List(vec![text("minecraft:vanilla")]);
+        set_default(&mut data, "enabled_features", features);
+        set_default(&mut data, "ServerBrands", Tag::List(vec![text("Column")]));
+        self.write(LEVEL, &compound(vec![("Data", Tag::Compound(data))]))
+    }
+}

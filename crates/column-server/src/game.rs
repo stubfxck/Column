@@ -1,4 +1,5 @@
-//! Тик-цикл: игроки, их чанки и движение. Все изменяемое состояние сервера живет в этом потоке.
+//! Тик-цикл: игроки, их чанки и движение, выгрузка и сохранение мира. Все изменяемое состояние
+//! сервера живет в этом потоке.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -8,16 +9,17 @@ use std::time::{Duration, Instant};
 
 use column_protocol::clientbound::play;
 use column_protocol::serverbound::Play;
+use column_storage::LevelInfo;
 use column_worldgen::biome_source::obfuscate_seed;
 use column_worldgen::features::level::Heightmap;
 use column_worldgen::fxhash::{FxBuild, FxHashMap};
-use column_worldgen::service::{ChunkPos, ChunkService, FullChunk};
+use column_worldgen::service::{ChunkPos, ChunkService, ChunkStore, FullChunk};
 
 use crate::chunk::CachedChunk;
 use crate::connection::{Event, Joined, Outbox};
 use crate::tracking::Tracker;
 use crate::world::VERTICAL;
-use crate::{Result, Shared};
+use crate::{Saved, Shared};
 
 const TICK: Duration = Duration::from_millis(50);
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
@@ -27,6 +29,12 @@ const CREATIVE: u8 = 1;
 const CREATIVE_ABILITIES: u8 = 0x0D;
 /// Дальше этого от начала координат клиента не пускаем (граница мира ванили).
 const MAX_COORDINATE: f64 = 3.0e7;
+/// Ненужные чанки проверяются раз в секунду и выгружаются через полминуты без дела.
+const UNLOAD_EVERY: i64 = 20;
+const UNLOAD_GRACE: u32 = 30;
+/// Автосохранение раз в пять минут, как в ванили, порциями по тикам.
+const AUTOSAVE_EVERY: i64 = 6000;
+const AUTOSAVE_PER_TICK: usize = 16;
 
 /// Чанк, нужный хотя бы одному игроку.
 #[derive(Default)]
@@ -71,35 +79,81 @@ pub struct Game<'a> {
     next_entity: i32,
     next_teleport: i32,
     focus_changed: bool,
+    saved: Option<&'a Saved>,
+    /// Идет автосохранение: еще остались измененные чанки.
+    autosaving: bool,
 }
 
 impl<'a> Game<'a> {
-    /// Строит чанк начала координат и ставит точку появления на его поверхность.
-    pub fn new(shared: &'a Shared, service: &ChunkService) -> Self {
-        service.request(&[(0, 0)]);
-        let origin = loop {
-            let chunks = service.wait();
-            if let Some(found) = chunks.into_iter().find(|c| c.pos == (0, 0)) {
-                break found;
-            }
-        };
-        service.release(&[(0, 0)]);
-        let heights = origin
-            .chunk
-            .surface_heights(Heightmap::MotionBlocking, &shared.world.blocks);
-        let y = VERTICAL.min_y + i32::from(heights[8 * 16 + 8]);
+    /// Берет точку появления из мира. В новом мире ставит ее на поверхность чанка начала координат.
+    pub fn new(
+        shared: &'a Shared,
+        service: &ChunkService,
+        saved: Option<&'a Saved>,
+        level: LevelInfo,
+    ) -> Self {
+        let (x, y, z) = level.spawn.unwrap_or_else(|| {
+            service.request(&[(0, 0)]);
+            let origin = loop {
+                let chunks = service.wait();
+                if let Some(found) = chunks.into_iter().find(|c| c.pos == (0, 0)) {
+                    break found;
+                }
+            };
+            service.release(&[(0, 0)]);
+            let heights = origin
+                .chunk
+                .surface_heights(Heightmap::MotionBlocking, &shared.world.blocks);
+            (8, VERTICAL.min_y + i32::from(heights[8 * 16 + 8]), 8)
+        });
         Self {
             shared,
             players: BTreeMap::new(),
             slots: HashMap::default(),
             requested: HashSet::default(),
             dirty: Vec::new(),
-            spawn: [8.5, f64::from(y), 8.5],
-            game_time: 0,
-            day_time: 1000,
+            spawn: [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
+            game_time: level.game_time,
+            day_time: level.day_time,
             next_entity: 1,
             next_teleport: 1,
             focus_changed: false,
+            saved,
+            autosaving: false,
+        }
+    }
+
+    fn spawn_block(&self) -> (i32, i32, i32) {
+        let [x, y, z] = self.spawn.map(|v| v.floor() as i32);
+        (x, y, z)
+    }
+
+    fn level(&self) -> LevelInfo {
+        LevelInfo {
+            seed: self.shared.world.seed,
+            spawn: Some(self.spawn_block()),
+            game_time: self.game_time,
+            day_time: self.day_time,
+        }
+    }
+
+    /// Выгружает ненужные чанки и по расписанию сохраняет измененные.
+    fn keep_world(&mut self, service: &ChunkService) {
+        let Some(saved) = self.saved else {
+            return;
+        };
+        saved.store.set_time(self.game_time);
+        if self.game_time % UNLOAD_EVERY == 0 {
+            service.unload(UNLOAD_GRACE);
+        }
+        if self.game_time % AUTOSAVE_EVERY == 0 {
+            self.autosaving = true;
+            if let Err(e) = saved.dir.save_level(&self.level()) {
+                eprintln!("сведения о мире не сохранены: {e}");
+            }
+        }
+        if self.autosaving {
+            self.autosaving = service.save_dirty(AUTOSAVE_PER_TICK) == AUTOSAVE_PER_TICK;
         }
     }
 
@@ -143,6 +197,7 @@ impl<'a> Game<'a> {
         for chunk in service.poll() {
             self.chunk_ready(chunk);
         }
+        self.keep_world(service);
 
         let now = Instant::now();
         let mut silent = Vec::new();
@@ -316,11 +371,7 @@ impl<'a> Game<'a> {
             keep_alive_at: Instant::now(),
             keep_alive_pending: None,
         };
-        let spawn_block = (
-            self.spawn[0].floor() as i32,
-            self.spawn[1].floor() as i32,
-            self.spawn[2].floor() as i32,
-        );
+        let spawn_block = self.spawn_block();
         let config = &self.shared.config;
         let view = player.view_distance.clamp(2, config.view_distance.max(2));
         let dimension_type = self
@@ -490,12 +541,20 @@ impl<'a> Game<'a> {
     }
 }
 
-/// Отдельная функция, чтобы служба генерации жила ровно столько, сколько тик-цикл.
-pub fn run(shared: &Shared, events: &Receiver<Event>) -> Result<()> {
+/// Отдельная функция, чтобы служба генерации жила ровно столько, сколько тик-цикл. Возвращает
+/// сведения о мире на момент остановки; измененные чанки уже отданы хранилищу.
+pub fn run(
+    shared: &Shared,
+    events: &Receiver<Event>,
+    saved: Option<&Saved>,
+    level: LevelInfo,
+) -> LevelInfo {
     let pipeline = shared.world.pipeline();
-    pipeline.serve(shared.config.threads, |service| {
-        let mut game = Game::new(shared, service);
+    let store = saved.map(|s| &s.store as &dyn ChunkStore);
+    pipeline.serve_stored(shared.config.threads, store, |service| {
+        let mut game = Game::new(shared, service, saved, level);
         game.run(service, events);
-    });
-    Ok(())
+        service.close();
+        game.level()
+    })
 }

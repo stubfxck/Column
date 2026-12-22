@@ -35,7 +35,18 @@ name = "column-server"
 version = "0.0.1"
 dependencies = [
  "column-protocol",
+ "column-storage",
  "column-worldgen",
+ "serde_json",
+]
+
+[[package]]
+name = "column-storage"
+version = "0.0.1"
+dependencies = [
+ "column-nbt",
+ "column-worldgen",
+ "flate2",
  "serde_json",
 ]
 

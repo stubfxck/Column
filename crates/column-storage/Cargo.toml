@@ -1,0 +1,13 @@
+[package]
+name = "column-storage"
+description = "Column: мир на диске в формате Anvil"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+column-nbt = { path = "../column-nbt" }
+column-worldgen = { path = "../column-worldgen" }
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+serde_json = "1.0.157"

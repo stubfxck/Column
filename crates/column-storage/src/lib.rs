@@ -1,0 +1,16 @@
+//! Мир на диске в формате ванили 26.2: region-файлы Anvil с чанками в NBT, `level.dat` и
+//! настройки генерации.
+
+mod chunk;
+mod level;
+mod region;
+mod store;
+
+pub use chunk::ChunkFormat;
+pub use level::{LevelInfo, WorldDir};
+pub use store::WorldStore;
+
+pub type Result<T> = std::result::Result<T, String>;
+
+/// `DataVersion` поддерживаемой версии игры (26.2).
+pub const DATA_VERSION: i32 = 4903;

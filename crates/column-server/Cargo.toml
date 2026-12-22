@@ -12,5 +12,6 @@ path = "src/main.rs"
 
 [dependencies]
 column-protocol = { path = "../column-protocol" }
+column-storage = { path = "../column-storage" }
 column-worldgen = { path = "../column-worldgen" }
 serde_json = "1.0.157"

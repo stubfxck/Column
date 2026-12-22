@@ -70,7 +70,7 @@ impl ChunkEncoder {
         let mut sections = Writer::new();
         let mut block_entities = Vec::new();
         let mut states = [0u32; 4096];
-        for (s, section) in chunk.blocks.chunks_exact(4096).enumerate() {
+        for (s, section) in chunk.blocks.as_chunks::<4096>().0.iter().enumerate() {
             let (mut non_air, mut fluid) = (0i16, 0i16);
             for (i, (&state, out)) in section.iter().zip(&mut states).enumerate() {
                 *out = u32::from(state);

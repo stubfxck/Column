@@ -132,25 +132,26 @@ fn check_placement(
         eprintln!("нет эталона {prefix}*.txt, пропуск");
         return;
     }
-    let text: String = files
-        .iter()
-        .map(|p| std::fs::read_to_string(p).unwrap())
-        .collect::<Vec<_>>()
-        .join("\n");
     let blocks = BlockData::load(&data).unwrap();
     let decorator = Decorator::new(&data, &blocks, vert, &[]).unwrap();
     let mut names = vec![0i64; blocks.reg.state_count()];
-    let mut seeds: Vec<i64> = Vec::new();
-    for line in text.lines().filter(|l| l.starts_with("place ")) {
-        let seed: i64 = line.split_whitespace().nth(1).unwrap().parse().unwrap();
-        if !seeds.contains(&seed) {
-            seeds.push(seed);
+    // Оракул каждый файл считает с чистого листа, а части структур помнят уже поставленное
+    // (сундук, спавнер), поэтому и здесь на каждый файл свои старты.
+    let mut runs: Vec<(String, i64)> = Vec::new();
+    for path in &files {
+        let text = std::fs::read_to_string(path).unwrap();
+        for line in text.lines().filter(|l| l.starts_with("place ")) {
+            let seed: i64 = line.split_whitespace().nth(1).unwrap().parse().unwrap();
+            if !runs.iter().any(|(t, s)| *s == seed && *t == text) {
+                runs.push((text.clone(), seed));
+            }
         }
     }
     let mut bad = Vec::new();
     let mut checked = 0;
     let mut by_structure: std::collections::BTreeMap<String, i32> = Default::default();
-    for seed in seeds {
+    for (text, seed) in &runs {
+        let seed = *seed;
         let mut world = WorldNoise::new(&data, settings_id, seed).unwrap();
         let surface = SurfaceWorld::new(&data, settings_id, &mut world, seed, &biomes).unwrap();
         let carvers = Carvers::new(&data, &mut world, seed, &biomes).unwrap();

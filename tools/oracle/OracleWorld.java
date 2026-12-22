@@ -51,7 +51,7 @@ final class OracleWorld {
    /** Старты структур для бороды (если заданы, стадия noise идет с настоящим `Beardifier`). */
    net.minecraft.world.level.StructureManager beardSource;
 
-   record Gen(ProtoChunk chunk, BlockState[] afterSurface, BlockState[] afterCarvers, Oracle.Filled filled) {}
+   record Gen(ProtoChunk chunk, BlockState[] afterSurface, BlockState[] afterCarvers, BlockState[] stored, Oracle.Filled filled) {}
 
    /** Отметки постобработки по чанкам из `generate`: их получают и восстановленные из снимка. */
    private final java.util.Map<Long, it.unimi.dsi.fastutil.shorts.ShortList[]> marks = new java.util.HashMap<>();
@@ -233,7 +233,7 @@ final class OracleWorld {
          if (lists[i] != null) copy[i] = new it.unimi.dsi.fastutil.shorts.ShortArrayList(lists[i]);
       }
       marks.put(ChunkPos.pack(cx, cz), copy);
-      return new Gen(chunk, afterSurface, snapshot(chunk, cx, cz), filled);
+      return new Gen(chunk, afterSurface, snapshot(chunk, cx, cz), stored(chunk), filled);
    }
 
    /** Новый `ProtoChunk` со статусом carvers из снимка блоков (для повторных прогонов стадий после). */
@@ -276,6 +276,16 @@ final class OracleWorld {
       for (var e : found.entrySet()) picked.add(((long)(int)e.getValue()[0] << 32) | ((long)(int)e.getValue()[1] & 0xFFFFFFFFL));
       for (int[] extra : extras) picked.add(((long)extra[0] << 32) | ((long)extra[1] & 0xFFFFFFFFL));
       return new java.util.ArrayList<>(picked);
+   }
+
+   /** Состояния, как они лежат в секциях: `getBlockState` у секции из одного воздуха отдает `air` вместо `cave_air`. */
+   private BlockState[] stored(ProtoChunk chunk) {
+      var out = new BlockState[ns.height() * 256];
+      for (int i = 0; i < out.length; i++) {
+         int y = i >> 8;
+         out[i] = chunk.getSection(y >> 4).getBlockState(i & 15, y & 15, (i >> 4) & 15);
+      }
+      return out;
    }
 
    private BlockState[] snapshot(ProtoChunk chunk, int cx, int cz) {

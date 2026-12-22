@@ -3,6 +3,8 @@
 pub mod bbox;
 pub mod beardifier;
 pub mod end_city;
+pub mod fortress;
+pub mod fortress_place;
 pub mod generate;
 pub mod jigsaw;
 pub mod mansion;

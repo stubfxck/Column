@@ -90,6 +90,10 @@ fn post_process(
         }
         "omb" => super::monument_place::post_process(piece, level, random, chunk_bb),
         "wmp" => super::mansion_place::post_process(piece, env, level, random, chunk_bb, reference),
+        "nebcr" | "nebef" | "nebs" | "neccs" | "nectb" | "nece" | "nescsc" | "nesclt" | "nesc"
+        | "nescrt" | "necsr" | "nemt" | "nerc" | "nesr" => {
+            super::fortress_place::post_process(piece, level, random, chunk_bb)
+        }
         "ecp" => super::end_city::post_process(piece, env, level, random, chunk_bb, reference),
         "jigsaw" => jigsaw(piece, env, level, random, chunk_bb, reference),
         // Остальные части еще не портированы: пока они ничего не строят.

@@ -376,6 +376,7 @@ pub enum Kind {
         large_probability: f32,
         cluster_probability: f32,
     },
+    Fortress,
     /// `NetherFossilStructure`: высота старта (провайдер высоты, разбирается при создании старта).
     NetherFossil {
         height: Value,
@@ -404,6 +405,7 @@ impl Structure {
             "minecraft:igloo" => Kind::Igloo,
             "minecraft:woodland_mansion" => Kind::WoodlandMansion,
             "minecraft:end_city" => Kind::EndCity,
+            "minecraft:fortress" => Kind::Fortress,
             "minecraft:ocean_monument" => Kind::OceanMonument(biome_set(
                 data,
                 &Value::String("#minecraft:required_ocean_monument_surrounding".into()),
@@ -549,6 +551,13 @@ impl Structure {
             Kind::Mineshaft { mesa } => Some(find_mineshaft(ctx, *mesa)),
             Kind::WoodlandMansion => super::mansion::find_generation_point(ctx),
             Kind::EndCity => super::end_city::find_generation_point(ctx),
+            Kind::Fortress => Some(Stub {
+                position: (ctx.min_block_x(), 64, ctx.min_block_z()),
+                build: Box::new(|ctx, out| {
+                    let (x, z) = (ctx.min_block_x() + 2, ctx.min_block_z() + 2);
+                    out.pieces = super::fortress::generate(&mut ctx.random, x, z).pieces;
+                }),
+            }),
             Kind::Jigsaw(params) => super::jigsaw::find_generation_point(ctx, params),
             Kind::Stronghold => Some(Stub {
                 position: (ctx.min_block_x(), 0, ctx.min_block_z()),

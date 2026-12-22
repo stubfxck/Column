@@ -132,7 +132,7 @@ final class PlacementOracle {
             for (int dx = -1; dx <= 1; dx++) {
                for (int dz = -1; dz <= 1; dz++) {
                   final int gx = cx + dx, gz = cz + dz;
-                  var snap = baseCache.computeIfAbsent(ChunkPos.pack(gx, gz), k -> w.generate(gx, gz).afterCarvers());
+                  var snap = baseCache.computeIfAbsent(ChunkPos.pack(gx, gz), k -> w.generate(gx, gz).stored());
                   region.chunks.put(FeatureOracle.Region.key(gx, gz), w.restore(gx, gz, snap));
                }
             }

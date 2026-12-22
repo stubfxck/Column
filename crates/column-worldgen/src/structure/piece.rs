@@ -30,6 +30,8 @@ pub enum PieceData {
     Jigsaw(Box<super::jigsaw::JigsawPiece>),
     /// Часть крепости: тип входной двери (0 проем, 1 дверь, 2 решетка, 3 железная) и признаки.
     Stronghold { door: u8, extra: StrongholdExtra },
+    /// Часть крепости Нижнего мира: сундук поворота или спавнер (`flag`) и зерно заглушки моста.
+    Fortress { flag: bool, seed: i32 },
     /// Часть шахты.
     Mineshaft { mesa: bool, part: MineshaftPart },
     /// Здание океанического монумента: граф комнат и дети.

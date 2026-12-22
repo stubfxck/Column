@@ -114,3 +114,49 @@ fn biome_tables_and_search_match_vanilla() {
         bad[..bad.len().min(15)].join("\n")
     );
 }
+
+/// Поиск с подсказкой даёт тот же лист, расстояние и признак единственности, что и без неё.
+#[test]
+fn hinted_search_equals_plain() {
+    let mut s: u64 = 0x9e3779b97f4a7c15;
+    let mut next = move || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        ((s >> 11) as f64 / (1u64 << 53) as f64) as f32
+    };
+    for list in [MultiNoiseBiomes::overworld(), MultiNoiseBiomes::nether()] {
+        let list = list.list();
+        let n = list.values().len();
+        for i in 0..20000 {
+            let mut v = || next() * 4.0 - 2.0;
+            let t = if i % 2 == 0 {
+                TargetPoint::from_floats(v(), v(), v(), v(), v() * 0.5 + 0.5, v())
+            } else {
+                // Цель на границах параметров листа: так появляются ничьи.
+                let leaf = (next() * n as f32) as usize % n;
+                let p = &list.values()[leaf].0;
+                let pick = |q: &column_worldgen::climate::Parameter, r: f32| {
+                    (if r < 0.5 { q.min } else { q.max }) as f32 / 10000.0
+                };
+                let (a, b, c, d, e, f) = (next(), next(), next(), next(), next(), next());
+                TargetPoint::from_floats(
+                    pick(&p.temperature, a),
+                    pick(&p.humidity, b),
+                    pick(&p.continentalness, c),
+                    pick(&p.erosion, d),
+                    pick(&p.depth, e),
+                    pick(&p.weirdness, f),
+                )
+            };
+            let hint = (i % 3 != 0).then(|| (next() * n as f32) as usize % n);
+            let plain = list.tie_info(&t);
+            let fast = list.tie_info_hinted(&t, hint);
+            assert_eq!(
+                (plain.first, plain.distance, plain.unique),
+                (fast.first, fast.distance, fast.unique),
+                "цель {i}, подсказка {hint:?}"
+            );
+        }
+    }
+}

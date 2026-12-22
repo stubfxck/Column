@@ -335,6 +335,25 @@ impl<T> ParameterList<T> {
         }
     }
 
+    /// То же, что `tie_info`, за один проход и с подсказкой: `hint` — любой лист, найденный раньше
+    /// (обычно у соседней ячейки). Его расстояние служит верхней границей для отсечения ветвей,
+    /// на результат граница не влияет: ближайший лист не дальше любого другого листа.
+    pub fn tie_info_hinted(&self, target: &TargetPoint, hint: Option<usize>) -> TieInfo {
+        let t = target.array();
+        let bound = hint.map_or(i64::MAX, |h| leaf_distance(&self.values[h].0, &t));
+        let mut state = Tie {
+            first: usize::MAX,
+            distance: bound,
+            count: 0,
+        };
+        visit_tie(&self.root, &t, &mut state);
+        TieInfo {
+            first: state.first,
+            distance: state.distance,
+            unique: state.count == 1,
+        }
+    }
+
     /// Расстояние от цели до листа с индексом `leaf`.
     pub fn distance_to(&self, leaf: usize, target: &TargetPoint) -> i64 {
         leaf_distance(&self.values[leaf].0, &target.array())
@@ -392,6 +411,37 @@ fn search(node: &Node, target: &[i64; 7], candidate: Option<(usize, i64)>) -> (u
                 }
             }
             closest.expect("в поддереве нет листьев")
+        }
+    }
+}
+
+struct Tie {
+    first: usize,
+    distance: i64,
+    count: u32,
+}
+
+/// Обход в порядке дерева: ближайший лист (первый при равенстве) и число листьев на этом расстоянии.
+/// Ветви с нижней границей больше текущего минимума отсекаются; равные границы обходятся,
+/// чтобы посчитать все листья на минимальном расстоянии.
+fn visit_tie(node: &Node, target: &[i64; 7], state: &mut Tie) {
+    match node {
+        Node::Leaf { value, .. } => {
+            let d = node.distance(target);
+            if d < state.distance || (state.count == 0 && d == state.distance) {
+                state.first = *value;
+                state.distance = d;
+                state.count = 1;
+            } else if d == state.distance {
+                state.count += 1;
+            }
+        }
+        Node::SubTree { children, .. } => {
+            for child in children {
+                if child.distance(target) <= state.distance {
+                    visit_tie(child, target, state);
+                }
+            }
         }
     }
 }

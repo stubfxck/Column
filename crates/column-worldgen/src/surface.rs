@@ -22,7 +22,8 @@ use crate::simplex::PerlinSimplexNoise;
 
 #[derive(Debug)]
 enum Cond {
-    Biome(Vec<String>),
+    /// Имена и маска по номерам биомов (заполняется после разбора, `SurfaceWorld::new`).
+    Biome(Vec<String>, u128),
     Noise {
         index: usize,
         min: f64,
@@ -150,6 +151,7 @@ impl Parser<'_> {
                         .iter()
                         .map(|n| n.trim_start_matches("minecraft:").to_string())
                         .collect(),
+                    0,
                 )
             }
             "noise_threshold" => Cond::Noise {
@@ -255,6 +257,8 @@ pub struct SurfaceWorld {
     iceberg_surface: NormalNoise,
     clay_bands: Vec<BlockId>,
     temperatures: HashMap<&'static str, BiomeTemperature>,
+    /// Номер биома (0..128) по листу таблицы параметров; пусто, если быстрый путь выключен.
+    leaf_ids: Vec<u8>,
     temperature_noise: PerlinSimplexNoise,
     frozen_temperature_noise: PerlinSimplexNoise,
     biome_info_noise: PerlinSimplexNoise,
@@ -267,6 +271,32 @@ pub struct SurfaceWorld {
     min_y: i32,
     height: i32,
     use_legacy_random: bool,
+}
+
+/// Заполняет маски условий `biome` по номерам биомов.
+fn assign_masks(rule: &mut Rule, ids: &HashMap<&'static str, u8>) {
+    fn cond(c: &mut Cond, ids: &HashMap<&'static str, u8>) {
+        match c {
+            Cond::Biome(names, mask) => {
+                *mask = 0;
+                for n in names.iter() {
+                    if let Some(&i) = ids.get(n.as_str()) {
+                        *mask |= 1u128 << i;
+                    }
+                }
+            }
+            Cond::Not(inner) => cond(inner, ids),
+            _ => {}
+        }
+    }
+    match rule {
+        Rule::Sequence(rules) => rules.iter_mut().for_each(|r| assign_masks(r, ids)),
+        Rule::Test(c, then) => {
+            cond(c, ids);
+            assign_masks(then, ids);
+        }
+        _ => {}
+    }
 }
 
 fn make_bands(random: &mut AnyRandom, bands: &mut [BlockId], base_width: i32, state: BlockId) {
@@ -355,7 +385,7 @@ impl SurfaceWorld {
             factory_ids: HashMap::new(),
             factories: Vec::new(),
         };
-        let rule = parser.rule(rule_json)?;
+        let mut rule = parser.rule(rule_json)?;
         let Parser {
             noises, factories, ..
         } = parser;
@@ -387,9 +417,26 @@ impl SurfaceWorld {
             temperatures.insert(*name, BiomeTemperature { base, frozen });
         }
 
+        // Номера биомов: быстрый путь проверки биома по ячейкам (не для Энда, не больше 128 биомов).
+        let mut ids: HashMap<&'static str, u8> = HashMap::new();
+        let mut leaf_ids = Vec::new();
+        if !biomes.is_end() {
+            for (_, name) in biomes.list().values() {
+                let next = ids.len();
+                leaf_ids.push(*ids.entry(name).or_insert(next.min(255) as u8));
+            }
+            if ids.len() > 128 {
+                leaf_ids.clear();
+            }
+        }
+        if !leaf_ids.is_empty() {
+            assign_masks(&mut rule, &ids);
+        }
+
         Ok(Self {
             seed,
             rule,
+            leaf_ids,
             noises,
             gradients: factories,
             noise_random,
@@ -513,8 +560,17 @@ pub(crate) struct Run<'a> {
     cold: Option<bool>,
     noise_2d: Vec<Option<f64>>,
     noise_3d: Vec<Option<f64>>,
-    preliminary: HashMap<(i32, i32), i32>,
+    preliminary: Vec<((i32, i32), i32)>,
+    /// Окно ячеек биомов вокруг чанка: номера биомов (255 — ещё не считано) и их объединения
+    /// по восьми ячейкам-соседям (0 — ещё не считано).
+    cell_ids: Vec<u8>,
+    unions: Vec<u128>,
+    min_quart: i32,
+    cells_y: i32,
 }
+
+/// Ширина окна ячеек по горизонтали: от `4·cx − 1` до `4·cx + 4`.
+const WINDOW: i32 = 6;
 
 impl<'a> Run<'a> {
     pub(crate) fn new(
@@ -525,6 +581,22 @@ impl<'a> Run<'a> {
         chunk_z: i32,
         blocks: &'a mut [BlockId],
     ) -> Self {
+        let (qmin, qmax) = biomes.quart_range();
+        let cells_y = qmax - qmin + 1;
+        let window = if sw.leaf_ids.is_empty() {
+            0
+        } else {
+            (WINDOW * WINDOW * cells_y) as usize
+        };
+        let cell_ids = vec![255u8; window];
+        let unions = vec![
+            0u128;
+            if window == 0 {
+                0
+            } else {
+                (WINDOW * WINDOW * (cells_y + 1)) as usize
+            }
+        ];
         let mut heights = [sw.min_y; 256];
         for z in 0..16usize {
             for x in 0..16usize {
@@ -558,7 +630,11 @@ impl<'a> Run<'a> {
             cold: None,
             noise_2d: vec![None; sw.noises.len()],
             noise_3d: vec![None; sw.noises.len()],
-            preliminary: HashMap::new(),
+            preliminary: Vec::with_capacity(4),
+            cell_ids,
+            unions,
+            min_quart: qmin,
+            cells_y,
         }
     }
 
@@ -720,6 +796,49 @@ impl<'a> Run<'a> {
         v
     }
 
+    /// Объединение номеров биомов восьми ячеек вокруг блока; 0 — окна нет (проверять точно).
+    fn window_union(&mut self) -> u128 {
+        if self.unions.is_empty() {
+            return 0;
+        }
+        let (px, py, pz) = (
+            (self.block_x - 2) >> 2,
+            (self.block_y - 2) >> 2,
+            (self.block_z - 2) >> 2,
+        );
+        let (ox, oz) = ((self.chunk_x << 2) - 1, (self.chunk_z << 2) - 1);
+        let (ix, iz, iy) = (px - ox, pz - oz, py - (self.min_quart - 1));
+        if ix < 0 || iz < 0 || ix + 1 >= WINDOW || iz + 1 >= WINDOW || iy < 0 || iy > self.cells_y {
+            return 0;
+        }
+        let slot = ((iy * WINDOW + iz) * WINDOW + ix) as usize;
+        if self.unions[slot] != 0 {
+            return self.unions[slot];
+        }
+        let max_quart = self.min_quart + self.cells_y - 1;
+        let mut u = 0u128;
+        for dy in 0..2 {
+            for dz in 0..2 {
+                for dx in 0..2 {
+                    let (qx, qy, qz) = (px + dx, py + dy, pz + dz);
+                    // Высота зажимается в границы хранилища, как в `noise_biome`.
+                    let qyc = qy.clamp(self.min_quart, max_quart);
+                    let cell = (((qyc - self.min_quart) * WINDOW + (qz - oz)) * WINDOW + (qx - ox))
+                        as usize;
+                    let mut id = self.cell_ids[cell];
+                    if id == 255 {
+                        let leaf = self.biomes.noise_leaf(qx, qyc, qz);
+                        id = self.sw.leaf_ids[leaf];
+                        self.cell_ids[cell] = id;
+                    }
+                    u |= 1u128 << id;
+                }
+            }
+        }
+        self.unions[slot] = u;
+        u
+    }
+
     fn biome(&mut self) -> &'static str {
         if let Some(b) = self.biome {
             return b;
@@ -734,7 +853,7 @@ impl<'a> Run<'a> {
     fn preliminary_level(&mut self, x: i32, z: i32) -> i32 {
         let qx = (x >> 2) << 2;
         let qz = (z >> 2) << 2;
-        if let Some(&v) = self.preliminary.get(&(qx, qz)) {
+        if let Some(&(_, v)) = self.preliminary.iter().find(|e| e.0 == (qx, qz)) {
             return v;
         }
         let v = floor(self.world.graph.compute(
@@ -744,7 +863,7 @@ impl<'a> Run<'a> {
             0,
             qz,
         ));
-        self.preliminary.insert((qx, qz), v);
+        self.preliminary.push(((qx, qz), v));
         v
     }
 
@@ -812,7 +931,20 @@ impl<'a> Run<'a> {
     fn test(&mut self, cond: &Cond) -> bool {
         let sw = self.sw;
         match cond {
-            Cond::Biome(names) => {
+            Cond::Biome(names, mask) => {
+                if *mask != 0 {
+                    // Биом блока — один из биомов восьми ближайших ячеек: если все они внутри
+                    // (или все снаружи) списка, зум не нужен.
+                    let u = self.window_union();
+                    if u != 0 {
+                        if u & *mask == 0 {
+                            return false;
+                        }
+                        if u & !*mask == 0 {
+                            return true;
+                        }
+                    }
+                }
                 let b = self.biome();
                 names.iter().any(|n| n == b)
             }

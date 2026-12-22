@@ -12,6 +12,8 @@ pub struct ClimateSampler<'a> {
     noises: &'a Noises,
     router: Router,
     memo: RefCell<PointMemo>,
+    /// Лист последнего поиска: подсказка для отсечения при следующем.
+    hint: std::cell::Cell<Option<usize>>,
 }
 
 impl<'a> ClimateSampler<'a> {
@@ -21,6 +23,7 @@ impl<'a> ClimateSampler<'a> {
             noises,
             router,
             memo: RefCell::new(PointMemo::new(graph)),
+            hint: std::cell::Cell::new(None),
         }
     }
 
@@ -139,12 +142,12 @@ fn lcg_next(r: i64, c: i64) -> i64 {
 }
 
 fn fiddle(r: i64) -> f64 {
-    let uniform = (r >> 24).rem_euclid(1024) as f64 / 1024.0;
+    let uniform = ((r >> 24) & 1023) as f64 / 1024.0;
     (uniform - 0.5) * 0.9
 }
 
-#[allow(clippy::too_many_arguments)]
-fn fiddled_distance(seed: i64, x: i32, y: i32, z: i32, dx: f64, dy: f64, dz: f64) -> f64 {
+/// Сдвиги угла квартовой сетки по осям (зависят только от угла и зерна).
+fn corner_fiddles(seed: i64, x: i32, y: i32, z: i32) -> [f64; 3] {
     let (xl, yl, zl) = (x as i64, y as i64, z as i64);
     let mut r = seed;
     r = lcg_next(r, xl);
@@ -158,8 +161,7 @@ fn fiddled_distance(seed: i64, x: i32, y: i32, z: i32, dx: f64, dy: f64, dz: f64
     let fy = fiddle(r);
     r = lcg_next(r, seed);
     let fz = fiddle(r);
-    let sq = |v: f64| v * v;
-    sq(dz + fz) + sq(dy + fy) + sq(dx + fx)
+    [fx, fy, fz]
 }
 
 /// `BiomeManager.obfuscateSeed`.
@@ -169,6 +171,17 @@ pub fn obfuscate_seed(seed: i64) -> i64 {
 
 /// Квартовый блок, чьё значение даёт биом в блоковой точке (с «размытием» границ).
 pub fn zoom_quart(zoom_seed: i64, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
+    zoom_quart_with(x, y, z, |cx, cy, cz| corner_fiddles(zoom_seed, cx, cy, cz))
+}
+
+/// То же, но сдвиги углов берутся у вызывающего (он может их запоминать).
+#[inline]
+fn zoom_quart_with(
+    x: i32,
+    y: i32,
+    z: i32,
+    mut fiddles: impl FnMut(i32, i32, i32) -> [f64; 3],
+) -> (i32, i32, i32) {
     let (ax, ay, az) = (x - 2, y - 2, z - 2);
     let (px, py, pz) = (ax >> 2, ay >> 2, az >> 2);
     let (fx, fy, fz) = (
@@ -188,7 +201,9 @@ pub fn zoom_quart(zoom_seed: i64, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
         let dx = if x_even { fx } else { fx - 1.0 };
         let dy = if y_even { fy } else { fy - 1.0 };
         let dz = if z_even { fz } else { fz - 1.0 };
-        let d = fiddled_distance(zoom_seed, cx, cy, cz, dx, dy, dz);
+        let f = fiddles(cx, cy, cz);
+        let sq = |v: f64| v * v;
+        let d = sq(dz + f[2]) + sq(dy + f[1]) + sq(dx + f[0]);
         if best_d > d {
             best = i;
             best_d = d;
@@ -200,6 +215,17 @@ pub fn zoom_quart(zoom_seed: i64, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
         if best & 1 == 0 { pz } else { pz + 1 },
     )
 }
+
+/// Запись кэша углов: ключ и сдвиги.
+#[derive(Clone, Copy)]
+struct Corner {
+    x: i32,
+    y: i32,
+    z: i32,
+    f: [f64; 3],
+}
+
+const CORNER_CACHE: usize = 8192;
 
 /// Хранилище биомов чанков мира.
 ///
@@ -277,7 +303,8 @@ impl BiomeStore {
         let qz = (cz << 2) + (rest & 3);
         let target = sampler.sample(qx, qy, qz);
         let list = biomes.list();
-        let info = list.tie_info(&target);
+        let info = list.tie_info_hinted(&target, sampler.hint.get());
+        sampler.hint.set(Some(info.first));
         let leaf = if info.unique || order == 0 {
             info.first
         } else {
@@ -301,10 +328,25 @@ impl BiomeStore {
         qy: i32,
         qz: i32,
     ) -> &'static str {
-        let qy = qy.clamp(self.min_quart, self.max_quart());
         if biomes.is_end() {
+            let qy = qy.clamp(self.min_quart, self.max_quart());
             return biomes.end_biome_at(sampler, qx, qy, qz);
         }
+        biomes
+            .list()
+            .value(self.noise_leaf(sampler, biomes, qx, qy, qz))
+    }
+
+    /// Лист таблицы параметров для квартовой ячейки (не для Энда).
+    pub fn noise_leaf(
+        &self,
+        sampler: &ClimateSampler,
+        biomes: &MultiNoiseBiomes,
+        qx: i32,
+        qy: i32,
+        qz: i32,
+    ) -> usize {
+        let qy = qy.clamp(self.min_quart, self.max_quart());
         let chunk = (qx >> 2, qz >> 2);
         let slot = {
             let mut map = self.shards[Self::shard_of(chunk)].lock().unwrap();
@@ -319,8 +361,7 @@ impl BiomeStore {
         };
         let mut memo = slot.lock().unwrap();
         let order = self.order(qx, qy - self.min_quart, qz);
-        let leaf = self.resolve(&mut memo, sampler, biomes, chunk, order);
-        biomes.list().value(leaf)
+        self.resolve(&mut memo, sampler, biomes, chunk, order)
     }
 }
 
@@ -330,6 +371,7 @@ pub struct BiomeLookup<'a> {
     biomes: &'a MultiNoiseBiomes,
     store: &'a BiomeStore,
     zoom_seed: i64,
+    corners: Vec<Corner>,
 }
 
 impl<'a> BiomeLookup<'a> {
@@ -344,6 +386,15 @@ impl<'a> BiomeLookup<'a> {
             biomes,
             store,
             zoom_seed: obfuscate_seed(world_seed),
+            corners: vec![
+                Corner {
+                    x: i32::MIN,
+                    y: 0,
+                    z: 0,
+                    f: [0.0; 3],
+                };
+                CORNER_CACHE
+            ],
         }
     }
 
@@ -353,9 +404,34 @@ impl<'a> BiomeLookup<'a> {
             .noise_biome(&self.sampler, self.biomes, qx, qy, qz)
     }
 
+    /// Лист квартовой ячейки (только для миров с таблицей параметров, не для Энда).
+    pub fn noise_leaf(&mut self, qx: i32, qy: i32, qz: i32) -> usize {
+        self.store
+            .noise_leaf(&self.sampler, self.biomes, qx, qy, qz)
+    }
+
+    /// Границы квартовой высоты хранилища.
+    pub fn quart_range(&self) -> (i32, i32) {
+        (self.store.min_quart(), self.store.max_quart())
+    }
+
     /// `BiomeManager.getBiome(pos)`.
     pub fn biome_at(&mut self, x: i32, y: i32, z: i32) -> &'static str {
-        let (qx, qy, qz) = zoom_quart(self.zoom_seed, x, y, z);
+        let seed = self.zoom_seed;
+        let corners = &mut self.corners;
+        let (qx, qy, qz) = zoom_quart_with(x, y, z, |cx, cy, cz| {
+            let i = (((cy & 127) as usize) << 6) | (((cx & 7) as usize) << 3) | (cz & 7) as usize;
+            let c = &mut corners[i];
+            if c.x != cx || c.y != cy || c.z != cz {
+                *c = Corner {
+                    x: cx,
+                    y: cy,
+                    z: cz,
+                    f: corner_fiddles(seed, cx, cy, cz),
+                };
+            }
+            c.f
+        });
         self.noise_biome(qx, qy, qz)
     }
 }

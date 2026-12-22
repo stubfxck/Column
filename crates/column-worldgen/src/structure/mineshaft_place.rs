@@ -368,6 +368,7 @@ pub fn post_process(
                         placed_spider = true;
                         let spawner = tk.state("minecraft:spawner");
                         set_block(tk.level, pos, spawner, 2);
+                        tk.level.set_spawner_mob(pos, "minecraft:cave_spider");
                     }
                 }
             }

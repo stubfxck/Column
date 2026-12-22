@@ -192,8 +192,14 @@ impl MonsterRoom {
             .block_index_of(level.get(origin.0, origin.1, origin.2))
             == self.spawner_block
         {
-            // `Util.getRandom(MOBS, random)`: скелет, зомби, зомби, паук.
-            random.next_int_bounded(4);
+            const MOBS: [&str; 4] = [
+                "minecraft:skeleton",
+                "minecraft:zombie",
+                "minecraft:zombie",
+                "minecraft:spider",
+            ];
+            let mob = MOBS[random.next_int_bounded(4) as usize];
+            level.set_spawner_mob(origin, mob);
         }
         true
     }

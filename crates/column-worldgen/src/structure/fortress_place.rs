@@ -507,6 +507,7 @@ fn throne(b: &mut Build, spawner_placed: &mut bool) {
             *spawner_placed = true;
             let spawner = b.tk.state("minecraft:spawner");
             set_block(b.tk.level, pos, spawner, 2);
+            b.tk.level.set_spawner_mob(pos, "minecraft:blaze");
         }
     }
     b.columns(0, 6, 0, 6);

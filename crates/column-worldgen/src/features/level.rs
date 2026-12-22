@@ -1178,6 +1178,15 @@ impl FeatureLevel<'_> {
         self.chunks[idx].loot.insert(pos, (table.to_string(), seed));
     }
 
+    /// `SpawnerBlockEntity.setEntityId`: спавнеру задается моб, остальное ваниль берет по умолчанию.
+    pub fn set_spawner_mob(&mut self, pos: (i32, i32, i32), entity: &str) {
+        use crate::nbt::Tag;
+        let id = Tag::Compound(vec![("id".into(), Tag::String(entity.into()))]);
+        let data = Tag::Compound(vec![("entity".into(), id)]);
+        let nbt = Tag::Compound(vec![("SpawnData".into(), data)]);
+        self.set_block_entity_nbt(pos, std::sync::Arc::new(nbt));
+    }
+
     /// Данные блока-сущности, загруженные из шаблона (`loadWithComponents`).
     pub fn set_block_entity_nbt(
         &mut self,

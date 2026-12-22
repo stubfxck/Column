@@ -644,6 +644,7 @@ fn portal_room(tk: &mut Toolkit, stones: &Stones, random: &mut FRandom, spawner:
             *spawner = true;
             let spawner_state = tk.state("minecraft:spawner");
             crate::features::template::set_block(tk.level, pos, spawner_state, 2);
+            tk.level.set_spawner_mob(pos, "minecraft:silverfish");
         }
     }
 }

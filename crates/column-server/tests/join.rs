@@ -517,6 +517,8 @@ struct Ids {
     sand_item: i32,
     cactus: i32,
     cactus_item: i32,
+    dirt: i32,
+    farmland_item: i32,
 }
 
 fn ids_from_reports(data_dir: &str) -> Ids {
@@ -550,6 +552,8 @@ fn ids_from_reports(data_dir: &str) -> Ids {
         sand_item: item("minecraft:sand"),
         cactus: states("minecraft:cactus")[0],
         cactus_item: item("minecraft:cactus"),
+        dirt: states("minecraft:dirt")[0],
+        farmland_item: item("minecraft:farmland"),
     }
 }
 
@@ -660,6 +664,8 @@ fn client_joins_loads_chunks_moves_and_chats() {
         world_dir: Some(world_dir.clone()),
         seed: Some(12345),
         view_distance: 8,
+        // чанки сравниваются после перезапуска, случайные тики меняли бы их по дороге
+        random_tick_speed: 0,
         motd: "проверка".into(),
         ..Config::default()
     };
@@ -872,4 +878,45 @@ fn client_joins_loads_chunks_moves_and_chats() {
     stopper.stop();
     running.join().unwrap().unwrap();
     std::fs::remove_dir_all(&world_dir).unwrap();
+}
+
+/// Случайные тики идут на сервере: грядка без воды становится землей.
+#[test]
+fn random_ticks_dry_farmland() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        seed: Some(12345),
+        view_distance: VIEW,
+        simulation_distance: 2,
+        // намного чаще ванильных трех, чтобы не ждать минуту
+        random_tick_speed: 200,
+        ..Config::default()
+    })
+    .unwrap();
+    let address = server.address();
+    let stopper = server.stopper();
+    let running = std::thread::spawn(move || server.run());
+
+    let mut bot = Bot::join(address, "Farmer");
+    bot.expect(ids::play_cb::LOGIN);
+    let mut world = new_world();
+    play_until(&mut bot, &mut world, |w| {
+        w.loaded.len() == visible((0, 0)).len()
+    });
+    let ids_ = ids_from_reports(data_dir);
+    let free = free_above(&world.packets[&(0, 0)], 10, 8);
+    let bed = (10, free + 2, 8);
+    hold(&mut bot, ids_.farmland_item);
+    click_top(&mut bot, bed, 1);
+    play_until(&mut bot, &mut world, |w| {
+        w.blocks.get(&bed) == Some(&ids_.dirt)
+    });
+    stopper.stop();
+    running.join().unwrap().unwrap();
 }

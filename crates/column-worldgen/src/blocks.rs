@@ -206,6 +206,19 @@ impl BlockRegistry {
         None
     }
 
+    /// `Block.withPropertiesOf`: состояние блока `block` с теми же свойствами, что у `state`.
+    pub fn with_properties_of(&self, block: u32, state: StateId) -> StateId {
+        let mut out = self.block(block).default_state;
+        for p in &self.block_of(state).properties {
+            if let Some(value) = self.property(state, &p.name)
+                && let Some(next) = self.with_property(out, &p.name, value)
+            {
+                out = next;
+            }
+        }
+        out
+    }
+
     pub fn has_property(&self, state: StateId, prop: &str) -> bool {
         self.block_of(state)
             .properties

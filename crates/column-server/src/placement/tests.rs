@@ -1,6 +1,7 @@
 //! Щелчки, ломание и тики блоков против настоящих `BlockItem.place`,
-//! `ServerPlayerGameMode.destroyBlock` и `BlockState.tick` (`ORACLE_ONLY=clicks`): та же случайная
-//! окрестность и то же действие дают те же изменения блоков и те же поставленные тики.
+//! `ServerPlayerGameMode.destroyBlock`, `BlockState.tick` и `BlockState.randomTick`
+//! (`ORACLE_ONLY=clicks`): та же случайная окрестность и то же действие дают те же изменения блоков
+//! и те же поставленные тики.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -11,7 +12,7 @@ use column_worldgen::features::level::{BlockData, BlockView};
 use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::random::LegacyRandom;
 
-use super::{Click, Pos, block_items, dig, tick, use_on};
+use super::{Click, Pos, block_items, dig, random_tick, tick, use_on};
 
 const Y: i32 = 64;
 const RADIUS: i32 = 2;
@@ -25,6 +26,8 @@ struct Patch<'a> {
     /// Поставленные тики по порядку: позиция, блок, задержка.
     ticks: Vec<(Pos, u32, i32)>,
     day_time: i64,
+    /// Номер случая, по которому раздается свет; без него мир освещен полностью.
+    light: Option<u64>,
 }
 
 impl BlockView for Patch<'_> {
@@ -47,9 +50,10 @@ impl BlockView for Patch<'_> {
         true
     }
 
-    /// Подменный мир оракула всюду освещен полностью.
-    fn brightness(&self, _: i32, _: i32, _: i32) -> u8 {
-        15
+    /// Подменный мир оракула освещен полностью, а в случайных тиках по номеру случая.
+    fn light(&self, x: i32, y: i32, z: i32) -> (u8, u8) {
+        self.light
+            .map_or((15, 15), |case| case_light(case, x, y, z))
     }
 
     fn has_block_tick(&self, x: i32, y: i32, z: i32, block: u32) -> bool {
@@ -67,6 +71,19 @@ impl BlockView for Patch<'_> {
     fn day_time(&self) -> i64 {
         self.day_time
     }
+}
+
+/// Небесный и блочный свет клетки в случайных тиках (`ClickOracle.light`).
+fn case_light(case: u64, x: i32, y: i32, z: i32) -> (u8, u8) {
+    let key = (case as i64)
+        .wrapping_mul(0x0100_0000_01B3)
+        .wrapping_add(i64::from(x) * 0x1_0001)
+        .wrapping_add(i64::from(y) * 0x101)
+        .wrapping_add(i64::from(z));
+    let v = SplitMix(key as u64).next();
+    let sky = if v & 1 == 0 { 15 } else { (v >> 8 & 15) as u8 };
+    let block = if v & 2 == 0 { 0 } else { (v >> 16 & 15) as u8 };
+    (sky, block)
 }
 
 /// Тот же генератор, что у оракула (`ClickOracle.SplitMix`).
@@ -267,6 +284,7 @@ fn clicks_match_vanilla() {
             blocks: start.clone(),
             ticks: Vec::new(),
             day_time: 0,
+            light: None,
         };
         let click = Click {
             pos,
@@ -352,6 +370,7 @@ fn block_ticks_match_vanilla() {
             blocks: start.clone(),
             ticks: Vec::new(),
             day_time: 0,
+            light: None,
         };
         let block = data.reg.block_index_of(start[&pos]);
         tick(
@@ -365,6 +384,56 @@ fn block_ticks_match_vanilla() {
         if let Some(wrong) = difference(&data, &start, &view, changes, ticks) {
             let at = data.reg.format_state(start[&pos]);
             failures.push(format!("случай {case}: тик {at} {pos:?}\n{wrong}"));
+        }
+    }
+    report(checked, &failures);
+}
+
+#[test]
+fn random_ticks_match_vanilla() {
+    let Some((_, data)) = vanilla_data() else {
+        return;
+    };
+    let (palette, lines) = golden(&data, "RANDOM", "random_ticks.txt");
+    let filter = std::env::var("RANDOM_CASE").ok();
+    let (mut checked, mut failures) = (0, Vec::new());
+    for line in lines.lines() {
+        // `случай x y z время зерно | клетки поверх окрестности | изменения | тики`
+        let parts: Vec<&str> = line.split(" |").collect();
+        let [head, cells, changes, ticks] = parts[..] else {
+            panic!("строка эталона: {line}");
+        };
+        let f: Vec<i64> = head.split(' ').map(|s| s.parse().unwrap()).collect();
+        let [case, x, y, z, day_time, seed] = f[..] else {
+            panic!("строка эталона: {line}");
+        };
+        if filter.as_deref().is_some_and(|c| c != case.to_string()) {
+            continue;
+        }
+        let mut start = neighbourhood(&data, &mut SplitMix(case as u64), &palette);
+        let cells: Vec<i32> = cells
+            .split_whitespace()
+            .map(|s| s.parse().unwrap())
+            .collect();
+        for c in cells.chunks(4) {
+            start.insert((c[0], c[1], c[2]), c[3] as StateId);
+        }
+        let pos = (x as i32, y as i32, z as i32);
+        let mut view = Patch {
+            data: &data,
+            blocks: start.clone(),
+            ticks: Vec::new(),
+            day_time,
+            light: Some(case as u64),
+        };
+        random_tick(&data, &mut view, pos, &mut LegacyRandom::new(seed));
+        checked += 1;
+        if let Some(wrong) = difference(&data, &start, &view, changes, ticks) {
+            let at = data.reg.format_state(start[&pos]);
+            let (sky, block) = case_light(case as u64, pos.0, pos.1, pos.2);
+            failures.push(format!(
+                "случай {case}: случайный тик {at} {pos:?} время {day_time} свет {sky}/{block}\n{wrong}"
+            ));
         }
     }
     report(checked, &failures);
@@ -384,6 +453,7 @@ fn creaking_heart_wakes_at_night() {
             blocks: HashMap::from([((0, 63, 0), log), ((0, 64, 0), heart), ((0, 65, 0), log)]),
             ticks: Vec::new(),
             day_time,
+            light: None,
         };
         let block = data.reg.block_index_of(heart);
         tick(

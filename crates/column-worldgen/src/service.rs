@@ -25,7 +25,7 @@ use std::collections::BinaryHeap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use crate::blocks::StateId;
-use crate::features::level::{BlockData, BlockView, ChunkData};
+use crate::features::level::{BlockData, BlockView, ChunkData, flag};
 use crate::fxhash::FxHashMap;
 use crate::light::{self, Change, ChunkLight, Sections, Window};
 use crate::pipeline::{Pipeline, footprint};
@@ -639,20 +639,19 @@ impl BlockView for EditView<'_> {
         true
     }
 
-    /// Без затемнения временем суток (`getRawBrightness(pos, 0)`); свет самой правки еще не
-    /// пересчитан.
-    fn brightness(&self, x: i32, y: i32, z: i32) -> u8 {
+    /// Свет самой правки еще не пересчитан; над миром и вне окна полный небесный.
+    fn light(&self, x: i32, y: i32, z: i32) -> (u8, u8) {
         let below = y - self.min_y + 16;
         match self.slot(x, z) {
             Some(i) if below >= 0 => {
                 let at = ((below as usize) << 8) | (((z & 15) << 4) | (x & 15)) as usize;
                 let light = &self.light[i];
                 match (light.sky.get(at), light.block.get(at)) {
-                    (Some(&sky), Some(&block)) => sky.max(block),
-                    _ => 15,
+                    (Some(&sky), Some(&block)) => (sky, block),
+                    _ => (15, 0),
                 }
             }
-            _ => 15,
+            _ => (15, 0),
         }
     }
 
@@ -911,6 +910,42 @@ impl ChunkService<'_> {
     /// Время суток по часам мира, его видят правки.
     pub fn set_day_time(&self, day_time: i64) {
         self.shared.lock().day_time = day_time;
+    }
+
+    /// Клетки случайных тиков (`ServerLevel.tickChunk`): в каждом чанке из `chunks` с готовыми
+    /// соседями по `speed` клеток на секцию с тикающими блоками, `pick` дает место внутри секции.
+    /// Чанк, где сейчас не тикает ни одна из выбранных клеток, не возвращается.
+    pub fn random_cells(
+        &self,
+        chunks: &[ChunkPos],
+        speed: u32,
+        pick: &mut impl FnMut() -> (i32, i32, i32),
+    ) -> Vec<(ChunkPos, Vec<TickPos>)> {
+        let st = self.shared.lock();
+        let mut out = Vec::new();
+        for &pos in chunks {
+            if !lit_around(&st.cells, pos) {
+                continue;
+            }
+            let Some(chunk) = st.cells[&pos].chunk.as_ref() else {
+                continue;
+            };
+            let mut cells = Vec::new();
+            let mut ticking = false;
+            for section in chunk.ticking_sections() {
+                for _ in 0..speed {
+                    let (x, y, z) = pick();
+                    let y = section as i32 * 16 + y;
+                    let state = chunk.blocks[((y << 8) | (z << 4) | x) as usize];
+                    ticking |= self.blocks.has(state, flag::RANDOM_TICKS);
+                    cells.push((pos.0 * 16 + x, self.min_y + y, pos.1 * 16 + z));
+                }
+            }
+            if ticking {
+                out.push((pos, cells));
+            }
+        }
+        out
     }
 
     /// Забирает тики, которым пора, в порядке выполнения: не больше `max`, из чанков, где

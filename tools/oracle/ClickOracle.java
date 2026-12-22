@@ -44,7 +44,8 @@ import net.minecraft.world.ticks.ScheduledTick;
  * окрестности. Строки `случай предмет x y z грань hx hy hz yaw pitch присед | x y z состояние ... |
  * x y z блок задержка ...`: изменения и поставленные тики в порядке постановки; окрестность обе
  * стороны строят по номеру случая одним генератором. В режиме тиков вместо щелчка тикает один блок
- * окрестности, строка начинается с `случай x y z`.
+ * окрестности, строка начинается с `случай x y z`. Случайные тики идут отдельным режимом
+ * ({@link #runRandom}).
  */
 final class ClickOracle {
    static final int Y = 64;
@@ -78,6 +79,28 @@ final class ClickOracle {
 
    /** Место первого блока с тиком в палитре. */
    static final int FIRST_TICKING = 13;
+
+   /** Опоры и соседи окрестностей случайных тиков. */
+   static final String[] RANDOM_SUPPORTS = {
+      "stone", "dirt", "sand", "water", "lava", "glass", "oak_slab", "jungle_log", "soul_sand", "end_stone",
+      "netherrack", "mud", "dripstone_block", "sulfur", "cauldron", "water_cauldron", "chorus_plant",
+      "small_amethyst_bud", "medium_amethyst_bud", "large_amethyst_bud", "oxidized_copper",
+   };
+
+   /** Блоки со случайным тиком: тикает один из них. */
+   static final String[] RANDOM_TICKING = {
+      "grass_block", "mycelium", "crimson_nylium", "warped_nylium", "farmland", "ice", "snow", "oak_leaves",
+      "cherry_leaves", "mangrove_leaves", "vine", "brown_mushroom", "red_mushroom", "budding_amethyst",
+      "redstone_ore", "deepslate_redstone_ore", "bamboo_sapling", "bamboo", "wheat", "carrots", "potatoes",
+      "beetroots", "torchflower_crop", "pitcher_crop", "pumpkin_stem", "melon_stem", "cocoa", "nether_wart",
+      "sweet_berry_bush", "sugar_cane", "cactus", "kelp", "cave_vines", "weeping_vines", "twisting_vines",
+      "chorus_flower", "turtle_egg", "closed_eyeblossom", "open_eyeblossom", "potted_closed_eyeblossom",
+      "potted_open_eyeblossom", "dried_ghast", "mangrove_propagule", "oak_sapling", "pointed_dripstone",
+      "sulfur_spike", "copper_block", "exposed_copper", "weathered_copper", "cut_copper_slab",
+      "exposed_cut_copper_stairs", "copper_door", "exposed_copper_trapdoor", "weathered_copper_bulb",
+      "copper_grate", "exposed_copper_lantern", "copper_bars", "copper_chain", "lightning_rod",
+      "copper_chest", "copper_golem_statue",
+   };
 
    /** Предметы, поведение которых сервер пока не повторяет. */
    static final java.util.Set<String> SKIPPED = java.util.Set.of(
@@ -115,6 +138,14 @@ final class ClickOracle {
       Map<BlockPos, BlockState> blocks;
       RandomSource mockRandom;
       List<LevelChunkTicks<Block>> queues;
+      /** Режим случайных тиков: свет по номеру случая, атрибуты по времени суток, сундуки. */
+      boolean random;
+      long lightCase;
+      int skyDarken;
+      net.minecraft.world.attribute.EnvironmentAttributeSystem attributes;
+      net.minecraft.world.level.gamerules.GameRules rules;
+      net.minecraft.core.RegistryAccess registries;
+      net.minecraft.server.MinecraftServer server;
 
       private MockLevel() {
          super(null, null, null, null, null, null, false, 0L, null, false);
@@ -176,7 +207,59 @@ final class ClickOracle {
 
       @Override
       public BlockEntity getBlockEntity(BlockPos pos) {
-         return null;
+         BlockState state = getBlockState(pos);
+         if (!random || !(state.getBlock() instanceof net.minecraft.world.level.block.ChestBlock)) return null;
+         var chest = new net.minecraft.world.level.block.entity.ChestBlockEntity(pos, state);
+         chest.setLevel(this);
+         return chest;
+      }
+
+      @Override
+      public int getBrightness(net.minecraft.world.level.LightLayer layer, BlockPos pos) {
+         int[] light = light(lightCase, pos);
+         return light[layer == net.minecraft.world.level.LightLayer.SKY ? 0 : 1];
+      }
+
+      @Override
+      public int getSkyDarken() {
+         return skyDarken;
+      }
+
+      @Override
+      public net.minecraft.world.attribute.EnvironmentAttributeSystem environmentAttributes() {
+         return attributes;
+      }
+
+      // Вылупившаяся черепаха при создании спрашивает у сервера подписчиков отладки.
+      @Override
+      public net.minecraft.server.MinecraftServer getServer() {
+         return server;
+      }
+
+      @Override
+      public net.minecraft.world.level.gamerules.GameRules getGameRules() {
+         return rules;
+      }
+
+      @Override
+      public net.minecraft.core.RegistryAccess registryAccess() {
+         return registries;
+      }
+
+      @Override
+      public boolean isRainingAt(BlockPos pos) {
+         return false;
+      }
+
+      @Override
+      public void neighborChanged(BlockState state, BlockPos pos, Block block,
+            net.minecraft.world.level.redstone.Orientation orientation, boolean movedByPiston) {
+      }
+
+      @Override
+      public <T extends net.minecraft.core.particles.ParticleOptions> int sendParticles(T particle, double x, double y,
+            double z, int count, double xDist, double yDist, double zDist, double speed) {
+         return 0;
       }
 
       @Override
@@ -241,7 +324,9 @@ final class ClickOracle {
 
       @Override
       public int getRawBrightness(BlockPos pos, int darkening) {
-         return 15;
+         if (!random) return 15;
+         int[] light = light(lightCase, pos);
+         return Math.max(light[0] - darkening, light[1]);
       }
 
       @Override
@@ -436,7 +521,7 @@ final class ClickOracle {
          level.queues = setTicks(level, "blockTicks");
          setTicks(level, "fluidTicks");
          if (ticking) {
-            BlockPos at = tickedCell(random, palette, level.blocks);
+            BlockPos at = tickedCell(random, palette, FIRST_TICKING, level.blocks);
             blocks = new HashMap<>(level.blocks);
             try {
                level.getBlockState(at).tick(level, at, level.mockRandom);
@@ -509,9 +594,323 @@ final class ClickOracle {
       Files.writeString(file, out.toString());
    }
 
+   /** Небесный и блочный свет клетки в случайных тиках; тест сервера считает так же. */
+   static int[] light(long n, BlockPos pos) {
+      long v = new SplitMix(n * 0x100000001B3L + pos.getX() * 0x10001L + pos.getY() * 0x101L + pos.getZ()).next();
+      int sky = (v & 1) == 0 ? 15 : (int) (v >>> 8 & 15);
+      int block = (v & 2) == 0 ? 0 : (int) (v >>> 16 & 15);
+      return new int[] {sky, block};
+   }
+
+   /**
+    * Случайные тики: настоящий {@code BlockState.randomTick} одного блока окрестности. Строка
+    * `случай x y z время зерно | клетки, заданные поверх окрестности | изменения | тики`.
+    */
+   static void runRandom(Path file, int cases) throws IOException {
+      OracleWorld.boot();
+      List<Block> palette = new ArrayList<>();
+      for (String name : RANDOM_SUPPORTS) palette.add(block(name));
+      int first = palette.size();
+      for (String name : RANDOM_TICKING) palette.add(block(name));
+      // Без выпадающих предметов: они берут случайные числа мира, а сущностей на сервере еще нет.
+      for (Block block : palette) setFinal(BlockBehaviour.class, block, "drops", java.util.Optional.empty());
+
+      MockLevel level = allocate(MockLevel.class);
+      level.random = true;
+      level.server = allocate(net.minecraft.server.dedicated.DedicatedServer.class);
+      level.rules = new net.minecraft.world.level.gamerules.GameRules(net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS);
+      level.registries = net.minecraft.core.RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+
+      var timeline = net.minecraft.data.registries.VanillaRegistries.createLookup()
+         .lookupOrThrow(net.minecraft.core.registries.Registries.TIMELINE)
+         .getOrThrow(net.minecraft.world.timeline.Timelines.OVERWORLD_DAY)
+         .value();
+      long[] time = {0};
+      net.minecraft.world.clock.ClockManager clocks = clock -> time[0];
+      var sky = timeline.createTrackSampler(net.minecraft.world.attribute.EnvironmentAttributes.SKY_LIGHT_LEVEL, clocks);
+      var creaking = timeline.createTrackSampler(net.minecraft.world.attribute.EnvironmentAttributes.CREAKING_ACTIVE, clocks);
+      var blossom = timeline.createTrackSampler(net.minecraft.world.attribute.EnvironmentAttributes.EYEBLOSSOM_OPEN, clocks);
+      var turtle = timeline.createTrackSampler(net.minecraft.world.attribute.EnvironmentAttributes.TURTLE_EGG_HATCH_CHANCE, clocks);
+
+      StringBuilder out = new StringBuilder("palette");
+      for (Block block : palette) out.append(' ').append(BuiltInRegistries.BLOCK.getKey(block));
+      out.append('\n');
+      Map<String, Integer> errors = new TreeMap<>();
+      for (int n = 0; n < cases; n++) {
+         SplitMix random = new SplitMix(n);
+         Map<BlockPos, BlockState> start = neighbourhood(random, palette);
+         level.blocks = new HashMap<>(start);
+         level.queues = setTicks(level, "blockTicks");
+         setTicks(level, "fluidTicks");
+         level.lightCase = n;
+
+         int dayTime = random.below(24000);
+         time[0] = dayTime;
+         // новый номер тика сбрасывает кэш выборки
+         int tick = n + 1;
+         float skyLevel = sky.applyTimeBased(net.minecraft.world.attribute.EnvironmentAttributes.SKY_LIGHT_LEVEL.defaultValue(), tick);
+         float hatch = turtle.applyTimeBased(net.minecraft.world.attribute.EnvironmentAttributes.TURTLE_EGG_HATCH_CHANCE.defaultValue(), tick);
+         var open = blossom.applyTimeBased(net.minecraft.util.TriState.DEFAULT, tick);
+         boolean awake = creaking.applyTimeBased(false, tick);
+         level.skyDarken = (int) (15.0F - skyLevel);
+         level.attributes = net.minecraft.world.attribute.EnvironmentAttributeSystem.builder()
+            .addConstantLayer(net.minecraft.world.attribute.EnvironmentAttributes.EYEBLOSSOM_OPEN, base -> open)
+            .addConstantLayer(net.minecraft.world.attribute.EnvironmentAttributes.CREAKING_ACTIVE, base -> awake)
+            .addConstantLayer(net.minecraft.world.attribute.EnvironmentAttributes.TURTLE_EGG_HATCH_CHANCE, base -> hatch)
+            .build();
+
+         BlockPos at = tickedCell(random, palette, first, level.blocks);
+         prepare(random, level, at);
+         long seed = luck(random, level.getBlockState(at), n);
+         Map<BlockPos, BlockState> before = new HashMap<>(level.blocks);
+         level.mockRandom = RandomSource.create(seed);
+         try {
+            BlockState state = level.getBlockState(at);
+            if (state.isRandomlyTicking()) state.randomTick(level, at, level.mockRandom);
+         } catch (RuntimeException e) {
+            fail(errors, e);
+            continue;
+         }
+         out.append(n).append(' ').append(at.getX()).append(' ').append(at.getY()).append(' ').append(at.getZ())
+            .append(' ').append(dayTime).append(' ').append(seed).append(" |");
+         changes(out, before, start);
+         out.append(" |");
+         changes(out, level.blocks, before);
+         ticks(out, level);
+      }
+      errors.forEach((what, count) -> System.out.println("не выполнено " + count + ": " + what));
+      Files.createDirectories(file.getParent());
+      Files.writeString(file, out.toString());
+   }
+
+   /** Клетки, где `now` отличается от `before`, по порядку координат. */
+   static void changes(StringBuilder out, Map<BlockPos, BlockState> now, Map<BlockPos, BlockState> before) {
+      var cells = new java.util.TreeSet<BlockPos>(java.util.Comparator.<BlockPos>comparingInt(BlockPos::getY)
+         .thenComparingInt(BlockPos::getZ)
+         .thenComparingInt(BlockPos::getX));
+      cells.addAll(now.keySet());
+      for (BlockPos p : cells) {
+         BlockState state = now.get(p);
+         if (state == before.getOrDefault(p, Blocks.AIR.defaultBlockState())) continue;
+         out.append(' ').append(p.getX()).append(' ').append(p.getY()).append(' ').append(p.getZ())
+            .append(' ').append(Block.BLOCK_STATE_REGISTRY.getId(state));
+      }
+   }
+
+   static Block block(String name) {
+      Block block = BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.withDefaultNamespace(name));
+      if (block == Blocks.AIR) throw new IllegalStateException("нет блока " + name);
+      return block;
+   }
+
+   static void setFinal(Class<?> owner, Object target, String name, Object value) {
+      try {
+         Field f = owner.getDeclaredField(name);
+         unsafe().putObject(target, unsafe().objectFieldOffset(f), value);
+      } catch (NoSuchFieldException e) {
+         throw new IllegalStateException(e);
+      }
+   }
+
+   /** Дает тикающему блоку состояние с тиком, опору и соседей, без которых он почти ничего не делает. */
+   static void prepare(SplitMix random, MockLevel level, BlockPos at) {
+      BlockState state = level.getBlockState(at);
+      Block block = state.getBlock();
+      if (!state.isRandomlyTicking()) {
+         var ticking = block.getStateDefinition().getPossibleStates().stream().filter(BlockState::isRandomlyTicking).toList();
+         state = ticking.get(random.below(ticking.size()));
+         level.blocks.put(at, state);
+      }
+      // Каждый четвертый случай остается со случайной окрестностью.
+      if (random.below(4) == 0) return;
+      Map<BlockPos, BlockState> blocks = level.blocks;
+      BlockPos below = at.below(), above = at.above();
+      BlockState air = Blocks.AIR.defaultBlockState();
+      String name = BuiltInRegistries.BLOCK.getKey(block).getPath();
+      switch (name) {
+         case "wheat", "carrots", "potatoes", "beetroots", "torchflower_crop", "pitcher_crop", "pumpkin_stem", "melon_stem" -> {
+            blocks.put(below, any(random, Blocks.FARMLAND));
+            for (int i = 0; i < 3; i++) {
+               BlockPos beside = below.offset(random.below(3) - 1, 0, random.below(3) - 1);
+               if (!beside.equals(below)) blocks.put(beside, any(random, random.below(2) == 0 ? Blocks.FARMLAND : Blocks.DIRT));
+            }
+            for (int i = 0; i < 2; i++) blocks.put(at.relative(Direction.from2DDataValue(random.below(4))), air);
+            if (random.below(2) == 0) blocks.put(above, air);
+         }
+         case "bamboo_sapling", "bamboo", "sweet_berry_bush", "oak_sapling", "mangrove_propagule" -> {
+            blocks.put(below, Blocks.GRASS_BLOCK.defaultBlockState());
+            blocks.put(above, air);
+            if (name.equals("bamboo") && random.below(2) == 0) {
+               for (int i = 1; i <= 2 + random.below(3); i++) blocks.put(at.below(i), any(random, block));
+            }
+         }
+         case "sugar_cane" -> {
+            blocks.put(below, Blocks.SAND.defaultBlockState());
+            blocks.put(below.relative(Direction.from2DDataValue(random.below(4))), Blocks.WATER.defaultBlockState());
+            blocks.put(above, air);
+         }
+         case "cactus" -> {
+            blocks.put(below, Blocks.SAND.defaultBlockState());
+            for (Direction d : Direction.Plane.HORIZONTAL) {
+               blocks.put(at.relative(d), air);
+               blocks.put(above.relative(d), air);
+            }
+            blocks.put(above, air);
+            if (random.below(2) == 0) state = state.setValue(net.minecraft.world.level.block.CactusBlock.AGE, random.below(2) == 0 ? 8 : 15);
+            blocks.put(at, state);
+         }
+         case "turtle_egg" -> blocks.put(below, Blocks.SAND.defaultBlockState());
+         case "nether_wart" -> blocks.put(below, Blocks.SOUL_SAND.defaultBlockState());
+         case "chorus_flower" -> {
+            for (Direction d : Direction.Plane.HORIZONTAL) blocks.put(above.relative(d), air);
+            blocks.put(above, air);
+            blocks.put(above.above(), air);
+            int height = random.below(4);
+            for (int i = 1; i <= height; i++) blocks.put(at.below(i), Blocks.CHORUS_PLANT.defaultBlockState());
+            if (random.below(2) == 0) blocks.put(at.below(height + 1), Blocks.END_STONE.defaultBlockState());
+         }
+         case "cocoa" -> blocks.put(at.relative(state.getValue(net.minecraft.world.level.block.CocoaBlock.FACING)), Blocks.JUNGLE_LOG.defaultBlockState());
+         case "brown_mushroom", "red_mushroom" -> {
+            for (int i = 0; i < 6; i++) {
+               BlockPos spot = at.offset(random.below(5) - 2, 0, random.below(5) - 2);
+               if (spot.equals(at)) continue;
+               blocks.put(spot.below(), random.below(2) == 0 ? Blocks.STONE.defaultBlockState() : Blocks.MYCELIUM.defaultBlockState());
+               blocks.put(spot, air);
+            }
+         }
+         case "cave_vines", "weeping_vines" -> {
+            blocks.put(above, Blocks.STONE.defaultBlockState());
+            blocks.put(below, air);
+         }
+         case "twisting_vines" -> {
+            blocks.put(below, Blocks.NETHERRACK.defaultBlockState());
+            blocks.put(above, air);
+         }
+         case "kelp" -> {
+            blocks.put(below, Blocks.STONE.defaultBlockState());
+            blocks.put(above, Blocks.WATER.defaultBlockState());
+         }
+         case "vine" -> {
+            for (Direction d : Direction.values()) {
+               if (d == Direction.DOWN) continue;
+               var face = net.minecraft.world.level.block.VineBlock.getPropertyForFace(d);
+               if (state.getValue(face) && random.below(3) != 0) blocks.put(at.relative(d), Blocks.STONE.defaultBlockState());
+            }
+            for (int i = 0; i < 4; i++) {
+               BlockPos spot = at.offset(random.below(3) - 1, random.below(3) - 1, random.below(3) - 1);
+               if (!spot.equals(at)) blocks.put(spot, random.below(2) == 0 ? air : Blocks.STONE.defaultBlockState());
+            }
+         }
+         case "grass_block", "mycelium" -> {
+            for (int i = 0; i < 8; i++) {
+               BlockPos spot = at.offset(random.below(3) - 1, random.below(5) - 3, random.below(3) - 1);
+               if (spot.equals(at) || spot.equals(above)) continue;
+               blocks.put(spot, Blocks.DIRT.defaultBlockState());
+               if (random.below(2) == 0 && !spot.above().equals(at)) {
+                  blocks.put(spot.above(), random.below(3) == 0 ? any(random, Blocks.SNOW) : air);
+               }
+            }
+            if (random.below(2) == 0) blocks.put(above, air);
+         }
+         case "closed_eyeblossom", "open_eyeblossom" -> {
+            for (int i = 0; i < 4; i++) {
+               BlockPos spot = at.offset(random.below(5) - 2, random.below(3) - 1, random.below(5) - 2);
+               if (!spot.equals(at)) blocks.put(spot, state);
+            }
+         }
+         case "budding_amethyst" -> {
+            for (Direction d : Direction.values()) {
+               int roll = random.below(6);
+               if (roll < 2) continue;
+               BlockState bud = switch (roll) {
+                  case 2 -> air;
+                  case 3 -> any(random, Blocks.SMALL_AMETHYST_BUD);
+                  case 4 -> any(random, Blocks.MEDIUM_AMETHYST_BUD);
+                  default -> any(random, Blocks.LARGE_AMETHYST_BUD);
+               };
+               if (!bud.isAir() && random.below(2) == 0) bud = bud.setValue(net.minecraft.world.level.block.AmethystClusterBlock.FACING, d);
+               blocks.put(at.relative(d), bud);
+            }
+         }
+         case "pointed_dripstone", "sulfur_spike" -> {
+            var direction = net.minecraft.world.level.block.SpeleothemBlock.TIP_DIRECTION;
+            var thickness = net.minecraft.world.level.block.SpeleothemBlock.THICKNESS;
+            BlockState tip = block.defaultBlockState().setValue(direction, Direction.DOWN);
+            if (random.below(4) == 0) tip = tip.setValue(net.minecraft.world.level.block.SpeleothemBlock.WATERLOGGED, true);
+            int length = 1 + random.below(2);
+            if (length == 2) {
+               blocks.put(at, tip.setValue(thickness, net.minecraft.world.level.block.state.properties.SpeleothemThickness.FRUSTUM));
+               blocks.put(below, tip);
+            } else {
+               blocks.put(at, tip);
+            }
+            blocks.put(above, name.equals("sulfur_spike") ? Blocks.SULFUR.defaultBlockState() : Blocks.DRIPSTONE_BLOCK.defaultBlockState());
+            BlockState[] sources = {Blocks.WATER.defaultBlockState(), Blocks.LAVA.defaultBlockState(), Blocks.MUD.defaultBlockState(), air};
+            blocks.put(above.above(), sources[random.below(sources.length)]);
+            BlockPos under = at.below(length);
+            blocks.put(under, air);
+            int gap = 1 + random.below(3);
+            for (int i = 1; i < gap; i++) blocks.put(under.below(i), air);
+            // помеха на пути капли: пропускают ее только тонкие и несплошные блоки
+            if (random.below(3) == 0) {
+               Block[] obstacles = {Blocks.GLASS, Blocks.OAK_SLAB, Blocks.OAK_FENCE, Blocks.GLASS_PANE, Blocks.IRON_CHAIN,
+                  Blocks.END_ROD, Blocks.TORCH, Blocks.MOSS_CARPET, Blocks.SNOW, Blocks.IRON_BARS, Blocks.LADDER, Blocks.OAK_STAIRS};
+               blocks.put(under.below(random.below(gap)), any(random, obstacles[random.below(obstacles.length)]));
+            }
+            BlockState[] floors = {Blocks.CAULDRON.defaultBlockState(), any(random, Blocks.WATER_CAULDRON), Blocks.STONE.defaultBlockState(), any(random, block)};
+            blocks.put(under.below(gap), floors[random.below(floors.length)]);
+         }
+         default -> {
+            if (block instanceof net.minecraft.world.level.block.ChangeOverTimeBlock<?> aging) {
+               int own = aging.getAge().ordinal();
+               for (BlockPos p : BlockPos.betweenClosed(at.offset(-4, -4, -4), at.offset(4, 4, 4))) {
+                  BlockState near = blocks.get(p);
+                  if (near != null && near.getBlock() instanceof net.minecraft.world.level.block.ChangeOverTimeBlock<?> other
+                        && other.getAge().ordinal() < own && random.below(8) != 0) {
+                     blocks.put(p.immutable(), air);
+                  }
+               }
+            }
+         }
+      }
+   }
+
+   static BlockState any(SplitMix random, Block block) {
+      var states = block.getStateDefinition().getPossibleStates();
+      return states.get(random.below(states.size()));
+   }
+
+   /**
+    * Зерно случая: в половине случаев такое, чтобы редкое событие блока наступило (иначе сталактиты,
+    * медь и грибы почти всегда бездействуют).
+    */
+   static long luck(SplitMix random, BlockState state, long n) {
+      String name = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
+      if (random.below(2) == 0) return n;
+      int variant = random.below(2);
+      for (long seed = n; ; seed += 1_000_003) {
+         RandomSource r = RandomSource.create(seed);
+         boolean lucky = switch (name) {
+            case "vine" -> r.nextInt(4) == 0;
+            case "brown_mushroom", "red_mushroom" -> r.nextInt(25) == 0;
+            case "budding_amethyst", "cocoa", "sweet_berry_bush" -> r.nextInt(5) == 0;
+            case "nether_wart" -> r.nextInt(10) == 0;
+            case "bamboo_sapling", "bamboo" -> r.nextInt(3) == 0;
+            case "oak_sapling", "mangrove_propagule" -> r.nextInt(7) == 0;
+            case "sulfur_spike" -> r.nextFloat() < 0.011377778F;
+            case "pointed_dripstone" -> {
+               float drip = r.nextFloat();
+               yield variant == 0 ? drip < 0.17578125F : r.nextFloat() < 0.011377778F;
+            }
+            default -> !(state.getBlock() instanceof net.minecraft.world.level.block.ChangeOverTimeBlock<?>) || r.nextFloat() < 0.05688889F;
+         };
+         if (lucky) return seed;
+      }
+   }
+
    /** Клетка с блоком, у которого есть тик: случайная из окрестности, иначе новый блок в центре. */
-   static BlockPos tickedCell(SplitMix random, List<Block> palette, Map<BlockPos, BlockState> blocks) {
-      List<Block> ticking = palette.subList(FIRST_TICKING, palette.size());
+   static BlockPos tickedCell(SplitMix random, List<Block> palette, int first, Map<BlockPos, BlockState> blocks) {
+      List<Block> ticking = palette.subList(first, palette.size());
       for (int i = 0; i < 40; i++) {
          BlockPos p = new BlockPos(random.below(5) - 2, Y + random.below(5) - 2, random.below(5) - 2);
          BlockState state = blocks.get(p);
@@ -534,14 +933,8 @@ final class ClickOracle {
       errors.merge(cause.getClass().getSimpleName() + " " + at, 1, Integer::sum);
    }
 
-   /** Изменения блоков и поставленные тики случая. */
-   static void result(StringBuilder out, MockLevel level, Map<BlockPos, BlockState> before) {
-      out.append(" |");
-      for (var p : BlockPos.betweenClosed(-RADIUS - 2, Y - RADIUS - 2, -RADIUS - 2, RADIUS + 2, Y + RADIUS + 2, RADIUS + 2)) {
-         if (level.getBlockState(p) == before.getOrDefault(p, Blocks.AIR.defaultBlockState())) continue;
-         out.append(' ').append(p.getX()).append(' ').append(p.getY()).append(' ').append(p.getZ())
-            .append(' ').append(Block.BLOCK_STATE_REGISTRY.getId(level.getBlockState(p)));
-      }
+   /** Поставленные тики случая по порядку и конец строки. */
+   static void ticks(StringBuilder out, MockLevel level) {
       out.append(" |");
       level.queues.stream()
          .flatMap(LevelChunkTicks::getAll)
@@ -550,6 +943,17 @@ final class ClickOracle {
             .append(t.pos().getZ()).append(' ').append(BuiltInRegistries.BLOCK.getKey(t.type())).append(' ')
             .append(t.triggerTick()));
       out.append('\n');
+   }
+
+   /** Изменения блоков и поставленные тики случая. */
+   static void result(StringBuilder out, MockLevel level, Map<BlockPos, BlockState> before) {
+      out.append(" |");
+      for (var p : BlockPos.betweenClosed(-RADIUS - 2, Y - RADIUS - 2, -RADIUS - 2, RADIUS + 2, Y + RADIUS + 2, RADIUS + 2)) {
+         if (level.getBlockState(p) == before.getOrDefault(p, Blocks.AIR.defaultBlockState())) continue;
+         out.append(' ').append(p.getX()).append(' ').append(p.getY()).append(' ').append(p.getZ())
+            .append(' ').append(Block.BLOCK_STATE_REGISTRY.getId(level.getBlockState(p)));
+      }
+      ticks(out, level);
    }
 
    /** Случайная окрестность 5x5x5: снизу в основном камень, сверху в основном воздух. */

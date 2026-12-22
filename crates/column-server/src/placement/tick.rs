@@ -7,6 +7,7 @@ use column_worldgen::features::level::{BlockData, BlockView, flag};
 use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::random::Random;
 
+use super::random_tick::{change_eyeblossom, fill_cauldron};
 use super::state::creaking_state;
 use super::state::leaf_distance;
 use super::update::{column_below, set_block, survives, update_around};
@@ -71,6 +72,29 @@ pub fn tick(
                 return dig(data, view, pos, random);
             }
         }
+        "eyeblossom" => change_eyeblossom(data, view, pos, state, random),
+        "lightning_rod" | "weathering_lightning_rod" => {
+            let off = set(data, state, "powered", "false");
+            replace(data, view, pos, off, random);
+        }
+        "dried_ghast" => {
+            let hydration: u8 = get(data, state, "hydration")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            if get(data, state, "waterlogged") != Some("true") {
+                if hydration > 0 {
+                    let new = set(data, state, "hydration", &(hydration - 1).to_string());
+                    replace(data, view, pos, new, random);
+                }
+            } else if hydration < 3 {
+                let new = set(data, state, "hydration", &(hydration + 1).to_string());
+                replace(data, view, pos, new, random);
+            } else {
+                // сам гастенок появится, когда будут сущности
+                replace(data, view, pos, emptied(data, state), random);
+            }
+        }
+        "cauldron" | "layered_cauldron" => fill_cauldron(data, view, pos, state, random),
         "coral" | "coral_plant" | "coral_fan" | "coral_wall_fan" => {
             if !wet(data, view, state, pos) {
                 replace(data, view, pos, dead_coral(data, state), random);
@@ -145,7 +169,8 @@ pub(super) fn wet(data: &BlockData, view: &impl BlockView, state: StateId, pos: 
             .any(|&d| flagged(data, view, offset(pos, d), flag::WATER))
 }
 
-fn replace(
+/// `setBlock` с обновлением соседей.
+pub(super) fn replace(
     data: &BlockData,
     view: &mut impl BlockView,
     pos: Pos,

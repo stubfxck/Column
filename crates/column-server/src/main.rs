@@ -10,6 +10,7 @@ const USAGE: &str = "column [параметры]
   --seed ЗЕРНО          зерно нового мира, число или строка (случайное)
   --view-distance N     дальность видимости в чанках, 2..32 (10)
   --simulation-distance N  дальность симуляции в чанках, 2..32 (10)
+  --random-tick-speed N случайных тиков на секцию чанка за тик, 0..4096 (3)
   --max-players N       сколько игроков пускать (20)
   --threads N           потоки генерации (по числу ядер)
   --motd ТЕКСТ          строка в списке серверов
@@ -47,6 +48,9 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Config, String> {
             "--view-distance" => config.view_distance = number(value()?, 2, 32)? as i32,
             "--simulation-distance" => {
                 config.simulation_distance = number(value()?, 2, 32)? as i32;
+            }
+            "--random-tick-speed" => {
+                config.random_tick_speed = number(value()?, 0, 4096)? as u32;
             }
             "--max-players" => config.max_players = number(value()?, 1, 10_000)? as u32,
             "--threads" => config.threads = number(value()?, 1, 1024)? as usize,

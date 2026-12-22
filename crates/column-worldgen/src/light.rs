@@ -110,6 +110,21 @@ impl LightTables {
         (0..4).all(|i| a[i] | b[i] == u64::MAX)
     }
 
+    /// `getLightDampening` состояния.
+    #[inline]
+    pub fn dampening(&self, s: StateId) -> u8 {
+        self.damp[s as usize]
+    }
+
+    /// `LightEngine.getLightDampeningInto` из `below` вверх в `above`.
+    pub fn dampening_up(&self, below: StateId, above: StateId) -> u8 {
+        if self.occludes(below, above, 1) {
+            16
+        } else {
+            self.damp[above as usize]
+        }
+    }
+
     /// `ChunkSkyLightSources.isEdgeOccluded`.
     #[inline]
     fn edge_occluded(&self, top: StateId, bottom: StateId) -> bool {

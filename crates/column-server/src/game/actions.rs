@@ -156,11 +156,9 @@ impl Game<'_> {
         }
     }
 
-    /// Выполняет тики блоков, которым пора, в чанках рядом с игроками.
-    pub(super) fn run_block_ticks(&mut self, service: &ChunkService) {
-        let range = self.shared.config.simulation_distance + 1;
-        let centers: Vec<ChunkPos> = self
-            .players
+    /// Чанки игроков: вокруг них идут тики.
+    fn tick_centers(&self) -> Vec<ChunkPos> {
+        self.players
             .values()
             .map(|p| {
                 chunk_of_block((
@@ -169,7 +167,13 @@ impl Game<'_> {
                     p.position[2].floor() as i32,
                 ))
             })
-            .collect();
+            .collect()
+    }
+
+    /// Выполняет тики блоков, которым пора, в чанках рядом с игроками.
+    pub(super) fn run_block_ticks(&mut self, service: &ChunkService) {
+        let range = self.shared.config.simulation_distance + 1;
+        let centers = self.tick_centers();
         if centers.is_empty() {
             return;
         }
@@ -193,11 +197,59 @@ impl Game<'_> {
             let Some((broken, edited)) = result else {
                 continue;
             };
-            for (pos, old) in broken {
-                let event = play::level_event(BLOCK_BROKEN, pos, i32::from(old));
-                self.send_to_viewers(chunk_of_block(pos), &event, None);
-            }
+            self.broke(&broken);
             self.publish(edited);
+        }
+    }
+
+    /// Случайные тики (`ServerChunkCache.tickChunks`) чанков в пределах дальности симуляции.
+    pub(super) fn run_random_ticks(&mut self, service: &ChunkService) {
+        let speed = self.shared.config.random_tick_speed;
+        let range = self.shared.config.simulation_distance;
+        let mut chunks: Vec<ChunkPos> = self
+            .tick_centers()
+            .into_iter()
+            .flat_map(|(cx, cz)| {
+                (-range..=range)
+                    .flat_map(move |dz| (-range..=range).map(move |dx| (cx + dx, cz + dz)))
+            })
+            .collect();
+        chunks.sort_unstable();
+        chunks.dedup();
+        if speed == 0 || chunks.is_empty() {
+            return;
+        }
+        let seed = &mut self.cell_seed;
+        // `Level.getBlockRandomPos`
+        let cells = service.random_cells(&chunks, speed, &mut || {
+            *seed = seed.wrapping_mul(3).wrapping_add(1_013_904_223);
+            let value = *seed >> 2;
+            (value & 15, value >> 16 & 15, value >> 8 & 15)
+        });
+        for (chunk, cells) in cells {
+            let data = &self.shared.world.blocks;
+            let random = &mut self.random;
+            let result = service.edit(chunk, |view| {
+                cells
+                    .iter()
+                    .filter_map(|&pos| {
+                        placement::random_tick(data, view, pos, random).map(|old| (pos, old))
+                    })
+                    .collect::<Vec<_>>()
+            });
+            let Some((broken, edited)) = result else {
+                continue;
+            };
+            self.broke(&broken);
+            self.publish(edited);
+        }
+    }
+
+    /// Звук и частицы разрушенных блоков.
+    fn broke(&self, broken: &[(Pos, StateId)]) {
+        for &(pos, old) in broken {
+            let event = play::level_event(BLOCK_BROKEN, pos, i32::from(old));
+            self.send_to_viewers(chunk_of_block(pos), &event, None);
         }
     }
 

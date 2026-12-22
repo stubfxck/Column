@@ -6,6 +6,7 @@
 //! выполняет [`tick`]. Редстоуна и падающих сущностей еще нет: механизмы не получают сигнала, песок
 //! не падает, жидкости не текут.
 
+mod random_tick;
 mod state;
 mod tick;
 mod update;
@@ -20,6 +21,7 @@ use column_worldgen::jmath::{floor, mth_cos, mth_sin};
 use column_worldgen::random::Random;
 
 use crate::Result;
+pub use random_tick::random_tick;
 use state::state_for;
 pub use tick::tick;
 use update::{set_block, survives, update_around};

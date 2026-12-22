@@ -13,6 +13,7 @@ use super::providers::Vertical;
 use crate::biome_source::BiomeLookup;
 use crate::blocks::{BlockRegistry, StateId};
 use crate::data::{DataDir, Result};
+use crate::day::{DayCycle, Daytime};
 use crate::noise_chunk::{AnyRandom, Factory};
 use crate::ticks::{self, SavedTick};
 
@@ -45,6 +46,10 @@ pub mod flag {
     /// `isFaceSturdy(UP, CENTER)` и `isFaceSturdy(DOWN, CENTER)`.
     pub const STURDY_UP_CENTER: u64 = 1 << 32;
     pub const STURDY_DOWN_CENTER: u64 = 1 << 33;
+    /// Состояние получает случайные тики (`isRandomlyTicking`).
+    pub const RANDOM_TICKS: u64 = 1 << 53;
+    /// Коллизия не пропускает каплю сталактита (пересекает столбик 4x4 посреди клетки).
+    pub const BLOCKS_DRIP: u64 = 1 << 54;
     /// Окклюзионная форма грани занимает весь блок (`isShapeFullBlock(getFaceOcclusionShape(dir))`):
     /// вниз, вверх, север, юг, запад, восток.
     /// Опорная (`SupportType.FULL`) грань блока в направлении `d`.
@@ -71,6 +76,40 @@ pub mod flag {
     pub const ABOVE_NOTE: u64 = 1 << 52;
 }
 
+/// Окисление меди (`ChangeOverTimeBlock`).
+#[derive(Clone, Copy)]
+pub struct Weathering {
+    /// Стадия: от нетронутой 0 до окисленной 3.
+    pub age: u8,
+    /// Множитель шанса (`getChanceModifier`).
+    pub chance: f32,
+    /// Номер блока следующей стадии.
+    pub next: Option<u32>,
+}
+
+/// Строки `derived/weathering.txt`: `блок возраст множитель следующий`.
+fn parse_weathering(text: &str, reg: &BlockRegistry) -> Result<HashMap<u32, Weathering>> {
+    let mut out = HashMap::new();
+    for line in text.lines() {
+        let bad = || format!("weathering: {line}");
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let [name, age, chance, next] = f[..] else {
+            return Err(bad());
+        };
+        let next = match next {
+            "-" => None,
+            other => Some(reg.block_index(other).ok_or_else(bad)?),
+        };
+        let entry = Weathering {
+            age: age.parse().map_err(|_| bad())?,
+            chance: chance.parse().map_err(|_| bad())?,
+            next,
+        };
+        out.insert(reg.block_index(name).ok_or_else(bad)?, entry);
+    }
+    Ok(out)
+}
+
 /// Общие данные блоков для фич: реестр, флаги и кэш тегов.
 pub struct BlockData {
     pub reg: Arc<BlockRegistry>,
@@ -82,6 +121,8 @@ pub struct BlockData {
     data: DataDir,
     tags: Mutex<HashMap<String, Arc<Vec<bool>>>>,
     leaves: Vec<bool>,
+    weathering: HashMap<u32, Weathering>,
+    day: DayCycle,
     water_block: u32,
     lava_block: u32,
     pub air: StateId,
@@ -133,7 +174,11 @@ impl BlockData {
         let leaves = (0..reg.state_count())
             .map(|s| reg.block_of(s as StateId).kind.ends_with("leaves"))
             .collect();
+        let weathering = parse_weathering(&data.derived("weathering")?, &reg)?;
+        let day = DayCycle::parse(&data.derived("day_cycle")?)?;
         Ok(Self {
+            weathering,
+            day,
             water_block: reg.block_index("minecraft:water").ok_or("нет water")?,
             lava_block: reg.block_index("minecraft:lava").ok_or("нет lava")?,
             bedrock: reg
@@ -148,6 +193,16 @@ impl BlockData {
             data: data.clone(),
             tags: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// Окисление блока с номером `block`, если это медь без воска.
+    pub fn weathering(&self, block: u32) -> Option<Weathering> {
+        self.weathering.get(&block).copied()
+    }
+
+    /// Значения по времени суток.
+    pub fn daytime(&self, day_time: i64) -> Daytime {
+        self.day.at(day_time)
     }
 
     #[inline]
@@ -257,6 +312,8 @@ pub struct ChunkData {
     /// Число не-воздушных блоков в каждой секции (`LevelChunkSection.nonEmptyBlockCount`):
     /// в секции без них любое чтение дает воздух, даже если там лежит `cave_air`.
     non_air: Vec<u16>,
+    /// Число блоков со случайными тиками в каждой секции (`tickingBlockCount`).
+    random: Vec<u16>,
     /// Позиции для постобработки по секциям (`markPosForPostProcessing`).
     pub post_process: Vec<Vec<u16>>,
     /// Отложенные тики блоков (`ProtoChunk.getBlockTicks`) в порядке постановки. У готового чанка
@@ -275,10 +332,15 @@ impl ChunkData {
     /// Чанк после карверов: карты `*_WG` вычисляются сейчас и больше не меняются.
     pub fn new(x: i32, z: i32, blocks: Vec<StateId>, data: &BlockData, min_y: i32) -> Self {
         let blocks_len = blocks.len();
-        let non_air = blocks
-            .chunks(4096)
-            .map(|s| s.iter().filter(|&&b| !data.has(b, flag::AIR)).count() as u16)
-            .collect();
+        let mut non_air = vec![0u16; blocks_len >> 12];
+        let mut random = vec![0u16; blocks_len >> 12];
+        for (section, states) in blocks.chunks(4096).enumerate() {
+            for &b in states {
+                let flags = data.flags(b);
+                non_air[section] += u16::from(flags & flag::AIR == 0);
+                random[section] += u16::from(flags & flag::RANDOM_TICKS != 0);
+            }
+        }
         let mut c = Self {
             x,
             z,
@@ -286,6 +348,7 @@ impl ChunkData {
             biomes: Vec::new(),
             heights: [[UNKNOWN; 256]; 6],
             non_air,
+            random,
             post_process: vec![Vec::new(); blocks_len >> 12],
             block_ticks: Vec::new(),
             loot: std::collections::HashMap::new(),
@@ -377,7 +440,15 @@ impl ChunkData {
         }
     }
 
-    /// Записывает блок и ведет счетчик не-воздушных блоков секции.
+    /// Секции (от низа мира), где есть блоки со случайным тиком.
+    pub fn ticking_sections(&self) -> impl Iterator<Item = usize> + '_ {
+        self.random
+            .iter()
+            .enumerate()
+            .filter_map(|(section, &count)| (count > 0).then_some(section))
+    }
+
+    /// Записывает блок и ведет счетчики секции.
     fn swap(&mut self, at: usize, state: StateId, data: &BlockData) -> StateId {
         let old = std::mem::replace(&mut self.blocks[at], state);
         let section = at >> 12;
@@ -386,6 +457,12 @@ impl ChunkData {
         }
         if !data.has(state, flag::AIR) {
             self.non_air[section] += 1;
+        }
+        if data.has(old, flag::RANDOM_TICKS) {
+            self.random[section] -= 1;
+        }
+        if data.has(state, flag::RANDOM_TICKS) {
+            self.random[section] += 1;
         }
         old
     }
@@ -447,8 +524,13 @@ pub trait BlockView {
     fn get(&self, x: i32, y: i32, z: i32) -> StateId;
     /// Пишет блок; `false`, если позиция вне области записи.
     fn set(&mut self, x: i32, y: i32, z: i32, state: StateId) -> bool;
+    /// Небесный и блочный свет клетки.
+    fn light(&self, x: i32, y: i32, z: i32) -> (u8, u8);
     /// `getRawBrightness(pos, 0)`: освещенность клетки, от нее зависят грибы и посевы.
-    fn brightness(&self, x: i32, y: i32, z: i32) -> u8;
+    fn brightness(&self, x: i32, y: i32, z: i32) -> u8 {
+        let (sky, block) = self.light(x, y, z);
+        sky.max(block)
+    }
     /// `getBlockTicks().hasScheduledTick(pos, block)`.
     fn has_block_tick(&self, x: i32, y: i32, z: i32, block: u32) -> bool;
     /// `scheduleTick` блока через `delay` тиков.
@@ -473,8 +555,8 @@ impl BlockView for FeatureLevel<'_> {
     }
 
     /// Свет чанка в стадии FEATURES еще не посчитан.
-    fn brightness(&self, _: i32, _: i32, _: i32) -> u8 {
-        0
+    fn light(&self, _: i32, _: i32, _: i32) -> (u8, u8) {
+        (0, 0)
     }
 
     fn has_block_tick(&self, x: i32, y: i32, z: i32, block: u32) -> bool {

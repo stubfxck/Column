@@ -20,7 +20,8 @@ final class BlockFlagsDump {
     * 34..39 окклюзионная форма грани занимает весь блок (вниз, вверх, север, юг, запад, восток),
     * 40..44 нижняя грань коллизии закрывает тестовую форму стены (`WallBlock.isCovered`): столб, север, восток, юг, запад,
     * 45 на этом блоке может гореть огонь (`FireBlock.canBurn`), 46 опорная верхняя грань по краям
-    * (`SupportType.RIGID`), 47..51 номер инструмента нотного блока, 52 инструмент слышен сверху.
+    * (`SupportType.RIGID`), 47..51 номер инструмента нотного блока, 52 инструмент слышен сверху,
+    * 53 состояние получает случайные тики, 54 коллизия мешает капле сталактита пройти насквозь.
     */
    /** Грань формы окклюзии как 256 клеток 16x16 (шестнадцатеричная строка); координаты обязаны лежать на сетке 1/16. */
    private static String faceBits(net.minecraft.world.phys.shapes.VoxelShape shape, Direction d) {
@@ -126,6 +127,11 @@ final class BlockFlagsDump {
          if (state.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.UP, SupportType.RIGID)) f |= 1L << 46;
          f |= (long) state.instrument().ordinal() << 47;
          if (state.instrument().worksAboveNoteBlock()) f |= 1L << 52;
+         if (state.isRandomlyTicking()) f |= 1L << 53;
+         if (net.minecraft.world.phys.shapes.Shapes.joinIsNotEmpty(Block.column(4.0, 0.0, 16.0),
+               state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO), net.minecraft.world.phys.shapes.BooleanOp.AND)) {
+            f |= 1L << 54;
+         }
          {
             var above = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).getFaceShape(Direction.DOWN);
             var tests = new net.minecraft.world.phys.shapes.VoxelShape[]{(net.minecraft.world.phys.shapes.VoxelShape) wallPost, wallSides.get(Direction.NORTH), wallSides.get(Direction.EAST), wallSides.get(Direction.SOUTH), wallSides.get(Direction.WEST)};
@@ -166,6 +172,52 @@ final class BlockFlagsDump {
       blockEntities(file.resolveSibling("block_entities.txt"));
       blockItems(file.resolveSibling("block_items.txt"));
       collision(file.resolveSibling("collision.txt"));
+      weathering(file.resolveSibling("weathering.txt"));
+      dayCycle(file.resolveSibling("day_cycle.txt"));
+   }
+
+   /** Медь: `блок возраст множитель_шанса следующий`, у самой старой следующего нет (`-`). */
+   private static void weathering(Path file) throws IOException {
+      var blocks = net.minecraft.core.registries.BuiltInRegistries.BLOCK;
+      StringBuilder out = new StringBuilder();
+      for (var block : blocks) {
+         if (!(block instanceof net.minecraft.world.level.block.ChangeOverTimeBlock<?> aging)) continue;
+         String next = aging.getNext(block.defaultBlockState()).map(s -> blocks.getKey(s.getBlock()).toString()).orElse("-");
+         out.append(blocks.getKey(block)).append(' ').append(aging.getAge().ordinal()).append(' ')
+            .append(aging.getChanceModifier()).append(' ').append(next).append('\n');
+      }
+      Files.writeString(file, out.toString());
+   }
+
+   /**
+    * Значения по времени суток из таймлайны дня верхнего мира, строка на каждое изменение:
+    * `тик затемнение_неба сердца_не_спят глазоцвет_открыт шанс_яиц_черепахи`.
+    */
+   private static void dayCycle(Path file) throws IOException {
+      var timeline = net.minecraft.data.registries.VanillaRegistries.createLookup()
+         .lookupOrThrow(net.minecraft.core.registries.Registries.TIMELINE)
+         .getOrThrow(net.minecraft.world.timeline.Timelines.OVERWORLD_DAY)
+         .value();
+      long[] time = {0};
+      net.minecraft.world.clock.ClockManager clocks = clock -> time[0];
+      var sky = timeline.createTrackSampler(net.minecraft.world.attribute.EnvironmentAttributes.SKY_LIGHT_LEVEL, clocks);
+      var creaking = timeline.createTrackSampler(net.minecraft.world.attribute.EnvironmentAttributes.CREAKING_ACTIVE, clocks);
+      var blossom = timeline.createTrackSampler(net.minecraft.world.attribute.EnvironmentAttributes.EYEBLOSSOM_OPEN, clocks);
+      var turtle = timeline.createTrackSampler(net.minecraft.world.attribute.EnvironmentAttributes.TURTLE_EGG_HATCH_CHANCE, clocks);
+      StringBuilder out = new StringBuilder();
+      String last = null;
+      for (int t = 0; t < 24000; t++) {
+         time[0] = t;
+         // новый номер тика сбрасывает кэш выборки
+         int tick = t + 1;
+         float level = sky.applyTimeBased(net.minecraft.world.attribute.EnvironmentAttributes.SKY_LIGHT_LEVEL.defaultValue(), tick);
+         float chance = turtle.applyTimeBased(net.minecraft.world.attribute.EnvironmentAttributes.TURTLE_EGG_HATCH_CHANCE.defaultValue(), tick);
+         boolean open = blossom.applyTimeBased(net.minecraft.util.TriState.DEFAULT, tick) == net.minecraft.util.TriState.TRUE;
+         String line = (int) (15.0F - level) + " " + (creaking.applyTimeBased(false, tick) ? 1 : 0) + " " + (open ? 1 : 0) + " " + chance;
+         if (!line.equals(last)) out.append(t).append(' ').append(line).append('\n');
+         last = line;
+      }
+      Files.writeString(file, out.toString());
    }
 
    /** Коробки коллизии каждого состояния в шестнадцатых долях блока: `x0 y0 z0 x1 y1 z1`, по шесть чисел на коробку. */

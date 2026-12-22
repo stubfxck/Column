@@ -9,7 +9,7 @@ use column_worldgen::features::tree::shape as tree_shape;
 use column_worldgen::random::Random;
 
 use super::state::leaf_distance;
-use super::tick::{is_water_source, wet};
+use super::tick::{is_water_source, replace, wet};
 use super::{
     DOWN, Pos, UP, at, attached_side, bool_text, emptied, facing, fall_delay, flagged, get, kind,
     multiface_holds, offset, opposite, same_block, set, sturdy, tagged, wire_connects,
@@ -65,6 +65,7 @@ fn cascade(
 }
 
 /// `Level.setBlock` без обновления соседей: пишет блок и, если он изменился, выполняет `onPlace`.
+/// Ложь, если блок не записан или `onPlace` тут же заменил его: соседей тогда обновила замена.
 pub(super) fn set_block(
     data: &BlockData,
     view: &mut impl BlockView,
@@ -77,9 +78,9 @@ pub(super) fn set_block(
         return false;
     }
     if old != state {
-        on_place(data, view, pos, state, random);
+        on_place(data, view, pos, old, state, random);
     }
-    true
+    at(view, pos) == state
 }
 
 /// `onPlace` блоков, которым он ставит тик: падающий проверит опору, коралл без воды погибнет,
@@ -88,6 +89,7 @@ fn on_place(
     data: &BlockData,
     view: &mut impl BlockView,
     pos: Pos,
+    old: StateId,
     state: StateId,
     random: &mut impl Random,
 ) {
@@ -95,7 +97,17 @@ fn on_place(
         schedule(data, view, state, pos, delay);
     }
     let below = offset(pos, DOWN);
+    let new_block = !same_block(data, old, state);
+    let powered = || get(data, state, "powered") == Some("true");
     match kind(data, state) {
+        // Сигнала редстоуна в мире еще нет: лампа по входу гаснет, а громоотвод гаснет тиком.
+        "copper_bulb" | "weathering_copper_bulb" if new_block && powered() => {
+            let off = set(data, state, "powered", "false");
+            replace(data, view, pos, off, random);
+        }
+        "lightning_rod" | "weathering_lightning_rod" if new_block && powered() => {
+            schedule(data, view, state, pos, 8);
+        }
         "coral" | "coral_plant" | "coral_fan" | "coral_wall_fan"
             if !wet(data, view, state, pos) =>
         {

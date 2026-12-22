@@ -255,6 +255,24 @@ fn least_oxidized(data: &BlockData, view: &impl BlockView, state: StateId, pos: 
     }
 }
 
+/// `ChorusPlantBlock.getStateWithConnections`.
+pub(super) fn chorus_connections(
+    data: &BlockData,
+    view: &impl BlockView,
+    pos: Pos,
+    mut state: StateId,
+) -> StateId {
+    let block = data.reg.block_index_of(state);
+    for d in DIRECTIONS {
+        let n = at(view, offset(pos, d));
+        let joined = data.reg.block_index_of(n) == block
+            || data.reg.name(n) == "minecraft:chorus_flower"
+            || d == DOWN && tagged(data, "minecraft:supports_chorus_plant", n);
+        state = set(data, state, face_name(d), bool_text(joined));
+    }
+    state
+}
+
 /// `CreakingHeartBlock.updateState`: сердце между бревнами бледного дуба вдоль своей оси ночью
 /// просыпается, днем дремлет.
 pub(super) fn creaking_state(
@@ -276,8 +294,7 @@ pub(super) fn creaking_state(
     if !logs || get(data, state, "creaking_heart_state") != Some("uprooted") {
         return state;
     }
-    // когда `gameplay/creaking_active` включается и выключается (`timeline/day.json`)
-    let night = (12600..23401).contains(&view.day_time().rem_euclid(24000));
+    let night = data.daytime(view.day_time()).creaking_active;
     let value = if night { "awake" } else { "dormant" };
     set(data, state, "creaking_heart_state", value)
 }
@@ -655,15 +672,7 @@ pub(super) fn state_for(
         }
         "mangrove_propagule" => state = set(data, state, "age", "4"),
         "mossy_carpet" => state = mossy_updated_state(view, state, pos, true),
-        "chorus_plant" => {
-            for d in DIRECTIONS {
-                let n = at(view, offset(pos, d));
-                let joined = same_block(data, n, block)
-                    || data.reg.name(n) == "minecraft:chorus_flower"
-                    || d == DOWN && tagged(data, "minecraft:supports_chorus_plant", n);
-                state = set(data, state, face_name(d), bool_text(joined));
-            }
-        }
+        "chorus_plant" => state = chorus_connections(data, view, pos, state),
         "note" => state = tuned(data, view, state, pos),
         "potent_sulfur" => {
             state = tree_shape::update_shape(view, state, pos, DOWN, below, at(view, below));

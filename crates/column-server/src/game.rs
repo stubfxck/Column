@@ -109,6 +109,8 @@ pub struct Game<'a> {
     autosaving: bool,
     /// Случайные числа мира: возраст посаженных лоз, пятна мшистого ковра.
     random: LegacyRandom,
+    /// `Level.randValue`: выбор клеток случайных тиков.
+    cell_seed: i32,
 }
 
 impl<'a> Game<'a> {
@@ -148,6 +150,7 @@ impl<'a> Game<'a> {
             saved,
             autosaving: false,
             random: LegacyRandom::new(seed_now()),
+            cell_seed: seed_now() as i32,
         }
     }
 
@@ -226,6 +229,7 @@ impl<'a> Game<'a> {
         service.set_time(self.game_time);
         service.set_day_time(self.day_time);
         self.run_block_ticks(service);
+        self.run_random_ticks(service);
         self.sync_requests(service);
         for chunk in service.poll() {
             self.chunk_ready(chunk);

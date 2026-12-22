@@ -17,6 +17,7 @@ mod math;
 mod md5;
 pub use column_nbt as nbt;
 pub use md5::md5;
+pub mod day;
 pub mod noise;
 pub mod noise_chunk;
 pub mod overworld_biomes;

@@ -575,6 +575,8 @@ public class Oracle {
          Path clicks = System.getenv("OUT") == null ? golden : Path.of(System.getenv("OUT"));
          ClickOracle.run(clicks, cases, false);
          ClickOracle.run(clicks.resolveSibling("block_ticks.txt"), cases, true);
+         int random = Integer.parseInt(System.getenv().getOrDefault("RANDOM_CASES", String.valueOf(cases / 2)));
+         ClickOracle.runRandom(clicks.resolveSibling("random_ticks.txt"), random);
          return;
       }
       if ("world".equals(System.getenv("ORACLE_ONLY"))) {

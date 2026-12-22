@@ -1,0 +1,324 @@
+//! Игроки друг для друга: появление и исчезновение, движение, голова, поза, вещи в руках и взмахи,
+//! по правилам `ServerEntity` и `ChunkMap.TrackedEntity`.
+
+use std::collections::BTreeSet;
+
+use column_protocol::clientbound::play::{self, EntityData};
+
+use super::{Game, Player, actions, chunk_of};
+
+/// Дальность, с которой виден игрок (`EntityType.PLAYER`), в блоках.
+const RANGE: i32 = 32 * 16;
+/// Движение игрока рассылается раз в два тика (`updateInterval`).
+const INTERVAL: i64 = 2;
+/// После стольких рассылок смещениями место передается целиком.
+const RESYNC_AFTER: u32 = 400;
+/// Квадрат наименьшего смещения, о котором стоит сообщать.
+const TOLERANCE: f64 = 7.629_394_5e-6;
+const CROUCHING: u8 = 0x02;
+const SPRINTING: u8 = 0x08;
+const POSE_STANDING: i32 = 0;
+const POSE_CROUCHING: i32 = 5;
+/// `HumanoidArm.RIGHT`, значение по умолчанию.
+const RIGHT_HAND: i32 = 1;
+
+/// Вещи на игроке по порядку `EquipmentSlot`: главная и вторая рука, ступни, ноги, грудь, голова.
+type Gear = [Option<(i32, i32)>; 6];
+
+/// Что об игроке уже разослано: зрители получают отличия от этого, новый зритель все сразу.
+pub(super) struct Sent {
+    position: [f64; 3],
+    yaw: u8,
+    pitch: u8,
+    on_ground: bool,
+    flags: u8,
+    pose: i32,
+    skin_parts: u8,
+    main_hand: i32,
+    gear: Gear,
+    since_sync: u32,
+}
+
+impl Sent {
+    pub(super) fn new(position: [f64; 3], skin_parts: u8, main_hand: i32) -> Self {
+        Self {
+            position,
+            yaw: 0,
+            pitch: 0,
+            on_ground: false,
+            flags: 0,
+            pose: POSE_STANDING,
+            skin_parts,
+            main_hand,
+            gear: [None; 6],
+            since_sync: 0,
+        }
+    }
+}
+
+/// `Mth.packDegrees`.
+fn angle(degrees: f32) -> u8 {
+    (degrees * 256.0 / 360.0).floor() as i32 as u8
+}
+
+/// `VecDeltaCodec`: смещение в долях `1/4096` блока, если помещается в 16 бит.
+fn delta(from: [f64; 3], to: [f64; 3]) -> Option<[i16; 3]> {
+    let encode = |v: f64| (v * 4096.0).round() as i64;
+    let mut out = [0; 3];
+    for axis in 0..3 {
+        out[axis] = i16::try_from(encode(to[axis]) - encode(from[axis])).ok()?;
+    }
+    Some(out)
+}
+
+fn flags(player: &Player) -> u8 {
+    let mut flags = 0;
+    if player.sneaking {
+        flags |= CROUCHING;
+    }
+    if player.sprinting {
+        flags |= SPRINTING;
+    }
+    flags
+}
+
+fn pose(player: &Player) -> i32 {
+    if player.crouching() {
+        POSE_CROUCHING
+    } else {
+        POSE_STANDING
+    }
+}
+
+/// Отличаются ли поля данных от разосланных (`SynchedEntityData.isDirty`).
+fn dirty_data(player: &Player) -> bool {
+    let sent = &player.sent;
+    flags(player) != sent.flags
+        || pose(player) != sent.pose
+        || player.skin_parts != sent.skin_parts
+        || player.main_hand != sent.main_hand
+}
+
+fn gear(player: &Player) -> Gear {
+    // броня в окне инвентаря идет сверху вниз: голова 5, грудь 6, ноги 7, ступни 8
+    let slots = [actions::HOTBAR + player.held, actions::OFFHAND, 8, 7, 6, 5];
+    slots.map(|slot| player.inventory[slot])
+}
+
+/// Пакет с ячейками, отмеченными в `wanted`, если такие есть.
+fn equipment(id: i32, gear: &Gear, wanted: impl Fn(usize) -> bool) -> Option<Vec<u8>> {
+    let slots: Vec<(u8, Option<(i32, i32)>)> = (0..gear.len())
+        .filter(|&s| wanted(s))
+        .map(|s| (s as u8, gear[s]))
+        .collect();
+    (!slots.is_empty()).then(|| play::set_equipment(id, &slots))
+}
+
+/// Вещи сравниваются каждый тик (`LivingEntity.detectEquipmentUpdates`).
+fn gear_changes(player: &mut Player) -> Option<Vec<u8>> {
+    let now = gear(player);
+    let sent = &mut player.sent;
+    let packet = equipment(player.entity_id, &now, |s| now[s] != sent.gear[s]);
+    sent.gear = now;
+    packet
+}
+
+/// Движение, поворот и поля данных с прошлой рассылки; `Sent` приходит в соответствие с ними.
+fn changes(player: &mut Player, tick: i64) -> Vec<Vec<u8>> {
+    let id = player.entity_id;
+    let mut packets = Vec::new();
+    let (now_flags, now_pose) = (flags(player), pose(player));
+    let (yaw, pitch) = (angle(player.rotation.0), angle(player.rotation.1));
+    let sent = &mut player.sent;
+
+    let turned = yaw != sent.yaw || pitch != sent.pitch;
+    let square: f64 = (0..3)
+        .map(|a| (player.position[a] - sent.position[a]).powi(2))
+        .sum();
+    let moved = square >= TOLERANCE || tick % 60 == 0;
+    sent.since_sync += 1;
+    let step = delta(sent.position, player.position);
+    let sync =
+        step.is_none() || sent.since_sync > RESYNC_AFTER || sent.on_ground != player.on_ground;
+    if sync {
+        sent.since_sync = 0;
+        packets.push(play::entity_position_sync(
+            id,
+            player.position,
+            player.rotation,
+            player.on_ground,
+        ));
+    } else if moved || turned {
+        packets.push(play::move_entity(
+            id,
+            step.filter(|_| moved),
+            turned.then_some((yaw, pitch)),
+            player.on_ground,
+        ));
+    }
+    if sync || moved {
+        sent.position = player.position;
+    }
+    if yaw != sent.yaw {
+        packets.push(play::rotate_head(id, yaw));
+    }
+    (sent.yaw, sent.pitch, sent.on_ground) = (yaw, pitch, player.on_ground);
+
+    let mut data = Vec::new();
+    if now_flags != sent.flags {
+        sent.flags = now_flags;
+        data.push(EntityData::SharedFlags(now_flags));
+    }
+    if now_pose != sent.pose {
+        sent.pose = now_pose;
+        data.push(EntityData::Pose(now_pose));
+    }
+    if player.skin_parts != sent.skin_parts {
+        sent.skin_parts = player.skin_parts;
+        data.push(EntityData::SkinParts(sent.skin_parts));
+    }
+    if player.main_hand != sent.main_hand {
+        sent.main_hand = player.main_hand;
+        data.push(EntityData::MainHand(sent.main_hand));
+    }
+    if !data.is_empty() {
+        packets.push(play::set_entity_data(id, &data));
+    }
+    packets
+}
+
+/// Пакеты, которыми игрок появляется у зрителя: клиент применяет их за один тик.
+fn pairing(player: &Player, kind: i32) -> Vec<Vec<u8>> {
+    let sent = &player.sent;
+    let id = player.entity_id;
+    let mut packets = vec![
+        play::bundle_delimiter(),
+        play::add_entity(&play::AddEntity {
+            entity_id: id,
+            uuid: player.uuid,
+            kind,
+            position: sent.position,
+            pitch: sent.pitch,
+            yaw: sent.yaw,
+            head_yaw: sent.yaw,
+        }),
+    ];
+    let mut data = Vec::new();
+    if sent.flags != 0 {
+        data.push(EntityData::SharedFlags(sent.flags));
+    }
+    if sent.pose != POSE_STANDING {
+        data.push(EntityData::Pose(sent.pose));
+    }
+    if sent.skin_parts != 0 {
+        data.push(EntityData::SkinParts(sent.skin_parts));
+    }
+    if sent.main_hand != RIGHT_HAND {
+        data.push(EntityData::MainHand(sent.main_hand));
+    }
+    if !data.is_empty() {
+        packets.push(play::set_entity_data(id, &data));
+    }
+    packets.extend(equipment(id, &sent.gear, |s| sent.gear[s].is_some()));
+    packets.push(play::bundle_delimiter());
+    packets
+}
+
+impl Player {
+    /// Поза приседания (`Player.getDesiredPose`): клавиша зажата и игрок не летит.
+    pub(super) fn crouching(&self) -> bool {
+        self.sneaking && !self.flying
+    }
+}
+
+impl Game<'_> {
+    /// Кто сейчас должен видеть игрока `id`: у кого есть его чанк и кто достаточно близко.
+    fn watchers_of(&self, id: u64) -> BTreeSet<u64> {
+        let Some(target) = self.players.get(&id) else {
+            return BTreeSet::new();
+        };
+        let chunk = chunk_of(target.position);
+        let limit = self.shared.config.view_distance.max(2);
+        self.players
+            .iter()
+            .filter(|&(&viewer, p)| {
+                let view = p.view_distance.clamp(2, limit);
+                let range = f64::from(RANGE.min(view * 16));
+                let dx = p.position[0] - target.position[0];
+                let dz = p.position[2] - target.position[2];
+                viewer != id && p.tracker.has_sent(chunk) && dx * dx + dz * dz <= range * range
+            })
+            .map(|(&viewer, _)| viewer)
+            .collect()
+    }
+
+    /// Раз в тик: кто кого видит и что изменилось.
+    pub(super) fn sync_players(&mut self) {
+        let kind = self.shared.player_type;
+        let ids: Vec<u64> = self.players.keys().copied().collect();
+        for id in ids {
+            let now = self.watchers_of(id);
+            let tick = self.game_time;
+            let Some(player) = self.players.get_mut(&id) else {
+                continue;
+            };
+            let before = std::mem::take(&mut player.watchers);
+            // раз в два тика, а при изменении полей данных сразу
+            let mut packets = if tick % INTERVAL == 0 || dirty_data(player) {
+                changes(player, tick)
+            } else {
+                Vec::new()
+            };
+            packets.extend(gear_changes(player));
+            let entity = player.entity_id;
+            let arrived = now.iter().any(|viewer| !before.contains(viewer));
+            let appear = if arrived {
+                pairing(player, kind)
+            } else {
+                Vec::new()
+            };
+            player.watchers = now.clone();
+            for viewer in now.union(&before) {
+                let Some(other) = self.players.get(viewer) else {
+                    continue;
+                };
+                let sent: &[Vec<u8>] = match (before.contains(viewer), now.contains(viewer)) {
+                    (true, true) => &packets,
+                    (false, _) => &appear,
+                    (true, false) => {
+                        other.out.packet(play::remove_entities(&[entity]));
+                        continue;
+                    }
+                };
+                for packet in sent {
+                    other.out.packet(packet.clone());
+                }
+            }
+        }
+    }
+
+    /// Пакет зрителям игрока.
+    pub(super) fn send_to_watchers(&self, id: u64, packet: &[u8]) {
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        for viewer in &player.watchers {
+            if let Some(other) = self.players.get(viewer) {
+                other.out.packet(packet.to_vec());
+            }
+        }
+    }
+
+    /// Убирает ушедшего у всех: и как сущность, и как зрителя.
+    pub(super) fn forget_player(&mut self, id: u64, gone: &Player) {
+        let packet = play::remove_entities(&[gone.entity_id]);
+        for viewer in &gone.watchers {
+            if let Some(other) = self.players.get(viewer) {
+                other.out.packet(packet.clone());
+            }
+        }
+        for other in self.players.values_mut() {
+            other.watchers.remove(&id);
+        }
+    }
+}

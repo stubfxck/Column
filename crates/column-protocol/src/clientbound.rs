@@ -475,4 +475,171 @@ pub mod play {
         w.varint(sequence);
         w.into_vec()
     }
+
+    /// Пакеты между двумя разделителями клиент применяет за один тик.
+    pub fn bundle_delimiter() -> Vec<u8> {
+        Writer::packet(id::BUNDLE_DELIMITER).into_vec()
+    }
+
+    pub struct AddEntity {
+        pub entity_id: i32,
+        pub uuid: u128,
+        /// Номер в реестре типов сущностей.
+        pub kind: i32,
+        pub position: [f64; 3],
+        /// Углы в 1/256 оборота.
+        pub pitch: u8,
+        pub yaw: u8,
+        pub head_yaw: u8,
+    }
+
+    /// Появление сущности с нулевой скоростью.
+    pub fn add_entity(e: &AddEntity) -> Vec<u8> {
+        let mut w = Writer::packet(id::ADD_ENTITY);
+        w.varint(e.entity_id);
+        w.uuid(e.uuid);
+        w.varint(e.kind);
+        for v in e.position {
+            w.f64(v);
+        }
+        w.u8(0); // скорость (`LpVec3`): ноль занимает один байт
+        w.u8(e.pitch);
+        w.u8(e.yaw);
+        w.u8(e.head_yaw);
+        w.varint(0);
+        w.into_vec()
+    }
+
+    /// Смещение от прошлой разосланной точки в долях 1/4096 блока и поворот, если они менялись.
+    pub fn move_entity(
+        entity_id: i32,
+        delta: Option<[i16; 3]>,
+        rotation: Option<(u8, u8)>,
+        on_ground: bool,
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(match (delta, rotation) {
+            (Some(_), Some(_)) => id::MOVE_ENTITY_POS_ROT,
+            (Some(_), None) => id::MOVE_ENTITY_POS,
+            (None, _) => id::MOVE_ENTITY_ROT,
+        });
+        w.varint(entity_id);
+        for v in delta.into_iter().flatten() {
+            w.i16(v);
+        }
+        if let Some((yaw, pitch)) = rotation {
+            w.u8(yaw);
+            w.u8(pitch);
+        }
+        w.bool(on_ground);
+        w.into_vec()
+    }
+
+    /// Место и поворот целиком (когда смещение не помещается в пакет и время от времени).
+    pub fn entity_position_sync(
+        entity_id: i32,
+        position: [f64; 3],
+        rotation: (f32, f32),
+        on_ground: bool,
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(id::ENTITY_POSITION_SYNC);
+        w.varint(entity_id);
+        for v in position.into_iter().chain([0.0; 3]) {
+            w.f64(v);
+        }
+        w.f32(rotation.0);
+        w.f32(rotation.1);
+        w.bool(on_ground);
+        w.into_vec()
+    }
+
+    pub fn rotate_head(entity_id: i32, yaw: u8) -> Vec<u8> {
+        let mut w = Writer::packet(id::ROTATE_HEAD);
+        w.varint(entity_id);
+        w.u8(yaw);
+        w.into_vec()
+    }
+
+    /// `action`: 0 взмах главной рукой, 3 второй.
+    pub fn animate(entity_id: i32, action: u8) -> Vec<u8> {
+        let mut w = Writer::packet(id::ANIMATE);
+        w.varint(entity_id);
+        w.u8(action);
+        w.into_vec()
+    }
+
+    pub fn remove_entities(ids: &[i32]) -> Vec<u8> {
+        let mut w = Writer::packet(id::REMOVE_ENTITIES);
+        w.varint(ids.len() as i32);
+        for &i in ids {
+            w.varint(i);
+        }
+        w.into_vec()
+    }
+
+    /// Поля данных сущности игрока (`SynchedEntityData`).
+    pub enum EntityData {
+        /// Приседание (0x02), бег (0x08) и прочие флаги.
+        SharedFlags(u8),
+        Pose(i32),
+        /// `HumanoidArm`: 0 левая, 1 правая.
+        MainHand(i32),
+        /// Видимые слои скина.
+        SkinParts(u8),
+    }
+
+    pub fn set_entity_data(entity_id: i32, values: &[EntityData]) -> Vec<u8> {
+        // Номера типов из `EntityDataSerializers`.
+        const BYTE: i32 = 0;
+        const POSE: i32 = 20;
+        const HUMANOID_ARM: i32 = 42;
+        let mut w = Writer::packet(id::SET_ENTITY_DATA);
+        w.varint(entity_id);
+        for value in values {
+            match *value {
+                EntityData::SharedFlags(flags) => {
+                    w.u8(0);
+                    w.varint(BYTE);
+                    w.u8(flags);
+                }
+                EntityData::Pose(pose) => {
+                    w.u8(6);
+                    w.varint(POSE);
+                    w.varint(pose);
+                }
+                EntityData::MainHand(arm) => {
+                    w.u8(15);
+                    w.varint(HUMANOID_ARM);
+                    w.varint(arm);
+                }
+                EntityData::SkinParts(parts) => {
+                    w.u8(16);
+                    w.varint(BYTE);
+                    w.u8(parts);
+                }
+            }
+        }
+        w.u8(0xFF);
+        w.into_vec()
+    }
+
+    /// Вещи в руках: (`EquipmentSlot`, номер предмета и количество).
+    pub fn set_equipment(entity_id: i32, slots: &[(u8, Option<(i32, i32)>)]) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_EQUIPMENT);
+        w.varint(entity_id);
+        for (i, &(slot, item)) in slots.iter().enumerate() {
+            let more = if i + 1 < slots.len() { 0x80 } else { 0 };
+            w.u8(slot | more);
+            match item {
+                Some((item, count)) => {
+                    w.varint(count);
+                    w.varint(item);
+                    // Компонентов не добавлено и не убрано.
+                    w.varint(0);
+                    w.varint(0);
+                }
+                None => w.varint(0),
+            }
+        }
+        w.into_vec()
+    }
 }

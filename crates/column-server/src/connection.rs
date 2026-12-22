@@ -53,7 +53,7 @@ pub struct Joined {
     pub id: u64,
     pub name: String,
     pub uuid: u128,
-    pub view_distance: i32,
+    pub settings: Settings,
     pub out: Outbox,
 }
 
@@ -146,13 +146,13 @@ pub fn serve(
                 out.close();
                 return Ok(());
             };
-            let view_distance = configure(&mut input, &out, shared, threshold)?;
+            let settings = configure(&mut input, &out, shared, threshold)?;
             stream.set_read_timeout(Some(PLAY_TIMEOUT))?;
             let joined = Joined {
                 id,
                 name,
                 uuid,
-                view_distance,
+                settings,
                 out: out.clone(),
             };
             if events.send(Event::Join(joined)).is_err() {
@@ -237,13 +237,22 @@ fn log_in(
     }
 }
 
-/// Стадия настройки: набор данных, реестры, теги. Возвращает дальность видимости клиента.
+/// Настройки клиента, нужные в игре.
+pub struct Settings {
+    pub view_distance: i32,
+    /// Видимые слои скина.
+    pub skin_parts: u8,
+    /// `HumanoidArm`: 0 левая, 1 правая.
+    pub main_hand: i32,
+}
+
+/// Стадия настройки: набор данных, реестры, теги.
 fn configure(
     input: &mut BufReader<TcpStream>,
     out: &Outbox,
     shared: &Shared,
     threshold: usize,
-) -> io::Result<i32> {
+) -> io::Result<Settings> {
     out.packet(configuration::brand("Column"));
     out.packet(configuration::enabled_features(&["minecraft:vanilla"]));
     out.packet(configuration::select_known_packs(&[(
@@ -251,12 +260,20 @@ fn configure(
         "core",
         GAME_VERSION,
     )]));
-    let mut view_distance = shared.config.view_distance;
+    let mut settings = Settings {
+        view_distance: shared.config.view_distance,
+        skin_parts: 0,
+        main_hand: 1,
+    };
     loop {
         let packet = frame::read(input, Some(threshold))?;
         match serverbound::configuration(&packet).map_err(invalid)? {
             Configuration::ClientInformation(info) => {
-                view_distance = i32::from(info.view_distance);
+                settings = Settings {
+                    view_distance: i32::from(info.view_distance),
+                    skin_parts: info.skin_parts,
+                    main_hand: info.main_hand,
+                };
             }
             Configuration::SelectKnownPacks(packs) => {
                 let known = packs
@@ -272,7 +289,7 @@ fn configure(
                 }
                 out.packet(configuration::finish());
             }
-            Configuration::Finish => return Ok(view_distance),
+            Configuration::Finish => return Ok(settings),
             Configuration::KeepAlive(_) | Configuration::Other(_) => {}
         }
     }

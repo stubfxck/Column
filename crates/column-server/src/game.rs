@@ -2,8 +2,9 @@
 //! сервера живет в этом потоке.
 
 mod actions;
+mod entities;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -64,6 +65,15 @@ struct Player {
     /// Выбранная ячейка пояса, 0..9.
     held: usize,
     sneaking: bool,
+    sprinting: bool,
+    flying: bool,
+    on_ground: bool,
+    /// Видимые слои скина и ведущая рука из настроек клиента.
+    skin_parts: u8,
+    main_hand: i32,
+    /// Кто этого игрока видит и что им о нем разослано.
+    watchers: BTreeSet<u64>,
+    sent: entities::Sent,
 }
 
 /// Зерно случайных чисел мира: ваниль берет его из часов.
@@ -251,6 +261,7 @@ impl<'a> Game<'a> {
         for id in silent {
             self.kick(id, "Истекло время ожидания ответа");
         }
+        self.sync_players();
     }
 
     /// Сообщает службе генерации, какие чанки стали нужны и ненужны, и где стоят игроки.
@@ -384,13 +395,24 @@ impl<'a> Game<'a> {
             position: self.spawn,
             rotation: (0.0, 0.0),
             tracker: Tracker::default(),
-            view_distance: joined.view_distance,
+            view_distance: joined.settings.view_distance,
             teleport: Some(teleport),
             keep_alive_at: Instant::now(),
             keep_alive_pending: None,
             inventory: [None; 46],
             held: 0,
             sneaking: false,
+            sprinting: false,
+            flying: false,
+            on_ground: false,
+            skin_parts: joined.settings.skin_parts,
+            main_hand: joined.settings.main_hand,
+            watchers: BTreeSet::new(),
+            sent: entities::Sent::new(
+                self.spawn,
+                joined.settings.skin_parts,
+                joined.settings.main_hand,
+            ),
         };
         let spawn_block = self.spawn_block();
         let config = &self.shared.config;
@@ -483,6 +505,7 @@ impl<'a> Game<'a> {
             .online
             .store(self.players.len(), Ordering::Relaxed);
         self.focus_changed = true;
+        self.forget_player(id, &player);
         self.broadcast(&play::player_info_remove(&[player.uuid]));
         self.announce(&format!("{} выходит", player.name));
     }
@@ -508,6 +531,8 @@ impl<'a> Game<'a> {
             Play::ChunkBatchReceived(rate) => player.tracker.batch_received(rate),
             Play::ClientInformation(info) => {
                 player.view_distance = i32::from(info.view_distance);
+                player.skin_parts = info.skin_parts;
+                player.main_hand = info.main_hand;
                 self.update_view(id);
             }
             Play::KeepAlive(value) => {
@@ -518,11 +543,14 @@ impl<'a> Game<'a> {
                 }
             }
             Play::Move {
-                position, rotation, ..
+                position,
+                rotation,
+                flags,
             } => {
                 if player.teleport.is_some() {
                     return;
                 }
+                player.on_ground = flags & 1 != 0;
                 if let Some(rotation) = rotation
                     && rotation.0.is_finite()
                     && rotation.1.is_finite()
@@ -566,7 +594,16 @@ impl<'a> Game<'a> {
                 }
             }
             Play::PlayerInput(keys) => player.sneaking = keys & 32 != 0,
-            Play::PlayerLoaded | Play::TickEnd | Play::Other(_) => {}
+            Play::PlayerCommand(1) => player.sprinting = true,
+            Play::PlayerCommand(2) => player.sprinting = false,
+            // Разрешение летать в творческом режиме есть всегда.
+            Play::Abilities { flying } => player.flying = flying,
+            Play::Swing(hand) => {
+                let entity = player.entity_id;
+                let action = if hand == 0 { 0 } else { 3 };
+                self.send_to_watchers(id, &play::animate(entity, action));
+            }
+            Play::PlayerCommand(_) | Play::PlayerLoaded | Play::TickEnd | Play::Other(_) => {}
         }
     }
 }

@@ -7,3 +7,6 @@ set_creative_mode_slot 38002440010000
 set_creative_mode_slot_empty 38002d00
 player_input_sneak 2b20
 player_input_move 2b55
+swing_off_hand 3f01
+player_command_stop_sprinting 2aac020200
+player_abilities_flying 2802

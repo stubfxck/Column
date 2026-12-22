@@ -136,7 +136,7 @@ impl Game<'_> {
         let blocked = |state: StateId, at: Pos| {
             players.values().any(|p| {
                 let [x, y, z] = p.position;
-                let height = if p.sneaking { 1.5 } else { 1.8 };
+                let height = if p.crouching() { 1.5 } else { 1.8 };
                 shapes.intersects(
                     state,
                     at,

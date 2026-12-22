@@ -156,6 +156,14 @@ pub enum Play {
         rotation: Option<(f32, f32)>,
         flags: u8,
     },
+    /// Взмах рукой: 0 главной, 1 второй.
+    Swing(i32),
+    /// `ServerboundPlayerCommandPacket.Action`: 1 начал бежать, 2 перестал.
+    PlayerCommand(i32),
+    /// Клиент включил или выключил полет.
+    Abilities {
+        flying: bool,
+    },
     PlayerLoaded,
     TickEnd,
     Chat(String),
@@ -243,6 +251,16 @@ pub fn play(packet: &[u8]) -> Result<Play> {
             Play::SetCreativeSlot { slot, item }
         }
         sb::PLAYER_INPUT => Play::PlayerInput(r.u8()?),
+        sb::SWING => Play::Swing(r.varint()?),
+        sb::PLAYER_ABILITIES => Play::Abilities {
+            flying: r.u8()? & 2 != 0,
+        },
+        sb::PLAYER_COMMAND => {
+            r.varint()?; // номер сущности игрока
+            let action = r.varint()?;
+            r.varint()?;
+            Play::PlayerCommand(action)
+        }
         other => Play::Other(other),
     })
 }

@@ -64,4 +64,13 @@ fn vanilla_packets_parse() {
         parse("player_input_move"),
         Play::PlayerInput(0x55)
     ));
+    assert!(matches!(parse("swing_off_hand"), Play::Swing(1)));
+    assert!(matches!(
+        parse("player_command_stop_sprinting"),
+        Play::PlayerCommand(2)
+    ));
+    assert!(matches!(
+        parse("player_abilities_flying"),
+        Play::Abilities { flying: true }
+    ));
 }

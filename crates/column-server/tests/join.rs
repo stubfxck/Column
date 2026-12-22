@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufReader, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use column_protocol::wire::{Reader, Writer, unpack_position};
 use column_protocol::{PROTOCOL_VERSION, frame, ids};
@@ -229,11 +229,30 @@ struct World {
     relit: BTreeSet<(i32, i32)>,
     /// События мира: номер, место, данные.
     events: Vec<(i32, (i32, i32, i32), i32)>,
+    /// Игроки в поле зрения: номер сущности и место.
+    entities: BTreeMap<i32, [f64; 3]>,
+    heads: BTreeMap<i32, u8>,
+    /// Поля данных сущностей: (номер сущности, номер поля) и значение.
+    data: BTreeMap<(i32, u8), i32>,
+    /// Вещи в руках: (номер сущности, ячейка) и предмет.
+    gear: BTreeMap<(i32, u8), Option<i32>>,
+    swings: Vec<(i32, u8)>,
 }
 
 /// Читает пакеты игры, отвечая на них как клиент, пока `done` не станет истинным.
+#[track_caller]
 fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
+    let started = Instant::now();
     while !done(world) {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "не дождались: сущности {:?}, головы {:?}, данные {:?}, вещи {:?}, взмахи {:?}",
+            world.entities,
+            world.heads,
+            world.data,
+            world.gear,
+            world.swings
+        );
         let (id, body) = bot.recv();
         let mut r = Reader::new(&body);
         use ids::play_cb as cb;
@@ -295,6 +314,77 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 let pos = unpack_position(r.i64().unwrap());
                 world.events.push((event, pos, r.i32().unwrap()));
             }
+            cb::ADD_ENTITY => {
+                let id = r.varint().unwrap();
+                r.uuid().unwrap();
+                r.varint().unwrap();
+                let position = [r.f64().unwrap(), r.f64().unwrap(), r.f64().unwrap()];
+                assert!(
+                    world.entities.insert(id, position).is_none(),
+                    "сущность {id} прислана дважды"
+                );
+            }
+            cb::MOVE_ENTITY_POS | cb::MOVE_ENTITY_POS_ROT => {
+                let id = r.varint().unwrap();
+                let position = world.entities.get_mut(&id).expect("движение невидимого");
+                for v in position {
+                    *v += f64::from(r.i16().unwrap()) / 4096.0;
+                }
+            }
+            cb::ENTITY_POSITION_SYNC => {
+                let id = r.varint().unwrap();
+                let position = [r.f64().unwrap(), r.f64().unwrap(), r.f64().unwrap()];
+                *world.entities.get_mut(&id).expect("место невидимого") = position;
+            }
+            cb::SET_ENTITY_DATA => {
+                let id = r.varint().unwrap();
+                loop {
+                    let field = r.u8().unwrap();
+                    if field == 0xFF {
+                        break;
+                    }
+                    let value = match r.varint().unwrap() {
+                        0 => i32::from(r.u8().unwrap()),
+                        20 | 42 => r.varint().unwrap(),
+                        other => panic!("неизвестный тип данных {other}"),
+                    };
+                    world.data.insert((id, field), value);
+                }
+            }
+            cb::SET_EQUIPMENT => {
+                let id = r.varint().unwrap();
+                loop {
+                    let slot = r.u8().unwrap();
+                    let item = (r.varint().unwrap() > 0).then(|| {
+                        let item = r.varint().unwrap();
+                        assert_eq!((r.varint().unwrap(), r.varint().unwrap()), (0, 0));
+                        item
+                    });
+                    world.gear.insert((id, slot & 0x7F), item);
+                    if slot & 0x80 == 0 {
+                        break;
+                    }
+                }
+            }
+            cb::ANIMATE => {
+                let id = r.varint().unwrap();
+                world.swings.push((id, r.u8().unwrap()));
+            }
+            cb::ROTATE_HEAD => {
+                let id = r.varint().unwrap();
+                world.heads.insert(id, r.u8().unwrap());
+            }
+            cb::REMOVE_ENTITIES => {
+                for _ in 0..r.varint().unwrap() {
+                    let id = r.varint().unwrap();
+                    assert!(
+                        world.entities.remove(&id).is_some(),
+                        "убрана неизвестная сущность {id}"
+                    );
+                    world.data.retain(|&(entity, _), _| entity != id);
+                    world.gear.retain(|&(entity, _), _| entity != id);
+                }
+            }
             cb::DISCONNECT => panic!("сервер отключил"),
             _ => {}
         }
@@ -314,6 +404,11 @@ fn new_world() -> World {
         acks: Vec::new(),
         relit: BTreeSet::new(),
         events: Vec::new(),
+        entities: BTreeMap::new(),
+        heads: BTreeMap::new(),
+        data: BTreeMap::new(),
+        gear: BTreeMap::new(),
+        swings: Vec::new(),
     }
 }
 
@@ -417,6 +512,7 @@ struct Ids {
     stone_item: i32,
     door: std::ops::RangeInclusive<i32>,
     door_item: i32,
+    helmet_item: i32,
 }
 
 fn ids_from_reports(data_dir: &str) -> Ids {
@@ -445,13 +541,19 @@ fn ids_from_reports(data_dir: &str) -> Ids {
         stone_item: item("minecraft:stone"),
         door: door[0]..=door[door.len() - 1],
         door_item: item("minecraft:oak_door"),
+        helmet_item: item("minecraft:iron_helmet"),
     }
 }
 
 /// Кладет предмет в выбранную ячейку пояса.
 fn hold(bot: &mut Bot, item: i32) {
+    put(bot, 36, item);
+}
+
+/// Кладет предмет в ячейку окна инвентаря.
+fn put(bot: &mut Bot, slot: i16, item: i32) {
     let mut w = Writer::packet(ids::play_sb::SET_CREATIVE_MODE_SLOT);
-    w.i16(36);
+    w.i16(slot);
     w.varint(1);
     w.varint(item);
     w.varint(0);
@@ -482,6 +584,56 @@ fn dig(bot: &mut Bot, (x, y, z): (i32, i32, i32), sequence: i32) {
     w.u8(1);
     w.varint(sequence);
     bot.send(w);
+}
+
+fn move_to(bot: &mut Bot, position: [f64; 3]) {
+    let mut w = Writer::packet(ids::play_sb::MOVE_PLAYER_POS);
+    for v in position {
+        w.f64(v);
+    }
+    w.u8(0);
+    bot.send(w);
+}
+
+/// Первый шагает, крутит головой, приседает, бежит и машет рукой, а второй это видит.
+fn watch(first: &mut Bot, second: &mut Bot, seen: &mut World, id: i32, from: [f64; 3]) {
+    let to = [from[0] + 0.5, from[1], from[2]];
+    let mut w = Writer::packet(ids::play_sb::MOVE_PLAYER_POS_ROT);
+    for v in to {
+        w.f64(v);
+    }
+    w.f32(90.0);
+    w.f32(0.0);
+    w.u8(0);
+    first.send(w);
+    play_until(second, seen, |w| {
+        w.heads.get(&id) == Some(&64) && (w.entities[&id][0] - to[0]).abs() < 1e-3
+    });
+
+    let input = |bot: &mut Bot, keys: u8| {
+        let mut w = Writer::packet(ids::play_sb::PLAYER_INPUT);
+        w.u8(keys);
+        bot.send(w);
+    };
+    // 32: клавиша приседания; поле 0 это общие флаги, поле 6 поза
+    input(first, 32);
+    play_until(second, seen, |w| {
+        w.data.get(&(id, 0)) == Some(&2) && w.data.get(&(id, 6)) == Some(&5)
+    });
+    input(first, 0);
+    play_until(second, seen, |w| {
+        w.data.get(&(id, 0)) == Some(&0) && w.data.get(&(id, 6)) == Some(&0)
+    });
+    let mut w = Writer::packet(ids::play_sb::PLAYER_COMMAND);
+    w.varint(id);
+    w.varint(1);
+    w.varint(0);
+    first.send(w);
+    play_until(second, seen, |w| w.data.get(&(id, 0)) == Some(&8));
+    let mut w = Writer::packet(ids::play_sb::SWING);
+    w.varint(0);
+    first.send(w);
+    play_until(second, seen, |w| w.swings == [(id, 0)]);
 }
 
 #[test]
@@ -546,7 +698,7 @@ fn client_joins_loads_chunks_moves_and_chats() {
 
     // второй игрок видит тот же мир, а первый узнает о нем
     let mut second = Bot::join(address, "Friend");
-    second.expect(ids::play_cb::LOGIN);
+    let second_login = second.expect(ids::play_cb::LOGIN);
     let mut other = new_world();
     play_until(&mut second, &mut other, |w| {
         w.loaded.len() == spawn_view.len()
@@ -561,19 +713,51 @@ fn client_joins_loads_chunks_moves_and_chats() {
     assert!(world.chat.iter().any(|line| line.starts_with("Friend")));
     assert!(world.info_updates >= 2);
 
-    // постройка: первый игрок возвращается ко второму и строит рядом с ним
-    let mut w = Writer::packet(ids::play_sb::MOVE_PLAYER_POS);
-    w.f64(spawn[0]);
-    w.f64(spawn[1]);
-    w.f64(spawn[2]);
-    w.u8(0);
-    first.send(w);
-    play_until(&mut first, &mut world, |w| w.loaded == spawn_view);
+    // игроки появляются друг у друга там, где стоят
+    let first_id = Reader::new(&login).i32().unwrap();
+    let second_id = Reader::new(&second_login).i32().unwrap();
+    play_until(&mut second, &mut other, |w| {
+        w.entities.contains_key(&first_id)
+    });
+    play_until(&mut first, &mut world, |w| {
+        w.entities.contains_key(&second_id)
+    });
+    let there = [spawn[0] + 48.0, spawn[1], spawn[2]];
+    assert_eq!(other.entities[&first_id], there);
+    assert_eq!(world.entities[&second_id], spawn);
     let ids_ = ids_from_reports(data_dir);
+    let stone = Some(&Some(ids_.stone_item));
+    hold(&mut first, ids_.stone_item);
+    // ячейка 5 в окне это голова, в пакете вещей голова идет пятой
+    put(&mut first, 5, ids_.helmet_item);
+    let helmet = Some(&Some(ids_.helmet_item));
+    play_until(&mut second, &mut other, |w| {
+        w.gear.get(&(first_id, 0)) == stone && w.gear.get(&(first_id, 5)) == helmet
+    });
+
+    // дальность клиента бота 3, то есть 48 блоков: на границе игрок виден, в полушаге за ней нет,
+    // а вернувшись появляется заново со всем, что на нем
+    move_to(&mut first, [spawn[0] + 48.5, spawn[1], spawn[2]]);
+    play_until(&mut second, &mut other, |w| {
+        !w.entities.contains_key(&first_id)
+    });
+    play_until(&mut first, &mut world, |w| {
+        !w.entities.contains_key(&second_id)
+    });
+    move_to(&mut first, spawn);
+    play_until(&mut second, &mut other, |w| {
+        w.entities.get(&first_id) == Some(&spawn)
+            && w.gear.get(&(first_id, 0)) == stone
+            && w.gear.get(&(first_id, 5)) == helmet
+    });
+    watch(&mut first, &mut second, &mut other, first_id, spawn);
+    move_to(&mut first, spawn);
+
+    // постройка: первый игрок снова рядом со вторым и строит у него на глазах
+    play_until(&mut first, &mut world, |w| w.loaded == spawn_view);
     let free = free_above(&seen[&(0, 0)], 10, 8);
     let base = (10, free + 2, 8);
     let above = (10, free + 3, 8);
-    hold(&mut first, ids_.stone_item);
     click_top(&mut first, base, 1);
     play_until(&mut first, &mut world, |w| w.acks.contains(&1));
     assert_eq!(world.blocks[&base], ids_.stone);
@@ -610,9 +794,12 @@ fn client_joins_loads_chunks_moves_and_chats() {
     play_until(&mut first, &mut world, |w| w.acks.contains(&6));
     assert_eq!((world.blocks[&above], world.blocks[&top]), (0, 0));
 
+    play_until(&mut second, &mut other, |w| {
+        w.gear.get(&(first_id, 0)) == Some(&Some(ids_.door_item))
+    });
     drop(first);
     play_until(&mut second, &mut other, |w| {
-        w.chat.iter().any(|line| line == "Bot выходит")
+        w.chat.iter().any(|line| line == "Bot выходит") && !w.entities.contains_key(&first_id)
     });
     stopper.stop();
     running.join().unwrap().unwrap();

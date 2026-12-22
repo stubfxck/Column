@@ -17,6 +17,12 @@ import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ClientboundUpdateTagsPacket;
 import net.minecraft.network.protocol.configuration.ClientboundRegistryDataPacket;
 import net.minecraft.network.protocol.configuration.ConfigurationProtocols;
+import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.world.entity.Avatar;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ClientboundLoginPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTimePacket;
@@ -77,6 +83,10 @@ final class PacketCheck {
                var spawn = login.commonPlayerSpawnInfo();
                check(spawn.dimension() == Level.OVERWORLD, "измерение " + spawn.dimension());
                check(spawn.dimensionType().unwrapKey().orElseThrow().identifier().getPath().equals("overworld"), "тип измерения " + spawn.dimensionType());
+            } else if (packet instanceof ClientboundAddEntityPacket add) {
+               check(add.getType() == EntityTypes.PLAYER, "тип сущности " + add.getType());
+            } else if (packet instanceof ClientboundSetEntityDataPacket data) {
+               checkPlayerData(data);
             } else if (packet instanceof ClientboundSetTimePacket time) {
                for (var clock : time.clockUpdates().keySet()) {
                   check(clock.unwrapKey().orElseThrow().identifier().getPath().equals("overworld"), "часы " + clock);
@@ -192,6 +202,27 @@ final class PacketCheck {
          var f = LevelChunkSection.class.getDeclaredField(field);
          f.setAccessible(true);
          return f.getShort(section);
+      } catch (ReflectiveOperationException e) {
+         throw new IllegalStateException(e);
+      }
+   }
+
+   /** Номер и тип каждого поля данных обязаны совпасть с объявленными у игрока ванили. */
+   private static void checkPlayerData(ClientboundSetEntityDataPacket packet) {
+      List<EntityDataAccessor<?>> known = List.of(
+         accessor(Entity.class, "DATA_SHARED_FLAGS_ID"), accessor(Entity.class, "DATA_POSE"),
+         accessor(Avatar.class, "DATA_PLAYER_MAIN_HAND"), accessor(Avatar.class, "DATA_PLAYER_MODE_CUSTOMISATION"));
+      for (var value : packet.packedItems()) {
+         check(known.stream().anyMatch(a -> a.id() == value.id() && a.serializer() == value.serializer()),
+            "поле данных игрока " + value.id() + " = " + value.value());
+      }
+   }
+
+   private static EntityDataAccessor<?> accessor(Class<?> owner, String name) {
+      try {
+         var field = owner.getDeclaredField(name);
+         field.setAccessible(true);
+         return (EntityDataAccessor<?>) field.get(null);
       } catch (ReflectiveOperationException e) {
          throw new IllegalStateException(e);
       }

@@ -13,7 +13,7 @@ use column_worldgen::biome_source::MultiNoiseBiomes;
 use column_worldgen::carver::Carvers;
 use column_worldgen::data::DataDir;
 use column_worldgen::features::Decorator;
-use column_worldgen::features::level::{BlockData, ChunkData, Heightmap};
+use column_worldgen::features::level::{BlockData, BlockView, ChunkData, Heightmap};
 use column_worldgen::features::providers::Vertical;
 use column_worldgen::nbt::Tag;
 use column_worldgen::noise_chunk::WorldNoise;
@@ -185,6 +185,51 @@ fn assert_state(blocks: &BlockData, want: &StoredChunk, got: &StoredChunk) {
         (None, None) => assert!(a.saved_heights() == b.saved_heights(), "высоты {pos:?}"),
         _ => panic!("свет {pos:?} пропал или появился"),
     }
+}
+
+#[test]
+fn scheduled_ticks_survive_unload() {
+    let Some(f) = Fixture::new() else {
+        return;
+    };
+    let pipeline = f.pipeline();
+    let path = scratch("ticks");
+    let world = WorldDir::open(&path).unwrap();
+    let block = f.blocks.reg.block_index("minecraft:stone").unwrap();
+    let mine = ((20, 100, 20), block);
+
+    let first = f.store(&world);
+    pipeline.serve_stored(4, Some(&first), |service| {
+        service.set_time(100);
+        service.request(&area(0, 0, 3));
+        service.wait_idle();
+        let edited = service.edit((1, 1), |view| {
+            view.schedule_block_tick(20, 100, 20, block, 5);
+            assert!(view.has_block_tick(20, 100, 20, block));
+        });
+        assert!(edited.is_some());
+        service.set_time(102);
+        assert!(!service.due_ticks(1000, |_| true).contains(&mine));
+        service.release(&area(0, 0, 3));
+        service.unload(0);
+    });
+    assert_eq!(first.close(), 0);
+
+    // оставалось три тика; отсчет начинается, когда чанк снова начал тикать
+    let second = f.store(&world);
+    pipeline.serve_stored(4, Some(&second), |service| {
+        service.set_time(200);
+        service.request(&area(0, 0, 3));
+        service.wait_idle();
+        assert!(!service.due_ticks(1000, |_| true).contains(&mine));
+        service.set_time(201);
+        assert!(!service.due_ticks(1000, |_| true).contains(&mine));
+        service.set_time(202);
+        assert!(service.due_ticks(1000, |_| true).contains(&mine));
+        service.close();
+    });
+    assert_eq!(second.close(), 0);
+    std::fs::remove_dir_all(&path).unwrap();
 }
 
 #[test]

@@ -137,8 +137,16 @@ pub fn update_shape(
                 data.air
             }
         }
-        // `HangingMossBlock.updateShape`: это кончик, если снизу не такой же блок.
+        // `HangingMossBlock.updateShape`: это кончик, если снизу не такой же блок; без опоры
+        // сверху он ломается тиком.
         "minecraft:hanging_moss" => {
+            use crate::features::level::flag;
+            let above = level.get(pos.0, pos.1 + 1, pos.2);
+            let block = data.reg.block_index_of(state);
+            if !data.has(above, flag::FACE_FULL[0]) && data.reg.block_index_of(above) != block {
+                level.schedule_block_tick(pos.0, pos.1, pos.2, block, 1);
+            }
+            let data = level.data();
             let below = level.get(pos.0, pos.1 - 1, pos.2);
             let same = data.reg.block_index_of(below) == data.reg.block_index_of(state);
             data.reg
@@ -293,7 +301,9 @@ fn speleothem_update_shape(
         return state;
     }
     if dir.1 == -tip && !speleothem_can_survive(level, pos, tip, block) {
-        level.schedule_block_tick(pos.0, pos.1, pos.2, block);
+        // сталактит падает чуть позже, чем ломается сталагмит
+        let delay = if tip == -1 { 2 } else { 1 };
+        level.schedule_block_tick(pos.0, pos.1, pos.2, block, delay);
         return state;
     }
     let merge = data.reg.property(state, "thickness") == Some("tip_merge");

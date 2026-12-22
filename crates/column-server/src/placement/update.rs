@@ -8,8 +8,10 @@ use column_worldgen::features::survival::{self, DIRECTIONS, face_name};
 use column_worldgen::features::tree::shape as tree_shape;
 use column_worldgen::random::Random;
 
+use super::state::leaf_distance;
+use super::tick::{is_water_source, wet};
 use super::{
-    DOWN, Pos, UP, at, attached_side, bool_text, emptied, facing, flagged, get, kind,
+    DOWN, Pos, UP, at, attached_side, bool_text, emptied, facing, fall_delay, flagged, get, kind,
     multiface_holds, offset, opposite, same_block, set, sturdy, tagged, wire_connects,
 };
 
@@ -55,10 +57,72 @@ fn cascade(
         let next = offset(pos, d);
         let state = at(view, next);
         let new = updated(data, view, state, next, opposite(d), source, random);
-        if new != state && *left > 0 && view.set(next.0, next.1, next.2, new) {
+        if new != state && *left > 0 && set_block(data, view, next, new, random) {
             *left -= 1;
             cascade(data, view, next, depth - 1, left, random);
         }
+    }
+}
+
+/// `Level.setBlock` без обновления соседей: пишет блок и, если он изменился, выполняет `onPlace`.
+pub(super) fn set_block(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    state: StateId,
+    random: &mut impl Random,
+) -> bool {
+    let old = at(view, pos);
+    if !view.set(pos.0, pos.1, pos.2, state) {
+        return false;
+    }
+    if old != state {
+        on_place(data, view, pos, state, random);
+    }
+    true
+}
+
+/// `onPlace` блоков, которым он ставит тик: падающий проверит опору, коралл без воды погибнет,
+/// яйцо вылупится, вода над песком душ или магмой начнет пузыриться.
+fn on_place(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    state: StateId,
+    random: &mut impl Random,
+) {
+    if let Some(delay) = fall_delay(data, state) {
+        schedule(data, view, state, pos, delay);
+    }
+    let below = offset(pos, DOWN);
+    match kind(data, state) {
+        "coral" | "coral_plant" | "coral_fan" | "coral_wall_fan"
+            if !wet(data, view, state, pos) =>
+        {
+            let delay = 60 + random.next_int_bounded(40);
+            schedule(data, view, state, pos, delay);
+        }
+        "sniffer_egg" => {
+            // на мхе яйцо созревает вдвое быстрее
+            let boosted = tagged(data, "minecraft:sniffer_egg_hatch_boost", at(view, below));
+            let delay = if boosted { 4000 } else { 8000 } + random.next_int_bounded(300);
+            schedule(data, view, state, pos, delay);
+        }
+        "liquid"
+            if is_water_source(data, state) && column_below(data, at(view, below)).is_some() =>
+        {
+            schedule(data, view, state, pos, 20);
+        }
+        _ => {}
+    }
+}
+
+/// Делает ли блок из воды над собой пузырьковый столб, и тянет ли тот вниз.
+pub(super) fn column_below(data: &BlockData, below: StateId) -> Option<bool> {
+    if tagged(data, "minecraft:enables_bubble_column_push_up", below) {
+        Some(false)
+    } else {
+        tagged(data, "minecraft:enables_bubble_column_drag_down", below).then_some(true)
     }
 }
 
@@ -152,6 +216,7 @@ pub(super) fn survives(data: &BlockData, view: &impl BlockView, state: StateId, 
                 lit() && on("minecraft:supports_crops")
             }
         }
+        "bubble_column" => same_block(data, under, state) || column_below(data, under).is_some(),
         "farmland" => {
             !flagged(data, view, above, flag::SOLID)
                 || tagged(data, "minecraft:maintains_farmland", at(view, above))
@@ -345,7 +410,7 @@ fn growing(
     let name = data.reg.name(state);
     let head = !name.ends_with("_plant");
     if dir == opposite(growth) && !survives(data, view, state, pos) {
-        schedule(data, view, state, pos);
+        schedule(data, view, state, pos, 1);
         return state;
     }
     let extended = family(data, state, neighbour);
@@ -372,9 +437,15 @@ fn growing(
     }
 }
 
-fn schedule(data: &BlockData, view: &mut impl BlockView, state: StateId, pos: Pos) {
+pub(super) fn schedule(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    state: StateId,
+    pos: Pos,
+    delay: i32,
+) {
     let block = data.reg.block_index_of(state);
-    view.schedule_block_tick(pos.0, pos.1, pos.2, block);
+    view.schedule_block_tick(pos.0, pos.1, pos.2, block, delay);
 }
 
 /// Живой коралл без воды рядом планирует свою гибель, расходуя случайное число.
@@ -390,8 +461,8 @@ fn coral_dies(
             .iter()
             .any(|&d| flagged(data, view, offset(pos, d), flag::WATER));
     if !wet {
-        random.next_int_bounded(40);
-        schedule(data, view, state, pos);
+        let delay = 60 + random.next_int_bounded(40);
+        schedule(data, view, state, pos, delay);
     }
 }
 
@@ -418,6 +489,13 @@ fn updated(
             gone
         }
     };
+    // `FallingBlock.updateShape`: любое изменение рядом перепроверяет опору; порошок бетона у воды
+    // вместо этого твердеет.
+    if let Some(delay) = fall_delay(data, state)
+        && !(kind(data, state) == "concrete_powder" && touches_water(data, view, pos))
+    {
+        schedule(data, view, state, pos, delay);
+    }
     match kind(data, state) {
         // Растения, ковры и снег пропадают без опоры, с какой бы стороны ни пришло изменение;
         // рельсы и механизмы так убирает `neighborChanged`.
@@ -584,7 +662,7 @@ fn updated(
         "bamboo_stalk" => {
             let age = |s: StateId| get(data, s, "age").unwrap_or("0");
             if !survives(data, view, state, pos) {
-                schedule(data, view, state, pos);
+                schedule(data, view, state, pos, 1);
             }
             if dir == UP && same_block(data, neighbour, state) && age(neighbour) > age(state) {
                 set(
@@ -609,31 +687,31 @@ fn updated(
         // Эти ломаются запланированным тиком.
         "cactus" | "sugar_cane" => {
             if !survives(data, view, state, pos) {
-                schedule(data, view, state, pos);
+                schedule(data, view, state, pos, 1);
             }
             state
         }
         "dirt_path" | "farmland" => {
             if dir == UP && !survives(data, view, state, pos) {
-                schedule(data, view, state, pos);
+                schedule(data, view, state, pos, 1);
             }
             state
         }
         "big_dripleaf_stem" => {
             if dir.1 != 0 && !survives(data, view, state, pos) {
-                schedule(data, view, state, pos);
+                schedule(data, view, state, pos, 1);
             }
             state
         }
         "chorus_flower" => {
             if dir != UP && !survives(data, view, state, pos) {
-                schedule(data, view, state, pos);
+                schedule(data, view, state, pos, 1);
             }
             state
         }
         "chorus_plant" => {
             if !survives(data, view, state, pos) {
-                schedule(data, view, state, pos);
+                schedule(data, view, state, pos, 1);
                 return state;
             }
             let joined = same_block(data, neighbour, state)
@@ -664,6 +742,30 @@ fn updated(
             } else {
                 state
             }
+        }
+        // `LiquidBlock.updateShape`: над песком душ или магмой вода станет пузырьковым столбом.
+        "liquid" => {
+            if dir == DOWN
+                && is_water_source(data, state)
+                && column_below(data, neighbour).is_some()
+            {
+                schedule(data, view, state, pos, 20);
+            }
+            state
+        }
+        "creaking_heart" => {
+            schedule(data, view, state, pos, 1);
+            state
+        }
+        // `BubbleColumnBlock.updateShape`: столб перестраивается тиком.
+        "bubble_column" => {
+            let grows = dir == UP
+                && !same_block(data, neighbour, state)
+                && is_water_source(data, neighbour);
+            if !survives(data, view, state, pos) || dir == DOWN || grows {
+                schedule(data, view, state, pos, 5);
+            }
+            state
         }
         "huge_mushroom" => {
             if same_block(data, neighbour, state) {
@@ -734,6 +836,14 @@ fn updated(
         | "sulfur_spike" => {
             let next = offset(pos, dir);
             tree_shape::update_shape(view, state, pos, dir, next, neighbour)
+        }
+        // `LeavesBlock.updateShape`: расстояние до ствола пересчитывается тиком.
+        _ if data.is_leaves(state) => {
+            let from_neighbour = leaf_distance(data, neighbour) + 1;
+            if from_neighbour != 1 || leaf_distance(data, state) != from_neighbour {
+                schedule(data, view, state, pos, 1);
+            }
+            state
         }
         _ => state,
     }

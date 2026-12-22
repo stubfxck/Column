@@ -20,6 +20,7 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -34,11 +35,16 @@ import net.minecraft.world.level.redstone.NeighborUpdater;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.ticks.LevelChunkTicks;
+import net.minecraft.world.ticks.LevelTicks;
+import net.minecraft.world.ticks.ScheduledTick;
 
 /**
  * Эталон правой кнопки: настоящий {@code BlockItem.place} ванили на подменном мире из случайной
- * окрестности. Строки `случай предмет x y z грань hx hy hz yaw pitch присед | x y z состояние ...`;
- * окрестность обе стороны строят по номеру случая одним генератором.
+ * окрестности. Строки `случай предмет x y z грань hx hy hz yaw pitch присед | x y z состояние ... |
+ * x y z блок задержка ...`: изменения и поставленные тики в порядке постановки; окрестность обе
+ * стороны строят по номеру случая одним генератором. В режиме тиков вместо щелчка тикает один блок
+ * окрестности, строка начинается с `случай x y z`.
  */
 final class ClickOracle {
    static final int Y = 64;
@@ -57,6 +63,21 @@ final class ClickOracle {
       "moss_carpet", "hay_block", "bell", "cake", "flower_pot", "sweet_berry_bush", "wheat",
       "brown_mushroom", "red_mushroom_block", "pink_petals", "leaf_litter", "turtle_egg",
    };
+
+   /** Окрестности режима тиков: блоки с тиком и то, на чем они держатся. */
+   static final String[] TICK_PALETTE = {
+      "stone", "dirt", "grass_block", "sand", "water", "glass", "oak_log", "oak_slab", "oak_fence",
+      "netherrack", "soul_sand", "end_stone", "big_dripleaf",
+      // отсюда блоки с тиком
+      "farmland", "dirt_path", "cactus", "sugar_cane", "bamboo", "kelp", "kelp_plant", "weeping_vines",
+      "weeping_vines_plant", "twisting_vines", "twisting_vines_plant", "cave_vines", "cave_vines_plant",
+      "big_dripleaf_stem", "chorus_flower", "chorus_plant", "pale_hanging_moss", "pointed_dripstone",
+      "sulfur_spike", "tube_coral", "tube_coral_block", "tube_coral_fan", "tube_coral_wall_fan",
+      "fire_coral", "oak_leaves", "cherry_leaves",
+   };
+
+   /** Место первого блока с тиком в палитре. */
+   static final int FIRST_TICKING = 13;
 
    /** Предметы, поведение которых сервер пока не повторяет. */
    static final java.util.Set<String> SKIPPED = java.util.Set.of(
@@ -89,10 +110,11 @@ final class ClickOracle {
       }
    }
 
-   /** Мир подменный: только блоки, без чанков, сущностей и тиков. Создается без конструктора. */
+   /** Мир подменный: блоки и очереди тиков, без чанков и сущностей. Создается без конструктора. */
    static final class MockLevel extends net.minecraft.server.level.ServerLevel {
       Map<BlockPos, BlockState> blocks;
       RandomSource mockRandom;
+      List<LevelChunkTicks<Block>> queues;
 
       private MockLevel() {
          super(null, null, null, null, null, null, false, 0L, null, false);
@@ -182,13 +204,21 @@ final class ClickOracle {
          return new WorldBorder();
       }
 
-      // Тики не выполняются.
+      // Тики блоков копятся в очередях, задержка отсчитывается от нуля; жидкости не тикают.
       @Override
-      public void scheduleTick(BlockPos pos, Block block, int delay) {
+      public long getGameTime() {
+         return 0;
+      }
+
+      // Сорвавшийся сталактит становится сущностью, ее здесь нет.
+      @Override
+      public int getNextEntityId() {
+         return 1;
       }
 
       @Override
-      public void scheduleTick(BlockPos pos, Block block, int delay, net.minecraft.world.ticks.TickPriority priority) {
+      public boolean addFreshEntity(Entity entity) {
+         return true;
       }
 
       @Override
@@ -334,14 +364,25 @@ final class ClickOracle {
       }
    }
 
-   static void setTicks(net.minecraft.server.level.ServerLevel level, String name) {
+   /** Пустые очереди тиков для четырех чанков вокруг начала координат. */
+   static <T> List<LevelChunkTicks<T>> setTicks(net.minecraft.server.level.ServerLevel level, String name) {
+      LevelTicks<T> ticks = new LevelTicks<>(pos -> true);
+      List<LevelChunkTicks<T>> queues = new ArrayList<>();
+      for (int cx = -1; cx <= 0; cx++) {
+         for (int cz = -1; cz <= 0; cz++) {
+            LevelChunkTicks<T> queue = new LevelChunkTicks<>();
+            ticks.addContainer(new ChunkPos(cx, cz), queue);
+            queues.add(queue);
+         }
+      }
       try {
          Field f = net.minecraft.server.level.ServerLevel.class.getDeclaredField(name);
          f.setAccessible(true);
-         unsafe().putObject(level, unsafe().objectFieldOffset(f), new net.minecraft.world.ticks.LevelTicks<>(pos -> true));
+         unsafe().putObject(level, unsafe().objectFieldOffset(f), ticks);
       } catch (ReflectiveOperationException e) {
          throw new IllegalStateException(e);
       }
+      return queues;
    }
 
    static void setRotation(Entity entity, String name, float value) {
@@ -364,10 +405,10 @@ final class ClickOracle {
       return false;
    }
 
-   static void run(Path file, int cases) throws IOException {
+   static void run(Path file, int cases, boolean ticking) throws IOException {
       OracleWorld.boot();
       List<Block> palette = new ArrayList<>();
-      for (String name : PALETTE) {
+      for (String name : ticking ? TICK_PALETTE : PALETTE) {
          Block block = BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.withDefaultNamespace(name));
          if (block == Blocks.AIR) throw new IllegalStateException("нет блока " + name);
          palette.add(block);
@@ -392,9 +433,21 @@ final class ClickOracle {
          Map<BlockPos, BlockState> blocks = neighbourhood(random, palette);
          level.blocks = new HashMap<>(blocks);
          level.mockRandom = RandomSource.create(n);
-         // Наблюдатели и сталактиты спрашивают очередь тиков, прежде чем планировать свой.
-         setTicks(level, "blockTicks");
+         level.queues = setTicks(level, "blockTicks");
          setTicks(level, "fluidTicks");
+         if (ticking) {
+            BlockPos at = tickedCell(random, palette, level.blocks);
+            blocks = new HashMap<>(level.blocks);
+            try {
+               level.getBlockState(at).tick(level, at, level.mockRandom);
+            } catch (RuntimeException e) {
+               fail(errors, e);
+               continue;
+            }
+            out.append(n).append(' ').append(at.getX()).append(' ').append(at.getY()).append(' ').append(at.getZ());
+            result(out, level, blocks);
+            continue;
+         }
          // Щелчок по непустой клетке внутреннего куба 3x3x3.
          BlockPos clicked = new BlockPos(0, Y, 0);
          for (int i = 0; i < 20; i++) {
@@ -441,34 +494,62 @@ final class ClickOracle {
                ((BlockItem) item).place(new BlockPlaceContext(player, InteractionHand.MAIN_HAND, player.stack, hit));
             }
          } catch (RuntimeException e) {
-            // Первопричина сбоя: ваниль заворачивает ошибки обновлений в ReportedException.
-            Throwable cause = e;
-            while (cause.getCause() != null) {
-               cause = cause.getCause();
-            }
-            var at = java.util.Arrays.stream(cause.getStackTrace()).limit(5).map(StackTraceElement::toString).collect(java.util.stream.Collectors.joining(" < "));
-            errors.merge(cause.getClass().getSimpleName() + " " + at, 1, Integer::sum);
+            fail(errors, e);
             continue;
          }
          out.append(n).append(' ').append(key).append(' ')
             .append(clicked.getX()).append(' ').append(clicked.getY()).append(' ').append(clicked.getZ()).append(' ')
             .append(face.get3DDataValue()).append(' ')
             .append(hx).append(' ').append(hy).append(' ').append(hz).append(' ')
-            .append(yaw).append(' ').append(pitch).append(' ').append(sneaking ? 1 : 0).append(" |");
-         List<BlockPos> changed = new ArrayList<>();
-         for (var p : BlockPos.betweenClosed(-RADIUS - 2, Y - RADIUS - 2, -RADIUS - 2, RADIUS + 2, Y + RADIUS + 2, RADIUS + 2)) {
-            BlockState before = blocks.getOrDefault(p, Blocks.AIR.defaultBlockState());
-            if (level.getBlockState(p) != before) changed.add(p.immutable());
-         }
-         for (BlockPos p : changed) {
-            out.append(' ').append(p.getX()).append(' ').append(p.getY()).append(' ').append(p.getZ())
-               .append(' ').append(Block.BLOCK_STATE_REGISTRY.getId(level.getBlockState(p)));
-         }
-         out.append('\n');
+            .append(yaw).append(' ').append(pitch).append(' ').append(sneaking ? 1 : 0);
+         result(out, level, blocks);
       }
       errors.forEach((what, count) -> System.out.println("не выполнено " + count + ": " + what));
       Files.createDirectories(file.getParent());
       Files.writeString(file, out.toString());
+   }
+
+   /** Клетка с блоком, у которого есть тик: случайная из окрестности, иначе новый блок в центре. */
+   static BlockPos tickedCell(SplitMix random, List<Block> palette, Map<BlockPos, BlockState> blocks) {
+      List<Block> ticking = palette.subList(FIRST_TICKING, palette.size());
+      for (int i = 0; i < 40; i++) {
+         BlockPos p = new BlockPos(random.below(5) - 2, Y + random.below(5) - 2, random.below(5) - 2);
+         BlockState state = blocks.get(p);
+         if (state != null && ticking.contains(state.getBlock())) return p;
+      }
+      Block block = ticking.get(random.below(ticking.size()));
+      var states = block.getStateDefinition().getPossibleStates();
+      BlockPos center = new BlockPos(0, Y, 0);
+      blocks.put(center, states.get(random.below(states.size())));
+      return center;
+   }
+
+   static void fail(Map<String, Integer> errors, RuntimeException e) {
+      // Первопричина сбоя: ваниль заворачивает ошибки обновлений в ReportedException.
+      Throwable cause = e;
+      while (cause.getCause() != null) {
+         cause = cause.getCause();
+      }
+      var at = java.util.Arrays.stream(cause.getStackTrace()).limit(5).map(StackTraceElement::toString).collect(java.util.stream.Collectors.joining(" < "));
+      errors.merge(cause.getClass().getSimpleName() + " " + at, 1, Integer::sum);
+   }
+
+   /** Изменения блоков и поставленные тики случая. */
+   static void result(StringBuilder out, MockLevel level, Map<BlockPos, BlockState> before) {
+      out.append(" |");
+      for (var p : BlockPos.betweenClosed(-RADIUS - 2, Y - RADIUS - 2, -RADIUS - 2, RADIUS + 2, Y + RADIUS + 2, RADIUS + 2)) {
+         if (level.getBlockState(p) == before.getOrDefault(p, Blocks.AIR.defaultBlockState())) continue;
+         out.append(' ').append(p.getX()).append(' ').append(p.getY()).append(' ').append(p.getZ())
+            .append(' ').append(Block.BLOCK_STATE_REGISTRY.getId(level.getBlockState(p)));
+      }
+      out.append(" |");
+      level.queues.stream()
+         .flatMap(LevelChunkTicks::getAll)
+         .sorted(java.util.Comparator.comparingLong((ScheduledTick<Block> t) -> t.subTickOrder()))
+         .forEach(t -> out.append(' ').append(t.pos().getX()).append(' ').append(t.pos().getY()).append(' ')
+            .append(t.pos().getZ()).append(' ').append(BuiltInRegistries.BLOCK.getKey(t.type())).append(' ')
+            .append(t.triggerTick()));
+      out.append('\n');
    }
 
    /** Случайная окрестность 5x5x5: снизу в основном камень, сверху в основном воздух. */

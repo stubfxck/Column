@@ -24,6 +24,8 @@ pub(super) const HOTBAR: usize = 36;
 pub(super) const OFFHAND: usize = 45;
 /// `LevelEvent`: звук и частицы разрушения блока.
 const BLOCK_BROKEN: i32 = 2001;
+/// Больше стольких тиков блоков за тик не выполняется.
+const MAX_BLOCK_TICKS: usize = 65_536;
 
 fn chunk_of_block(pos: Pos) -> ChunkPos {
     (pos.0 >> 4, pos.2 >> 4)
@@ -150,6 +152,51 @@ impl Game<'_> {
             placement::use_on(data, view, item, &use_, blocked, random);
         });
         if let Some(((), edited)) = result {
+            self.publish(edited);
+        }
+    }
+
+    /// Выполняет тики блоков, которым пора, в чанках рядом с игроками.
+    pub(super) fn run_block_ticks(&mut self, service: &ChunkService) {
+        let range = self.shared.config.simulation_distance + 1;
+        let centers: Vec<ChunkPos> = self
+            .players
+            .values()
+            .map(|p| {
+                chunk_of_block((
+                    p.position[0].floor() as i32,
+                    0,
+                    p.position[2].floor() as i32,
+                ))
+            })
+            .collect();
+        if centers.is_empty() {
+            return;
+        }
+        let due = service.due_ticks(MAX_BLOCK_TICKS, |(x, z)| {
+            centers
+                .iter()
+                .any(|&(cx, cz)| (x - cx).abs().max((z - cz).abs()) <= range)
+        });
+        // подряд идущие тики одного чанка выполняются одной правкой
+        for batch in due.chunk_by(|a, b| chunk_of_block(a.0) == chunk_of_block(b.0)) {
+            let data = &self.shared.world.blocks;
+            let random = &mut self.random;
+            let result = service.edit(chunk_of_block(batch[0].0), |view| {
+                batch
+                    .iter()
+                    .filter_map(|&(pos, block)| {
+                        placement::tick(data, view, pos, block, random).map(|old| (pos, old))
+                    })
+                    .collect::<Vec<_>>()
+            });
+            let Some((broken, edited)) = result else {
+                continue;
+            };
+            for (pos, old) in broken {
+                let event = play::level_event(BLOCK_BROKEN, pos, i32::from(old));
+                self.send_to_viewers(chunk_of_block(pos), &event, None);
+            }
             self.publish(edited);
         }
     }

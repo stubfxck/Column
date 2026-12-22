@@ -1,6 +1,6 @@
 //! Клиент-бот проходит весь путь настоящего клиента по сети: статус, вход, настройка, чанки,
-//! движение, чат, постройка и копание на глазах у второго игрока. После перезапуска сервер отдает
-//! тот же мир с диска, вместе с изменениями.
+//! движение, чат, постройка и копание на глазах у второго игрока, кактус без песка рассыпается
+//! тиками. После перезапуска сервер отдает тот же мир с диска, вместе с изменениями.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufReader, Write};
@@ -513,6 +513,10 @@ struct Ids {
     door: std::ops::RangeInclusive<i32>,
     door_item: i32,
     helmet_item: i32,
+    sand: i32,
+    sand_item: i32,
+    cactus: i32,
+    cactus_item: i32,
 }
 
 fn ids_from_reports(data_dir: &str) -> Ids {
@@ -542,6 +546,10 @@ fn ids_from_reports(data_dir: &str) -> Ids {
         door: door[0]..=door[door.len() - 1],
         door_item: item("minecraft:oak_door"),
         helmet_item: item("minecraft:iron_helmet"),
+        sand: states("minecraft:sand")[0],
+        sand_item: item("minecraft:sand"),
+        cactus: states("minecraft:cactus")[0],
+        cactus_item: item("minecraft:cactus"),
     }
 }
 
@@ -797,6 +805,30 @@ fn client_joins_loads_chunks_moves_and_chats() {
     play_until(&mut second, &mut other, |w| {
         w.gear.get(&(first_id, 0)) == Some(&Some(ids_.door_item))
     });
+
+    // кактус на песке в два блока: без песка он рассыпается тиками, по блоку за тик
+    let tall = (10, free + 5, 8);
+    hold(&mut first, ids_.sand_item);
+    click_top(&mut first, above, 7);
+    hold(&mut first, ids_.cactus_item);
+    click_top(&mut first, above, 8);
+    click_top(&mut first, top, 9);
+    play_until(&mut first, &mut world, |w| w.acks.contains(&9));
+    assert_eq!(world.blocks[&above], ids_.sand);
+    assert_eq!(world.blocks[&top], ids_.cactus);
+    assert_eq!(world.blocks[&tall], ids_.cactus);
+    dig(&mut first, above, 10);
+    let broken = [(2001, top, ids_.cactus), (2001, tall, ids_.cactus)];
+    play_until(&mut first, &mut world, |w| {
+        w.events.len() == 2 && w.blocks[&tall] == 0
+    });
+    assert_eq!(world.events, broken);
+    assert_eq!(world.blocks[&top], 0);
+    play_until(&mut second, &mut other, |w| {
+        w.events.len() == 5 && w.blocks[&tall] == 0
+    });
+    assert_eq!(other.events[2], (2001, above, ids_.sand));
+    assert_eq!(other.events[3..], broken);
     drop(first);
     play_until(&mut second, &mut other, |w| {
         w.chat.iter().any(|line| line == "Bot выходит") && !w.entities.contains_key(&first_id)

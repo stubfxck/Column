@@ -9,6 +9,7 @@ const USAGE: &str = "column [параметры]
   --world КАТАЛОГ       папка мира (world)
   --seed ЗЕРНО          зерно нового мира, число или строка (случайное)
   --view-distance N     дальность видимости в чанках, 2..32 (10)
+  --simulation-distance N  дальность симуляции в чанках, 2..32 (10)
   --max-players N       сколько игроков пускать (20)
   --threads N           потоки генерации (по числу ядер)
   --motd ТЕКСТ          строка в списке серверов
@@ -44,6 +45,9 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Config, String> {
             "--world" => config.world_dir = Some(value()?.into()),
             "--seed" => config.seed = Some(parse_seed(&value()?)),
             "--view-distance" => config.view_distance = number(value()?, 2, 32)? as i32,
+            "--simulation-distance" => {
+                config.simulation_distance = number(value()?, 2, 32)? as i32;
+            }
             "--max-players" => config.max_players = number(value()?, 1, 10_000)? as u32,
             "--threads" => config.threads = number(value()?, 1, 1024)? as usize,
             "--motd" => config.motd = value()?,

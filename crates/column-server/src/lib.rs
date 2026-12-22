@@ -46,6 +46,8 @@ pub struct Config {
     pub seed: Option<i64>,
     /// Наибольшая дальность видимости в чанках.
     pub view_distance: i32,
+    /// Дальность симуляции: тики блоков идут в чанках не дальше нее плюс один от игрока.
+    pub simulation_distance: i32,
     pub max_players: u32,
     pub motd: String,
     /// Потоки генерации.
@@ -62,6 +64,7 @@ impl Default for Config {
             world_dir: None,
             seed: None,
             view_distance: 10,
+            simulation_distance: 10,
             max_players: 20,
             motd: "Column".into(),
             threads: std::thread::available_parallelism().map_or(1, usize::from),

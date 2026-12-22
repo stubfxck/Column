@@ -572,7 +572,9 @@ public class Oracle {
       if ("clicks".equals(System.getenv("ORACLE_ONLY"))) {
          int cases = Integer.parseInt(System.getenv().getOrDefault("CASES", "20000"));
          Path golden = dir.resolve("../../../column-server/tests/golden/clicks.txt").normalize();
-         ClickOracle.run(System.getenv("OUT") == null ? golden : Path.of(System.getenv("OUT")), cases);
+         Path clicks = System.getenv("OUT") == null ? golden : Path.of(System.getenv("OUT"));
+         ClickOracle.run(clicks, cases, false);
+         ClickOracle.run(clicks.resolveSibling("block_ticks.txt"), cases, true);
          return;
       }
       if ("world".equals(System.getenv("ORACLE_ONLY"))) {

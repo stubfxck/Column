@@ -187,6 +187,8 @@ impl<'a> Game<'a> {
 
     /// Работает, пока не придет `Event::Shutdown`.
     pub fn run(&mut self, service: &ChunkService, events: &Receiver<Event>) {
+        service.set_time(self.game_time);
+        service.set_day_time(self.day_time);
         let mut next = Instant::now() + TICK;
         loop {
             loop {
@@ -221,6 +223,9 @@ impl<'a> Game<'a> {
     fn tick(&mut self, service: &ChunkService) {
         self.game_time += 1;
         self.day_time += 1;
+        service.set_time(self.game_time);
+        service.set_day_time(self.day_time);
+        self.run_block_ticks(service);
         self.sync_requests(service);
         for chunk in service.poll() {
             self.chunk_ready(chunk);
@@ -430,7 +435,7 @@ impl<'a> Game<'a> {
             dimensions: &[DIMENSION],
             max_players: config.max_players as i32,
             view_distance: view,
-            simulation_distance: view,
+            simulation_distance: config.simulation_distance,
             reduced_debug_info: false,
             show_death_screen: true,
             limited_crafting: false,

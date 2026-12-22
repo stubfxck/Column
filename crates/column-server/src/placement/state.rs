@@ -170,7 +170,7 @@ fn same_axis(a: Pos, b: Pos) -> bool {
 }
 
 /// `LeavesBlock.getOptionalDistanceAt`: расстояние до ствола, известное соседу.
-fn leaf_distance(data: &BlockData, state: StateId) -> u8 {
+pub(super) fn leaf_distance(data: &BlockData, state: StateId) -> u8 {
     if tagged(data, "minecraft:prevents_nearby_leaf_decay", state) {
         0
     } else if kind(data, state).ends_with("_leaves") {
@@ -255,6 +255,33 @@ fn least_oxidized(data: &BlockData, view: &impl BlockView, state: StateId, pos: 
     }
 }
 
+/// `CreakingHeartBlock.updateState`: сердце между бревнами бледного дуба вдоль своей оси ночью
+/// просыпается, днем дремлет.
+pub(super) fn creaking_state(
+    data: &BlockData,
+    view: &impl BlockView,
+    pos: Pos,
+    state: StateId,
+) -> StateId {
+    let axis = get(data, state, "axis");
+    let ends = match axis {
+        Some("x") => [WEST, EAST],
+        Some("y") => [DOWN, UP],
+        _ => [NORTH, SOUTH],
+    };
+    let logs = ends.iter().all(|&d| {
+        let end = at(view, offset(pos, d));
+        tagged(data, "minecraft:pale_oak_logs", end) && get(data, end, "axis") == axis
+    });
+    if !logs || get(data, state, "creaking_heart_state") != Some("uprooted") {
+        return state;
+    }
+    // когда `gameplay/creaking_active` включается и выключается (`timeline/day.json`)
+    let night = (12600..23401).contains(&view.day_time().rem_euclid(24000));
+    let value = if night { "awake" } else { "dormant" };
+    set(data, state, "creaking_heart_state", value)
+}
+
 /// `getStateForPlacement` блока `block`; `None`, если здесь его не поставить.
 pub(super) fn state_for(
     data: &BlockData,
@@ -308,6 +335,9 @@ pub(super) fn state_for(
                 "z"
             };
             state = set(data, state, "axis", axis);
+            if kind == "creaking_heart" {
+                state = creaking_state(data, view, pos, state);
+            }
         }
         "furnace"
         | "blast_furnace"

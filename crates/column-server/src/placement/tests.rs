@@ -1,6 +1,6 @@
-//! Щелчки и ломание против настоящих `BlockItem.place` и `ServerPlayerGameMode.destroyBlock`
-//! (`ORACLE_ONLY=clicks`): та же случайная окрестность, тот же предмет и щелчок дают те же изменения
-//! блоков.
+//! Щелчки, ломание и тики блоков против настоящих `BlockItem.place`,
+//! `ServerPlayerGameMode.destroyBlock` и `BlockState.tick` (`ORACLE_ONLY=clicks`): та же случайная
+//! окрестность и то же действие дают те же изменения блоков и те же поставленные тики.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -11,15 +11,20 @@ use column_worldgen::features::level::{BlockData, BlockView};
 use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::random::LegacyRandom;
 
-use super::{Click, Pos, block_items, dig, use_on};
+use super::{Click, Pos, block_items, dig, tick, use_on};
 
 const Y: i32 = 64;
 const RADIUS: i32 = 2;
+/// Место первого блока с тиком в палитре тиков (`ClickOracle.FIRST_TICKING`).
+const FIRST_TICKING: usize = 13;
 
 /// Мир из отдельных блоков, остальное воздух.
 struct Patch<'a> {
     data: &'a BlockData,
     blocks: HashMap<Pos, StateId>,
+    /// Поставленные тики по порядку: позиция, блок, задержка.
+    ticks: Vec<(Pos, u32, i32)>,
+    day_time: i64,
 }
 
 impl BlockView for Patch<'_> {
@@ -47,11 +52,21 @@ impl BlockView for Patch<'_> {
         15
     }
 
-    fn has_block_tick(&self, _: i32, _: i32, _: i32, _: u32) -> bool {
-        false
+    fn has_block_tick(&self, x: i32, y: i32, z: i32, block: u32) -> bool {
+        self.ticks
+            .iter()
+            .any(|&(p, b, _)| p == (x, y, z) && b == block)
     }
 
-    fn schedule_block_tick(&mut self, _: i32, _: i32, _: i32, _: u32) {}
+    fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, block: u32, delay: i32) {
+        if !self.has_block_tick(x, y, z, block) {
+            self.ticks.push(((x, y, z), block, delay));
+        }
+    }
+
+    fn day_time(&self) -> i64 {
+        self.day_time
+    }
 }
 
 /// Тот же генератор, что у оракула (`ClickOracle.SplitMix`).
@@ -71,8 +86,11 @@ impl SplitMix {
     }
 }
 
-fn neighbourhood(data: &BlockData, seed: u64, palette: &[u32]) -> HashMap<Pos, StateId> {
-    let mut random = SplitMix(seed);
+fn neighbourhood(
+    data: &BlockData,
+    random: &mut SplitMix,
+    palette: &[u32],
+) -> HashMap<Pos, StateId> {
     let water = data.reg.block_index("minecraft:water").unwrap();
     let stone = data.reg.default_state("minecraft:stone").unwrap();
     let mut blocks = HashMap::new();
@@ -102,15 +120,115 @@ fn neighbourhood(data: &BlockData, seed: u64, palette: &[u32]) -> HashMap<Pos, S
     blocks
 }
 
-#[test]
-fn clicks_match_vanilla() {
+/// Строка эталона: начало случая, изменения блоков и поставленные тики.
+fn split(line: &str) -> (Vec<&str>, &str, &str) {
+    let mut parts = line.split(" |");
+    let (Some(head), Some(changes), Some(ticks)) = (parts.next(), parts.next(), parts.next())
+    else {
+        panic!("строка эталона: {line}");
+    };
+    (head.split(' ').collect(), changes, ticks)
+}
+
+/// Чем мир после действия отличается от эталона; пусто, если ничем.
+fn difference(
+    data: &BlockData,
+    start: &HashMap<Pos, StateId>,
+    view: &Patch,
+    changes: &str,
+    ticks: &str,
+) -> Option<String> {
+    let number = |s: &str| s.parse::<i32>().unwrap();
+    let mut got = BTreeMap::new();
+    for (&p, &state) in &view.blocks {
+        if state != start.get(&p).copied().unwrap_or(data.air) {
+            got.insert(p, state);
+        }
+    }
+    let values: Vec<i32> = changes.split_whitespace().map(number).collect();
+    let expected: BTreeMap<Pos, StateId> = values
+        .chunks(4)
+        .map(|c| ((c[0], c[1], c[2]), c[3] as StateId))
+        .collect();
+    let values: Vec<&str> = ticks.split_whitespace().collect();
+    let expected_ticks: Vec<(Pos, u32, i32)> = values
+        .chunks(5)
+        .map(|c| {
+            let pos = (number(c[0]), number(c[1]), number(c[2]));
+            (pos, data.reg.block_index(c[3]).unwrap(), number(c[4]))
+        })
+        .collect();
+    if got == expected && view.ticks == expected_ticks {
+        return None;
+    }
+    let list = |map: &BTreeMap<Pos, StateId>| {
+        map.iter()
+            .map(|(p, &s)| format!("{p:?} {}", data.reg.format_state(s)))
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let named = |ticks: &[(Pos, u32, i32)]| {
+        ticks
+            .iter()
+            .map(|&(p, b, d)| format!("{p:?} {} {d}", data.reg.block(b).name))
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    Some(format!(
+        "  ваниль: {}\n  сервер: {}\n  тики ванили: {}\n  тики сервера: {}",
+        list(&expected),
+        list(&got),
+        named(&expected_ticks),
+        named(&view.ticks),
+    ))
+}
+
+fn report(checked: usize, failures: &[String]) {
+    assert!(checked > 0);
+    let shown = failures
+        .iter()
+        .take(40)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        failures.is_empty(),
+        "расхождений {} из {checked}:\n{shown}",
+        failures.len()
+    );
+}
+
+/// Эталон из переменной `env` (например большой прогон оракула) или из `tests/golden`, его палитра и
+/// строки случаев.
+fn golden(data: &BlockData, env: &str, name: &str) -> (Vec<u32>, String) {
+    let path = std::env::var(env)
+        .unwrap_or_else(|_| format!("{}/tests/golden/{name}", env!("CARGO_MANIFEST_DIR")));
+    let text = std::fs::read_to_string(path).unwrap();
+    let (header, cases) = text.split_once('\n').unwrap();
+    let palette = header
+        .split(' ')
+        .skip(1)
+        .map(|name| data.reg.block_index(name).unwrap())
+        .collect();
+    (palette, cases.to_string())
+}
+
+fn vanilla_data() -> Option<(DataDir, BlockData)> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
     let dir = DataDir::new(root);
     if !dir.root().join("derived/block_items.txt").is_file() {
         eprintln!("reference/vanilla-data не найден, тест пропущен");
-        return;
+        return None;
     }
     let data = BlockData::load(&dir).unwrap();
+    Some((dir, data))
+}
+
+#[test]
+fn clicks_match_vanilla() {
+    let Some((dir, data)) = vanilla_data() else {
+        return;
+    };
     let names = RefCell::new(Vec::new());
     let items = block_items(&dir, &data, |name| {
         names.borrow_mut().push(name.to_string());
@@ -124,23 +242,11 @@ fn clicks_match_vanilla() {
         .map(|(i, name)| (name, i))
         .collect();
 
-    // `CLICKS` подставляет свой эталон, например большой прогон оракула.
-    let golden = std::env::var("CLICKS")
-        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/clicks.txt").into());
-    let golden = std::fs::read_to_string(golden).unwrap();
-    let mut lines = golden.lines();
-    let palette: Vec<u32> = lines
-        .next()
-        .unwrap()
-        .split(' ')
-        .skip(1)
-        .map(|name| data.reg.block_index(name).unwrap())
-        .collect();
+    let (palette, lines) = golden(&data, "CLICKS", "clicks.txt");
     let filter = std::env::var("CLICK_CASE").ok();
     let (mut checked, mut failures) = (0, Vec::new());
-    for line in lines {
-        let (head, changes) = line.split_once(" |").unwrap();
-        let f: Vec<&str> = head.split(' ').collect();
+    for line in lines.lines() {
+        let (f, changes, ticks) = split(line);
         let [case, item, x, y, z, face, hx, hy, hz, yaw, pitch, sneaking] = f[..] else {
             panic!("строка эталона: {line}");
         };
@@ -150,7 +256,8 @@ fn clicks_match_vanilla() {
         let number = |s: &str| s.parse::<i32>().unwrap();
         let real = |s: &str| s.parse::<f32>().unwrap();
         let pos = (number(x), number(y), number(z));
-        let mut start = neighbourhood(&data, case.parse().unwrap(), &palette);
+        let mut random = SplitMix(case.parse().unwrap());
+        let mut start = neighbourhood(&data, &mut random, &palette);
         let stone = data.reg.default_state("minecraft:stone").unwrap();
         if start.get(&pos).is_none_or(|&s| s == data.air) {
             start.insert(pos, stone);
@@ -158,6 +265,8 @@ fn clicks_match_vanilla() {
         let mut view = Patch {
             data: &data,
             blocks: start.clone(),
+            ticks: Vec::new(),
+            day_time: 0,
         };
         let click = Click {
             pos,
@@ -177,47 +286,116 @@ fn clicks_match_vanilla() {
             use_on(&data, &mut view, held, &click, |_, _| false, &mut random);
         }
 
-        let mut got = BTreeMap::new();
-        for (&p, &state) in &view.blocks {
-            if state != start.get(&p).copied().unwrap_or(data.air) {
-                got.insert(p, state);
-            }
-        }
-        let values: Vec<i32> = changes.split_whitespace().map(number).collect();
-        let expected: BTreeMap<Pos, StateId> = values
-            .chunks(4)
-            .map(|c| ((c[0], c[1], c[2]), c[3] as StateId))
-            .collect();
         checked += 1;
-        if got != expected {
-            let list = |map: &BTreeMap<Pos, StateId>| {
-                map.iter()
-                    .map(|(p, &s)| format!("{p:?} {}", data.reg.format_state(s)))
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            };
-            let at = |p: Pos| {
-                data.reg
-                    .format_state(start.get(&p).copied().unwrap_or(data.air))
-            };
+        if let Some(wrong) = difference(&data, &start, &view, changes, ticks) {
+            let at = data
+                .reg
+                .format_state(start.get(&pos).copied().unwrap_or(data.air));
             failures.push(format!(
-                "случай {case}: {item} по {} {pos:?} грань {face} yaw {yaw} pitch {pitch} присед {sneaking}\n  ваниль: {}\n  сервер: {}",
-                at(pos),
-                list(&expected),
-                list(&got),
+                "случай {case}: {item} по {at} {pos:?} грань {face} yaw {yaw} pitch {pitch} присед {sneaking}\n{wrong}"
             ));
         }
     }
-    assert!(checked > 0);
-    let shown = failures
-        .iter()
-        .take(40)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(
-        failures.is_empty(),
-        "расхождений {} из {checked}:\n{shown}",
-        failures.len()
-    );
+    report(checked, &failures);
+}
+
+/// Клетка, которая тикает (`ClickOracle.tickedCell`): случайный блок с тиком из окрестности, иначе
+/// новый в центре.
+fn ticked_cell(
+    data: &BlockData,
+    random: &mut SplitMix,
+    palette: &[u32],
+    blocks: &mut HashMap<Pos, StateId>,
+) -> Pos {
+    let ticking = &palette[FIRST_TICKING..];
+    for _ in 0..40 {
+        let p = (
+            random.below(5) as i32 - 2,
+            Y + random.below(5) as i32 - 2,
+            random.below(5) as i32 - 2,
+        );
+        if blocks
+            .get(&p)
+            .is_some_and(|&s| ticking.contains(&data.reg.block_index_of(s)))
+        {
+            return p;
+        }
+    }
+    let info = data.reg.block(ticking[random.below(ticking.len())]);
+    let state = info.first_state + random.below(info.state_count as usize) as StateId;
+    blocks.insert((0, Y, 0), state);
+    (0, Y, 0)
+}
+
+#[test]
+fn block_ticks_match_vanilla() {
+    let Some((_, data)) = vanilla_data() else {
+        return;
+    };
+    let (palette, lines) = golden(&data, "TICKS", "block_ticks.txt");
+    let filter = std::env::var("TICK_CASE").ok();
+    let (mut checked, mut failures) = (0, Vec::new());
+    for line in lines.lines() {
+        let (f, changes, ticks) = split(line);
+        let case = f[0];
+        if filter.as_deref().is_some_and(|c| c != case) {
+            continue;
+        }
+        let seed: u64 = case.parse().unwrap();
+        let mut random = SplitMix(seed);
+        let mut start = neighbourhood(&data, &mut random, &palette);
+        let pos = ticked_cell(&data, &mut random, &palette, &mut start);
+        let expected: Vec<i32> = f[1..].iter().map(|s| s.parse().unwrap()).collect();
+        assert_eq!([pos.0, pos.1, pos.2], expected[..], "случай {case}: клетка");
+        let mut view = Patch {
+            data: &data,
+            blocks: start.clone(),
+            ticks: Vec::new(),
+            day_time: 0,
+        };
+        let block = data.reg.block_index_of(start[&pos]);
+        tick(
+            &data,
+            &mut view,
+            pos,
+            block,
+            &mut LegacyRandom::new(seed as i64),
+        );
+        checked += 1;
+        if let Some(wrong) = difference(&data, &start, &view, changes, ticks) {
+            let at = data.reg.format_state(start[&pos]);
+            failures.push(format!("случай {case}: тик {at} {pos:?}\n{wrong}"));
+        }
+    }
+    report(checked, &failures);
+}
+
+/// Оракул не считает время суток, поэтому пробуждение сердца проверяется здесь.
+#[test]
+fn creaking_heart_wakes_at_night() {
+    let Some((_, data)) = vanilla_data() else {
+        return;
+    };
+    let heart = data.reg.default_state("minecraft:creaking_heart").unwrap();
+    let log = data.reg.default_state("minecraft:pale_oak_log").unwrap();
+    for (day_time, state) in [(1000, "dormant"), (13000, "awake"), (23500, "dormant")] {
+        let mut view = Patch {
+            data: &data,
+            blocks: HashMap::from([((0, 63, 0), log), ((0, 64, 0), heart), ((0, 65, 0), log)]),
+            ticks: Vec::new(),
+            day_time,
+        };
+        let block = data.reg.block_index_of(heart);
+        tick(
+            &data,
+            &mut view,
+            (0, 64, 0),
+            block,
+            &mut LegacyRandom::new(0),
+        );
+        assert_eq!(
+            data.reg.format_state(view.get(0, 64, 0)),
+            format!("minecraft:creaking_heart[axis=y,creaking_heart_state={state},natural=false]")
+        );
+    }
 }

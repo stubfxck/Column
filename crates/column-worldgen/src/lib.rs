@@ -28,5 +28,6 @@ pub mod simplex;
 pub mod spline;
 pub mod structure;
 pub mod surface;
+pub mod ticks;
 
 pub use math::ln;

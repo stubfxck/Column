@@ -17,7 +17,8 @@
 //! писать. Без хранилища ничего не выгружается.
 //!
 //! Изменения блоков идут через [`ChunkService::edit`]: правка готовых чанков 3x3 вместе с
-//! пересчетом их света.
+//! пересчетом их света. Отложенные тики готовых чанков служба держит в [`Ticks`] и отдает в
+//! порядке выполнения через [`ChunkService::due_ticks`].
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -28,6 +29,7 @@ use crate::features::level::{BlockData, BlockView, ChunkData};
 use crate::fxhash::FxHashMap;
 use crate::light::{self, Change, ChunkLight, Sections, Window};
 use crate::pipeline::{Pipeline, footprint};
+use crate::ticks::{self, TickPos, Ticks};
 
 /// Координаты чанка `(x, z)`.
 pub type ChunkPos = (i32, i32);
@@ -141,6 +143,10 @@ struct State {
     outstanding: usize,
     full: Vec<FullChunk>,
     commit_order: Vec<ChunkPos>,
+    /// Отложенные тики готовых чанков.
+    ticks: Ticks,
+    /// Время суток для правок (`BlockView::day_time`).
+    day_time: i64,
     /// Задачи, взятые потоками и еще не законченные.
     running: usize,
     /// Новые задачи не выдаются: служба закрывается.
@@ -466,6 +472,9 @@ impl State {
         if matches!(was, Stage::Queued | Stage::Running) {
             self.outstanding -= 1;
         }
+        if let Some(chunk) = self.cells[&p].chunk.clone() {
+            self.ticks.load(p, &chunk.block_ticks);
+        }
         if wanted {
             self.emit(p);
         }
@@ -488,7 +497,17 @@ impl State {
         self.mark_lit(p, light);
     }
 
+    /// Чанки с изменившимися тиками надо сохранить заново.
+    fn mark_ticked(&mut self) {
+        for pos in self.ticks.take_changed() {
+            if let Some(cell) = self.cells.get_mut(&pos) {
+                cell.dirty = true;
+            }
+        }
+    }
+
     fn unload(&mut self, grace: u32, store: &dyn ChunkStore) -> usize {
+        self.mark_ticked();
         let mut drop = Vec::new();
         for (&pos, cell) in &mut self.cells {
             if !cell.unneeded() {
@@ -504,20 +523,26 @@ impl State {
                 continue;
             };
             if let Some(chunk) = cell.chunk.filter(|_| cell.dirty) {
+                let mut chunk = Arc::unwrap_or_clone(chunk);
+                if let Some(ticks) = self.ticks.pack(pos) {
+                    chunk.block_ticks = ticks;
+                }
                 store.save(StoredChunk {
-                    chunk: Arc::unwrap_or_clone(chunk),
+                    chunk,
                     decorated: cell.decor == Stage::Done,
                     light: cell.full_light.map(Arc::unwrap_or_clone),
                 });
             }
+            self.ticks.unload(pos);
         }
         drop.len()
     }
 
     /// Отдает в хранилище копии не более чем `limit` измененных чанков.
     fn save_dirty(&mut self, limit: usize, store: &dyn ChunkStore) -> usize {
+        self.mark_ticked();
         let mut saved = 0;
-        for cell in self.cells.values_mut() {
+        for (&pos, cell) in &mut self.cells {
             if saved == limit {
                 break;
             }
@@ -525,8 +550,12 @@ impl State {
             let Some(chunk) = cell.chunk.as_ref().filter(|_| cell.dirty) else {
                 continue;
             };
+            let mut chunk = ChunkData::clone(chunk);
+            if let Some(ticks) = self.ticks.pack(pos) {
+                chunk.block_ticks = ticks;
+            }
             store.save(StoredChunk {
-                chunk: ChunkData::clone(chunk),
+                chunk,
                 decorated: cell.decor == Stage::Done,
                 light: cell.full_light.as_deref().cloned(),
             });
@@ -559,6 +588,8 @@ pub struct EditView<'d> {
     light: [Arc<ChunkLight>; 9],
     /// Измененные позиции и состояния, что были там до правки.
     changes: Vec<((i32, i32, i32), StateId)>,
+    ticks: &'d mut Ticks,
+    day_time: i64,
 }
 
 impl EditView<'_> {
@@ -586,6 +617,10 @@ impl BlockView for EditView<'_> {
             }
             _ => self.data.air,
         }
+    }
+
+    fn day_time(&self) -> i64 {
+        self.day_time
     }
 
     fn set(&mut self, x: i32, y: i32, z: i32, state: StateId) -> bool {
@@ -622,15 +657,12 @@ impl BlockView for EditView<'_> {
     }
 
     fn has_block_tick(&self, x: i32, y: i32, z: i32, block: u32) -> bool {
-        self.slot(x, z)
-            .is_some_and(|i| self.chunks[i].block_ticks.contains(&(x, y, z, block)))
+        self.slot(x, z).is_some() && self.ticks.has((x, y, z), block)
     }
 
-    fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, block: u32) {
-        if let Some(i) = self.slot(x, z) {
-            Arc::make_mut(&mut self.chunks[i])
-                .block_ticks
-                .insert((x, y, z, block));
+    fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, block: u32, delay: i32) {
+        if self.slot(x, z).is_some() {
+            self.ticks.schedule((x, y, z), block, delay, ticks::NORMAL);
         }
     }
 }
@@ -644,6 +676,13 @@ pub struct Edited {
     pub light: Vec<(ChunkPos, Sections)>,
     /// Изменившиеся блоки в порядке изменения.
     pub blocks: Vec<((i32, i32, i32), StateId)>,
+}
+
+/// Готовы ли все чанки 3x3 вокруг `center`.
+fn lit_around(cells: &FxHashMap<ChunkPos, Cell>, center: ChunkPos) -> bool {
+    footprint(center.0, center.1)
+        .iter()
+        .all(|p| cells.get(p).is_some_and(|c| c.light == Stage::Done))
 }
 
 impl State {
@@ -789,6 +828,7 @@ impl ChunkService<'_> {
     ) -> Option<(R, Edited)> {
         let mut st = self.shared.lock();
         let window = st.window(center)?;
+        let day_time = st.day_time;
         let mut view = EditView {
             data: self.blocks,
             min_y: self.min_y,
@@ -796,6 +836,8 @@ impl ChunkService<'_> {
             chunks: std::array::from_fn(|i| window[i].0.clone()),
             light: std::array::from_fn(|i| window[i].1.clone()),
             changes: Vec::new(),
+            ticks: &mut st.ticks,
+            day_time,
         };
         let result = f(&mut view);
         if view.changes.is_empty() {
@@ -826,8 +868,9 @@ impl ChunkService<'_> {
                 .collect(),
             ..Edited::default()
         };
+        let chunks = view.chunks;
         for (i, pos) in footprint(center.0, center.1).into_iter().enumerate() {
-            let blocks_changed = !Arc::ptr_eq(&view.chunks[i], &window[i].0);
+            let blocks_changed = !Arc::ptr_eq(&chunks[i], &window[i].0);
             let light_changed = !sections[i].is_empty();
             if light_changed {
                 edited.light.push((pos, sections[i]));
@@ -837,11 +880,11 @@ impl ChunkService<'_> {
             }
             let cell = st.cell(pos);
             cell.dirty = true;
-            cell.chunk = Some(view.chunks[i].clone());
+            cell.chunk = Some(chunks[i].clone());
             cell.full_light = Some(relit[i].clone());
             let full = FullChunk {
                 pos,
-                chunk: view.chunks[i].clone(),
+                chunk: chunks[i].clone(),
                 light: relit[i].clone(),
             };
             // Еще не забранный готовый снимок не должен вернуть прежние блоки.
@@ -856,6 +899,26 @@ impl ChunkService<'_> {
     /// Чанки, в которых стоят игроки: от них считается приоритет задач.
     pub fn set_focus(&self, players: &[ChunkPos]) {
         self.shared.lock().refocus(players);
+    }
+
+    /// Время игры: от него считаются задержки новых и сохраняемых тиков.
+    pub fn set_time(&self, now: i64) {
+        let mut st = self.shared.lock();
+        st.mark_ticked();
+        st.ticks.set_time(now);
+    }
+
+    /// Время суток по часам мира, его видят правки.
+    pub fn set_day_time(&self, day_time: i64) {
+        self.shared.lock().day_time = day_time;
+    }
+
+    /// Забирает тики, которым пора, в порядке выполнения: не больше `max`, из чанков, где
+    /// `ticking` и готовы все соседи.
+    pub fn due_ticks(&self, max: usize, ticking: impl Fn(ChunkPos) -> bool) -> Vec<(TickPos, u32)> {
+        let mut st = self.shared.lock();
+        let State { cells, ticks, .. } = &mut *st;
+        ticks.collect(max, |c| ticking(c) && lit_around(cells, c))
     }
 
     /// Забирает готовые чанки, не дожидаясь остальных.

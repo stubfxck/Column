@@ -1,0 +1,200 @@
+//! Запланированный тик блока (`BlockState.tick`) по классам.
+//!
+//! Падающих сущностей еще нет: сорвавшийся сталактит просто исчезает, как в итоге и в ванили.
+
+use column_worldgen::blocks::StateId;
+use column_worldgen::features::level::{BlockData, BlockView, flag};
+use column_worldgen::features::survival::DIRECTIONS;
+use column_worldgen::random::Random;
+
+use super::state::creaking_state;
+use super::state::leaf_distance;
+use super::update::{column_below, set_block, survives, update_around};
+use super::{DOWN, Pos, UP, at, dig, emptied, face_name, facing, flagged, get, kind, offset, set};
+
+/// Выполняет тик блока с номером `block` в `pos`, если там все еще он. Возвращает состояние блока,
+/// который тик разрушил (`destroyBlock`): о нем игрокам сообщают звуком и частицами.
+pub fn tick(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    block: u32,
+    random: &mut impl Random,
+) -> Option<StateId> {
+    let state = at(view, pos);
+    if data.reg.block_index_of(state) != block {
+        return None;
+    }
+    match kind(data, state) {
+        "bamboo_stalk"
+        | "big_dripleaf_stem"
+        | "cactus"
+        | "sugar_cane"
+        | "chorus_flower"
+        | "chorus_plant"
+        | "kelp"
+        | "kelp_plant"
+        | "weeping_vines"
+        | "weeping_vines_plant"
+        | "twisting_vines"
+        | "twisting_vines_plant"
+        | "cave_vines"
+        | "cave_vines_plant"
+        | "hanging_moss" => {
+            if !survives(data, view, state, pos) {
+                return dig(data, view, pos, random);
+            }
+        }
+        "pointed_dripstone" | "sulfur_spike" => {
+            if get(data, state, "vertical_direction") == Some("down") {
+                drop_stalactite(data, view, pos, random);
+            } else if !survives(data, view, state, pos) {
+                return dig(data, view, pos, random);
+            }
+        }
+        "liquid" if is_water_source(data, state) => bubble(data, view, pos, random),
+        "bubble_column" => bubble(data, view, pos, random),
+        "creaking_heart" => {
+            let new = creaking_state(data, view, pos, state);
+            replace(data, view, pos, new, random);
+        }
+        "sniffer_egg" => {
+            random.next_float(); // звук треска или вылупления
+            let hatch: u8 = get(data, state, "hatch")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            if hatch < 2 {
+                let new = set(data, state, "hatch", &(hatch + 1).to_string());
+                replace(data, view, pos, new, random);
+            } else {
+                // сам нюхач появится, когда будут сущности
+                return dig(data, view, pos, random);
+            }
+        }
+        "coral" | "coral_plant" | "coral_fan" | "coral_wall_fan" => {
+            if !wet(data, view, state, pos) {
+                replace(data, view, pos, dead_coral(data, state), random);
+            }
+        }
+        "dirt_path" => replace(data, view, pos, dirt(data), random),
+        "farmland" => {
+            if !survives(data, view, state, pos) {
+                replace(data, view, pos, dirt(data), random);
+            }
+        }
+        _ if data.is_leaves(state) => {
+            let mut distance = 7;
+            for d in DIRECTIONS {
+                distance = distance.min(leaf_distance(data, at(view, offset(pos, d))) + 1);
+                if distance == 1 {
+                    break;
+                }
+            }
+            let new = set(data, state, "distance", &distance.to_string());
+            replace(data, view, pos, new, random);
+        }
+        _ => {}
+    }
+    None
+}
+
+/// Неподвижный источник воды: только он может стать пузырьковым столбом.
+pub(super) fn is_water_source(data: &BlockData, state: StateId) -> bool {
+    data.reg.default_state("minecraft:water") == Some(state)
+}
+
+/// `BubbleColumnBlock.updateColumn`: вода от `pos` вверх становится столбом над песком душ или
+/// магмой, а лишившийся опоры столб снова водой.
+fn bubble(data: &BlockData, view: &mut impl BlockView, pos: Pos, random: &mut impl Random) {
+    let Some(column) = data.reg.default_state("minecraft:bubble_column") else {
+        return;
+    };
+    let here = at(view, pos);
+    let occupiable = |s: StateId| {
+        data.reg.block_index_of(s) == data.reg.block_index_of(column) || is_water_source(data, s)
+    };
+    if !occupiable(here) {
+        return;
+    }
+    let below = at(view, offset(pos, DOWN));
+    let new = if data.reg.block_index_of(below) == data.reg.block_index_of(column) {
+        below
+    } else if let Some(drag) = column_below(data, below) {
+        set(data, column, "drag", if drag { "true" } else { "false" })
+    } else if data.reg.block_index_of(here) == data.reg.block_index_of(column) {
+        data.reg.default_state("minecraft:water").unwrap_or(here)
+    } else {
+        here
+    };
+    replace(data, view, pos, new, random);
+    let mut above = offset(pos, UP);
+    while occupiable(at(view, above)) {
+        if at(view, above) == new || !set_block(data, view, above, new, random) {
+            return;
+        }
+        update_around(data, view, above, random);
+        above = offset(above, UP);
+    }
+}
+
+/// Живому кораллу хватает воды в своей клетке или рядом.
+pub(super) fn wet(data: &BlockData, view: &impl BlockView, state: StateId, pos: Pos) -> bool {
+    data.has(state, flag::WATER)
+        || DIRECTIONS
+            .iter()
+            .any(|&d| flagged(data, view, offset(pos, d), flag::WATER))
+}
+
+fn replace(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    state: StateId,
+    random: &mut impl Random,
+) {
+    if at(view, pos) != state && set_block(data, view, pos, state, random) {
+        update_around(data, view, pos, random);
+    }
+}
+
+fn dirt(data: &BlockData) -> StateId {
+    data.reg.default_state("minecraft:dirt").unwrap_or(data.air)
+}
+
+/// Мертвый двойник коралла (`dead_` перед именем), без воды и с той же стороной.
+fn dead_coral(data: &BlockData, state: StateId) -> StateId {
+    let name = data.reg.name(state).trim_start_matches("minecraft:");
+    let Some(dead) = data.reg.default_state(&format!("minecraft:dead_{name}")) else {
+        return state;
+    };
+    let dead = set(data, dead, "waterlogged", "false");
+    if data.reg.has_property(dead, "facing") {
+        set(data, dead, "facing", face_name(facing(data, state)))
+    } else {
+        dead
+    }
+}
+
+/// `SpeleothemBlock.spawnFallingStalactite`: весь сталактит от этой клетки до острия срывается.
+fn drop_stalactite(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    mut pos: Pos,
+    random: &mut impl Random,
+) {
+    loop {
+        let state = at(view, pos);
+        let stalactite = data
+            .tag("minecraft:speleothems")
+            .is_ok_and(|t| t[state as usize])
+            && get(data, state, "vertical_direction") == Some("down");
+        if !stalactite {
+            return;
+        }
+        replace(data, view, pos, emptied(data, state), random);
+        if matches!(get(data, state, "thickness"), Some("tip" | "tip_merge")) {
+            return;
+        }
+        pos = offset(pos, DOWN);
+    }
+}

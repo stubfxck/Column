@@ -14,6 +14,7 @@ use crate::biome_source::BiomeLookup;
 use crate::blocks::{BlockRegistry, StateId};
 use crate::data::{DataDir, Result};
 use crate::noise_chunk::{AnyRandom, Factory};
+use crate::ticks::{self, SavedTick};
 
 /// Флаги состояния блока из `derived/block_flags.txt` (считаются кодом ванили).
 pub mod flag {
@@ -258,8 +259,9 @@ pub struct ChunkData {
     non_air: Vec<u16>,
     /// Позиции для постобработки по секциям (`markPosForPostProcessing`).
     pub post_process: Vec<Vec<u16>>,
-    /// Отложенные тики блоков (`ProtoChunk.getBlockTicks`): позиция и номер блока.
-    pub block_ticks: std::collections::HashSet<(i32, i32, i32, u32)>,
+    /// Отложенные тики блоков (`ProtoChunk.getBlockTicks`) в порядке постановки. У готового чанка
+    /// в службе они живут в ее очереди и попадают сюда при сохранении.
+    pub block_ticks: Vec<SavedTick>,
     /// Таблицы добычи блоков-сущностей: позиция -> (таблица, зерно).
     pub loot: std::collections::HashMap<(i32, i32, i32), (String, i64)>,
     /// Данные блоков-сущностей из шаблонов построек: позиция -> NBT.
@@ -285,7 +287,7 @@ impl ChunkData {
             heights: [[UNKNOWN; 256]; 6],
             non_air,
             post_process: vec![Vec::new(); blocks_len >> 12],
-            block_ticks: std::collections::HashSet::new(),
+            block_ticks: Vec::new(),
             loot: std::collections::HashMap::new(),
             block_entity_nbt: std::collections::HashMap::new(),
             light: None,
@@ -358,10 +360,21 @@ impl ChunkData {
         if data.reg.block_index_of(old) != data.reg.block_index_of(state) {
             self.loot.remove(&(x, y, z));
             self.block_entity_nbt.remove(&(x, y, z));
-            self.block_ticks
-                .retain(|&(tx, ty, tz, _)| (tx, ty, tz) != (x, y, z));
         }
         old
+    }
+
+    pub fn has_saved_tick(&self, pos: (i32, i32, i32), block: u32) -> bool {
+        self.block_ticks
+            .iter()
+            .any(|t| t.pos == pos && t.block == block)
+    }
+
+    /// Добавляет тик, если для этого блока в этой позиции его еще нет.
+    pub fn save_tick(&mut self, tick: SavedTick) {
+        if !self.has_saved_tick(tick.pos, tick.block) {
+            self.block_ticks.push(tick);
+        }
     }
 
     /// Записывает блок и ведет счетчик не-воздушных блоков секции.
@@ -438,8 +451,12 @@ pub trait BlockView {
     fn brightness(&self, x: i32, y: i32, z: i32) -> u8;
     /// `getBlockTicks().hasScheduledTick(pos, block)`.
     fn has_block_tick(&self, x: i32, y: i32, z: i32, block: u32) -> bool;
-    /// `scheduleTick` блока.
-    fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, block: u32);
+    /// `scheduleTick` блока через `delay` тиков.
+    fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, block: u32, delay: i32);
+    /// Время суток по часам мира; по нему меняются скрипучие сердца.
+    fn day_time(&self) -> i64 {
+        0
+    }
 }
 
 impl BlockView for FeatureLevel<'_> {
@@ -464,7 +481,8 @@ impl BlockView for FeatureLevel<'_> {
         FeatureLevel::has_block_tick(self, x, y, z, block)
     }
 
-    fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, block: u32) {
+    /// Во время генерации задержка не запоминается (`ProtoChunkTicks.schedule`).
+    fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, block: u32, _: i32) {
         FeatureLevel::schedule_block_tick(self, x, y, z, block)
     }
 }
@@ -695,13 +713,18 @@ impl FeatureLevel<'_> {
     /// `scheduleTick(pos, block, delay)`: тик хранится в чанке, пока не будет обработан.
     pub fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, block: u32) {
         let idx = self.chunk_index(x >> 4, z >> 4);
-        self.chunks[idx].block_ticks.insert((x, y, z, block));
+        self.chunks[idx].save_tick(SavedTick {
+            pos: (x, y, z),
+            block,
+            delay: 0,
+            priority: ticks::NORMAL,
+        });
     }
 
     /// `getBlockTicks().hasScheduledTick(pos, block)`.
     pub fn has_block_tick(&self, x: i32, y: i32, z: i32, block: u32) -> bool {
         let idx = self.chunk_index(x >> 4, z >> 4);
-        self.chunks[idx].block_ticks.contains(&(x, y, z, block))
+        self.chunks[idx].has_saved_tick((x, y, z), block)
     }
 
     /// `ProtoChunk.markPosForPostProcessing`.

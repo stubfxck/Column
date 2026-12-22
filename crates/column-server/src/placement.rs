@@ -2,11 +2,12 @@
 //! (`canSurvive`) и обновление соседей (`updateShape`).
 //!
 //! Правила идут по классу блока из `reports/blocks.json`. Направления задаются смещениями в
-//! порядке номеров `Direction`: вниз, вверх, север, юг, запад, восток. Запланированные тики
-//! копятся в чанке и пока не выполняются, редстоуна тоже нет: механизмы не получают сигнала, песок
+//! порядке номеров `Direction`: вниз, вверх, север, юг, запад, восток. Запланированные тики блоков
+//! выполняет [`tick`]. Редстоуна и падающих сущностей еще нет: механизмы не получают сигнала, песок
 //! не падает, жидкости не текут.
 
 mod state;
+mod tick;
 mod update;
 
 use column_worldgen::blocks::StateId;
@@ -20,7 +21,8 @@ use column_worldgen::random::Random;
 
 use crate::Result;
 use state::state_for;
-use update::{survives, update_around};
+pub use tick::tick;
+use update::{set_block, survives, update_around};
 
 pub type Pos = (i32, i32, i32);
 
@@ -119,6 +121,15 @@ impl Context {
     /// Нижняя половина (ступеньки, плиты): щелчок по верхней грани или по нижней половине боковой.
     fn bottom_half(&self) -> bool {
         self.face != DOWN && (self.face == UP || self.hit[1] <= 0.5)
+    }
+}
+
+/// Задержка тика падения (`getDelayAfterPlace`); `None`, если блок не падает.
+fn fall_delay(data: &BlockData, state: StateId) -> Option<i32> {
+    match kind(data, state) {
+        "sand" | "colored_falling" | "concrete_powder" | "anvil" | "brushable" => Some(2),
+        "dragon_egg" => Some(5),
+        _ => None,
     }
 }
 
@@ -402,11 +413,11 @@ fn place(
         let water = data.has(at(view, above), flag::WATER);
         let cleared = data.reg.default_state("minecraft:water");
         let cleared = cleared.filter(|_| water).unwrap_or(data.air);
-        if !view.set(above.0, above.1, above.2, cleared) {
+        if !set_block(data, view, above, cleared, random) {
             return;
         }
     }
-    if !view.set(pos.0, pos.1, pos.2, state) {
+    if !set_block(data, view, pos, state, random) {
         return;
     }
     // `BedItem` ставит изножье без обновления соседей.
@@ -463,7 +474,7 @@ fn set_placed_by(
         }
         _ => return,
     };
-    if view.set(next.0, next.1, next.2, other) {
+    if set_block(data, view, next, other, random) {
         update_around(data, view, next, random);
     }
 }
@@ -477,7 +488,7 @@ pub fn dig(
 ) -> Option<StateId> {
     let state = at(view, pos);
     let left = emptied(data, state);
-    if data.is_air_state(state) || left == state || !view.set(pos.0, pos.1, pos.2, left) {
+    if data.is_air_state(state) || left == state || !set_block(data, view, pos, left, random) {
         return None;
     }
     update_around(data, view, pos, random);
@@ -559,7 +570,7 @@ fn interact(
     {
         new = set(data, new, "facing", face_name(ctx.horizontal()));
     }
-    if view.set(pos.0, pos.1, pos.2, new) {
+    if set_block(data, view, pos, new, random) {
         update_around(data, view, pos, random);
     }
 }

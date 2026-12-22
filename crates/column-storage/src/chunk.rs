@@ -4,7 +4,7 @@
 //! недостроенных чанков в теге `column:heights` лежат карты высот генератора без изменений, чтобы
 //! после загрузки он вел себя так же, как если бы чанк оставался в памяти.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use column_nbt::Tag;
@@ -14,6 +14,7 @@ use column_worldgen::features::level::{BlockData, ChunkData, Heightmap};
 use column_worldgen::fxhash::FxHashMap;
 use column_worldgen::light::ChunkLight;
 use column_worldgen::service::StoredChunk;
+use column_worldgen::ticks::SavedTick;
 
 use crate::{DATA_VERSION, Result};
 
@@ -376,19 +377,20 @@ impl ChunkFormat {
         out
     }
 
+    /// `SavedTick`: порядок в списке задает порядок выполнения равных по сроку и приоритету.
     fn tick_tags(&self, chunk: &ChunkData) -> Vec<Tag> {
-        let mut ticks: Vec<_> = chunk.block_ticks.iter().copied().collect();
-        ticks.sort_unstable_by_key(|&(x, y, z, block)| (y, z, x, block));
-        ticks
-            .into_iter()
-            .map(|(x, y, z, block)| {
+        chunk
+            .block_ticks
+            .iter()
+            .map(|tick| {
+                let (x, y, z) = tick.pos;
                 compound(vec![
-                    ("i", text(&self.data.reg.block(block).name)),
+                    ("i", text(&self.data.reg.block(tick.block).name)),
                     ("x", Tag::Int(x)),
                     ("y", Tag::Int(y)),
                     ("z", Tag::Int(z)),
-                    ("t", Tag::Int(0)),
-                    ("p", Tag::Int(0)),
+                    ("t", Tag::Int(tick.delay)),
+                    ("p", Tag::Int(i32::from(tick.priority))),
                 ])
             })
             .collect()
@@ -469,15 +471,19 @@ impl ChunkFormat {
                 .collect();
         }
         let inside = |px: i32, pz: i32| px >> 4 == x && pz >> 4 == z;
-        let mut ticks = HashSet::new();
         for tick in list(tag, "block_ticks") {
             let pos = (int(tick, "x")?, int(tick, "y")?, int(tick, "z")?);
             let block = self.data.reg.block_index(string(tick, "i")?);
             if let Some(block) = block.filter(|_| inside(pos.0, pos.2)) {
-                ticks.insert((pos.0, pos.1, pos.2, block));
+                let priority = int(tick, "p").unwrap_or(0).clamp(-3, 3);
+                chunk.save_tick(SavedTick {
+                    pos,
+                    block,
+                    delay: int(tick, "t").unwrap_or(0),
+                    priority: priority as i8,
+                });
             }
         }
-        chunk.block_ticks = ticks;
         for entity in list(tag, "block_entities") {
             let pos = (int(entity, "x")?, int(entity, "y")?, int(entity, "z")?);
             let Tag::Compound(fields) = entity else {

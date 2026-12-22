@@ -632,6 +632,7 @@ pub mod play {
         /// Номер в реестре типов сущностей.
         pub kind: i32,
         pub position: [f64; 3],
+        pub velocity: [f64; 3],
         /// Углы в 1/256 оборота.
         pub pitch: u8,
         pub yaw: u8,
@@ -640,7 +641,6 @@ pub mod play {
         pub data: i32,
     }
 
-    /// Появление сущности с нулевой скоростью.
     pub fn add_entity(e: &AddEntity) -> Vec<u8> {
         let mut w = Writer::packet(id::ADD_ENTITY);
         w.varint(e.entity_id);
@@ -649,7 +649,7 @@ pub mod play {
         for v in e.position {
             w.f64(v);
         }
-        w.u8(0); // скорость (`LpVec3`): ноль занимает один байт
+        w.lp_vec3(e.velocity);
         w.u8(e.pitch);
         w.u8(e.yaw);
         w.u8(e.head_yaw);
@@ -724,7 +724,16 @@ pub mod play {
         w.into_vec()
     }
 
-    /// Поля данных сущности игрока (`SynchedEntityData`).
+    /// Предмет на земле достался тому, кто его коснулся: клиент показывает, как он летит в игрока.
+    pub fn take_item_entity(item: i32, collector: i32, count: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::TAKE_ITEM_ENTITY);
+        w.varint(item);
+        w.varint(collector);
+        w.varint(count);
+        w.into_vec()
+    }
+
+    /// Поля данных сущностей (`SynchedEntityData`).
     pub enum EntityData {
         /// Приседание (0x02), бег (0x08) и прочие флаги.
         SharedFlags(u8),
@@ -735,11 +744,14 @@ pub mod play {
         SkinParts(u8),
         /// Клетка, где начал падать падающий блок.
         FallStart((i32, i32, i32)),
+        /// Что лежит на земле.
+        Item(ItemStack),
     }
 
     pub fn set_entity_data(entity_id: i32, values: &[EntityData]) -> Vec<u8> {
         // Номера типов из `EntityDataSerializers`.
         const BYTE: i32 = 0;
+        const ITEM_STACK: i32 = 7;
         const BLOCK_POS: i32 = 10;
         const POSE: i32 = 20;
         const HUMANOID_ARM: i32 = 42;
@@ -747,6 +759,11 @@ pub mod play {
         w.varint(entity_id);
         for value in values {
             match *value {
+                EntityData::Item(ref stack) => {
+                    w.u8(8);
+                    w.varint(ITEM_STACK);
+                    ItemStack::write(&mut w, Some(stack));
+                }
                 EntityData::SharedFlags(flags) => {
                     w.u8(0);
                     w.varint(BYTE);

@@ -72,6 +72,7 @@ impl Game<'_> {
                 uuid: thrown.uuid,
                 kind: self.shared.falling_type,
                 position,
+                velocity: [0.0; 3],
                 pitch: 0,
                 yaw: 0,
                 head_yaw: 0,
@@ -152,6 +153,9 @@ impl Game<'_> {
         };
         self.publish(edited);
         for thrown in group.iter() {
+            if thrown.gone && thrown.body.drops {
+                self.drop_as_item(thrown.body.position, thrown.body.state);
+            }
             if !thrown.gone && thrown.body.time % INTERVAL == 0 {
                 let packet = play::entity_position_sync(
                     thrown.entity_id,

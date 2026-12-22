@@ -174,11 +174,40 @@ final class BlockFlagsDump {
       Files.writeString(file.resolveSibling("light_shapes.txt"), String.join("\n", lightShapes.keySet()) + "\n");
       blockEntities(file.resolveSibling("block_entities.txt"));
       blockItems(file.resolveSibling("block_items.txt"));
+      lootTables(file.resolveSibling("loot_tables.txt"));
+      mining(file.resolveSibling("mining.txt"));
       shapes(file.resolveSibling("collision.txt"), (state, pos) -> state.getCollisionShape(EmptyBlockGetter.INSTANCE, pos));
       shapes(file.resolveSibling("outline.txt"), (state, pos) -> state.getShape(EmptyBlockGetter.INSTANCE, pos));
       weathering(file.resolveSibling("weathering.txt"));
       dayCycle(file.resolveSibling("day_cycle.txt"));
       fire(file.resolveSibling("fire.txt"));
+   }
+
+   /** Как ломается блок: `имя твердость нужен_инструмент`; твердость -1 у неразрушимых. */
+   private static void mining(Path file) throws IOException {
+      StringBuilder out = new StringBuilder();
+      var blocks = net.minecraft.core.registries.BuiltInRegistries.BLOCK;
+      for (var block : blocks) {
+         var state = block.defaultBlockState();
+         float hardness = state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+         for (var other : block.getStateDefinition().getPossibleStates()) {
+            if (other.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) != hardness || other.requiresCorrectToolForDrops() != state.requiresCorrectToolForDrops()) {
+               throw new IllegalStateException("у состояний разная твердость: " + other);
+            }
+         }
+         out.append(blocks.getKey(block)).append(' ').append(hardness).append(' ').append(state.requiresCorrectToolForDrops() ? 1 : 0).append('\n');
+      }
+      Files.writeString(file, out.toString());
+   }
+
+   /** Таблица добычи каждого блока, у которого она есть: `имя_блока таблица`. */
+   private static void lootTables(Path file) throws IOException {
+      StringBuilder out = new StringBuilder();
+      var blocks = net.minecraft.core.registries.BuiltInRegistries.BLOCK;
+      for (var block : blocks) {
+         block.getLootTable().ifPresent(table -> out.append(blocks.getKey(block)).append(' ').append(table.identifier()).append('\n'));
+      }
+      Files.writeString(file, out.toString());
    }
 
    /** Горючесть блоков `block имя воспламенение выгорание` и биомы с быстрым выгоранием `burnout имя`. */

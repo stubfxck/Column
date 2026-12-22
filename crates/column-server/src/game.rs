@@ -6,6 +6,7 @@ mod clock;
 mod commands;
 mod containers;
 mod dimensions;
+mod drops;
 mod entities;
 mod falling;
 mod spawn;
@@ -172,6 +173,8 @@ pub struct Game<'a> {
     weather: weather::Weather,
     /// Падающие блоки в полете.
     falling: Vec<falling::Thrown>,
+    /// Предметы на земле по номерам сущностей.
+    drops: BTreeMap<i32, drops::Dropped>,
     focus_changed: bool,
     saved: Option<&'a Saved>,
     /// Идет автосохранение: еще остались измененные чанки.
@@ -217,6 +220,7 @@ impl<'a> Game<'a> {
             clocks: level.clocks,
             weather: weather::Weather::new(level.weather),
             falling: Vec::new(),
+            drops: BTreeMap::new(),
             focus_changed: false,
             saved,
             autosaving: false,
@@ -333,6 +337,7 @@ impl<'a> Game<'a> {
         self.run_fluid_ticks(service);
         self.run_random_ticks(service);
         self.run_falling(service);
+        self.tick_drops();
         self.check_windows(service);
         self.sync_requests(service);
         for chunk in service.poll() {
@@ -672,6 +677,10 @@ impl<'a> Game<'a> {
     }
 
     fn leave(&mut self, id: u64) {
+        // стопка в руке у ушедшего падает в мир
+        if let Some(carried) = self.players.get_mut(&id).and_then(|p| p.carried.take()) {
+            self.throw(id, carried);
+        }
         self.drop_window(id);
         let Some(player) = self.players.remove(&id) else {
             return;
@@ -796,6 +805,11 @@ impl<'a> Game<'a> {
                     && fits
                 {
                     player.inventory[slot] = item;
+                } else if let Some(thrown) = item
+                    && slot < 0
+                    && fits
+                {
+                    self.throw(id, thrown);
                 }
             }
             Play::PlayerInput(keys) => player.sneaking = keys & 32 != 0,

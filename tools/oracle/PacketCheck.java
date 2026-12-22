@@ -68,8 +68,9 @@ final class PacketCheck {
       Map<String, Integer> seen = new TreeMap<>();
       List<String> registries = new ArrayList<>();
       int line = 0;
-      // номера падающих блоков: у них свои поля данных
+      // номера падающих блоков и предметов: у них свои поля данных
       java.util.Set<Integer> falling = new java.util.HashSet<>();
+      java.util.Set<Integer> items = new java.util.HashSet<>();
       for (String text : Files.readAllLines(file)) {
          line++;
          String[] parts = text.split(" ");
@@ -100,11 +101,15 @@ final class PacketCheck {
                String type = spawn.dimensionType().unwrapKey().orElseThrow().identifier().getPath();
                check(type.equals(spawn.dimension().identifier().getPath()), "тип измерения " + type + " для " + spawn.dimension());
             } else if (packet instanceof ClientboundAddEntityPacket add) {
-               check(add.getType() == EntityTypes.PLAYER || add.getType() == EntityTypes.FALLING_BLOCK, "тип сущности " + add.getType());
-               if (add.getType() == EntityTypes.FALLING_BLOCK) falling.add(add.getId());
+               var type = add.getType();
+               check(type == EntityTypes.PLAYER || type == EntityTypes.FALLING_BLOCK || type == EntityTypes.ITEM, "тип сущности " + type);
+               if (type == EntityTypes.FALLING_BLOCK) falling.add(add.getId());
                else falling.remove(add.getId());
+               if (type == EntityTypes.ITEM) items.add(add.getId());
+               else items.remove(add.getId());
             } else if (packet instanceof ClientboundSetEntityDataPacket data && !falling.contains(data.id())) {
-               checkPlayerData(data);
+               if (items.contains(data.id())) checkData(data, "предмета", List.of(accessor(net.minecraft.world.entity.item.ItemEntity.class, "DATA_ITEM")));
+               else checkPlayerData(data);
             } else if (packet instanceof ClientboundSetTimePacket time) {
                for (var clock : time.clockUpdates().keySet()) {
                   String name = clock.unwrapKey().orElseThrow().identifier().getPath();
@@ -252,12 +257,15 @@ final class PacketCheck {
 
    /** Номер и тип каждого поля данных обязаны совпасть с объявленными у игрока ванили. */
    private static void checkPlayerData(ClientboundSetEntityDataPacket packet) {
-      List<EntityDataAccessor<?>> known = List.of(
+      checkData(packet, "игрока", List.of(
          accessor(Entity.class, "DATA_SHARED_FLAGS_ID"), accessor(Entity.class, "DATA_POSE"),
-         accessor(Avatar.class, "DATA_PLAYER_MAIN_HAND"), accessor(Avatar.class, "DATA_PLAYER_MODE_CUSTOMISATION"));
+         accessor(Avatar.class, "DATA_PLAYER_MAIN_HAND"), accessor(Avatar.class, "DATA_PLAYER_MODE_CUSTOMISATION")));
+   }
+
+   private static void checkData(ClientboundSetEntityDataPacket packet, String of, List<EntityDataAccessor<?>> known) {
       for (var value : packet.packedItems()) {
          check(known.stream().anyMatch(a -> a.id() == value.id() && a.serializer() == value.serializer()),
-            "поле данных игрока " + value.id() + " = " + value.value());
+            "поле данных " + of + " " + value.id() + " = " + value.value());
       }
    }
 

@@ -857,9 +857,13 @@ impl Game<'_> {
             }
             true
         });
-        let Some((done, edited)) = result else {
+        let Some((done, mut edited)) = result else {
             return Err(error("argument.pos.unloaded"));
         };
+        // без `destroy` команда меняет блок молча, и хранимое пропадает вместе с ним
+        if mode != SetMode::Destroy {
+            edited.spilled.clear();
+        }
         self.publish(edited);
         if done {
             Ok(())
@@ -957,9 +961,12 @@ impl Game<'_> {
                 done
             });
             self.random = random;
-            let Some((done, edited)) = result else {
+            let Some((done, mut edited)) = result else {
                 return Err(error("argument.pos.unloaded"));
             };
+            if fill.mode != FillMode::Destroy {
+                edited.spilled.clear();
+            }
             self.publish(edited);
             placed.push((chunk, done));
         }

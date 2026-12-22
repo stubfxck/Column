@@ -80,6 +80,7 @@ fn cascade(
         let destroyed = data.is_air_state(new) || new == emptied(data, state);
         if destroyed {
             crumble(data, view, next, state);
+            view.drop_resources(next, state);
         }
         if set_block(data, view, next, new, destroyed, random) {
             *left -= 1;

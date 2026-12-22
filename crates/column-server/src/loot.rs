@@ -1,34 +1,65 @@
-//! Таблицы добычи сундуков и раздатчиков (`LootTable.fill`): те же броски случайных чисел в том же
-//! порядке, что у ванили, поэтому по зерну выходит то же наполнение.
+//! Таблицы добычи (`LootTable`): сундуки и раздатчики построек и то, что оставляют разрушенные
+//! миром блоки. Броски случайных чисел те же и в том же порядке, что у ванили, поэтому по зерну
+//! выходит то же.
 //!
 //! Разобраны записи и функции, которые встречаются в этих таблицах; незнакомая ошибка при загрузке.
-//! Карты кладов пока остаются чистыми: поиска построек на сервере нет.
+//! Карты кладов пока остаются чистыми: поиска построек на сервере нет, компоненты из блока-сущности
+//! в предмет не переносятся.
 
 use crate::items::{Items, Stack};
 use crate::registries::Registries;
 use column_protocol::item::Patch;
 use column_protocol::wire::Writer;
+use column_worldgen::blocks::StateId;
 use column_worldgen::data::{DataDir, full_id};
+use column_worldgen::features::level::BlockData;
 use column_worldgen::fxhash::FxHashMap;
 use column_worldgen::nbt::Tag;
-use column_worldgen::random::{LegacyRandom, Random};
+use column_worldgen::random::{LegacyRandom, Random, Seed128, XoroshiroRandom};
 use serde_json::Value;
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 type Result<T> = std::result::Result<T, String>;
 
-const FOLDERS: [&str; 2] = ["chests", "dispensers"];
+const FOLDERS: [&str; 3] = ["chests", "dispensers", "blocks"];
 
 enum Number {
     Constant(f32),
     Uniform(Box<Number>, Box<Number>),
+    /// Число удач из `n` попыток с вероятностью `p`.
+    Binomial(Box<Number>, Box<Number>),
 }
+
+/// Требуемые значения свойств блока.
+type Properties = Vec<(String, String)>;
 
 enum Condition {
     RandomChance(Number),
     /// Биом в месте сундука.
     Biome(Vec<String>),
+    /// Разрушенный блок и его свойства.
+    State(String, Properties),
+    /// Блок на столько клеток выше разрушенного и его свойства.
+    Neighbor(i32, Vec<String>, Properties),
+    /// Шанс по уровню зачарования инструмента.
+    TableBonus(String, Vec<f32>),
+    Not(Box<Condition>),
+    Any(Vec<Condition>),
+    All(Vec<Condition>),
+    /// Инструмент из перечня (пустой перечень это любой) с зачарованиями не ниже заданных.
+    MatchTool(Vec<i32>, Vec<(String, i32)>),
+    /// Блок сломала сущность.
+    HasEntity,
+    /// Взрыва не было.
+    Always,
+}
+
+/// Как удача увеличивает число.
+enum Bonus {
+    Ore,
+    Uniform(i32),
+    Binomial(i32, f32),
 }
 
 enum Change {
@@ -43,8 +74,12 @@ enum Change {
     SetInstrument(Vec<String>),
     SetName(&'static str, Tag),
     SetOminousAmplifier(Number),
-    /// Карта остается чистой.
-    ExplorationMap,
+    ApplyBonus(String, Bonus),
+    Limit(Option<Number>, Option<Number>),
+    /// Свойства блока переходят в компонент `block_state`.
+    CopyState(Vec<String>),
+    /// Не меняет предмет: карта без поиска построек, взрыв и блок-сущность, которых нет.
+    Nothing,
 }
 
 struct Function {
@@ -57,6 +92,8 @@ enum Kind {
     Empty,
     Table(String),
     Inline(Box<Table>),
+    /// Первый подходящий из вариантов.
+    Alternatives(Vec<Entry>),
 }
 
 struct Entry {
@@ -77,6 +114,8 @@ struct Pool {
 struct Table {
     pools: Vec<Pool>,
     functions: Vec<Function>,
+    /// Имя последовательности случайных чисел мира (`random_sequence`).
+    sequence: Option<String>,
 }
 
 struct Enchantment {
@@ -98,6 +137,8 @@ struct ItemInfo {
     enchantability: Option<i32>,
     instrument: Option<String>,
     amplifier: Option<i32>,
+    /// Свойства блока, с которыми предмет существует изначально.
+    state: Vec<(String, String)>,
 }
 
 /// Номера типов компонентов, которые ставит добыча.
@@ -111,6 +152,7 @@ struct Types {
     item_name: i32,
     custom_name: i32,
     amplifier: i32,
+    block_state: i32,
 }
 
 pub struct Loot {
@@ -125,6 +167,10 @@ pub struct Loot {
     book: i32,
     enchanted_book: i32,
     stew: i32,
+    /// Таблица блока по его имени.
+    block_tables: FxHashMap<String, String>,
+    /// Последовательности случайных чисел мира по именам.
+    sequences: Mutex<FxHashMap<String, XoroshiroRandom>>,
 }
 
 /// Предмет, пока над ним работают функции.
@@ -141,6 +187,8 @@ struct Draft {
     instrument: Option<String>,
     names: Vec<(&'static str, Tag)>,
     amplifier: Option<i32>,
+    /// Свойства блока, унесенные предметом.
+    state: Vec<(String, String)>,
 }
 
 impl Draft {
@@ -155,23 +203,72 @@ impl Draft {
             instrument: None,
             names: Vec::new(),
             amplifier: None,
+            state: Vec::new(),
         }
     }
 }
 
-/// Случайные числа и место, с которыми наполняется один контейнер.
-struct Context<'a> {
-    random: LegacyRandom,
+/// Разрушенный блок, его соседи сверху и снизу и чем его сломал игрок.
+pub struct Broken<'a> {
+    pub data: &'a BlockData,
+    pub state: StateId,
+    pub above: StateId,
+    pub below: StateId,
+    /// Нет, если блок сломал сам мир.
+    pub by: Option<&'a Held>,
+}
+
+/// Предмет в руке игрока и зачарования на нем.
+#[derive(Default)]
+pub struct Held {
+    /// Нет, если рука пуста.
+    pub item: Option<i32>,
+    pub enchantments: Vec<(String, i32)>,
+}
+
+impl Broken<'_> {
+    fn level(&self, enchantment: &str) -> i32 {
+        let held = self.by.map_or(&[][..], |held| &held.enchantments);
+        held.iter()
+            .find(|e| e.0 == enchantment)
+            .map_or(0, |e| e.1)
+    }
+}
+
+/// Случайные числа и место, с которыми разыгрывается таблица.
+struct Context<'a, R> {
+    random: &'a mut R,
     biome: Option<&'a str>,
+    broken: Option<&'a Broken<'a>>,
 }
 
 /// `Mth.nextInt`.
-fn next_between(random: &mut LegacyRandom, min: i32, max: i32) -> i32 {
+fn next_between(random: &mut impl Random, min: i32, max: i32) -> i32 {
     if min >= max {
         min
     } else {
         random.next_int_bounded(max - min + 1) + min
     }
+}
+
+/// Стопки больше положенной режутся на части (`createStackSplitter`).
+fn split(items: &Items, produced: Vec<Draft>) -> Vec<Draft> {
+    let mut drafts = Vec::new();
+    for draft in produced {
+        let max = items.max_stack(&Stack::new(draft.item, 1));
+        if draft.count < max {
+            drafts.push(draft);
+        } else {
+            let mut count = draft.count;
+            while count > 0 {
+                let mut part = draft.clone();
+                part.count = max.min(count);
+                count -= part.count;
+                drafts.push(part);
+            }
+        }
+    }
+    drafts
 }
 
 /// `Math.round(float)`.
@@ -180,7 +277,7 @@ fn round(value: f32) -> i32 {
 }
 
 /// `Util.shuffle`.
-fn shuffle<T>(list: &mut [T], random: &mut LegacyRandom) {
+fn shuffle<T>(list: &mut [T], random: &mut impl Random) {
     for i in (2..=list.len()).rev() {
         let to = random.next_int_bounded(i as i32) as usize;
         list.swap(i - 1, to);
@@ -188,8 +285,13 @@ fn shuffle<T>(list: &mut [T], random: &mut LegacyRandom) {
 }
 
 impl Number {
-    fn int(&self, random: &mut LegacyRandom) -> i32 {
+    fn int(&self, random: &mut impl Random) -> i32 {
         match self {
+            Self::Binomial(tries, chance) => {
+                let tries = tries.int(random);
+                let chance = chance.float(random);
+                (0..tries).filter(|_| random.next_float() < chance).count() as i32
+            }
             Self::Constant(value) => round(*value),
             Self::Uniform(min, max) => {
                 let (min, max) = (min.int(random), max.int(random));
@@ -198,8 +300,9 @@ impl Number {
         }
     }
 
-    fn float(&self, random: &mut LegacyRandom) -> f32 {
+    fn float(&self, random: &mut impl Random) -> f32 {
         match self {
+            Self::Binomial(..) => self.int(random) as f32,
             Self::Constant(value) => *value,
             Self::Uniform(min, max) => {
                 let (min, max) = (min.float(random), max.float(random));
@@ -213,16 +316,82 @@ impl Number {
     }
 }
 
-fn pass(conditions: &[Condition], context: &mut Context) -> bool {
-    conditions.iter().all(|condition| match condition {
+fn pass<R: Random>(conditions: &[Condition], context: &mut Context<R>) -> bool {
+    conditions.iter().all(|condition| holds(condition, context))
+}
+
+fn holds<R: Random>(condition: &Condition, context: &mut Context<R>) -> bool {
+    match condition {
         Condition::RandomChance(chance) => {
-            let chance = chance.float(&mut context.random);
+            let chance = chance.float(context.random);
             context.random.next_float() < chance
         }
+        Condition::TableBonus(enchantment, chances) => {
+            let level = context.broken.map_or(0, |b| b.level(enchantment));
+            let chance = chances.get(level.max(0) as usize).or(chances.last());
+            context.random.next_float() < chance.copied().unwrap_or(0.0)
+        }
+        Condition::MatchTool(items, enchantments) => context.broken.is_some_and(|broken| {
+            let item = broken.by.and_then(|held| held.item);
+            (items.is_empty() || item.is_some_and(|item| items.contains(&item)))
+                && enchantments
+                    .iter()
+                    .all(|(name, min)| broken.level(name) >= *min)
+        }),
+        Condition::HasEntity => context.broken.is_some_and(|broken| broken.by.is_some()),
         Condition::Biome(biomes) => context
             .biome
             .is_some_and(|biome| biomes.iter().any(|b| b == biome)),
-    })
+        Condition::State(block, properties) => context.broken.is_some_and(|broken| {
+            matches(broken.data, broken.state, std::slice::from_ref(block), properties)
+        }),
+        Condition::Neighbor(dy, blocks, properties) => context.broken.is_some_and(|broken| {
+            let state = match dy {
+                1 => broken.above,
+                -1 => broken.below,
+                _ => broken.state,
+            };
+            matches(broken.data, state, blocks, properties)
+        }),
+        Condition::Not(term) => !holds(term, context),
+        Condition::Any(terms) => terms.iter().any(|term| holds(term, context)),
+        Condition::All(terms) => pass(terms, context),
+        Condition::Always => true,
+    }
+}
+
+/// Тот ли это блок и с теми ли свойствами.
+fn matches(data: &BlockData, state: StateId, blocks: &[String], properties: &Properties) -> bool {
+    let name = data.reg.name(state);
+    blocks.iter().any(|b| b == name)
+        && properties
+            .iter()
+            .all(|(key, value)| data.reg.property(state, key) == Some(value.as_str()))
+}
+
+/// Записи пула, чьи условия выполнены; из вариантов берется первый подошедший.
+fn expand<'t, R: Random>(
+    entry: &'t Entry,
+    context: &mut Context<R>,
+    valid: &mut Vec<&'t Entry>,
+) -> bool {
+    if !pass(&entry.conditions, context) {
+        return false;
+    }
+    if let Kind::Alternatives(children) = &entry.kind {
+        return children.iter().any(|child| expand(child, context, valid));
+    }
+    // качество записи прибавляется к весу с удачей, а она здесь нулевая
+    if entry.weight > 0 {
+        valid.push(entry);
+    }
+    true
+}
+
+/// Последовательность случайных чисел мира (`RandomSequence`).
+fn sequence(world_seed: i64, name: &str) -> XoroshiroRandom {
+    let key = Seed128::from_hash_of(name);
+    XoroshiroRandom::from_seed128(Seed128::unmixed(world_seed).xor(key.lo, key.hi).mixed())
 }
 
 impl Loot {
@@ -242,31 +411,18 @@ impl Loot {
         let Some(table) = self.tables.get(&full_id(table)) else {
             return false;
         };
+        let mut random = LegacyRandom::new(seed);
         let mut context = Context {
-            random: LegacyRandom::new(seed),
+            random: &mut random,
             biome,
+            broken: None,
         };
         let mut produced = Vec::new();
         self.run(table, &mut context, &mut Vec::new(), &mut produced);
-        // стопки больше положенной режутся на части
-        let mut drafts = Vec::new();
-        for draft in produced {
-            let max = items.max_stack(&Stack::new(draft.item, 1));
-            if draft.count < max {
-                drafts.push(draft);
-            } else {
-                let mut count = draft.count;
-                while count > 0 {
-                    let mut part = draft.clone();
-                    part.count = max.min(count);
-                    count -= part.count;
-                    drafts.push(part);
-                }
-            }
-        }
+        let mut drafts = split(items, produced);
         let mut free: Vec<usize> = (0..slots.len()).filter(|&i| slots[i].is_none()).collect();
-        shuffle(&mut free, &mut context.random);
-        split_and_shuffle(&mut drafts, free.len(), &mut context.random);
+        shuffle(&mut free, &mut random);
+        split_and_shuffle(&mut drafts, free.len(), &mut random);
         for draft in drafts {
             let Some(slot) = free.pop() else {
                 break;
@@ -276,11 +432,55 @@ impl Loot {
         true
     }
 
+    /// Что оставляет разрушенный блок: броски идут из последовательности его таблицы, общей на весь
+    /// мир.
+    pub fn break_block(&self, items: &Items, broken: &Broken, world_seed: i64) -> Vec<Stack> {
+        let Some((name, table)) = self.block_table(broken) else {
+            return Vec::new();
+        };
+        let name = table.sequence.as_deref().unwrap_or(name);
+        let mut sequences = self.sequences.lock().unwrap_or_else(PoisonError::into_inner);
+        if !sequences.contains_key(name) {
+            sequences.insert(name.to_string(), sequence(world_seed, name));
+        }
+        match sequences.get_mut(name) {
+            Some(random) => self.block_drops(items, table, broken, random),
+            None => Vec::new(),
+        }
+    }
+
+    fn block_table(&self, broken: &Broken) -> Option<(&str, &Table)> {
+        let name = self.block_tables.get(broken.data.reg.name(broken.state))?;
+        Some((name, self.tables.get(name)?))
+    }
+
+    /// `BlockBehaviour.getDrops`.
+    fn block_drops(
+        &self,
+        items: &Items,
+        table: &Table,
+        broken: &Broken,
+        random: &mut impl Random,
+    ) -> Vec<Stack> {
+        let mut context = Context {
+            random,
+            biome: None,
+            broken: Some(broken),
+        };
+        let mut produced = Vec::new();
+        self.run(table, &mut context, &mut Vec::new(), &mut produced);
+        split(items, produced)
+            .into_iter()
+            .filter(|draft| draft.count > 0)
+            .map(|draft| self.stack(draft))
+            .collect()
+    }
+
     /// `getRandomItemsRaw`: функции внешних записей копятся в `chain`, изнутри они идут первыми.
-    fn run<'t>(
+    fn run<'t, R: Random>(
         &'t self,
         table: &'t Table,
-        context: &mut Context,
+        context: &mut Context<R>,
         chain: &mut Vec<&'t [Function]>,
         out: &mut Vec<Draft>,
     ) {
@@ -289,9 +489,9 @@ impl Loot {
             if !pass(&pool.conditions, context) {
                 continue;
             }
-            let rolls = pool.rolls.int(&mut context.random);
+            let rolls = pool.rolls.int(context.random);
             // удача равна нулю, но бросок дополнительных заходов все равно происходит
-            let _ = pool.bonus_rolls.float(&mut context.random);
+            let _ = pool.bonus_rolls.float(context.random);
             chain.push(&pool.functions);
             for _ in 0..rolls {
                 self.roll(pool, context, chain, out);
@@ -301,34 +501,30 @@ impl Loot {
         chain.pop();
     }
 
-    fn roll<'t>(
+    fn roll<'t, R: Random>(
         &'t self,
         pool: &'t Pool,
-        context: &mut Context,
+        context: &mut Context<R>,
         chain: &mut Vec<&'t [Function]>,
         out: &mut Vec<Draft>,
     ) {
         let mut valid = Vec::new();
-        let mut total = 0;
         for entry in &pool.entries {
-            // качество записи прибавляется к весу с удачей, а она здесь нулевая
-            if pass(&entry.conditions, context) && entry.weight > 0 {
-                valid.push((entry, entry.weight));
-                total += entry.weight;
-            }
+            expand(entry, context, &mut valid);
         }
+        let total: i32 = valid.iter().map(|entry| entry.weight).sum();
         if total == 0 {
             return;
         }
-        let entry = if let [(only, _)] = valid[..] {
+        let entry = if let [only] = valid[..] {
             only
         } else {
             let mut index = context.random.next_int_bounded(total);
-            let found = valid.iter().find(|(_, weight)| {
-                index -= weight;
+            let found = valid.iter().find(|entry| {
+                index -= entry.weight;
                 index < 0
             });
-            let Some(&(entry, _)) = found else {
+            let Some(&entry) = found else {
                 return;
             };
             entry
@@ -346,7 +542,8 @@ impl Loot {
                 }
                 out.push(draft);
             }
-            Kind::Empty => {}
+            // варианты раскрыты при отборе
+            Kind::Empty | Kind::Alternatives(_) => {}
             Kind::Table(name) => {
                 if let Some(table) = self.tables.get(name) {
                     self.run(table, context, chain, out);
@@ -357,8 +554,9 @@ impl Loot {
         chain.pop();
     }
 
-    fn apply(&self, change: &Change, draft: &mut Draft, context: &mut Context) {
-        let random = &mut context.random;
+    fn apply<R: Random>(&self, change: &Change, draft: &mut Draft, context: &mut Context<R>) {
+        let broken = context.broken;
+        let random = &mut *context.random;
         match change {
             Change::SetCount(count, add) => {
                 let base = if *add { draft.count } else { 0 };
@@ -443,7 +641,42 @@ impl Loot {
             Change::SetOminousAmplifier(amplifier) => {
                 draft.amplifier = Some(amplifier.int(random).clamp(0, 4));
             }
-            Change::ExplorationMap => {}
+            Change::ApplyBonus(enchantment, bonus) => {
+                let level = broken.map_or(0, |b| b.level(enchantment));
+                match bonus {
+                    Bonus::Ore => {
+                        if level > 0 {
+                            let extra = random.next_int_bounded(level + 2) - 1;
+                            draft.count *= extra.max(0) + 1;
+                        }
+                    }
+                    // при нулевом уровне бросок все равно делается
+                    Bonus::Uniform(multiplier) => {
+                        draft.count += random.next_int_bounded(multiplier * level + 1);
+                    }
+                    Bonus::Binomial(extra, chance) => {
+                        let won = (0..extra + level).filter(|_| random.next_float() < *chance);
+                        draft.count += won.count() as i32;
+                    }
+                }
+            }
+            Change::Limit(min, max) => {
+                let min = min.as_ref().map(|n| n.int(random));
+                let max = max.as_ref().map(|n| n.int(random));
+                draft.count = min.map_or(draft.count, |min| draft.count.max(min));
+                draft.count = max.map_or(draft.count, |max| draft.count.min(max));
+            }
+            Change::CopyState(properties) => {
+                let Some(broken) = broken else {
+                    return;
+                };
+                for key in properties {
+                    if let Some(value) = broken.data.reg.property(broken.state, key) {
+                        draft.state.push((key.clone(), value.to_string()));
+                    }
+                }
+            }
+            Change::Nothing => {}
         }
     }
 
@@ -453,6 +686,7 @@ impl Loot {
             enchantability: None,
             instrument: None,
             amplifier: None,
+            state: Vec::new(),
         };
         usize::try_from(item)
             .ok()
@@ -463,7 +697,7 @@ impl Loot {
     /// `EnchantmentHelper.selectEnchantment`: что наложил бы стол зачарований за такую цену.
     fn select(
         &self,
-        random: &mut LegacyRandom,
+        random: &mut impl Random,
         item: i32,
         mut cost: i32,
         options: &[usize],
@@ -509,7 +743,7 @@ impl Loot {
         chosen
     }
 
-    fn weighted(&self, random: &mut LegacyRandom, list: &[(usize, i32)]) -> Option<(usize, i32)> {
+    fn weighted(&self, random: &mut impl Random, list: &[(usize, i32)]) -> Option<(usize, i32)> {
         let total: i32 = list.iter().map(|&(e, _)| self.enchantments[e].weight).sum();
         if total == 0 {
             return None;
@@ -621,6 +855,23 @@ impl Loot {
             let tag = Tag::Int(amplifier);
             add(types.amplifier, "ominous_bottle_amplifier", w, tag);
         }
+        // значения по умолчанию в отличия не попадают, а при отличии компонент пишется целиком
+        if !draft.state.iter().all(|pair| info.state.contains(pair)) {
+            let mut state = info.state.clone();
+            for (key, value) in &draft.state {
+                state.retain(|p| p.0 != *key);
+                state.push((key.clone(), value.clone()));
+            }
+            let mut w = Writer::new();
+            w.varint(state.len() as i32);
+            let mut fields = Vec::new();
+            for (key, value) in &state {
+                w.string(key);
+                w.string(value);
+                fields.push((key.clone(), Tag::String(value.clone())));
+            }
+            add(types.block_state, "block_state", w, Tag::Compound(fields));
+        }
         patch.added.sort_by_key(|c| c.0);
         Stack {
             item: draft.item,
@@ -647,7 +898,7 @@ fn instantaneous(effect: &str) -> bool {
 
 /// `LootTable.shuffleAndSplitItems`: пустое выбрасывается, крупные стопки делятся, пока есть
 /// свободные слоты, и все перемешивается.
-fn split_and_shuffle(drafts: &mut Vec<Draft>, free: usize, random: &mut LegacyRandom) {
+fn split_and_shuffle(drafts: &mut Vec<Draft>, free: usize, random: &mut impl Random) {
     let mut splittable = Vec::new();
     let mut result = Vec::new();
     for draft in drafts.drain(..) {
@@ -696,6 +947,20 @@ fn names(data: &DataDir, dir: &str, value: &Value) -> Result<Vec<String>> {
     }
 }
 
+/// Свойства из таблицы: только точные значения.
+fn properties(value: &Value) -> Result<Properties> {
+    value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(key, value)| {
+            let value = value.as_str();
+            let value = value.ok_or_else(|| format!("свойство {key} задано не строкой"))?;
+            Ok((key.clone(), value.to_string()))
+        })
+        .collect()
+}
+
 /// Текстовый компонент из таблицы как NBT.
 fn component(value: &Value) -> Tag {
     match value {
@@ -725,6 +990,10 @@ impl Parser<'_> {
         let kind = value["type"].as_str().unwrap_or("minecraft:uniform");
         match full_id(kind).as_str() {
             "minecraft:constant" => self.number(&value["value"]),
+            "minecraft:binomial" => Ok(Number::Binomial(
+                Box::new(self.number(&value["n"])?),
+                Box::new(self.number(&value["p"])?),
+            )),
             "minecraft:uniform" => Ok(Number::Uniform(
                 Box::new(self.number(&value["min"])?),
                 Box::new(self.number(&value["max"])?),
@@ -737,24 +1006,67 @@ impl Parser<'_> {
         let list = value["conditions"].as_array();
         list.into_iter()
             .flatten()
-            .map(|c| {
-                let kind = full_id(c["condition"].as_str().unwrap_or(""));
-                match kind.as_str() {
-                    "minecraft:random_chance" => {
-                        Ok(Condition::RandomChance(self.number(&c["chance"])?))
-                    }
-                    "minecraft:location_check" => {
-                        let biomes = &c["predicate"]["biomes"];
-                        Ok(Condition::Biome(names(
-                            self.data,
-                            "worldgen/biome",
-                            biomes,
-                        )?))
-                    }
-                    _ => Err(format!("неизвестное условие {kind}")),
-                }
-            })
+            .map(|c| self.condition(c))
             .collect()
+    }
+
+    fn condition(&self, c: &Value) -> Result<Condition> {
+        let kind = full_id(c["condition"].as_str().unwrap_or(""));
+        let terms = || -> Result<Vec<Condition>> {
+            let list = c["terms"].as_array().into_iter().flatten();
+            list.map(|term| self.condition(term)).collect()
+        };
+        Ok(match kind.as_str() {
+            "minecraft:random_chance" => Condition::RandomChance(self.number(&c["chance"])?),
+            "minecraft:location_check" if !c["predicate"]["block"].is_null() => {
+                if !c["offsetX"].is_null() || !c["offsetZ"].is_null() {
+                    return Err("сосед сбоку не поддерживается".into());
+                }
+                let block = &c["predicate"]["block"];
+                Condition::Neighbor(
+                    c["offsetY"].as_i64().unwrap_or(0) as i32,
+                    names(self.data, "block", &block["blocks"])?,
+                    properties(&block["state"])?,
+                )
+            }
+            "minecraft:location_check" => {
+                let biomes = &c["predicate"]["biomes"];
+                Condition::Biome(names(self.data, "worldgen/biome", biomes)?)
+            }
+            "minecraft:block_state_property" => Condition::State(
+                full_id(c["block"].as_str().unwrap_or("")),
+                properties(&c["properties"])?,
+            ),
+            "minecraft:table_bonus" => {
+                let chances = c["chances"].as_array().into_iter().flatten();
+                let chances = chances.map(|v| v.as_f64().unwrap_or(0.0) as f32).collect();
+                let enchantment = c["enchantment"].as_str().unwrap_or("");
+                Condition::TableBonus(full_id(enchantment), chances)
+            }
+            "minecraft:inverted" => Condition::Not(Box::new(self.condition(&c["term"])?)),
+            "minecraft:any_of" => Condition::Any(terms()?),
+            "minecraft:all_of" => Condition::All(terms()?),
+            "minecraft:match_tool" => {
+                let predicate = &c["predicate"];
+                let items = if predicate["items"].is_null() {
+                    Vec::new()
+                } else {
+                    let list = names(self.data, "item", &predicate["items"])?;
+                    list.iter().filter_map(|n| self.items.id(n)).collect()
+                };
+                let wanted = &predicate["predicates"]["minecraft:enchantments"];
+                let wanted = wanted.as_array().into_iter().flatten().map(|e| {
+                    let name = e["enchantments"].as_str();
+                    let name = name.ok_or("зачарование в условии задано не именем")?;
+                    let min = e["levels"]["min"].as_i64().unwrap_or(1) as i32;
+                    Ok((full_id(name), min))
+                });
+                Condition::MatchTool(items, wanted.collect::<Result<_>>()?)
+            }
+            "minecraft:entity_properties" => Condition::HasEntity,
+            "minecraft:survives_explosion" => Condition::Always,
+            _ => return Err(format!("неизвестное условие {kind}")),
+        })
     }
 
     fn enchantment_list(&self, value: &Value) -> Result<Vec<usize>> {
@@ -825,7 +1137,40 @@ impl Parser<'_> {
                     "minecraft:set_ominous_bottle_amplifier" => {
                         Change::SetOminousAmplifier(self.number(&f["amplifier"])?)
                     }
-                    "minecraft:exploration_map" => Change::ExplorationMap,
+                    "minecraft:exploration_map"
+                    | "minecraft:explosion_decay"
+                    | "minecraft:copy_components" => Change::Nothing,
+                    "minecraft:apply_bonus" => {
+                        let parameters = &f["parameters"];
+                        let formula = full_id(f["formula"].as_str().unwrap_or(""));
+                        let bonus = match formula.as_str() {
+                            "minecraft:ore_drops" => Bonus::Ore,
+                            "minecraft:uniform_bonus_count" => Bonus::Uniform(
+                                parameters["bonusMultiplier"].as_i64().unwrap_or(1) as i32,
+                            ),
+                            "minecraft:binomial_with_bonus_count" => Bonus::Binomial(
+                                parameters["extra"].as_i64().unwrap_or(0) as i32,
+                                parameters["probability"].as_f64().unwrap_or(0.0) as f32,
+                            ),
+                            other => return Err(format!("неизвестная формула {other}")),
+                        };
+                        let enchantment = f["enchantment"].as_str().unwrap_or("");
+                        Change::ApplyBonus(full_id(enchantment), bonus)
+                    }
+                    "minecraft:limit_count" => {
+                        let limit = &f["limit"];
+                        let bound = |name: &str| {
+                            (!limit[name].is_null())
+                                .then(|| self.number(&limit[name]))
+                                .transpose()
+                        };
+                        Change::Limit(bound("min")?, bound("max")?)
+                    }
+                    "minecraft:copy_state" => {
+                        let list = f["properties"].as_array().into_iter().flatten();
+                        let list = list.filter_map(|p| p.as_str().map(str::to_string));
+                        Change::CopyState(list.collect())
+                    }
                     _ => return Err(format!("неизвестная функция {kind}")),
                 };
                 Ok(Function {
@@ -844,7 +1189,12 @@ impl Parser<'_> {
                 let item = self.items.id(&name);
                 Kind::Item(item.ok_or_else(|| format!("нет предмета {name}"))?)
             }
-            "minecraft:empty" => Kind::Empty,
+            // черепки горшка из блока-сущности
+            "minecraft:empty" | "minecraft:dynamic" => Kind::Empty,
+            "minecraft:alternatives" => {
+                let children = value["children"].as_array().into_iter().flatten();
+                Kind::Alternatives(children.map(|c| self.entry(c)).collect::<Result<_>>()?)
+            }
             "minecraft:loot_table" => match &value["value"] {
                 Value::String(name) => Kind::Table(full_id(name)),
                 inline => Kind::Inline(Box::new(self.table(inline)?)),
@@ -879,6 +1229,7 @@ impl Parser<'_> {
         Ok(Table {
             pools,
             functions: self.functions(value)?,
+            sequence: value["random_sequence"].as_str().map(full_id),
         })
     }
 }
@@ -966,10 +1317,17 @@ impl Loot {
                     enchantability: number(&c["minecraft:enchantable"]["value"]),
                     instrument: c["minecraft:instrument"].as_str().map(full_id),
                     amplifier: number(&c["minecraft:ominous_bottle_amplifier"]),
+                    state: properties(&c["minecraft:block_state"])?,
                 })
             })
             .collect::<Result<_>>()?;
         let component = |name: &str| registries.id("data_component_type", name);
+        let block_tables = data
+            .derived("loot_tables")?
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .map(|(block, table)| (block.to_string(), table.to_string()))
+            .collect();
         let item = |name: &str| {
             let id = items.id(name);
             id.ok_or_else(|| format!("нет предмета {name}"))
@@ -1005,7 +1363,10 @@ impl Loot {
                 item_name: component("minecraft:item_name")?,
                 custom_name: component("minecraft:custom_name")?,
                 amplifier: component("minecraft:ominous_bottle_amplifier")?,
+                block_state: component("minecraft:block_state")?,
             },
+            block_tables,
+            sequences: Mutex::default(),
             potions: ids("potion"),
             effects: ids("mob_effect"),
             instruments: ids("instrument"),
@@ -1075,6 +1436,12 @@ mod tests {
                 read(&mut r, n * 2);
             } else if kind == types.potion_contents {
                 read(&mut r, 5);
+            } else if kind == types.block_state {
+                let n = r.varint().unwrap();
+                let pairs: Vec<Tag> = (0..n * 2)
+                    .map(|_| Tag::String(r.string(64).unwrap().to_string()))
+                    .collect();
+                tag = Some(Tag::List(pairs));
             } else if kind == types.item_name || kind == types.custom_name {
                 let rest = r.take(r.remaining()).unwrap();
                 let parsed = parse_network(rest);
@@ -1173,6 +1540,109 @@ mod tests {
             "{} из {cases} расхождений:\n{}",
             failures.len(),
             failures[..failures.len().min(3)].join("\n")
+        );
+    }
+
+    /// Чем ломали в эталоне: `-` мир, `hand` пустая рука, иначе `предмет;зачарование=уровень`.
+    fn held(items: &Items, spec: &str) -> Option<Held> {
+        if spec == "-" {
+            return None;
+        }
+        let mut parts = spec.split(';');
+        let item = parts.next().filter(|&name| name != "hand");
+        let item = item.map(|name| items.id(&format!("minecraft:{name}")).unwrap());
+        let enchantments = parts
+            .map(|p| {
+                let (name, level) = p.split_once('=').unwrap();
+                (format!("minecraft:{name}"), level.parse().unwrap())
+            })
+            .collect();
+        Some(Held { item, enchantments })
+    }
+
+    #[test]
+    fn block_loot_matches_vanilla() {
+        let Some(data) = DataDir::vanilla() else {
+            eprintln!("reference/vanilla-data не найден, тест пропущен");
+            return;
+        };
+        let registries = Registries::load(&data).unwrap();
+        let items = Items::load(&data, &registries).unwrap();
+        let loot = Loot::load(&data, &registries, &items).unwrap();
+        let blocks = BlockData::load(&data).unwrap();
+        let golden = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/golden/block_loot.txt"
+        ))
+        .unwrap();
+
+        let mut failures = Vec::new();
+        let (mut cases, mut sequences) = (0, 0);
+        for line in golden.lines() {
+            let mut parts = line.split(' ');
+            let first = parts.next().unwrap();
+            if first == "sequence" {
+                let seed: i64 = parts.next().unwrap().parse().unwrap();
+                let mut random = sequence(seed, parts.next().unwrap());
+                for expected in parts {
+                    assert_eq!(random.next_int(), expected.parse::<i32>().unwrap(), "{line}");
+                }
+                sequences += 1;
+                continue;
+            }
+            let state: StateId = first.parse().unwrap();
+            let seed: i64 = parts.next().unwrap().parse().unwrap();
+            let mut random = XoroshiroRandom::new(seed);
+            let above = parts.next().unwrap().parse().unwrap();
+            let below = parts.next().unwrap().parse().unwrap();
+            let held = held(&items, parts.next().unwrap());
+            let broken = Broken {
+                data: &blocks,
+                state,
+                above,
+                below,
+                by: held.as_ref(),
+            };
+            let stacks = loot.block_table(&broken).map_or_else(Vec::new, |(_, table)| {
+                loot.block_drops(&items, table, &broken, &mut random)
+            });
+            cases += 1;
+
+            let expected: Vec<_> = parts
+                .map(|p| {
+                    let f: Vec<&str> = p.split(':').collect();
+                    let count: i32 = f[2].parse().unwrap();
+                    let wire = components(&loot, &unhex(f[3]));
+                    (format!("{}:{}", f[0], f[1]), count, wire)
+                })
+                .collect();
+            let actual: Vec<_> = stacks
+                .iter()
+                .map(|s| {
+                    let mut wire = Writer::new();
+                    wire.varint(s.components.added.len() as i32);
+                    wire.varint(s.components.removed.len() as i32);
+                    for (kind, value) in &s.components.added {
+                        wire.varint(*kind);
+                        wire.bytes(value);
+                    }
+                    let wire = components(&loot, &wire.into_vec());
+                    (items.name(s.item).to_string(), s.count, wire)
+                })
+                .collect();
+            if actual != expected {
+                let name = blocks.reg.name(state);
+                failures.push(format!(
+                    "{name} {state} seed {seed} выше {above} ниже {below}\n  ваниль {expected:?}\n  у нас {actual:?}"
+                ));
+            }
+        }
+        assert!(cases > 7000 && sequences > 5, "мало случаев: {cases}, {sequences}");
+        assert!(
+            failures.is_empty(),
+            "{} из {cases} расхождений:\n{}",
+            failures.len(),
+            failures[..failures.len().min(12)].join("\n")
         );
     }
 }

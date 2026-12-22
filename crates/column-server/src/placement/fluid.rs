@@ -351,9 +351,13 @@ impl<V: BlockView, R: Random> Flow<'_, V, R> {
             self.place_liquid(pos, state, new);
             return;
         }
-        // `beforeDestroyingBlock`: вода роняет вещи (их еще нет), лава шипит
-        if self.lava && !self.data.is_air_state(state) {
-            self.view.level_event(pos, FIZZ, 0);
+        // `beforeDestroyingBlock`: вода оставляет добычу, лава шипит
+        if !self.data.is_air_state(state) {
+            if self.lava {
+                self.view.level_event(pos, FIZZ, 0);
+            } else {
+                self.view.drop_resources(pos, state);
+            }
         }
         let block = new.map_or(self.data.air, |f| f.block(self.data));
         replace(self.data, self.view, pos, block, self.random);
@@ -576,6 +580,7 @@ fn drain(
             if !survives(data, view, state, pos) {
                 let left = at(view, pos);
                 crumble(data, view, pos, left);
+                view.drop_resources(pos, left);
                 writes.put(data, view, pos, emptied(data, left), true, random);
             }
             true
@@ -586,6 +591,9 @@ fn drain(
         | "minecraft:kelp_plant"
         | "minecraft:seagrass"
         | "minecraft:tall_seagrass" => {
+            if data.reg.name(state) != "minecraft:water" {
+                view.drop_resources(pos, state);
+            }
             writes.put(data, view, pos, data.air, true, random);
             true
         }

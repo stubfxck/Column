@@ -43,12 +43,16 @@ impl Seed128 {
 
     /// Повышение 64-битного зерна до 128 бит с перемешиванием.
     pub fn upgrade(seed: i64) -> Self {
+        Self::unmixed(seed).mixed()
+    }
+
+    /// То же до перемешивания.
+    pub fn unmixed(seed: i64) -> Self {
         let lo = seed ^ SILVER_RATIO_64;
         Self {
             lo,
             hi: lo.wrapping_add(GOLDEN_RATIO_64),
         }
-        .mixed()
     }
 
     /// Зерно из MD5 от UTF-8 строки (две половины big-endian).

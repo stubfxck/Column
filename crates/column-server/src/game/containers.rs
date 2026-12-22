@@ -39,7 +39,7 @@ pub(super) enum Storage {
 }
 
 impl Storage {
-    fn of(kind: &str) -> Option<Self> {
+    pub(super) fn of(kind: &str) -> Option<Self> {
         Some(match kind {
             "chest" | "trapped_chest" | "copper_chest" | "weathering_copper_chest" => Self::Chest,
             "barrel" => Self::Barrel,
@@ -53,7 +53,7 @@ impl Storage {
     }
 
     /// Слотов в одном блоке.
-    fn size(self) -> usize {
+    pub(super) fn size(self) -> usize {
         match self {
             Self::Chest | Self::Barrel | Self::ShulkerBox | Self::EnderChest => 27,
             Self::Dispenser | Self::Dropper => 9,
@@ -123,6 +123,37 @@ fn send_changes(window: &mut Window, player: &Player, items: &[Option<Stack>]) {
     }
 }
 
+/// `Inventory.add`: сначала в неполные стопки, потом в пустые ячейки. Возвращает, сколько не влезло.
+pub(super) fn add_to_inventory(table: &Items, player: &mut Player, stack: &Stack) -> i32 {
+    let order = std::iter::once(HOTBAR + player.held)
+        .chain([OFFHAND])
+        .chain(HOTBAR..HOTBAR + 9)
+        .chain(MAIN..HOTBAR);
+    let limit = table.max_stack(stack).min(99);
+    let mut left = stack.count;
+    for slot in order.clone() {
+        if let Some(held) = player.inventory[slot].as_mut()
+            && held.same(stack)
+            && held.count < limit
+        {
+            let moved = left.min(limit - held.count);
+            held.count += moved;
+            left -= moved;
+        }
+    }
+    for slot in order.skip(2) {
+        if left > 0 && player.inventory[slot].is_none() {
+            let moved = left.min(limit);
+            player.inventory[slot] = Some(Stack {
+                count: moved,
+                ..stack.clone()
+            });
+            left -= moved;
+        }
+    }
+    left
+}
+
 /// Отсылает окно целиком.
 fn send_all(window: &mut Window, player: &Player, items: &[Option<Stack>]) {
     let slots: Vec<Option<Stack>> = items
@@ -144,7 +175,7 @@ fn send_all(window: &mut Window, player: &Player, items: &[Option<Stack>]) {
 }
 
 /// Слоты одного блока из списка `Items` его данных.
-fn read_items(table: &Items, nbt: Option<&Tag>, size: usize) -> Vec<Option<Stack>> {
+pub(super) fn read_items(table: &Items, nbt: Option<&Tag>, size: usize) -> Vec<Option<Stack>> {
     let mut items = vec![None; size];
     if let Some(Tag::List(list)) = nbt.and_then(|n| n.get("Items")) {
         for (slot, stack) in list.iter().filter_map(|t| table.read(t)) {
@@ -556,39 +587,29 @@ impl Game<'_> {
         self.finish_closing(service);
     }
 
-    /// `Inventory.placeItemBackInInventory`: что не влезло, пропадает.
+    /// `Inventory.placeItemBackInInventory`: что не влезло, падает перед игроком.
     fn give(&mut self, id: u64, stack: Stack) {
-        let table = &self.shared.item_table;
-        let max = |s: &Stack| table.max_stack(s);
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
-        let order = std::iter::once(HOTBAR + player.held)
-            .chain([OFFHAND])
-            .chain(HOTBAR..HOTBAR + 9)
-            .chain(MAIN..HOTBAR);
-        let mut left = stack.count;
-        let limit = max(&stack).min(99);
-        for slot in order.clone() {
-            if let Some(held) = player.inventory[slot].as_mut()
-                && held.same(&stack)
-                && held.count < limit
-            {
-                let moved = left.min(limit - held.count);
-                held.count += moved;
-                left -= moved;
-            }
+        let left = add_to_inventory(&self.shared.item_table, player, &stack);
+        self.send_inventory(id);
+        if left > 0 {
+            self.throw(
+                id,
+                Stack {
+                    count: left,
+                    ..stack
+                },
+            );
         }
-        for slot in order.skip(2) {
-            if left > 0 && player.inventory[slot].is_none() {
-                let moved = left.min(limit);
-                player.inventory[slot] = Some(Stack {
-                    count: moved,
-                    ..stack.clone()
-                });
-                left -= moved;
-            }
-        }
+    }
+
+    /// Весь инвентарь игрока заново.
+    pub(super) fn send_inventory(&self, id: u64) {
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
         let wire: Vec<_> = player
             .inventory
             .iter()
@@ -641,7 +662,7 @@ impl Game<'_> {
         };
         let mut slots = std::mem::take(&mut items);
         slots.extend_from_slice(&player.inventory[MAIN..MAIN + PLAYER_SLOTS]);
-        Menu {
+        let mut menu = Menu {
             slots: &mut slots,
             container,
             offhand: &mut player.inventory[OFFHAND],
@@ -650,10 +671,10 @@ impl Game<'_> {
             selected: player.held,
             max_stack: &max_stack,
             accepts: &accepts,
-            // предметы в мире пока не появляются, выброшенное пропадает
             dropped: Vec::new(),
-        }
-        .click(i32::from(click.slot), i32::from(click.button), input, true);
+        };
+        menu.click(i32::from(click.slot), i32::from(click.button), input, true);
+        let dropped = std::mem::take(&mut menu.dropped);
         player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(&slots[container..]);
         slots.truncate(container);
 
@@ -682,6 +703,9 @@ impl Game<'_> {
             player.ender = slots.clone();
         } else if slots != before {
             self.store_contents(storage, &blocks, &slots, service);
+        }
+        for stack in dropped {
+            self.throw(id, stack);
         }
         self.refresh_windows(&blocks);
     }

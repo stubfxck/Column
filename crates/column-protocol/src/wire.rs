@@ -100,6 +100,34 @@ impl Writer {
         self.byte_array(v.as_bytes());
     }
 
+    /// `LpVec3`: три числа по 15 бит с общим множителем, нулевой вектор занимает один байт.
+    pub fn lp_vec3(&mut self, v: [f64; 3]) {
+        const LIMIT: f64 = 1.717_986_918_3e10;
+        let v = v.map(|c| {
+            if c.is_nan() {
+                0.0
+            } else {
+                c.clamp(-LIMIT, LIMIT)
+            }
+        });
+        let length = v.iter().fold(0.0f64, |m, c| m.max(c.abs()));
+        if length < 3.051_944_088_384_301e-5 {
+            self.u8(0);
+            return;
+        }
+        let scale = length.ceil() as i64;
+        let partial = scale & 3 != scale;
+        let markers = if partial { scale & 3 | 4 } else { scale };
+        let pack = |c: f64| ((c / scale as f64 * 0.5 + 0.5) * 32766.0).round() as i64;
+        let bits = markers | pack(v[0]) << 3 | pack(v[1]) << 18 | pack(v[2]) << 33;
+        self.u8(bits as u8);
+        self.u8((bits >> 8) as u8);
+        self.i32((bits >> 16) as i32);
+        if partial {
+            self.varint((scale >> 2) as i32);
+        }
+    }
+
     pub fn uuid(&mut self, v: u128) {
         self.bytes(&v.to_be_bytes());
     }
@@ -255,6 +283,26 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Байты сняты с `LpVec3.write` ванили 26.2.
+    #[test]
+    fn lp_vec3_matches_vanilla() {
+        let cases: [([f64; 3], &str); 7] = [
+            ([0.0, 0.0, 0.0], "00"),
+            ([1e-6, -1e-6, 0.0], "00"),
+            ([0.1, -0.04, 0.25], "29339ffef5c2"),
+            ([-1.0, 0.2, 1.0], "0100fffd3330"),
+            ([3.5, -7.25, 0.001], "fcdf8002180202"),
+            ([0.0, 100.5, -3.0], "fdff7c31feb519"),
+            ([1_234_567.0, -0.5, 9.0], "f7ff7ffeffffa1eb12"),
+        ];
+        for (value, expected) in cases {
+            let mut w = Writer::new();
+            w.lp_vec3(value);
+            let got: String = w.into_vec().iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(got, expected, "{value:?}");
+        }
+    }
 
     #[test]
     fn varint_round_trip() {

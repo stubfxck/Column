@@ -201,6 +201,7 @@ fn pairing(player: &Player, kind: i32) -> Vec<Vec<u8>> {
             uuid: player.uuid,
             kind,
             position: sent.position,
+            velocity: [0.0; 3],
             pitch: sent.pitch,
             yaw: sent.yaw,
             head_yaw: sent.yaw,

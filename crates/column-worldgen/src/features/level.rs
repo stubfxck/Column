@@ -694,6 +694,9 @@ pub trait BlockView {
     }
     /// `levelEvent`: звук и частицы у клетки. Вне сервера их некому показывать.
     fn level_event(&mut self, _pos: (i32, i32, i32), _event: i32, _data: i32) {}
+    /// `Block.dropResources`: блок разрушен миром, а не игроком, и должен оставить добычу. Вызывать,
+    /// пока соседи блока еще на месте: от них зависит, что выпадет.
+    fn drop_resources(&mut self, _pos: (i32, i32, i32), _state: StateId) {}
     /// Время суток по часам мира; по нему меняются скрипучие сердца.
     fn day_time(&self) -> i64 {
         0

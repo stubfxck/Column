@@ -105,6 +105,13 @@ fn in_reach(player: &Player, pos: Pos) -> bool {
 
 impl Game<'_> {
     pub(super) fn dig(&mut self, id: u64, action: PlayerAction, service: &ChunkService) {
+        // клавиши выброса и смены рук приходят тем же пакетом, клиент сделал это сам
+        match action.action {
+            3 => return self.throw_held(id, true),
+            4 => return self.throw_held(id, false),
+            6 => return self.swap_hands(id),
+            _ => {}
+        }
         let pos = action.position;
         let Some(player) = self.players.get(&id) else {
             return;
@@ -529,6 +536,8 @@ impl Game<'_> {
             let packet = play::light_update(pos.0, pos.1, &part);
             self.send_to_viewers(pos, &packet, None);
         }
+        self.spill(edited.spilled);
+        self.drop_loot(edited.destroyed);
     }
 
     /// Событие на весь сервер (`ServerLevel.globalLevelEvent`): в своем измерении звук приходит

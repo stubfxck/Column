@@ -8,7 +8,7 @@ use column_worldgen::fluid::Fluid;
 use column_worldgen::random::Random;
 
 use super::update::{replace, survives, touches_water};
-use super::{DOWN, Pos, at, destroy, fall_delay, get, kind, offset, set, tagged};
+use super::{DOWN, Pos, at, fall_delay, get, kind, offset, remove, set, tagged};
 
 /// Половина ширины и высота коробки (`EntityType.FALLING_BLOCK`, размеры там во `float`).
 const HALF: f64 = (0.98f32 / 2.0) as f64;
@@ -37,6 +37,8 @@ pub struct Falling {
     stuck: Option<f64>,
     /// Подозрительный песок и разбившаяся в полете наковальня на место не встают.
     breaks: bool,
+    /// Разбился или пропал так, что остается предметом.
+    pub drops: bool,
     /// Горит после лавы или огня: тогда топит рыхлый снег, через который летит.
     burning: bool,
 }
@@ -94,6 +96,7 @@ impl Falling {
             fall_distance: 0.0,
             stuck: None,
             breaks: kind(data, state) == "brushable",
+            drops: false,
             burning: false,
         }
     }
@@ -146,7 +149,9 @@ impl Falling {
         self.speed *= DRAG;
         let vert = view.dimension().vert;
         let outside = pos.1 <= vert.min_y || pos.1 >= vert.min_y + vert.height;
-        self.time > 100 && outside || self.time > 600
+        let lost = self.time > 100 && outside || self.time > 600;
+        self.drops = lost && !self.breaks;
+        lost
     }
 
     /// Движение с учетом коробок блоков (`Entity.move`). `true`, если уперся снизу.
@@ -401,7 +406,7 @@ impl Falling {
             self.burning |= step.ignite;
             for cell in step.snow {
                 if self.burning
-                    && let Some(old) = destroy(data, view, cell, random)
+                    && let Some(old) = remove(data, view, cell, false, random)
                 {
                     view.level_event(cell, BLOCK_BROKEN, i32::from(old));
                 }
@@ -498,7 +503,8 @@ impl Falling {
     }
 
     /// `onBrokenAfterFall`.
-    fn broken(&self, data: &BlockData, view: &mut impl BlockView, pos: Pos) {
+    fn broken(&mut self, data: &BlockData, view: &mut impl BlockView, pos: Pos) {
+        self.drops = !self.breaks;
         match kind(data, self.state) {
             "anvil" => view.level_event(pos, ANVIL_BROKEN, 0),
             "brushable" => {

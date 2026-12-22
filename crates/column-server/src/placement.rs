@@ -526,11 +526,22 @@ fn set_placed_by(
 }
 
 /// `Level.destroyBlock`: убирает блок, оставляя его жидкость, и обновляет соседей; возвращает
-/// прежнее состояние.
+/// прежнее состояние. Разрушенный блок оставляет добычу.
 pub fn destroy(
     data: &BlockData,
     view: &mut impl BlockView,
     pos: Pos,
+    random: &mut impl Random,
+) -> Option<StateId> {
+    remove(data, view, pos, true, random)
+}
+
+/// То же, когда добыча не выпадает: блок ломает игрок в творческом.
+pub(crate) fn remove(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    drops: bool,
     random: &mut impl Random,
 ) -> Option<StateId> {
     let state = at(view, pos);
@@ -538,6 +549,9 @@ pub fn destroy(
     if data.is_air_state(state) || left == state || !set_block(data, view, pos, left, true, random)
     {
         return None;
+    }
+    if drops {
+        view.drop_resources(pos, state);
     }
     notify(data, view, pos, random);
     update_around(data, view, pos, random);
@@ -562,7 +576,7 @@ pub fn dig(
         broken.push((other, theirs));
     }
     // вторая половина могла уже разрушить и этот блок, но о нем все равно сообщают
-    if destroy(data, view, pos, random).is_some() || !broken.is_empty() {
+    if remove(data, view, pos, false, random).is_some() || !broken.is_empty() {
         broken.push((pos, state));
     }
     broken

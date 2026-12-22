@@ -614,6 +614,8 @@ pub struct EditView<'d> {
     fluids: &'d mut Ticks,
     day_time: i64,
     events: Vec<LevelEvent>,
+    spilled: Vec<Spilled>,
+    destroyed: Vec<Destroyed>,
     /// Где стоят игроки, если огню разрешено расходиться только рядом с ними.
     players: Option<Vec<[f64; 3]>>,
     /// Уровни дождя и грозы.
@@ -744,6 +746,17 @@ impl BlockView for EditView<'_> {
         self.events.push((pos, event, data));
     }
 
+    fn drop_resources(&mut self, pos: (i32, i32, i32), state: StateId) {
+        let (x, y, z) = pos;
+        let (above, below) = (self.get(x, y + 1, z), self.get(x, y - 1, z));
+        self.destroyed.push(Destroyed {
+            pos,
+            state,
+            above,
+            below,
+        });
+    }
+
     fn set(&mut self, x: i32, y: i32, z: i32, state: StateId) -> bool {
         let (lx, lz) = (x - self.center.0 * 16, z - self.center.1 * 16);
         if !(-1..=16).contains(&lx) || !(-1..=16).contains(&lz) || !self.inside(y) {
@@ -753,7 +766,22 @@ impl BlockView for EditView<'_> {
         if self.get(x, y, z) == state {
             return true;
         }
+        let at = (x, y, z);
+        let nbt = self.chunks[i].block_entity_nbt.get(&at).cloned();
+        let loot = self.chunks[i].loot.get(&at).cloned();
         let old = Arc::make_mut(&mut self.chunks[i]).replace(self.data, self.min_y, x, y, z, state);
+        let chunk = &self.chunks[i];
+        let kept = chunk.block_entity_nbt.contains_key(&at) || chunk.loot.contains_key(&at);
+        if (nbt.is_some() || loot.is_some()) && !kept {
+            let biome = self.block_biome(x, y, z).to_string();
+            self.spilled.push(Spilled {
+                pos: at,
+                old,
+                nbt,
+                loot,
+                biome,
+            });
+        }
         if !self.changes.iter().any(|(p, _)| *p == (x, y, z)) {
             self.changes.push(((x, y, z), old));
         }
@@ -796,6 +824,24 @@ pub struct RandomCells {
     pub cells: Vec<TickPos>,
 }
 
+/// Убранный правкой блок-сущность: что в нем лежало.
+pub struct Spilled {
+    pub pos: (i32, i32, i32),
+    pub old: StateId,
+    pub nbt: Option<Arc<Tag>>,
+    /// Таблица добычи и зерно, если хранилище еще не открывали.
+    pub loot: Option<(String, i64)>,
+    pub biome: String,
+}
+
+/// Разрушенный миром блок и соседи сверху и снизу в этот миг.
+pub struct Destroyed {
+    pub pos: (i32, i32, i32),
+    pub state: StateId,
+    pub above: StateId,
+    pub below: StateId,
+}
+
 #[derive(Default)]
 pub struct Edited {
     /// Новые снимки чанков, где изменились блоки или свет.
@@ -806,6 +852,10 @@ pub struct Edited {
     pub blocks: Vec<((i32, i32, i32), StateId)>,
     /// Звуки и частицы по порядку.
     pub events: Vec<LevelEvent>,
+    /// Убранные блоки-сущности по порядку.
+    pub spilled: Vec<Spilled>,
+    /// Блоки, оставляющие добычу, по порядку.
+    pub destroyed: Vec<Destroyed>,
 }
 
 /// Готовы ли все чанки 3x3 вокруг `center`.
@@ -988,15 +1038,21 @@ impl ChunkService<'_> {
             fluids,
             day_time,
             events: Vec::new(),
+            spilled: Vec::new(),
+            destroyed: Vec::new(),
             players: None,
             weather,
             zoom_seed: self.zoom_seed,
         };
         let result = f(&mut view);
         let events = std::mem::take(&mut view.events);
+        let spilled = std::mem::take(&mut view.spilled);
+        let destroyed = std::mem::take(&mut view.destroyed);
         if view.changes.is_empty() {
             let mut edited = Edited {
                 events,
+                spilled,
+                destroyed,
                 ..Edited::default()
             };
             // блоки те же, но могли сняться пометки или смениться данные блоков-сущностей
@@ -1034,6 +1090,8 @@ impl ChunkService<'_> {
                 .map(|&((x, y, z), _)| ((x, y, z), view.get(x, y, z)))
                 .collect(),
             events,
+            spilled,
+            destroyed,
             ..Edited::default()
         };
         let chunks = view.chunks;

@@ -141,10 +141,12 @@ pub fn random_tick(
         }
         "snow_layer" => {
             if tick.view.light(pos.0, pos.1, pos.2).1 > 11 {
+                tick.view.drop_resources(pos, state);
                 tick.put(pos, data.air);
             }
         }
         "tinted_particle_leaves" | "untinted_particle_leaves" | "mangrove_leaves" => {
+            tick.view.drop_resources(pos, state);
             tick.put(pos, emptied(data, state));
         }
         "vine" => tick.vine(state, pos),

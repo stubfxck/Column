@@ -112,6 +112,7 @@ struct Shared {
     /// Номер типа сущности игрока.
     player_type: i32,
     falling_type: i32,
+    item_type: i32,
     /// Имена и стопки предметов.
     item_table: Items,
     loot: Loot,
@@ -238,6 +239,7 @@ impl Server {
         let language = Language::load(&world.data);
         let player_type = registries.id("entity_type", "minecraft:player")?;
         let falling_type = registries.id("entity_type", "minecraft:falling_block")?;
+        let item_type = registries.id("entity_type", "minecraft:item")?;
         let item_table = Items::load(&world.data, &registries)?;
         let loot = Loot::load(&world.data, &registries, &item_table)?;
         let fail = |e: std::io::Error| format!("{}: {e}", config.address);
@@ -262,6 +264,7 @@ impl Server {
                 language,
                 player_type,
                 falling_type,
+                item_type,
                 item_table,
                 loot,
                 online: AtomicUsize::new(0),

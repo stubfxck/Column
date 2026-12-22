@@ -287,6 +287,12 @@ struct World {
     block_events: Vec<((i32, i32, i32), u8, u8)>,
     /// Номера услышанных звуков.
     sounds: Vec<i32>,
+    /// Предметы на земле: номер сущности и стопка.
+    items: BTreeMap<i32, (i32, i32)>,
+    /// Подобранные предметы: номер сущности и сколько взято.
+    taken: Vec<(i32, i32)>,
+    /// Свой инвентарь из последнего полного обновления.
+    inventory: Vec<Option<(i32, i32)>>,
 }
 
 /// Читает пакеты игры, отвечая на них как клиент, пока `done` не станет истинным.
@@ -404,8 +410,15 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 r.uuid().unwrap();
                 r.varint().unwrap();
                 let position = [r.f64().unwrap(), r.f64().unwrap(), r.f64().unwrap()];
-                // скорость нулевая и занимает один байт, дальше три угла и поле данных
-                assert_eq!(r.u8().unwrap(), 0);
+                // скорость (`LpVec3`): ноль занимает один байт, дальше три угла и поле данных
+                let low = r.u8().unwrap();
+                if low != 0 {
+                    r.u8().unwrap();
+                    r.i32().unwrap();
+                    if low & 4 != 0 {
+                        r.varint().unwrap();
+                    }
+                }
                 for _ in 0..3 {
                     r.u8().unwrap();
                 }
@@ -439,6 +452,11 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                     }
                     let value = match r.varint().unwrap() {
                         0 => i32::from(r.u8().unwrap()),
+                        7 => {
+                            let stack = read_stack(&mut r).expect("пустой предмет на земле");
+                            world.items.insert(id, stack);
+                            stack.1
+                        }
                         10 => {
                             let start = unpack_position(r.i64().unwrap());
                             let thrown = world.falling.iter_mut().find(|t| t.0 == id);
@@ -458,11 +476,16 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
             }
             cb::CONTAINER_SET_CONTENT => {
                 // окно 0 это свой инвентарь
-                if r.varint().unwrap() != 0 {
-                    world.window_state = r.varint().unwrap();
-                    world.window = (0..r.varint().unwrap())
-                        .map(|_| read_stack(&mut r))
-                        .collect();
+                let own = r.varint().unwrap() == 0;
+                let state = r.varint().unwrap();
+                let slots = (0..r.varint().unwrap())
+                    .map(|_| read_stack(&mut r))
+                    .collect();
+                if own {
+                    world.inventory = slots;
+                } else {
+                    world.window_state = state;
+                    world.window = slots;
                     world.cursor = read_stack(&mut r);
                 }
             }
@@ -514,8 +537,14 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                         "убрана неизвестная сущность {id}"
                     );
                     world.data.retain(|&(entity, _), _| entity != id);
+                    world.items.remove(&id);
                     world.gear.retain(|&(entity, _), _| entity != id);
                 }
+            }
+            cb::TAKE_ITEM_ENTITY => {
+                let item = r.varint().unwrap();
+                r.varint().unwrap();
+                world.taken.push((item, r.varint().unwrap()));
             }
             cb::DISCONNECT => panic!("сервер отключил"),
             _ => {}
@@ -590,6 +619,9 @@ fn new_world() -> World {
         closed: Vec::new(),
         block_events: Vec::new(),
         sounds: Vec::new(),
+        items: BTreeMap::new(),
+        taken: Vec::new(),
+        inventory: Vec::new(),
     }
 }
 
@@ -1984,4 +2016,179 @@ fn every_biome(data_dir: &str) -> Vec<&'static str> {
             &*name.trim_end_matches(".json").to_string().leak()
         })
         .collect()
+}
+
+/// Выброс из руки: вся стопка или одна вещь.
+fn throw(bot: &mut Bot, all: bool) {
+    let mut w = Writer::packet(ids::play_sb::PLAYER_ACTION);
+    w.varint(if all { 3 } else { 4 });
+    w.position(0, 0, 0);
+    w.u8(0);
+    w.varint(0);
+    bot.send(w);
+}
+
+#[test]
+fn thrown_and_spilled_items_lie_on_the_ground_until_picked_up() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        seed: Some(12345),
+        view_distance: VIEW,
+        simulation_distance: 2,
+        random_tick_speed: 0,
+        ..Config::default()
+    })
+    .unwrap();
+    let address = server.address();
+    let stopper = server.stopper();
+    let console = server.console();
+    let running = std::thread::spawn(move || server.run());
+
+    let mut bot = Bot::join(address, "Thrower");
+    bot.expect(ids::play_cb::LOGIN);
+    let mut world = new_world();
+    play_until(&mut bot, &mut world, |w| {
+        w.loaded.len() == visible((0, 0)).len()
+    });
+    assert!(console.run("op Thrower"));
+    answer(&mut bot, &mut world, "chat.type.admin");
+    let stone = ids_from_reports(data_dir).stone_item;
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    // ровный пол и пустота над ним
+    let floor = format!(
+        "fill {} {} {} {} {} {} stone",
+        x - 3,
+        y - 1,
+        z - 3,
+        x + 3,
+        y - 1,
+        z + 3
+    );
+    done(&mut bot, &mut world, &floor, "commands.fill.success");
+    let air = format!(
+        "fill {} {y} {} {} {} {} air",
+        x - 3,
+        z - 3,
+        x + 3,
+        y + 3,
+        z + 3
+    );
+    command(&mut bot, &air);
+    move_to(
+        &mut bot,
+        [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
+    );
+    // взгляд в пол: выброшенное падает под ноги
+    let mut w = Writer::packet(ids::play_sb::MOVE_PLAYER_ROT);
+    w.f32(0.0);
+    w.f32(90.0);
+    w.u8(0);
+    bot.send(w);
+
+    // две вещи по одной сливаются в стопку и через две секунды возвращаются в руку
+    let mut pile = Writer::packet(ids::play_sb::SET_CREATIVE_MODE_SLOT);
+    pile.i16(36);
+    pile.varint(2);
+    pile.varint(stone);
+    pile.varint(0);
+    pile.varint(0);
+    bot.send(pile);
+    let thrown = Instant::now();
+    throw(&mut bot, false);
+    throw(&mut bot, false);
+    play_until(&mut bot, &mut world, |w| {
+        w.items.len() == 1 && w.items.values().all(|&s| s == (stone, 2))
+    });
+    play_until(&mut bot, &mut world, |w| !w.taken.is_empty());
+    assert!(
+        thrown.elapsed() >= Duration::from_millis(1800),
+        "подобрано сразу"
+    );
+    assert_eq!(world.taken[0].1, 2);
+    play_until(&mut bot, &mut world, |w| {
+        w.items.is_empty() && w.inventory.get(36) == Some(&Some((stone, 2)))
+    });
+
+    // содержимое сломанного сундука высыпается
+    let chest = (x + 2, y, z);
+    let place = format!("setblock {} {y} {z} chest", x + 2);
+    done(&mut bot, &mut world, &place, "commands.setblock.success");
+    click_top(&mut bot, chest, 1);
+    play_until(&mut bot, &mut world, |w| w.window.len() == 63);
+    click_slot(&mut bot, &world, 54, 0, 1);
+    play_until(&mut bot, &mut world, |w| w.window[0] == Some((stone, 2)));
+    close_screen(&mut bot, &mut world);
+    dig(&mut bot, chest, 2);
+    play_until(&mut bot, &mut world, |w| {
+        w.items.values().any(|&s| s == (stone, 2))
+    });
+    let spilled = *world.items.keys().next().unwrap();
+    let at = world.entities[&spilled];
+    assert!((at[0] - f64::from(x + 2) - 0.5).abs() < 2.0, "{at:?}");
+
+    // стопка из окна, выброшенная щелчком мимо него, тоже падает в мир
+    let place = format!("setblock {} {y} {z} chest", x - 2);
+    done(&mut bot, &mut world, &place, "commands.setblock.success");
+    let mut pile = Writer::packet(ids::play_sb::SET_CREATIVE_MODE_SLOT);
+    pile.i16(36);
+    pile.varint(3);
+    pile.varint(stone);
+    pile.varint(0);
+    pile.varint(0);
+    bot.send(pile);
+    click_top(&mut bot, (x - 2, y, z), 3);
+    play_until(&mut bot, &mut world, |w| {
+        w.window.len() == 63 && w.window[54] == Some((stone, 3))
+    });
+    click_slot(&mut bot, &world, 54, 0, 0);
+    click_slot(&mut bot, &world, -999, 0, 0);
+    play_until(&mut bot, &mut world, |w| {
+        w.items.values().any(|&s| s == (stone, 3))
+    });
+    close_screen(&mut bot, &mut world);
+
+    // песок, упавший на факел, остается предметом
+    let report = std::fs::read_to_string(format!("{data_dir}/reports/registries.json"));
+    let report: serde_json::Value = serde_json::from_str(&report.unwrap()).unwrap();
+    let item = |name: &str| {
+        let entry = &report["minecraft:item"]["entries"][name]["protocol_id"];
+        entry.as_i64().unwrap() as i32
+    };
+    let (sand, torch, cobblestone) = (
+        item("minecraft:sand"),
+        item("minecraft:torch"),
+        item("minecraft:cobblestone"),
+    );
+    let place = format!("setblock {x} {y} {} torch", z + 2);
+    done(&mut bot, &mut world, &place, "commands.setblock.success");
+    command(&mut bot, &format!("setblock {x} {} {} sand", y + 2, z + 2));
+    play_until(&mut bot, &mut world, |w| {
+        w.items.values().any(|&s| s == (sand, 1))
+    });
+
+    // факел без опоры осыпается сам, а камень под ним в творческом ничего не оставляет
+    let place = format!("setblock {} {y} {} torch", x - 2, z + 2);
+    done(&mut bot, &mut world, &place, "commands.setblock.success");
+    dig(&mut bot, (x - 2, y - 1, z + 2), 4);
+    play_until(&mut bot, &mut world, |w| {
+        w.items.values().any(|&s| s == (torch, 1))
+    });
+    assert!(!world.items.values().any(|s| s.0 == cobblestone));
+
+    // разрушенный командой камень оставляет булыжник
+    let destroy = format!("setblock {} {} {} air destroy", x + 2, y - 1, z + 2);
+    done(&mut bot, &mut world, &destroy, "commands.setblock.success");
+    play_until(&mut bot, &mut world, |w| {
+        w.items.values().any(|&s| s == (cobblestone, 1))
+    });
+
+    drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
 }

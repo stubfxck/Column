@@ -1114,6 +1114,109 @@ impl Graph {
         self.eval(&mut PointEnv(noises), id, Cx::point(x, y, z))
     }
 
+    /// Границы значения узла во всех точках ячейки: `hull` даёт их для интерполируемых маркеров
+    /// (трилинейная интерполяция лежит между углами ячейки), дальше интервальная арифметика. Узел
+    /// без правила, в том числе кэш по колонке (его значение берётся из другой точки), границ не
+    /// имеет: `(-∞, +∞)`. Концы считаются в `f64`, поэтому проверять их надо с допуском.
+    pub fn interval(&self, id: NodeId, hull: &dyn Fn(NodeId) -> Option<(f64, f64)>) -> (f64, f64) {
+        const UNKNOWN: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
+        // `0 * ∞` даёт `NaN`: такой конец означает «ничего не известно».
+        let checked = |v: (f64, f64)| {
+            if v.0.is_nan() || v.1.is_nan() {
+                UNKNOWN
+            } else {
+                v
+            }
+        };
+        let rec = |n: NodeId| self.interval(n, hull);
+        let span = |v: &[f64]| {
+            if v.iter().any(|x| x.is_nan()) {
+                return UNKNOWN;
+            }
+            (
+                v.iter().copied().fold(f64::INFINITY, f64::min),
+                v.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+            )
+        };
+        match &self.nodes[id as usize] {
+            Node::Constant(c) => (*c, *c),
+            Node::Add(a, b) => {
+                let (a, b) = (rec(*a), rec(*b));
+                checked((a.0 + b.0, a.1 + b.1))
+            }
+            Node::Mul(a, b) => {
+                let (a, b) = (rec(*a), rec(*b));
+                span(&[a.0 * b.0, a.0 * b.1, a.1 * b.0, a.1 * b.1])
+            }
+            Node::Min(a, b) => {
+                let (a, b) = (rec(*a), rec(*b));
+                (a.0.min(b.0), a.1.min(b.1))
+            }
+            Node::Max(a, b) => {
+                let (a, b) = (rec(*a), rec(*b));
+                (a.0.max(b.0), a.1.max(b.1))
+            }
+            Node::AddConst { input, arg } => {
+                let a = rec(*input);
+                checked((a.0 + arg, a.1 + arg))
+            }
+            Node::MulConst { input, arg } => {
+                let a = rec(*input);
+                span(&[a.0 * arg, a.1 * arg])
+            }
+            Node::Mapped { kind, input } => {
+                let a = rec(*input);
+                let (f0, f1) = (map_value(*kind, a.0), map_value(*kind, a.1));
+                match kind {
+                    MappedKind::Cube
+                    | MappedKind::HalfNegative
+                    | MappedKind::QuarterNegative
+                    | MappedKind::Squeeze => (f0, f1),
+                    MappedKind::Abs | MappedKind::Square => {
+                        if a.0 >= 0.0 {
+                            (f0, f1)
+                        } else if a.1 <= 0.0 {
+                            (f1, f0)
+                        } else {
+                            (0.0, f0.max(f1))
+                        }
+                    }
+                    MappedKind::Invert => UNKNOWN,
+                }
+            }
+            Node::Clamp { input, min, max } => {
+                let a = rec(*input);
+                (clamp(a.0, *min, *max), clamp(a.1, *min, *max))
+            }
+            Node::RangeChoice {
+                input,
+                min_inclusive,
+                max_exclusive,
+                in_range,
+                out_of_range,
+            } => {
+                let a = rec(*input);
+                if a.0 >= *min_inclusive && a.1 < *max_exclusive {
+                    rec(*in_range)
+                } else if a.1 < *min_inclusive || a.0 >= *max_exclusive {
+                    rec(*out_of_range)
+                } else {
+                    let (x, y) = (rec(*in_range), rec(*out_of_range));
+                    (x.0.min(y.0), x.1.max(y.1))
+                }
+            }
+            Node::Marker { kind, wrapped } => match kind {
+                MarkerKind::Interpolated => hull(id).unwrap_or_else(|| rec(*wrapped)),
+                MarkerKind::CacheOnce | MarkerKind::CacheAllInCell | MarkerKind::BlendDensity => {
+                    rec(*wrapped)
+                }
+                MarkerKind::FlatCache | MarkerKind::Cache2D => UNKNOWN,
+            },
+            Node::Reference(inner) => rec(*inner),
+            _ => UNKNOWN,
+        }
+    }
+
     /// Константы и ссылки (около трети всех вызовов) разбираются на месте, без входа в большую
     /// функцию с тяжёлым прологом; значения те же.
     #[inline(always)]

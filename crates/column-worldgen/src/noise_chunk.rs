@@ -401,6 +401,8 @@ pub struct NoiseChunk<'a> {
     flat_of: Vec<u32>,
     caches2d: Vec<Cache2D>,
     cache2d_of: Vec<u32>,
+    /// Пропускать расчёт ячеек, знак плотности которых ясен по углам.
+    cell_skip: bool,
     /// Значения `final_density + beardifier` по ячейке (`CacheAllInCell`).
     cell_values: Vec<f64>,
     cell_start_x: i32,
@@ -434,6 +436,12 @@ impl<'a> NoiseChunk<'a> {
         if !beard.is_empty() {
             self.beard = Some(beard);
         }
+        self
+    }
+
+    /// Считать плотность в каждом блоке (для проверки пропуска ячеек).
+    pub fn without_cell_skip(mut self) -> Self {
+        self.cell_skip = false;
         self
     }
 
@@ -486,6 +494,7 @@ impl<'a> NoiseChunk<'a> {
             interpolating: false,
             filling_cell: false,
             preliminary: Default::default(),
+            cell_skip: true,
             beard: None,
             aquifer: Aquifer {
                 enabled: s.aquifers_enabled,
@@ -749,11 +758,29 @@ impl<'a> NoiseChunk<'a> {
             it.n111 = it.slice1[(z + 1) * row + y + 1];
             it.key = (-1, -1);
         }
-        self.filling_cell = true;
         self.cell_start_y = (cell_y_index + self.cell_noise_min_y) * self.cell_height;
         self.cell_start_z = (self.first_cell_z + cell_z_index) * self.cell_width;
-        // Заполнение кэша ячейки: порядок как у `fillAllDirectly`.
         let final_density = self.world.router.final_density;
+        // Если по углам ячейки видно, что плотность во всех её блоках положительна, или что она не
+        // положительна и никто не читает её значение (выше зоны аквифера читают только знак),
+        // то значения блоков не считаются: потребителям хватает знака.
+        if self.cell_skip && self.beard.is_none() {
+            // Запас на округление: значения плотности порядка единиц.
+            const MARGIN: f64 = 1e-6;
+            let (lo, hi) = self.cell_density_bounds(final_density);
+            let sign_only =
+                !self.aquifer.enabled || self.cell_start_y > self.aquifer.skip_sampling_above_y;
+            if lo > MARGIN {
+                self.cell_values.fill(1.0);
+                return;
+            }
+            if hi < -MARGIN && sign_only {
+                self.cell_values.fill(-1.0);
+                return;
+            }
+        }
+        self.filling_cell = true;
+        // Заполнение кэша ячейки: порядок как у `fillAllDirectly`.
         let mut index = 0usize;
         for y_in_cell in (0..self.cell_height).rev() {
             self.in_cell_y = y_in_cell;
@@ -774,6 +801,25 @@ impl<'a> NoiseChunk<'a> {
             }
         }
         self.filling_cell = false;
+    }
+
+    /// Границы `final_density` во всех блоках текущей ячейки по значениям её углов.
+    fn cell_density_bounds(&self, final_density: NodeId) -> (f64, f64) {
+        let hull = |id: NodeId| -> Option<(f64, f64)> {
+            let i = self.interp_of[id as usize];
+            if i == NONE {
+                return None;
+            }
+            let it = &self.interpolators[i as usize];
+            let v = [
+                it.n000, it.n001, it.n010, it.n011, it.n100, it.n101, it.n110, it.n111,
+            ];
+            let lo = v.iter().copied().fold(f64::INFINITY, f64::min);
+            let hi = v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let eps = 1e-9 * (1.0 + lo.abs().max(hi.abs()));
+            Some((lo - eps, hi + eps))
+        };
+        self.world.graph.interval(final_density, &hull)
     }
 
     /// Следующие три метода только запоминают долю по оси: значение интерполятора считается,

@@ -583,6 +583,7 @@ public class Oracle {
          ClickOracle.runPost(clicks.resolveSibling("post_process.txt"), cases);
          ClickOracle.runBucket(clicks.resolveSibling("bucket.txt"), cases);
          ClickOracle.runBoneMeal(clicks.resolveSibling("bone_meal.txt"), cases);
+         ClickOracle.runFalling(clicks.resolveSibling("falling.txt"), cases);
          int random = Integer.parseInt(System.getenv().getOrDefault("RANDOM_CASES", String.valueOf(cases / 2)));
          ClickOracle.runRandom(clicks.resolveSibling("random_ticks.txt"), random);
          int trees = Integer.parseInt(System.getenv().getOrDefault("TREE_CASES", String.valueOf(cases / 50)));

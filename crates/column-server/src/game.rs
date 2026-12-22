@@ -3,6 +3,7 @@
 
 mod actions;
 mod entities;
+mod falling;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -146,6 +147,8 @@ pub struct Game<'a> {
     game_time: i64,
     day_time: i64,
     next_entity: i32,
+    /// Падающие блоки в полете.
+    falling: Vec<falling::Thrown>,
     next_teleport: i32,
     focus_changed: bool,
     saved: Option<&'a Saved>,
@@ -190,6 +193,7 @@ impl<'a> Game<'a> {
             game_time: level.game_time,
             day_time: level.day_time,
             next_entity: 1,
+            falling: Vec::new(),
             next_teleport: 1,
             focus_changed: false,
             saved,
@@ -276,6 +280,7 @@ impl<'a> Game<'a> {
         self.run_block_ticks(service);
         self.run_fluid_ticks(service);
         self.run_random_ticks(service);
+        self.run_falling(service);
         self.sync_requests(service);
         for chunk in service.poll() {
             self.chunk_ready(chunk);
@@ -703,6 +708,7 @@ pub fn run(
     pipeline.serve_stored(shared.config.threads, store, |service| {
         let mut game = Game::new(shared, service, saved, level);
         game.run(service, events);
+        game.settle_falling(service);
         service.close();
         game.level()
     })

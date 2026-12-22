@@ -252,6 +252,8 @@ struct World {
     /// Вещи в руках: (номер сущности, ячейка) и предмет.
     gear: BTreeMap<(i32, u8), Option<i32>>,
     swings: Vec<(i32, u8)>,
+    /// Появившиеся падающие блоки: номер сущности, состояние блока и клетка, где начал падать.
+    falling: Vec<(i32, i32, (i32, i32, i32))>,
 }
 
 /// Читает пакеты игры, отвечая на них как клиент, пока `done` не станет истинным.
@@ -327,8 +329,9 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
             cb::LEVEL_EVENT => {
                 let event = r.i32().unwrap();
                 let pos = unpack_position(r.i64().unwrap());
-                // 1501: лава из генератора дотекла до воды и зашипела, к действиям бота не относится
-                if event != 1501 {
+                // только стройка бота: вдали природный песок осыпается под растениями, а лава из
+                // генератора дотекает до воды и шипит
+                if event != 1501 && pos.0.abs_diff(10) < 8 && pos.2.abs_diff(8) < 8 {
                     world.events.push((event, pos, r.i32().unwrap()));
                 }
             }
@@ -337,6 +340,15 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 r.uuid().unwrap();
                 r.varint().unwrap();
                 let position = [r.f64().unwrap(), r.f64().unwrap(), r.f64().unwrap()];
+                // скорость нулевая и занимает один байт, дальше три угла и поле данных
+                assert_eq!(r.u8().unwrap(), 0);
+                for _ in 0..3 {
+                    r.u8().unwrap();
+                }
+                let data = r.varint().unwrap();
+                if data != 0 {
+                    world.falling.push((id, data, (0, 0, 0)));
+                }
                 assert!(
                     world.entities.insert(id, position).is_none(),
                     "сущность {id} прислана дважды"
@@ -363,6 +375,12 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                     }
                     let value = match r.varint().unwrap() {
                         0 => i32::from(r.u8().unwrap()),
+                        10 => {
+                            let start = unpack_position(r.i64().unwrap());
+                            let thrown = world.falling.iter_mut().find(|t| t.0 == id);
+                            thrown.expect("начало падения у не падающего").2 = start;
+                            0
+                        }
                         20 | 42 => r.varint().unwrap(),
                         other => panic!("неизвестный тип данных {other}"),
                     };
@@ -427,6 +445,7 @@ fn new_world() -> World {
         data: BTreeMap::new(),
         gear: BTreeMap::new(),
         swings: Vec::new(),
+        falling: Vec::new(),
     }
 }
 
@@ -940,6 +959,28 @@ fn client_joins_loads_chunks_moves_and_chats() {
     play_until(&mut first, &mut world, |w| {
         w.acks.contains(&17) && w.blocks[&above] == 0
     });
+    // песок без опоры летит сущностью и встает блоком ниже, это видят оба
+    hold(&mut first, ids_.stone_item);
+    click_top(&mut first, base, 18);
+    click_top(&mut first, above, 19);
+    hold(&mut first, ids_.sand_item);
+    click_top(&mut first, top, 20);
+    play_until(&mut first, &mut world, |w| w.acks.contains(&20));
+    assert_eq!(world.blocks[&tall], ids_.sand);
+    dig(&mut first, top, 21);
+    let ours = |w: &World| w.falling.iter().find(|t| t.2 == tall).copied();
+    let landed = |w: &World| {
+        let thrown = ours(w);
+        thrown.is_some_and(|t| !w.entities.contains_key(&t.0)) && w.blocks[&top] == ids_.sand
+    };
+    for (bot, seen) in [(&mut first, &mut world), (&mut second, &mut other)] {
+        play_until(bot, seen, landed);
+        assert_eq!(ours(seen).unwrap().1, ids_.sand);
+        assert_eq!(seen.blocks[&tall], 0);
+    }
+    dig(&mut first, top, 22);
+    dig(&mut first, above, 23);
+    play_until(&mut first, &mut world, |w| w.acks.contains(&23));
     drop(first);
     play_until(&mut second, &mut other, |w| {
         w.chat.iter().any(|line| line == "Bot выходит") && !w.entities.contains_key(&first_id)

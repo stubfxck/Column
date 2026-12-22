@@ -23,6 +23,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -78,7 +79,8 @@ final class ClickOracle {
       "weeping_vines_plant", "twisting_vines", "twisting_vines_plant", "cave_vines", "cave_vines_plant",
       "big_dripleaf_stem", "chorus_flower", "chorus_plant", "pale_hanging_moss", "pointed_dripstone",
       "sulfur_spike", "tube_coral", "tube_coral_block", "tube_coral_fan", "tube_coral_wall_fan",
-      "fire_coral", "oak_leaves", "cherry_leaves", "observer", "scaffolding",
+      "fire_coral", "oak_leaves", "cherry_leaves", "observer", "scaffolding", "gravel", "anvil",
+      "white_concrete_powder", "dragon_egg", "suspicious_sand",
    };
 
    /** Место первого блока с тиком в палитре. */
@@ -192,6 +194,8 @@ final class ClickOracle {
       List<LevelChunkTicks<Block>> queues;
       List<LevelChunkTicks<Fluid>> fluidQueues;
       private Updater updater;
+      /** Последняя появившаяся сущность: падающий блок тикают вручную. */
+      Entity spawned;
       /** Режим случайных тиков: свет по номеру случая, атрибуты по времени суток, сундуки. */
       boolean random;
       /** Режим роста деревьев: ульям нужна блок-сущность. */
@@ -396,8 +400,34 @@ final class ClickOracle {
          return 1;
       }
 
+      // Столкновения берут блоки у чанка: им служит сам мир.
+      @Override
+      public net.minecraft.world.level.BlockGetter getChunkForCollisions(int chunkX, int chunkZ) {
+         return this;
+      }
+
+      @Override
+      public List<net.minecraft.world.phys.shapes.VoxelShape> getEntityCollisions(Entity source, net.minecraft.world.phys.AABB box) {
+         return List.of();
+      }
+
+      @Override
+      public void playSound(Entity except, double x, double y, double z, SoundEvent sound, SoundSource source,
+            float volume, float pitch) {
+      }
+
+      @Override
+      public void playSound(Entity except, double x, double y, double z, net.minecraft.core.Holder<SoundEvent> sound,
+            SoundSource source, float volume, float pitch) {
+      }
+
+      @Override
+      public void broadcastEntityEvent(Entity entity, byte event) {
+      }
+
       @Override
       public boolean addFreshEntity(Entity entity) {
+         spawned = entity;
          return true;
       }
 
@@ -1259,6 +1289,108 @@ final class ClickOracle {
          default -> {
          }
       }
+   }
+
+   /** Блоки, что падают сущностью. */
+   static final String[] FALLING = {
+      "sand", "gravel", "white_concrete_powder", "anvil", "chipped_anvil", "damaged_anvil", "dragon_egg",
+      "suspicious_sand", "scaffolding",
+   };
+
+   /** Обо что падающее разбивается, в чем вязнет и куда ложится. */
+   static final String[] FALL_SUPPORTS = {
+      "stone", "dirt", "water", "lava", "torch", "oak_slab", "oak_fence", "oak_stairs", "cobweb", "powder_snow",
+      "snow", "short_grass", "tall_grass", "slime_block", "white_bed", "farmland", "redstone_ore", "bubble_column",
+      "honey_block", "scaffolding", "hopper", "cactus", "ladder", "glow_lichen", "seagrass", "kelp",
+      "soul_sand", "carpet:white_carpet", "chest", "lily_pad",
+   };
+
+   /**
+    * Падающий блок: настоящий {@code FallingBlockEntity}, тик за тиком, пока не исчезнет. Строка
+    * `случай x y z зерно тиков | клетки, заданные поверх окрестности | изменения | тики | высоты`.
+    */
+   static void runFalling(Path file, int cases) throws IOException {
+      OracleWorld.boot();
+      List<Block> palette = new ArrayList<>();
+      for (String name : FALL_SUPPORTS) palette.add(block(name.substring(name.indexOf(':') + 1)));
+      List<Block> falling = new ArrayList<>();
+      for (String name : FALLING) falling.add(block(name));
+      noDrops();
+      MockLevel level = allocate(MockLevel.class);
+      level.server = allocate(net.minecraft.server.dedicated.DedicatedServer.class);
+      // проверка блоков внутри сущности спрашивает у сервера отладочных подписчиков
+      setFinal(net.minecraft.server.MinecraftServer.class, level.server, "debugSubscribers",
+            new net.minecraft.util.debug.ServerDebugSubscribers(level.server));
+      level.registries = net.minecraft.core.RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+      defaults(level);
+      // лава и огонь спрашивают источники урона, приземление бетона и песка рассылает изменение клетки
+      setFinal(Level.class, level, "damageSources",
+            new net.minecraft.world.damagesource.DamageSources(StructureOracle.registries()));
+      var chunks = allocate(net.minecraft.server.level.ServerChunkCache.class);
+      var map = allocate(net.minecraft.server.level.ChunkMap.class);
+      setFinal(net.minecraft.server.level.ChunkMap.class, map, "entityMap",
+            new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>());
+      setFinal(net.minecraft.server.level.ServerChunkCache.class, chunks, "chunkMap", map);
+      setFinal(net.minecraft.server.level.ServerLevel.class, level, "chunkSource", chunks);
+      StringBuilder out = new StringBuilder("palette");
+      for (Block block : palette) out.append(' ').append(BuiltInRegistries.BLOCK.getKey(block));
+      for (Block block : falling) out.append(' ').append(BuiltInRegistries.BLOCK.getKey(block));
+      out.append('\n');
+      Map<String, Integer> errors = new TreeMap<>();
+      for (int n = 0; n < cases; n++) {
+         SplitMix random = new SplitMix(n);
+         Map<BlockPos, BlockState> start = neighbourhood(random, palette);
+         level.blocks = new HashMap<>(start);
+         for (var p : BlockPos.betweenClosed(-RADIUS, Y - RADIUS - 1, -RADIUS, RADIUS, Y - RADIUS - 1, RADIUS)) {
+            level.blocks.put(p.immutable(), Blocks.STONE.defaultBlockState());
+         }
+         // падающий стоит где угодно от низа окрестности до высоты, откуда наковальня портится
+         BlockPos at = new BlockPos(0, Y - 1 + random.below(random.below(4) == 0 ? 40 : 6), 0);
+         Block kind = falling.get(random.below(falling.size()));
+         var states = kind.getStateDefinition().getPossibleStates();
+         BlockState state = states.get(random.below(states.size()));
+         level.blocks.put(at, state);
+         if (at.getY() > Y) {
+            for (int y = at.getY() - 1; y > Y + RADIUS; y--) level.blocks.remove(new BlockPos(0, y, 0));
+         }
+         level.queues = setTicks(level, "blockTicks");
+         level.fluidQueues = setTicks(level, "fluidTicks");
+         level.mockRandom = RandomSource.create(n);
+         level.spawned = null;
+         Map<BlockPos, BlockState> before = new HashMap<>(level.blocks);
+         StringBuilder heights = new StringBuilder();
+         int ticks = 0;
+         try {
+            state.tick(level, at, level.mockRandom);
+            var entity = (net.minecraft.world.entity.item.FallingBlockEntity) level.spawned;
+            if (entity == null) continue;
+            while (!entity.isRemoved() && ticks < 700) {
+               // свой генератор на каждый тик: тогда бросок наковальни всегда первый, и серверу не
+               // нужно повторять числа, потраченные на звуки и частицы
+               setFinal(Entity.class, entity, "random", RandomSource.create(n * 1000L + ticks));
+               // как `ServerLevel.tickNonPassenger`
+               entity.setOldPosAndRot();
+               entity.tick();
+               ticks++;
+               heights.append(' ').append(entity.getY());
+            }
+         } catch (RuntimeException e) {
+            fail(errors, e);
+            continue;
+         }
+         out.append(n).append(' ').append(at.getX()).append(' ').append(at.getY()).append(' ').append(at.getZ())
+            .append(' ').append(n).append(' ').append(ticks).append(" |");
+         changes(out, before, start);
+         out.append(" |");
+         changes(out, level.blocks, before);
+         out.append(" |");
+         queued(out, level.queues, type -> BuiltInRegistries.BLOCK.getKey(type).toString());
+         queued(out, level.fluidQueues, type -> "~" + BuiltInRegistries.FLUID.getKey(type));
+         out.append(" |").append(heights).append('\n');
+      }
+      errors.forEach((what, count) -> System.out.println("не выполнено " + count + ": " + what));
+      Files.createDirectories(file.getParent());
+      Files.writeString(file, out.toString());
    }
 
    /** Клетки, где `now` отличается от `before`, по порядку координат. */

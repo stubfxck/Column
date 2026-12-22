@@ -8,6 +8,7 @@ use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::fluid::Fluid;
 use column_worldgen::random::Random;
 
+use super::falling;
 use super::fluid::fluid_tick;
 use super::random_tick::{change_eyeblossom, fill_cauldron};
 use super::state::creaking_state;
@@ -42,19 +43,69 @@ pub(super) fn scaffolding_distance(data: &BlockData, view: &impl BlockView, pos:
     distance
 }
 
-/// Выполняет тик блока с номером `block` в `pos`, если там все еще он. Возвращает состояние блока,
-/// который тик разрушил (`destroyBlock`): о нем игрокам сообщают звуком и частицами.
+/// Что после тика блока остается сделать серверу.
+pub enum Ticked {
+    /// Блок разрушен (`destroyBlock`): игрокам идут звук и частицы.
+    Broke(StateId),
+    /// Блок снялся с места и должен полететь сущностью с этим состоянием.
+    Fall(StateId),
+}
+
+/// Выполняет тик блока с номером `block` в `pos`, если там все еще он.
 pub fn tick(
     data: &BlockData,
     view: &mut impl BlockView,
     pos: Pos,
     block: u32,
     random: &mut impl Random,
-) -> Option<StateId> {
+) -> Option<Ticked> {
     let state = at(view, pos);
     if data.reg.block_index_of(state) != block {
         return None;
     }
+    if let Some(fallen) = falling::start(data, view, pos, state, random) {
+        return Some(Ticked::Fall(fallen));
+    }
+    if kind(data, state) == "scaffolding" {
+        return scaffolding(data, view, pos, state, random);
+    }
+    run(data, view, pos, state, random).map(Ticked::Broke)
+}
+
+/// `ScaffoldingBlock.tick`: пересчет расстояния до опоры. Без нее только что поставленные
+/// разрушаются, а стоявшие без опоры раньше падают.
+fn scaffolding(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    state: StateId,
+    random: &mut impl Random,
+) -> Option<Ticked> {
+    let distance = scaffolding_distance(data, view, pos);
+    let below = kind(data, at(view, offset(pos, DOWN)));
+    let bottom = distance > 0 && below != "scaffolding";
+    let new = set(data, state, "distance", &distance.to_string());
+    let new = set(data, new, "bottom", bool_text(bottom));
+    if distance == 7 {
+        if get(data, state, "distance") != Some("7") {
+            return destroy(data, view, pos, random).map(Ticked::Broke);
+        }
+        return Some(Ticked::Fall(falling::detach(data, view, pos, new, random)));
+    }
+    if new != state {
+        replace(data, view, pos, new, random);
+    }
+    None
+}
+
+/// Тик остальных блоков. Возвращает состояние блока, который он разрушил.
+fn run(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    state: StateId,
+    random: &mut impl Random,
+) -> Option<StateId> {
     match kind(data, state) {
         "bamboo_stalk"
         | "big_dripleaf_stem"
@@ -80,22 +131,6 @@ pub fn tick(
                 drop_stalactite(data, view, pos, random);
             } else if !survives(data, view, state, pos) {
                 return destroy(data, view, pos, random);
-            }
-        }
-        "scaffolding" => {
-            let distance = scaffolding_distance(data, view, pos);
-            let below = kind(data, at(view, offset(pos, DOWN)));
-            let bottom = distance > 0 && below != "scaffolding";
-            let new = set(data, state, "distance", &distance.to_string());
-            let new = set(data, new, "bottom", bool_text(bottom));
-            if distance == 7 {
-                if get(data, state, "distance") != Some("7") {
-                    return destroy(data, view, pos, random);
-                }
-                // стоявшие без опоры падают: сама падающая сущность появится вместе с сущностями
-                replace(data, view, pos, emptied(data, state), random);
-            } else if new != state {
-                replace(data, view, pos, new, random);
             }
         }
         "liquid" if is_water_source(data, state) => bubble(data, view, pos, random),

@@ -17,11 +17,13 @@ use column_worldgen::fluid::{self, Fluid};
 use column_worldgen::random::{LegacyRandom, XoroshiroRandom};
 
 use super::{
-    Bucket, Click, Eyes, Pos, Poured, at, block_items, bone_meal, dig, fluid_tick, grow_tree,
-    post_process, random_tick, shape_rules, tick, use_bucket, use_on,
+    Bucket, Click, Eyes, Falling, Pos, Poured, Ticked, at, block_items, bone_meal, dig, fluid_tick,
+    grow_tree, post_process, random_tick, shape_rules, tick, use_bucket, use_on,
 };
 
 const Y: i32 = 64;
+/// Сколько падающих блоков дописывает оракул в конец палитры.
+const FALLING_KINDS: usize = 9;
 const RADIUS: i32 = 2;
 /// Место первого блока с тиком в палитре тиков (`ClickOracle.FIRST_TICKING`).
 const FIRST_TICKING: usize = 13;
@@ -514,6 +516,78 @@ fn bone_meal_matches_vanilla() {
             ));
         } else if let Some(wrong) = difference(&data, &start, &view, changes, ticks) {
             failures.push(format!("случай {case}: мука на {at} {pos:?}\n{wrong}"));
+        }
+    }
+    report(checked, &failures);
+}
+
+#[test]
+fn falling_blocks_match_vanilla() {
+    let Some((_, data)) = vanilla_data() else {
+        return;
+    };
+    let (palette, lines) = golden(&data, "FALLING", "falling.txt");
+    // в конце палитры сами падающие блоки, окрестности строятся без них
+    let supports = &palette[..palette.len() - FALLING_KINDS];
+    let filter = std::env::var("FALLING_CASE").ok();
+    let (mut checked, mut failures) = (0, Vec::new());
+    for line in lines.lines() {
+        // `случай x y z зерно тиков | клетки поверх окрестности | изменения | тики | высоты`
+        let parts: Vec<&str> = line.split(" |").collect();
+        let [head, cells, changes, ticks, heights] = parts[..] else {
+            panic!("строка эталона: {line}");
+        };
+        let f: Vec<i64> = head.split(' ').map(|s| s.parse().unwrap()).collect();
+        let [case, x, y, z, seed, _] = f[..] else {
+            panic!("строка эталона: {line}");
+        };
+        if filter.as_deref().is_some_and(|c| c != case.to_string()) {
+            continue;
+        }
+        let mut start = neighbourhood(&data, &mut SplitMix(case as u64), supports);
+        overlay(&mut start, cells);
+        let pos = (x as i32, y as i32, z as i32);
+        let mut view = Patch {
+            data: &data,
+            blocks: start.clone(),
+            ticks: Vec::new(),
+            day_time: 0,
+            light: None,
+        };
+        let block = data.reg.block_index_of(start[&pos]);
+        let mut random = LegacyRandom::new(seed);
+        checked += 1;
+        let at = data.reg.format_state(start[&pos]);
+        let Some(Ticked::Fall(state)) = tick(&data, &mut view, pos, block, &mut random) else {
+            failures.push(format!("случай {case}: {at} {pos:?} не упал"));
+            continue;
+        };
+        let mut falling = Falling::new(&data, pos, state);
+        let mut path = Vec::new();
+        while path.len() < 700 {
+            let mut own = LegacyRandom::new(seed * 1000 + path.len() as i64);
+            let done = falling.tick(&data, &mut view, &mut own);
+            path.push(falling.position[1]);
+            if done {
+                break;
+            }
+        }
+        let expected: Vec<f64> = heights
+            .split_whitespace()
+            .map(|h| h.parse().unwrap())
+            .collect();
+        if path != expected {
+            let step = path.iter().zip(&expected).position(|(a, b)| a != b);
+            let step = step.unwrap_or(path.len().min(expected.len()));
+            failures.push(format!(
+                "случай {case}: {at} {pos:?}: тиков {} против {}, на тике {step} высота {:?}, у ванили {:?}",
+                path.len(),
+                expected.len(),
+                path.get(step),
+                expected.get(step)
+            ));
+        } else if let Some(wrong) = difference(&data, &start, &view, changes, ticks) {
+            failures.push(format!("случай {case}: падал {at} {pos:?}\n{wrong}"));
         }
     }
     report(checked, &failures);

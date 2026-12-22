@@ -491,6 +491,8 @@ pub mod play {
         pub pitch: u8,
         pub yaw: u8,
         pub head_yaw: u8,
+        /// Поле данных появления: у падающего блока номер его состояния.
+        pub data: i32,
     }
 
     /// Появление сущности с нулевой скоростью.
@@ -506,7 +508,7 @@ pub mod play {
         w.u8(e.pitch);
         w.u8(e.yaw);
         w.u8(e.head_yaw);
-        w.varint(0);
+        w.varint(e.data);
         w.into_vec()
     }
 
@@ -538,12 +540,13 @@ pub mod play {
     pub fn entity_position_sync(
         entity_id: i32,
         position: [f64; 3],
+        speed: [f64; 3],
         rotation: (f32, f32),
         on_ground: bool,
     ) -> Vec<u8> {
         let mut w = Writer::packet(id::ENTITY_POSITION_SYNC);
         w.varint(entity_id);
-        for v in position.into_iter().chain([0.0; 3]) {
+        for v in position.into_iter().chain(speed) {
             w.f64(v);
         }
         w.f32(rotation.0);
@@ -585,11 +588,14 @@ pub mod play {
         MainHand(i32),
         /// Видимые слои скина.
         SkinParts(u8),
+        /// Клетка, где начал падать падающий блок.
+        FallStart((i32, i32, i32)),
     }
 
     pub fn set_entity_data(entity_id: i32, values: &[EntityData]) -> Vec<u8> {
         // Номера типов из `EntityDataSerializers`.
         const BYTE: i32 = 0;
+        const BLOCK_POS: i32 = 10;
         const POSE: i32 = 20;
         const HUMANOID_ARM: i32 = 42;
         let mut w = Writer::packet(id::SET_ENTITY_DATA);
@@ -615,6 +621,11 @@ pub mod play {
                     w.u8(16);
                     w.varint(BYTE);
                     w.u8(parts);
+                }
+                EntityData::FallStart((x, y, z)) => {
+                    w.u8(8);
+                    w.varint(BLOCK_POS);
+                    w.position(x, y, z);
                 }
             }
         }

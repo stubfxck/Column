@@ -7,6 +7,7 @@
 //! механизмы не получают сигнала, песок не падает.
 
 mod bucket;
+mod falling;
 mod fluid;
 mod grow;
 mod random_tick;
@@ -27,11 +28,12 @@ use column_worldgen::random::Random;
 
 use crate::Result;
 pub use bucket::{Bucket, Eyes, Poured, use_bucket};
+pub use falling::Falling;
 pub use fluid::fluid_tick;
 pub use grow::{grow_tree, shape_rules};
 pub use random_tick::{Effect, bone_meal, random_tick};
 use state::state_for;
-pub use tick::{post_process, tick};
+pub use tick::{Ticked, post_process, tick};
 use update::{notify, notify_attached, replace, set_block, survives, update_around};
 
 pub type Pos = (i32, i32, i32);

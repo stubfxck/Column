@@ -15,7 +15,7 @@ use column_worldgen::service::{ChunkPos, ChunkService, Edited};
 
 use super::{Game, Player, ticking};
 use crate::chunk::CachedChunk;
-use crate::placement::{self, Bucket, Effect, Eyes, Pos, Poured};
+use crate::placement::{self, Bucket, Effect, Eyes, Pos, Poured, Ticked};
 use crate::world::VERTICAL;
 
 /// Дальность действия в творческом режиме с запасом, как проверяет ваниль.
@@ -236,20 +236,26 @@ impl Game<'_> {
         };
         let data = &self.shared.world.blocks;
         let players = &self.players;
+        let falling = &self.falling;
         let random = &mut self.random;
-        // Блоку мешает любой игрок, чья коробка пересекает его коллизию.
+        // Блоку мешает любой игрок или падающий блок, чья коробка пересекает его коллизию.
         let blocked = |state: StateId, at: Pos| {
-            players.values().any(|p| {
-                let [x, y, z] = p.position;
-                let height = if p.crouching() { 1.5 } else { 1.8 };
-                placement::intersects(
-                    data,
-                    state,
-                    at,
-                    [x - 0.3, y, z - 0.3],
-                    [x + 0.3, y + height, z + 0.3],
-                )
-            })
+            let thrown = falling.iter().any(|t| {
+                let (min, max) = t.bounds();
+                placement::intersects(data, state, at, min, max)
+            });
+            thrown
+                || players.values().any(|p| {
+                    let [x, y, z] = p.position;
+                    let height = if p.crouching() { 1.5 } else { 1.8 };
+                    placement::intersects(
+                        data,
+                        state,
+                        at,
+                        [x - 0.3, y, z - 0.3],
+                        [x + 0.3, y + height, z + 0.3],
+                    )
+                })
         };
         let center = chunk_of_block(placement::offset(click.position, face));
         let result = service.edit(center, |view| {
@@ -306,15 +312,25 @@ impl Game<'_> {
                 batch
                     .iter()
                     .filter_map(|&(pos, block)| {
-                        placement::tick(data, view, pos, block, random).map(|old| (pos, old))
+                        placement::tick(data, view, pos, block, random).map(|done| (pos, done))
                     })
                     .collect::<Vec<_>>()
             });
-            let Some((broken, edited)) = result else {
+            let Some((done, edited)) = result else {
                 continue;
             };
+            let (mut broken, mut fallen) = (Vec::new(), Vec::new());
+            for (pos, done) in done {
+                match done {
+                    Ticked::Broke(old) => broken.push((pos, old)),
+                    Ticked::Fall(state) => fallen.push((pos, state)),
+                }
+            }
             self.broke(&broken);
             self.publish(edited);
+            for (pos, state) in fallen {
+                self.drop_block(pos, state);
+            }
         }
     }
 

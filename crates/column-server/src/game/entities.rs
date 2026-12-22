@@ -145,6 +145,7 @@ fn changes(player: &mut Player, tick: i64) -> Vec<Vec<u8>> {
         packets.push(play::entity_position_sync(
             id,
             player.position,
+            [0.0; 3],
             player.rotation,
             player.on_ground,
         ));
@@ -201,6 +202,7 @@ fn pairing(player: &Player, kind: i32) -> Vec<Vec<u8>> {
             pitch: sent.pitch,
             yaw: sent.yaw,
             head_yaw: sent.yaw,
+            data: 0,
         }),
     ];
     let mut data = Vec::new();

@@ -87,6 +87,7 @@ struct Shared {
     items: FxHashMap<i32, BlockItem>,
     /// Номер типа сущности игрока.
     player_type: i32,
+    falling_type: i32,
     online: AtomicUsize,
     connections: AtomicUsize,
 }
@@ -166,6 +167,7 @@ impl Server {
             registries.id("item", name)
         })?;
         let player_type = registries.id("entity_type", "minecraft:player")?;
+        let falling_type = registries.id("entity_type", "minecraft:falling_block")?;
         let fail = |e: std::io::Error| format!("{}: {e}", config.address);
         let listener = TcpListener::bind(&config.address).map_err(fail)?;
         let address = listener.local_addr().map_err(fail)?;
@@ -182,6 +184,7 @@ impl Server {
                 encoder,
                 items,
                 player_type,
+                falling_type,
                 online: AtomicUsize::new(0),
                 connections: AtomicUsize::new(0),
             }),

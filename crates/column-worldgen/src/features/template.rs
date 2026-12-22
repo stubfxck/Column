@@ -1449,7 +1449,6 @@ impl Template {
         for p in settings.processors {
             processed = p.finalize(level, &ctx, &originals, processed, &mut shared);
         }
-        drop(shared);
 
         let mut to_fill: Vec<Pos> = Vec::new();
         let mut locked: Vec<Pos> = Vec::new();

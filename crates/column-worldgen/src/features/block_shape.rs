@@ -223,9 +223,7 @@ fn wall_update(
         && data.reg.property(above, "up") == Some("true");
     let none = |i: usize| sides[i] == "none";
     let (n, e, so, w) = (none(0), none(1), none(2), none(3));
-    let raise = if above_post {
-        true
-    } else if (n && so && w && e) || n != so || w != e {
+    let raise = if above_post || (n && so && w && e) || n != so || w != e {
         true
     } else if (sides[0] == "tall" && sides[2] == "tall")
         || (sides[1] == "tall" && sides[3] == "tall")

@@ -110,6 +110,11 @@ fn assert_same(a: &FullChunk, b: &FullChunk, what: &str) {
         "тики {:?}: {what}",
         a.pos
     );
+    assert!(
+        a.chunk.fluid_ticks == b.chunk.fluid_ticks,
+        "тики жидкостей {:?}: {what}",
+        a.pos
+    );
 }
 
 #[test]

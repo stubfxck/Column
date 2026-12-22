@@ -3,9 +3,10 @@
 //!
 //! Правила идут по классу блока из `reports/blocks.json`. Направления задаются смещениями в
 //! порядке номеров `Direction`: вниз, вверх, север, юг, запад, восток. Запланированные тики блоков
-//! выполняет [`tick`]. Редстоуна и падающих сущностей еще нет: механизмы не получают сигнала, песок
-//! не падает, жидкости не текут.
+//! выполняет [`tick`], тики жидкостей [`fluid_tick`]. Редстоуна и падающих сущностей еще нет:
+//! механизмы не получают сигнала, песок не падает.
 
+mod fluid;
 mod grow;
 mod random_tick;
 mod state;
@@ -17,16 +18,18 @@ use column_worldgen::data::DataDir;
 use column_worldgen::features::level::{BlockData, BlockView, flag};
 use column_worldgen::features::simple::{mossy_has_faces, mossy_topper};
 use column_worldgen::features::survival::{self, DIRECTIONS, face_index, face_name};
+use column_worldgen::fluid::Fluid;
 use column_worldgen::fxhash::FxHashMap;
 use column_worldgen::jmath::{floor, mth_cos, mth_sin};
 use column_worldgen::random::Random;
 
 use crate::Result;
+pub use fluid::fluid_tick;
 pub use grow::{grow_tree, shape_rules};
 pub use random_tick::{Effect, random_tick};
 use state::state_for;
 pub use tick::tick;
-use update::{set_block, survives, update_around};
+use update::{notify, notify_attached, replace, set_block, survives, update_around};
 
 pub type Pos = (i32, i32, i32);
 
@@ -66,6 +69,8 @@ struct Context {
     pub hit: [f32; 3],
     /// Блок встает на место щелкнутого (трава, снег, вода).
     pub replacing: bool,
+    /// Что стоит в `pos`: по нему лоза решает, уступать ли клетку.
+    pub occupant: StateId,
     pub yaw: f32,
     pub pitch: f32,
     pub sneaking: bool,
@@ -354,10 +359,11 @@ fn replaceable(
             };
             !ctx.sneaking && get(data, state, property) != Some(limit)
         }
-        // Лоза со всеми гранями не уступает места никому.
-        "vine" => ["up", "north", "east", "south", "west"]
+        // `VineBlock.canBeReplaced` спрашивает лозу в клетке установки, даже когда проверяет
+        // соседнюю: лоза со всеми гранями там не уступает места.
+        "vine" if kind(data, ctx.occupant) == "vine" => ["up", "north", "east", "south", "west"]
             .iter()
-            .any(|p| get(data, state, p) != Some("true")),
+            .any(|p| get(data, ctx.occupant, p) != Some("true")),
         "glow_lichen" | "multiface" | "sculk_vein" => {
             !same
                 || DIRECTIONS
@@ -417,15 +423,21 @@ fn place(
         let water = data.has(at(view, above), flag::WATER);
         let cleared = data.reg.default_state("minecraft:water");
         let cleared = cleared.filter(|_| water).unwrap_or(data.air);
-        if !set_block(data, view, above, cleared, random) {
+        let was = at(view, above);
+        if !set_block(data, view, above, cleared, true, random) {
             return;
         }
-    }
-    if !set_block(data, view, pos, state, random) {
-        return;
+        if was != cleared {
+            notify(data, view, above, random);
+        }
     }
     // `BedItem` ставит изножье без обновления соседей.
-    if kind(data, state) != "bed" {
+    let loud = kind(data, state) != "bed";
+    if !set_block(data, view, pos, state, loud, random) {
+        return;
+    }
+    if loud {
+        notify(data, view, pos, random);
         update_around(data, view, pos, random);
     }
     set_placed_by(data, view, state, pos, random);
@@ -478,13 +490,15 @@ fn set_placed_by(
         }
         _ => return,
     };
-    if set_block(data, view, next, other, random) {
+    if set_block(data, view, next, other, true, random) {
+        notify(data, view, next, random);
         update_around(data, view, next, random);
     }
 }
 
-/// Ломает блок, оставляя его жидкость, и обновляет соседей; возвращает прежнее состояние.
-pub fn dig(
+/// `Level.destroyBlock`: убирает блок, оставляя его жидкость, и обновляет соседей; возвращает
+/// прежнее состояние.
+pub fn destroy(
     data: &BlockData,
     view: &mut impl BlockView,
     pos: Pos,
@@ -492,11 +506,74 @@ pub fn dig(
 ) -> Option<StateId> {
     let state = at(view, pos);
     let left = emptied(data, state);
-    if data.is_air_state(state) || left == state || !set_block(data, view, pos, left, random) {
+    if data.is_air_state(state) || left == state || !set_block(data, view, pos, left, true, random)
+    {
         return None;
     }
+    notify(data, view, pos, random);
     update_around(data, view, pos, random);
     Some(state)
+}
+
+/// Творческое ломание игроком (`ServerPlayerGameMode.destroyBlock`). Возвращает блоки, о разрушении
+/// которых сообщают остальным, по порядку: вторую половину, убранную заранее, и щелкнутый.
+pub fn dig(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    random: &mut impl Random,
+) -> Vec<(Pos, StateId)> {
+    let state = at(view, pos);
+    let mut broken = Vec::new();
+    if data.is_air_state(state) || emptied(data, state) == state {
+        return broken;
+    }
+    if let Some((other, theirs, left)) = other_half(data, view, pos, state) {
+        replace(data, view, other, left, random);
+        broken.push((other, theirs));
+    }
+    // вторая половина могла уже разрушить и этот блок, но о нем все равно сообщают
+    if destroy(data, view, pos, random).is_some() || !broken.is_empty() {
+        broken.push((pos, state));
+    }
+    broken
+}
+
+/// Вторая половина, которую `playerWillDestroy` в творческом убирает раньше щелкнутой, чтобы из нее
+/// не выпали вещи: где она, что в ней и что там останется.
+fn other_half(
+    data: &BlockData,
+    view: &impl BlockView,
+    pos: Pos,
+    state: StateId,
+) -> Option<(Pos, StateId, StateId)> {
+    let bed = kind(data, state) == "bed";
+    let (other, property, value) = match kind(data, state) {
+        "door"
+        | "weathering_copper_door"
+        | "double_plant"
+        | "tall_flower"
+        | "tall_seagrass"
+        | "small_dripleaf"
+        | "pitcher_crop"
+            if get(data, state, "half") == Some("upper") =>
+        {
+            (offset(pos, DOWN), "half", "lower")
+        }
+        "bed" if get(data, state, "part") == Some("foot") => {
+            (offset(pos, facing(data, state)), "part", "head")
+        }
+        _ => return None,
+    };
+    let theirs = at(view, other);
+    if !same_block(data, theirs, state) || get(data, theirs, property) != Some(value) {
+        return None;
+    }
+    // на месте растения остается вода, только если в нем был источник
+    let soaked = !bed && Fluid::of(data, theirs).is_some_and(|f| f.source && !f.lava);
+    let water = data.reg.default_state("minecraft:water");
+    let left = water.filter(|_| soaked).unwrap_or(data.air);
+    Some((other, theirs, left))
 }
 
 /// Блок сам отвечает на щелчок (меню, двери, кровати), и предмет из руки не ставится.
@@ -574,8 +651,20 @@ fn interact(
     {
         new = set(data, new, "facing", face_name(ctx.horizontal()));
     }
-    if set_block(data, view, pos, new, random) {
+    // двери, калитки и люки соседей не будят, рычаг будит
+    let lever = kind(data, new) == "lever";
+    if set_block(data, view, pos, new, lever, random) {
+        if lever {
+            notify(data, view, pos, random);
+        }
         update_around(data, view, pos, random);
+        if lever {
+            // `LeverBlock.pull` после записи будит соседей еще раз и соседей опоры
+            notify_attached(data, view, pos, new, random);
+        }
+        if kind(data, new).ends_with("trapdoor") && get(data, new, "waterlogged") == Some("true") {
+            fluid::schedule_water(view, pos);
+        }
     }
 }
 
@@ -603,16 +692,17 @@ pub fn use_on(
     blocked: impl Fn(StateId, Pos) -> bool,
     random: &mut impl Random,
 ) {
+    let state = at(view, click.pos);
     let mut context = Context {
         pos: click.pos,
         face: click.face,
         hit: click.cursor,
         replacing: true,
+        occupant: state,
         yaw: click.yaw,
         pitch: click.pitch,
         sneaking: click.sneaking,
     };
-    let state = at(view, click.pos);
     if !(click.sneaking && click.holding) && takes_click(data, state) {
         interact(data, view, click.pos, &context, random);
         return;
@@ -636,6 +726,7 @@ pub fn use_on(
             click.cursor[2] - click.face.2 as f32,
         ];
         let there = at(view, context.pos);
+        context.occupant = there;
         if !replaceable(data, there, item.block, &context, false) {
             return;
         }
@@ -645,40 +736,18 @@ pub fn use_on(
     place(data, view, item, &context, blocked, random);
 }
 
-/// Коробки коллизии состояний (`derived/collision.txt`) в долях блока.
-pub struct Shapes(Vec<Vec<[f64; 6]>>);
-
-impl Shapes {
-    pub fn load(data: &DataDir, blocks: &BlockData) -> Result<Self> {
-        let text = data.derived("collision")?;
-        let shapes: Vec<Vec<[f64; 6]>> = text
-            .lines()
-            .map(|line| {
-                let values: Vec<f64> = line
-                    .split_ascii_whitespace()
-                    .map(|v| v.parse::<f64>().map(|v| v / 16.0))
-                    .collect::<std::result::Result<_, _>>()
-                    .map_err(|_| format!("collision.txt: {line}"))?;
-                let (boxes, rest) = values.as_chunks::<6>();
-                if !rest.is_empty() {
-                    return Err(format!("collision.txt: {line}"));
-                }
-                Ok(boxes.to_vec())
-            })
-            .collect::<Result<_>>()?;
-        if shapes.len() != blocks.reg.state_count() {
-            return Err("collision.txt не от этой версии, перезапустите оракул flags".into());
-        }
-        Ok(Self(shapes))
-    }
-
-    /// Пересекает ли коллизия блока `state` в `pos` коробку от `min` до `max`. Касание не в счет.
-    pub fn intersects(&self, state: StateId, pos: Pos, min: [f64; 3], max: [f64; 3]) -> bool {
-        let origin = [f64::from(pos.0), f64::from(pos.1), f64::from(pos.2)];
-        self.0[state as usize].iter().any(|b| {
-            (0..3).all(|i| origin[i] + b[i] < max[i] - 1e-7 && origin[i] + b[i + 3] > min[i] + 1e-7)
-        })
-    }
+/// Пересекает ли коллизия блока `state` в `pos` коробку от `min` до `max`. Касание не в счет.
+pub fn intersects(
+    data: &BlockData,
+    state: StateId,
+    pos: Pos,
+    min: [f64; 3],
+    max: [f64; 3],
+) -> bool {
+    let origin = [f64::from(pos.0), f64::from(pos.1), f64::from(pos.2)];
+    data.collision.boxes(state, pos).iter().any(|b| {
+        (0..3).all(|i| origin[i] + b[i] < max[i] - 1e-7 && origin[i] + b[i + 3] > min[i] + 1e-7)
+    })
 }
 
 #[cfg(test)]

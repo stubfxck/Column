@@ -9,8 +9,7 @@ use column_worldgen::features::survival::{self, DIRECTIONS, face_name};
 use column_worldgen::random::Random;
 
 use super::state::chorus_connections;
-use super::tick::replace;
-use super::update::{schedule, survives};
+use super::update::{replace, replace_quietly, schedule, survives};
 use super::{
     DOWN, EAST, NORTH, Pos, SOUTH, UP, WEST, at, bool_text, clockwise, counter_clockwise, emptied,
     facing, get, kind, offset, opposite, set, tagged, vine_holds,
@@ -240,6 +239,11 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
         replace(self.data, self.view, pos, state, self.random);
     }
 
+    /// То же без `neighborChanged`: так растут посевы и лозы.
+    fn put_quietly(&mut self, pos: Pos, state: StateId) {
+        replace_quietly(self.data, self.view, pos, state, self.random);
+    }
+
     fn default_of(&self, name: &str) -> StateId {
         self.data.reg.default_state(name).unwrap_or(self.data.air)
     }
@@ -290,7 +294,7 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
         let age = self.age(state);
         if age < max {
             let new = self.with_age(state, age + 1);
-            self.put(pos, new);
+            self.put_quietly(pos, new);
         }
     }
 
@@ -355,7 +359,7 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
         } else {
             self.with_age(state, age + 1)
         };
-        self.put(pos, new);
+        self.put_quietly(pos, new);
     }
 
     fn pitcher(&mut self, state: StateId, pos: Pos) {
@@ -370,7 +374,7 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
             return;
         }
         let lower = self.with_age(state, age);
-        self.put(pos, lower);
+        self.put_quietly(pos, lower);
         if double {
             let upper = self.set(lower, "half", "upper");
             self.put(above, upper);
@@ -469,10 +473,10 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
             let top = self.default_of("minecraft:sugar_cane");
             self.put(offset(pos, UP), top);
             let base = self.with_age(state, 0);
-            self.put(pos, base);
+            self.put_quietly(pos, base);
         } else {
             let new = self.with_age(state, age + 1);
-            self.put(pos, new);
+            self.put_quietly(pos, new);
         }
     }
 
@@ -498,11 +502,11 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
         } else if age == 15 && height < 3 {
             self.put(above, cactus);
             let base = self.with_age(state, 0);
-            self.put(pos, base);
+            self.put_quietly(pos, base);
         }
         if age < 15 {
             let new = self.with_age(state, age + 1);
-            self.put(pos, new);
+            self.put_quietly(pos, new);
         }
     }
 
@@ -538,13 +542,13 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
     fn place_flower(&mut self, state: StateId, pos: Pos, age: i32) {
         let flower = self.default_of(self.data.reg.name(state));
         let flower = self.with_age(flower, age);
-        self.put(pos, flower);
+        self.put_quietly(pos, flower);
     }
 
     fn chorus_stem(&mut self, pos: Pos) {
         let plant = self.default_of("minecraft:chorus_plant");
         let plant = chorus_connections(self.data, self.view, pos, plant);
-        self.put(pos, plant);
+        self.put_quietly(pos, plant);
     }
 
     fn chorus(&mut self, state: StateId, pos: Pos) {
@@ -694,7 +698,7 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
         if d == UP && pos.1 < 319 {
             if vine_holds(self.data, self.view, pos, UP) {
                 let new = self.set(state, "up", "true");
-                self.put(pos, new);
+                self.put_quietly(pos, new);
                 return;
             }
             if self.air(above) {
@@ -708,7 +712,7 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
                     }
                 }
                 if self.horizontal_faces(upper) {
-                    self.put(above, upper);
+                    self.put_quietly(above, upper);
                 }
                 return;
             }
@@ -729,7 +733,7 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
                     }
                 }
                 if before != after && self.horizontal_faces(after) {
-                    self.put(below, after);
+                    self.put_quietly(below, after);
                 }
             }
         }
@@ -741,7 +745,7 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
         if !self.air(target) {
             if self.acceptable(target, d) {
                 let new = self.set(state, face_name(d), "true");
-                self.put(pos, new);
+                self.put_quietly(pos, new);
             }
             return;
         }
@@ -751,21 +755,21 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
         let back = opposite(d);
         if cw_face && self.acceptable(cw_pos, cw) {
             let new = self.vine_with(cw);
-            self.put(target, new);
+            self.put_quietly(target, new);
         } else if ccw_face && self.acceptable(ccw_pos, ccw) {
             let new = self.vine_with(ccw);
-            self.put(target, new);
+            self.put_quietly(target, new);
         } else if cw_face && self.air(cw_pos) && self.acceptable(offset(pos, cw), back) {
             let new = self.vine_with(back);
-            self.put(cw_pos, new);
+            self.put_quietly(cw_pos, new);
         } else if ccw_face && self.air(ccw_pos) && self.acceptable(offset(pos, ccw), back) {
             let new = self.vine_with(back);
-            self.put(ccw_pos, new);
+            self.put_quietly(ccw_pos, new);
         } else if f64::from(self.random.next_float()) < 0.05
             && self.acceptable(offset(target, UP), UP)
         {
             let new = self.vine_with(UP);
-            self.put(target, new);
+            self.put_quietly(target, new);
         }
     }
 
@@ -807,7 +811,7 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
             spot = self.mushroom_spot(from);
         }
         if self.mushroom_fits(state, spot) {
-            self.put(spot, state);
+            self.put_quietly(spot, state);
         }
     }
 
@@ -849,11 +853,11 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
         if water {
             if moisture < 7 {
                 let new = self.set(state, "moisture", "7");
-                self.put(pos, new);
+                self.put_quietly(pos, new);
             }
         } else if moisture > 0 {
             let new = self.set(state, "moisture", &(moisture - 1).to_string());
-            self.put(pos, new);
+            self.put_quietly(pos, new);
         } else if !tagged(
             self.data,
             "minecraft:maintains_farmland",
@@ -897,7 +901,7 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
             .unwrap_or(0);
         if hatch < 2 {
             let new = self.set(state, "hatch", &(hatch + 1).to_string());
-            self.put(pos, new);
+            self.put_quietly(pos, new);
             return None;
         }
         // сами черепахи появятся, когда будут сущности
@@ -911,7 +915,7 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
             return Some(Effect::Grow);
         }
         let new = self.set(state, "stage", "1");
-        self.put(pos, new);
+        self.put_quietly(pos, new);
         None
     }
 

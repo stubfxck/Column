@@ -22,7 +22,7 @@ use column_worldgen::fxhash::FxHashMap;
 
 use crate::chunk::ChunkEncoder;
 use crate::connection::Event;
-use crate::placement::{BlockItem, Shapes};
+use crate::placement::BlockItem;
 use crate::registries::Registries;
 use crate::world::World;
 
@@ -85,7 +85,6 @@ struct Shared {
     encoder: ChunkEncoder,
     /// Предметы, ставящие блоки, по номерам.
     items: FxHashMap<i32, BlockItem>,
-    shapes: Shapes,
     /// Номер типа сущности игрока.
     player_type: i32,
     online: AtomicUsize,
@@ -166,7 +165,6 @@ impl Server {
         let items = placement::block_items(&world.data, &world.blocks, |name| {
             registries.id("item", name)
         })?;
-        let shapes = Shapes::load(&world.data, &world.blocks)?;
         let player_type = registries.id("entity_type", "minecraft:player")?;
         let fail = |e: std::io::Error| format!("{}: {e}", config.address);
         let listener = TcpListener::bind(&config.address).map_err(fail)?;
@@ -183,7 +181,6 @@ impl Server {
                 registries,
                 encoder,
                 items,
-                shapes,
                 player_type,
                 online: AtomicUsize::new(0),
                 connections: AtomicUsize::new(0),

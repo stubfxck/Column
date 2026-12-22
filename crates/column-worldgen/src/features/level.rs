@@ -14,6 +14,7 @@ use super::providers::Vertical;
 use super::tree::shape::update_shape;
 use crate::biome_source::BiomeLookup;
 use crate::blocks::{BlockRegistry, StateId};
+use crate::collision::Collision;
 use crate::data::{DataDir, Result};
 use crate::day::{DayCycle, Daytime};
 use crate::light::ChunkLight;
@@ -53,8 +54,8 @@ pub mod flag {
     pub const RANDOM_TICKS: u64 = 1 << 53;
     /// Коллизия не пропускает каплю сталактита (пересекает столбик 4x4 посреди клетки).
     pub const BLOCKS_DRIP: u64 = 1 << 54;
-    /// Окклюзионная форма грани занимает весь блок (`isShapeFullBlock(getFaceOcclusionShape(dir))`):
-    /// вниз, вверх, север, юг, запад, восток.
+    /// Проводит сигнал редстоуна (`isRedstoneConductor`).
+    pub const CONDUCTOR: u64 = 1 << 55;
     /// Опорная (`SupportType.FULL`) грань блока в направлении `d`.
     pub fn sturdy_face(d: (i32, i32, i32)) -> u64 {
         match d {
@@ -66,6 +67,8 @@ pub mod flag {
             _ => STURDY_EAST,
         }
     }
+    /// Окклюзионная форма грани занимает весь блок (`isShapeFullBlock(getFaceOcclusionShape(dir))`):
+    /// вниз, вверх, север, юг, запад, восток.
     pub const OCCLUDES: [u64; 6] = [1 << 34, 1 << 35, 1 << 36, 1 << 37, 1 << 38, 1 << 39];
     /// Нижняя грань коллизии закрывает тестовую форму стены (`WallBlock.isCovered`): столб, север, восток, юг, запад.
     pub const COVERS_WALL_TEST: [u64; 5] = [1 << 40, 1 << 41, 1 << 42, 1 << 43, 1 << 44];
@@ -121,6 +124,8 @@ pub struct BlockData {
     transforms: Vec<[StateId; 5]>,
     /// Затухание света и формы граней окклюзии.
     light: crate::light::LightTables,
+    /// Коробки коллизии.
+    pub collision: Collision,
     data: DataDir,
     tags: Mutex<HashMap<String, Arc<Vec<bool>>>>,
     leaves: Vec<bool>,
@@ -176,6 +181,7 @@ impl BlockData {
             &data.derived("light_shapes")?,
             &flags,
         )?;
+        let collision = Collision::parse(&data.derived("collision")?, reg.state_count())?;
         let leaves = (0..reg.state_count())
             .map(|s| reg.block_of(s as StateId).kind.ends_with("leaves"))
             .collect();
@@ -196,6 +202,7 @@ impl BlockData {
             flags,
             transforms,
             light,
+            collision,
             data: data.clone(),
             tags: Mutex::new(HashMap::new()),
         };
@@ -322,6 +329,10 @@ impl Heightmap {
     }
 }
 
+fn has_tick(ticks: &[SavedTick], pos: (i32, i32, i32), block: u32) -> bool {
+    ticks.iter().any(|t| t.pos == pos && t.block == block)
+}
+
 const UNKNOWN: i16 = i16::MIN;
 const NO_DISTANCE: u8 = u8::MAX;
 
@@ -346,6 +357,8 @@ pub struct ChunkData {
     /// Отложенные тики блоков (`ProtoChunk.getBlockTicks`) в порядке постановки. У готового чанка
     /// в службе они живут в ее очереди и попадают сюда при сохранении.
     pub block_ticks: Vec<SavedTick>,
+    /// Тики жидкостей: то же самое, но вместо блока номер типа из [`crate::fluid`].
+    pub fluid_ticks: Vec<SavedTick>,
     /// Таблицы добычи блоков-сущностей: позиция -> (таблица, зерно).
     pub loot: std::collections::HashMap<(i32, i32, i32), (String, i64)>,
     /// Данные блоков-сущностей из шаблонов построек: позиция -> NBT.
@@ -378,6 +391,7 @@ impl ChunkData {
             random,
             post_process: vec![Vec::new(); blocks_len >> 12],
             block_ticks: Vec::new(),
+            fluid_ticks: Vec::new(),
             loot: std::collections::HashMap::new(),
             block_entity_nbt: std::collections::HashMap::new(),
             light: None,
@@ -455,15 +469,20 @@ impl ChunkData {
     }
 
     pub fn has_saved_tick(&self, pos: (i32, i32, i32), block: u32) -> bool {
-        self.block_ticks
-            .iter()
-            .any(|t| t.pos == pos && t.block == block)
+        has_tick(&self.block_ticks, pos, block)
     }
 
     /// Добавляет тик, если для этого блока в этой позиции его еще нет.
     pub fn save_tick(&mut self, tick: SavedTick) {
         if !self.has_saved_tick(tick.pos, tick.block) {
             self.block_ticks.push(tick);
+        }
+    }
+
+    /// То же для тика жидкости.
+    pub fn save_fluid_tick(&mut self, tick: SavedTick) {
+        if !has_tick(&self.fluid_ticks, tick.pos, tick.block) {
+            self.fluid_ticks.push(tick);
         }
     }
 
@@ -535,6 +554,16 @@ impl BlockData {
         self.water_block
     }
 
+    /// Состояние блока воды или лавы с уровнем 0.
+    pub fn liquid_block(&self, lava: bool) -> StateId {
+        let block = if lava {
+            self.lava_block
+        } else {
+            self.water_block
+        };
+        self.reg.block(block).default_state
+    }
+
     /// Инструмент нотного блока рядом с этим состоянием: номер в порядке `NoteBlockInstrument` и
     /// слышен ли он сверху.
     pub fn instrument(&self, state: StateId) -> (usize, bool) {
@@ -562,6 +591,10 @@ pub trait BlockView {
     fn has_block_tick(&self, x: i32, y: i32, z: i32, block: u32) -> bool;
     /// `scheduleTick` блока через `delay` тиков.
     fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, block: u32, delay: i32);
+    /// `scheduleTick` жидкости: тип из [`crate::fluid`], очередь своя.
+    fn schedule_fluid_tick(&mut self, x: i32, y: i32, z: i32, fluid: u32, delay: i32);
+    /// `levelEvent`: звук и частицы у клетки. Вне сервера их некому показывать.
+    fn level_event(&mut self, _pos: (i32, i32, i32), _event: i32, _data: i32) {}
     /// Время суток по часам мира; по нему меняются скрипучие сердца.
     fn day_time(&self) -> i64 {
         0
@@ -599,6 +632,12 @@ impl BlockView for FeatureLevel<'_> {
         self.live.as_ref().map_or(0, |live| live.day_time)
     }
 
+    fn level_event(&mut self, pos: (i32, i32, i32), event: i32, data: i32) {
+        if self.live.is_some() {
+            self.live_events.push((pos, event, data));
+        }
+    }
+
     fn has_block_tick(&self, x: i32, y: i32, z: i32, block: u32) -> bool {
         self.live_ticks
             .iter()
@@ -614,6 +653,18 @@ impl BlockView for FeatureLevel<'_> {
             self.live_ticks.push(((x, y, z), block, delay));
         }
     }
+
+    fn schedule_fluid_tick(&mut self, x: i32, y: i32, z: i32, fluid: u32, delay: i32) {
+        if self.live.is_none() {
+            FeatureLevel::schedule_fluid_tick(self, x, y, z, fluid);
+        } else if !self
+            .live_fluid_ticks
+            .iter()
+            .any(|&(pos, of, _)| pos == (x, y, z) && of == fluid)
+        {
+            self.live_fluid_ticks.push(((x, y, z), fluid, delay));
+        }
+    }
 }
 
 /// Правила блоков сервера для краев дерева в живом мире: там может оказаться любой блок, а
@@ -624,6 +675,8 @@ pub struct ShapeRules {
     pub update: ShapeUpdate,
     /// `Level.setBlock` с флагом 2.
     pub set: fn(&mut FeatureLevel, &mut FRandom, (i32, i32, i32), StateId),
+    /// `Level.updateNeighborsAt`: дерево пишет блоки с флагом 19, соседи об этом узнают.
+    pub notify: fn(&mut FeatureLevel, &mut FRandom, (i32, i32, i32)),
 }
 
 pub type ShapeUpdate = fn(
@@ -660,6 +713,10 @@ pub struct FeatureLevel<'a> {
     live: Option<Live>,
     /// Тики, поставленные в живом мире, по порядку: позиция, блок, задержка.
     live_ticks: Vec<((i32, i32, i32), u32, i32)>,
+    /// То же для жидкостей.
+    live_fluid_ticks: Vec<((i32, i32, i32), u32, i32)>,
+    /// Звуки и частицы живого мира по порядку: позиция, событие, данные.
+    live_events: Vec<((i32, i32, i32), i32, i32)>,
 }
 
 impl<'a> FeatureLevel<'a> {
@@ -688,6 +745,8 @@ impl<'a> FeatureLevel<'a> {
                 .at(center.0 * 16, 0, center.1 * 16),
             live: None,
             live_ticks: Vec::new(),
+            live_fluid_ticks: Vec::new(),
+            live_events: Vec::new(),
         }
     }
 
@@ -715,12 +774,42 @@ impl<'a> FeatureLevel<'a> {
                 .at(center.0 * 16, 0, center.1 * 16),
             live: Some(live),
             live_ticks: Vec::new(),
+            live_fluid_ticks: Vec::new(),
+            live_events: Vec::new(),
         }
     }
 
     /// Тики, поставленные в живом мире.
     pub fn live_ticks(&self) -> &[((i32, i32, i32), u32, i32)] {
         &self.live_ticks
+    }
+
+    /// Тики жидкостей, поставленные в живом мире.
+    pub fn live_fluid_ticks(&self) -> &[((i32, i32, i32), u32, i32)] {
+        &self.live_fluid_ticks
+    }
+
+    /// Звуки и частицы, что должны услышать игроки.
+    pub fn live_events(&self) -> &[((i32, i32, i32), i32, i32)] {
+        &self.live_events
+    }
+
+    /// Запись блока дерева (`setBlock` с флагом 19).
+    pub(crate) fn tree_write(
+        &mut self,
+        random: &mut FRandom,
+        pos: (i32, i32, i32),
+        state: StateId,
+    ) -> bool {
+        let changed = self.get(pos.0, pos.1, pos.2) != state;
+        let ok = self.set(pos.0, pos.1, pos.2, state);
+        if ok
+            && changed
+            && let Some(live) = &self.live
+        {
+            (live.rules.notify)(self, random, pos);
+        }
+        ok
     }
 
     /// `updateShape` у края дерева или постройки. В живом мире случайность идет из потока того, кто
@@ -941,6 +1030,17 @@ impl FeatureLevel<'_> {
         self.chunks[idx].save_tick(SavedTick {
             pos: (x, y, z),
             block,
+            delay: 0,
+            priority: ticks::NORMAL,
+        });
+    }
+
+    /// `scheduleTick` жидкости во время генерации.
+    pub fn schedule_fluid_tick(&mut self, x: i32, y: i32, z: i32, fluid: u32) {
+        let idx = self.chunk_index(x >> 4, z >> 4);
+        self.chunks[idx].save_fluid_tick(SavedTick {
+            pos: (x, y, z),
+            block: fluid,
             delay: 0,
             priority: ticks::NORMAL,
         });

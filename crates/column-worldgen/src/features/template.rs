@@ -15,6 +15,7 @@ use super::tree::Bounds;
 use super::tree::shape::{update_from_neighbour_shapes, update_shape_at_edge};
 use crate::blocks::StateId;
 use crate::data::{DataDir, Result, full_id};
+use crate::fluid;
 use crate::nbt::{self, Tag};
 use crate::random::{LegacyRandom, PositionalRandom, Random, get_seed};
 use crate::structure::bbox::Dir;
@@ -1318,19 +1319,6 @@ fn fluid_at(level: &FeatureLevel, pos: Pos) -> Option<Fluid> {
     })
 }
 
-/// Блок `LiquidBlockContainer`: с водой внутри (`waterlogged`), келп и морская трава.
-fn is_liquid_container(data: &BlockData, state: StateId) -> bool {
-    let info = data.reg.block_of(state);
-    info.properties.iter().any(|p| p.name == "waterlogged")
-        || matches!(
-            info.name.as_str(),
-            "minecraft:kelp"
-                | "minecraft:kelp_plant"
-                | "minecraft:seagrass"
-                | "minecraft:tall_seagrass"
-        )
-}
-
 /// `LiquidBlockContainer.placeLiquid`: вода-источник заполняет блок с `waterlogged`.
 fn place_liquid(level: &mut FeatureLevel, pos: Pos, state: StateId, fluid: Fluid) {
     let data = level.data;
@@ -1516,7 +1504,7 @@ impl Template {
                 let new_fluid = data.flags(state);
                 if new_fluid & flag::FLUID != 0 && new_fluid & flag::SOURCE != 0 {
                     locked.push(pos);
-                } else if is_liquid_container(data, state) {
+                } else if fluid::is_container(data, state) {
                     if let Some(prev) = previous {
                         place_liquid(level, pos, state, prev);
                         if !prev.source {
@@ -1553,7 +1541,7 @@ impl Template {
                 }
                 if let Some(f) = to_place.filter(|f| f.source) {
                     let state = level.get(pos.0, pos.1, pos.2);
-                    if is_liquid_container(data, state) {
+                    if fluid::is_container(data, state) {
                         place_liquid(level, pos, state, f);
                         filled = true;
                         to_fill.remove(i);

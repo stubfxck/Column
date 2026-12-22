@@ -132,6 +132,7 @@ final class BlockFlagsDump {
                state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO), net.minecraft.world.phys.shapes.BooleanOp.AND)) {
             f |= 1L << 54;
          }
+         if (state.isRedstoneConductor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) f |= 1L << 55;
          {
             var above = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).getFaceShape(Direction.DOWN);
             var tests = new net.minecraft.world.phys.shapes.VoxelShape[]{(net.minecraft.world.phys.shapes.VoxelShape) wallPost, wallSides.get(Direction.NORTH), wallSides.get(Direction.EAST), wallSides.get(Direction.SOUTH), wallSides.get(Direction.WEST)};
@@ -220,14 +221,25 @@ final class BlockFlagsDump {
       Files.writeString(file, out.toString());
    }
 
-   /** Коробки коллизии каждого состояния в шестнадцатых долях блока: `x0 y0 z0 x1 y1 z1`, по шесть чисел на коробку. */
+   /**
+    * Коробки коллизии каждого состояния в шестнадцатых долях блока: `x0 y0 z0 x1 y1 z1`, по шесть
+    * чисел на коробку. У форм, что сдвигаются по месту (бамбук, натеки), впереди `@` и наибольший
+    * сдвиг; сами коробки записаны без сдвига.
+    */
    private static void collision(Path file) throws IOException {
       StringBuilder out = new StringBuilder();
       for (var state : Block.BLOCK_STATE_REGISTRY) {
          var shape = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
          StringBuilder line = new StringBuilder();
+         var offset = state.getOffset(BlockPos.ZERO);
+         if (state.hasOffsetFunction() && !shape.isEmpty()) {
+            // в нулевой клетке сдвиг наибольший по обеим осям, вертикальных у таких форм нет
+            if (offset.y != 0 || offset.x >= 0 || offset.x != offset.z) throw new IllegalStateException("сдвиг " + state);
+            line.append('@').append((float) -offset.x);
+         }
          for (var box : shape.toAabbs()) {
-            for (double v : new double[] {box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ}) {
+            for (double v : new double[] {box.minX - offset.x, box.minY, box.minZ - offset.z, box.maxX - offset.x,
+                  box.maxY, box.maxZ - offset.z}) {
                if (line.length() > 0) line.append(' ');
                double sixteenths = v * 16.0;
                line.append(sixteenths == Math.rint(sixteenths) ? Long.toString((long) sixteenths) : Double.toString(sixteenths));

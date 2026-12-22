@@ -70,10 +70,13 @@ impl Game<'_> {
             let result = service.edit(chunk_of_block(pos), |view| {
                 placement::dig(data, view, pos, random)
             });
-            if let Some((Some(old), edited)) = result {
+            if let Some((broken, edited)) = result {
+                // копавший свои разрушения слышит сам, остальным они идут раньше изменений
+                for (at, old) in broken {
+                    let event = play::level_event(BLOCK_BROKEN, at, i32::from(old));
+                    self.send_to_viewers(chunk_of_block(at), &event, Some(id));
+                }
                 self.publish(edited);
-                let event = play::level_event(BLOCK_BROKEN, pos, i32::from(old));
-                self.send_to_viewers(chunk_of_block(pos), &event, Some(id));
             }
         }
         if breaking {
@@ -133,7 +136,6 @@ impl Game<'_> {
                 || player.inventory[OFFHAND].is_some(),
         };
         let data = &self.shared.world.blocks;
-        let shapes = &self.shared.shapes;
         let players = &self.players;
         let random = &mut self.random;
         // Блоку мешает любой игрок, чья коробка пересекает его коллизию.
@@ -141,7 +143,8 @@ impl Game<'_> {
             players.values().any(|p| {
                 let [x, y, z] = p.position;
                 let height = if p.crouching() { 1.5 } else { 1.8 };
-                shapes.intersects(
+                placement::intersects(
+                    data,
                     state,
                     at,
                     [x - 0.3, y, z - 0.3],
@@ -201,6 +204,32 @@ impl Game<'_> {
             };
             self.broke(&broken);
             self.publish(edited);
+        }
+    }
+
+    /// Тики жидкостей: ваниль выполняет их после тиков блоков.
+    pub(super) fn run_fluid_ticks(&mut self, service: &ChunkService) {
+        let range = self.shared.config.simulation_distance + 1;
+        let centers = self.tick_centers();
+        if centers.is_empty() {
+            return;
+        }
+        let due = service.due_fluid_ticks(MAX_BLOCK_TICKS, |(x, z)| {
+            centers
+                .iter()
+                .any(|&(cx, cz)| (x - cx).abs().max((z - cz).abs()) <= range)
+        });
+        for batch in due.chunk_by(|a, b| chunk_of_block(a.0) == chunk_of_block(b.0)) {
+            let data = &self.shared.world.blocks;
+            let random = &mut self.random;
+            let result = service.edit(chunk_of_block(batch[0].0), |view| {
+                for &(pos, fluid) in batch {
+                    placement::fluid_tick(data, view, pos, fluid, random);
+                }
+            });
+            if let Some(((), edited)) = result {
+                self.publish(edited);
+            }
         }
     }
 
@@ -287,6 +316,10 @@ impl Game<'_> {
             {
                 slot.chunk = Some(Arc::new(CachedChunk::new(full)));
             }
+        }
+        for (pos, event, data) in edited.events {
+            let packet = play::level_event(event, pos, data);
+            self.send_to_viewers(chunk_of_block(pos), &packet, None);
         }
         for (pos, state) in edited.blocks {
             let packet = play::block_update(pos, u32::from(state));

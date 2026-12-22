@@ -229,6 +229,7 @@ impl<'a> Game<'a> {
         service.set_time(self.game_time);
         service.set_day_time(self.day_time);
         self.run_block_ticks(service);
+        self.run_fluid_ticks(service);
         self.run_random_ticks(service);
         self.sync_requests(service);
         for chunk in service.poll() {

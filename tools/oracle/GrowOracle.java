@@ -37,6 +37,7 @@ final class GrowOracle {
       OracleWorld.boot();
       ClickOracle.MockLevel level = ClickOracle.allocate(ClickOracle.MockLevel.class);
       level.growing = true;
+      ClickOracle.defaults(level);
       level.registries = StructureOracle.registries();
       ChunkMap chunkMap = ClickOracle.allocate(ChunkMap.class);
       ClickOracle.setFinal(ChunkMap.class, chunkMap, "worldGenContext", new WorldGenContext(null, null, null, null, null, null));
@@ -64,7 +65,7 @@ final class GrowOracle {
          }
          level.blocks.putAll(extra);
          level.queues = ClickOracle.setTicks(level, "blockTicks");
-         ClickOracle.setTicks(level, "fluidTicks");
+         level.fluidQueues = ClickOracle.setTicks(level, "fluidTicks");
          Map<BlockPos, BlockState> before = new HashMap<>(level.blocks);
          long seed = n * 7919L + 13;
          WorldgenRandom growth = new WorldgenRandom(new XoroshiroRandomSource(seed));

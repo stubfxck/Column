@@ -13,20 +13,25 @@ use column_worldgen::features::growth::{self, Trees};
 use column_worldgen::features::level::{BlockData, BlockView, ChunkData, FeatureLevel, Live};
 use column_worldgen::features::providers::Vertical;
 use column_worldgen::features::survival::DIRECTIONS;
+use column_worldgen::fluid::{self, Fluid};
 use column_worldgen::random::{LegacyRandom, XoroshiroRandom};
 
-use super::{Click, Pos, block_items, dig, grow_tree, random_tick, shape_rules, tick, use_on};
+use super::{
+    Click, Pos, block_items, dig, fluid_tick, grow_tree, random_tick, shape_rules, tick, use_on,
+};
 
 const Y: i32 = 64;
 const RADIUS: i32 = 2;
 /// Место первого блока с тиком в палитре тиков (`ClickOracle.FIRST_TICKING`).
 const FIRST_TICKING: usize = 13;
+/// Пометка тика жидкости в общем списке: номер это тип из `fluid`, в эталоне имя с `~`.
+const FLUID_TICK: u32 = 1 << 31;
 
 /// Мир из отдельных блоков, остальное воздух.
 struct Patch<'a> {
     data: &'a BlockData,
     blocks: HashMap<Pos, StateId>,
-    /// Поставленные тики по порядку: позиция, блок, задержка.
+    /// Поставленные тики блоков и жидкостей по порядку: позиция, блок, задержка.
     ticks: Vec<(Pos, u32, i32)>,
     day_time: i64,
     /// Номер случая, по которому раздается свет; без него мир освещен полностью.
@@ -69,6 +74,10 @@ impl BlockView for Patch<'_> {
         if !self.has_block_tick(x, y, z, block) {
             self.ticks.push(((x, y, z), block, delay));
         }
+    }
+
+    fn schedule_fluid_tick(&mut self, x: i32, y: i32, z: i32, fluid: u32, delay: i32) {
+        self.schedule_block_tick(x, y, z, FLUID_TICK | fluid, delay);
     }
 
     fn day_time(&self) -> i64 {
@@ -140,6 +149,17 @@ fn neighbourhood(
     blocks
 }
 
+/// Клетки `x y z состояние`, заданные поверх окрестности.
+fn overlay(blocks: &mut HashMap<Pos, StateId>, cells: &str) {
+    let values: Vec<i32> = cells
+        .split_whitespace()
+        .map(|s| s.parse().unwrap())
+        .collect();
+    for c in values.chunks(4) {
+        blocks.insert((c[0], c[1], c[2]), c[3] as StateId);
+    }
+}
+
 /// Строка эталона: начало случая, изменения блоков и поставленные тики.
 fn split(line: &str) -> (Vec<&str>, &str, &str) {
     let mut parts = line.split(" |");
@@ -175,10 +195,17 @@ fn difference(
         .chunks(5)
         .map(|c| {
             let pos = (number(c[0]), number(c[1]), number(c[2]));
-            (pos, data.reg.block_index(c[3]).unwrap(), number(c[4]))
+            let block = match c[3].strip_prefix('~') {
+                Some(name) => FLUID_TICK | fluid::from_name(name).unwrap(),
+                None => data.reg.block_index(c[3]).unwrap(),
+            };
+            (pos, block, number(c[4]))
         })
         .collect();
-    if got == expected && view.ticks == expected_ticks {
+    // очереди раздельные, порядок между ними не важен: в эталоне сначала тики блоков
+    let mut got_ticks = view.ticks.clone();
+    got_ticks.sort_by_key(|t| t.1 & FLUID_TICK);
+    if got == expected && got_ticks == expected_ticks {
         return None;
     }
     let list = |map: &BTreeMap<Pos, StateId>| {
@@ -190,7 +217,7 @@ fn difference(
     let named = |ticks: &[(Pos, u32, i32)]| {
         ticks
             .iter()
-            .map(|&(p, b, d)| format!("{p:?} {} {d}", data.reg.block(b).name))
+            .map(|&(p, b, d)| format!("{p:?} {} {d}", tick_name(data, b)))
             .collect::<Vec<_>>()
             .join("; ")
     };
@@ -199,8 +226,16 @@ fn difference(
         list(&expected),
         list(&got),
         named(&expected_ticks),
-        named(&view.ticks),
+        named(&got_ticks),
     ))
+}
+
+fn tick_name(data: &BlockData, block: u32) -> String {
+    if block & FLUID_TICK != 0 {
+        format!("~{}", fluid::name(block & !FLUID_TICK))
+    } else {
+        data.reg.block(block).name.clone()
+    }
 }
 
 fn report(checked: usize, failures: &[String]) {
@@ -414,13 +449,7 @@ fn random_ticks_match_vanilla() {
             continue;
         }
         let mut start = neighbourhood(&data, &mut SplitMix(case as u64), &palette);
-        let cells: Vec<i32> = cells
-            .split_whitespace()
-            .map(|s| s.parse().unwrap())
-            .collect();
-        for c in cells.chunks(4) {
-            start.insert((c[0], c[1], c[2]), c[3] as StateId);
-        }
+        overlay(&mut start, cells);
         let pos = (x as i32, y as i32, z as i32);
         let mut view = Patch {
             data: &data,
@@ -437,6 +466,49 @@ fn random_ticks_match_vanilla() {
             failures.push(format!(
                 "случай {case}: случайный тик {at} {pos:?} время {day_time} свет {sky}/{block}\n{wrong}"
             ));
+        }
+    }
+    report(checked, &failures);
+}
+
+#[test]
+fn fluid_ticks_match_vanilla() {
+    let Some((_, data)) = vanilla_data() else {
+        return;
+    };
+    let (palette, lines) = golden(&data, "FLUIDS", "fluid_ticks.txt");
+    let filter = std::env::var("FLUID_CASE").ok();
+    let (mut checked, mut failures) = (0, Vec::new());
+    for line in lines.lines() {
+        // `случай x y z | клетки поверх окрестности | изменения | тики`
+        let parts: Vec<&str> = line.split(" |").collect();
+        let [head, cells, changes, ticks] = parts[..] else {
+            panic!("строка эталона: {line}");
+        };
+        let f: Vec<i64> = head.split(' ').map(|s| s.parse().unwrap()).collect();
+        let [case, x, y, z] = f[..] else {
+            panic!("строка эталона: {line}");
+        };
+        if filter.as_deref().is_some_and(|c| c != case.to_string()) {
+            continue;
+        }
+        let mut start = neighbourhood(&data, &mut SplitMix(case as u64), &palette);
+        overlay(&mut start, cells);
+        let pos = (x as i32, y as i32, z as i32);
+        let mut view = Patch {
+            data: &data,
+            blocks: start.clone(),
+            ticks: Vec::new(),
+            day_time: 0,
+            light: None,
+        };
+        let kind = Fluid::of(&data, start[&pos]).unwrap().kind();
+        let random = &mut LegacyRandom::new(case);
+        fluid_tick(&data, &mut view, pos, kind, random);
+        checked += 1;
+        if let Some(wrong) = difference(&data, &start, &view, changes, ticks) {
+            let at = data.reg.format_state(start[&pos]);
+            failures.push(format!("случай {case}: тик жидкости {at} {pos:?}\n{wrong}"));
         }
     }
     report(checked, &failures);
@@ -538,11 +610,14 @@ fn trees_grow_like_vanilla() {
             .iter()
             .flat_map(|&((x, y, z), state)| [x, y, z, state as i32])
             .collect();
+        let fluids = level.live_fluid_ticks().iter();
         let got_ticks: Vec<String> = level
             .live_ticks()
             .iter()
-            .map(|&((x, y, z), block, delay)| {
-                format!("{x} {y} {z} {} {delay}", data.reg.block(block).name)
+            .copied()
+            .chain(fluids.map(|&(pos, fluid, delay)| (pos, FLUID_TICK | fluid, delay)))
+            .map(|((x, y, z), block, delay)| {
+                format!("{x} {y} {z} {} {delay}", tick_name(&data, block))
             })
             .collect();
         let words: Vec<&str> = ticks.split_whitespace().collect();

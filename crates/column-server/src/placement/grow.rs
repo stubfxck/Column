@@ -7,8 +7,7 @@ use column_worldgen::features::growth::Trees;
 use column_worldgen::features::level::{BlockData, FeatureLevel, ShapeRules};
 use column_worldgen::random::Random;
 
-use super::tick::replace;
-use super::update::updated;
+use super::update::{notify, replace_quietly, updated};
 use super::{Pos, at, emptied, tagged};
 
 /// Правила блоков сервера для краев дерева: рядом может стоять что угодно, например забор или
@@ -17,6 +16,7 @@ pub fn shape_rules() -> ShapeRules {
     ShapeRules {
         update: update_edge,
         set: set_edge,
+        notify: notify_tree,
     }
 }
 
@@ -34,7 +34,12 @@ fn update_edge(
 
 fn set_edge(level: &mut FeatureLevel, random: &mut FRandom, pos: Pos, state: StateId) {
     let data = level.data;
-    replace(data, level, pos, state, random);
+    replace_quietly(data, level, pos, state, random);
+}
+
+fn notify_tree(level: &mut FeatureLevel, random: &mut FRandom, pos: Pos) {
+    let data = level.data;
+    notify(data, level, pos, random);
 }
 
 /// Какие деревья растит саженец: имена настроенных фич.
@@ -143,11 +148,11 @@ pub fn grow_tree(
                     continue;
                 }
                 for p in square {
-                    replace(data, level, p, data.air, random);
+                    replace_quietly(data, level, p, data.air, random);
                 }
                 if !trees.place(mega, level, random, corner) {
                     for p in square {
-                        replace(data, level, p, state, random);
+                        replace_quietly(data, level, p, state, random);
                     }
                 }
                 return;
@@ -171,8 +176,8 @@ pub fn grow_tree(
     let Some(tree) = spare.filter(|_| lucky).or(usual) else {
         return;
     };
-    replace(data, level, pos, emptied(data, state), random);
+    replace_quietly(data, level, pos, emptied(data, state), random);
     if !trees.place(tree, level, random, pos) {
-        replace(data, level, pos, state, random);
+        replace_quietly(data, level, pos, state, random);
     }
 }

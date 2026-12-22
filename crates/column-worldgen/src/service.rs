@@ -148,8 +148,9 @@ struct State {
     outstanding: usize,
     full: Vec<FullChunk>,
     commit_order: Vec<ChunkPos>,
-    /// Отложенные тики готовых чанков.
+    /// Отложенные тики готовых чанков: блоков и жидкостей, очереди раздельные.
     ticks: Ticks,
+    fluids: Ticks,
     /// Время суток для правок (`BlockView::day_time`).
     day_time: i64,
     /// Задачи, взятые потоками и еще не законченные.
@@ -158,6 +159,16 @@ struct State {
     closing: bool,
     shutdown: bool,
     failed: bool,
+}
+
+/// Кладет в чанк то, что ждет в очередях, перед сохранением.
+fn pack_ticks(ticks: &Ticks, fluids: &Ticks, pos: ChunkPos, chunk: &mut ChunkData) {
+    if let Some(ticks) = ticks.pack(pos) {
+        chunk.block_ticks = ticks;
+    }
+    if let Some(ticks) = fluids.pack(pos) {
+        chunk.fluid_ticks = ticks;
+    }
 }
 
 fn distance(a: ChunkPos, b: ChunkPos) -> u32 {
@@ -479,6 +490,7 @@ impl State {
         }
         if let Some(chunk) = self.cells[&p].chunk.clone() {
             self.ticks.load(p, &chunk.block_ticks);
+            self.fluids.load(p, &chunk.fluid_ticks);
         }
         if wanted {
             self.emit(p);
@@ -504,7 +516,8 @@ impl State {
 
     /// Чанки с изменившимися тиками надо сохранить заново.
     fn mark_ticked(&mut self) {
-        for pos in self.ticks.take_changed() {
+        let changed = self.ticks.take_changed();
+        for pos in changed.into_iter().chain(self.fluids.take_changed()) {
             if let Some(cell) = self.cells.get_mut(&pos) {
                 cell.dirty = true;
             }
@@ -529,9 +542,7 @@ impl State {
             };
             if let Some(chunk) = cell.chunk.filter(|_| cell.dirty) {
                 let mut chunk = Arc::unwrap_or_clone(chunk);
-                if let Some(ticks) = self.ticks.pack(pos) {
-                    chunk.block_ticks = ticks;
-                }
+                pack_ticks(&self.ticks, &self.fluids, pos, &mut chunk);
                 store.save(StoredChunk {
                     chunk,
                     decorated: cell.decor == Stage::Done,
@@ -539,6 +550,7 @@ impl State {
                 });
             }
             self.ticks.unload(pos);
+            self.fluids.unload(pos);
         }
         drop.len()
     }
@@ -556,9 +568,7 @@ impl State {
                 continue;
             };
             let mut chunk = ChunkData::clone(chunk);
-            if let Some(ticks) = self.ticks.pack(pos) {
-                chunk.block_ticks = ticks;
-            }
+            pack_ticks(&self.ticks, &self.fluids, pos, &mut chunk);
             store.save(StoredChunk {
                 chunk,
                 decorated: cell.decor == Stage::Done,
@@ -594,7 +604,9 @@ pub struct EditView<'d> {
     /// Измененные позиции и состояния, что были там до правки.
     changes: Vec<((i32, i32, i32), StateId)>,
     ticks: &'d mut Ticks,
+    fluids: &'d mut Ticks,
     day_time: i64,
+    events: Vec<LevelEvent>,
 }
 
 impl EditView<'_> {
@@ -626,6 +638,10 @@ impl BlockView for EditView<'_> {
 
     fn day_time(&self) -> i64 {
         self.day_time
+    }
+
+    fn level_event(&mut self, pos: (i32, i32, i32), event: i32, data: i32) {
+        self.events.push((pos, event, data));
     }
 
     fn set(&mut self, x: i32, y: i32, z: i32, state: StateId) -> bool {
@@ -660,7 +676,16 @@ impl BlockView for EditView<'_> {
             self.ticks.schedule((x, y, z), block, delay, ticks::NORMAL);
         }
     }
+
+    fn schedule_fluid_tick(&mut self, x: i32, y: i32, z: i32, fluid: u32, delay: i32) {
+        if self.slot(x, z).is_some() {
+            self.fluids.schedule((x, y, z), fluid, delay, ticks::NORMAL);
+        }
+    }
 }
+
+/// `levelEvent` из правки: позиция, номер события и его данные.
+pub type LevelEvent = ((i32, i32, i32), i32, i32);
 
 /// Что изменила правка.
 #[derive(Default)]
@@ -671,6 +696,8 @@ pub struct Edited {
     pub light: Vec<(ChunkPos, Sections)>,
     /// Изменившиеся блоки в порядке изменения.
     pub blocks: Vec<((i32, i32, i32), StateId)>,
+    /// Звуки и частицы по порядку.
+    pub events: Vec<LevelEvent>,
 }
 
 /// Готовы ли все чанки 3x3 вокруг `center`.
@@ -824,6 +851,7 @@ impl ChunkService<'_> {
         let mut st = self.shared.lock();
         let window = st.window(center)?;
         let day_time = st.day_time;
+        let State { ticks, fluids, .. } = &mut *st;
         let mut view = EditView {
             data: self.blocks,
             min_y: self.min_y,
@@ -831,12 +859,19 @@ impl ChunkService<'_> {
             chunks: std::array::from_fn(|i| window[i].0.clone()),
             light: std::array::from_fn(|i| window[i].1.clone()),
             changes: Vec::new(),
-            ticks: &mut st.ticks,
+            ticks,
+            fluids,
             day_time,
+            events: Vec::new(),
         };
         let result = f(&mut view);
+        let events = std::mem::take(&mut view.events);
         if view.changes.is_empty() {
-            return Some((result, Edited::default()));
+            let edited = Edited {
+                events,
+                ..Edited::default()
+            };
+            return Some((result, edited));
         }
         let changes: Vec<Change> = view
             .changes
@@ -861,6 +896,7 @@ impl ChunkService<'_> {
                 .iter()
                 .map(|&((x, y, z), _)| ((x, y, z), view.get(x, y, z)))
                 .collect(),
+            events,
             ..Edited::default()
         };
         let chunks = view.chunks;
@@ -929,7 +965,7 @@ impl ChunkService<'_> {
                 return None;
             }
         }
-        let edited: Vec<Edited> = parts
+        let mut edited: Vec<Edited> = parts
             .into_iter()
             .filter_map(|(pos, blocks)| {
                 let (_, edited) = self.edit(pos, |view| {
@@ -941,11 +977,18 @@ impl ChunkService<'_> {
             })
             .collect();
         // все тики ставятся разом из центра, чтобы сохранить их порядок
-        self.edit(center, |view| {
+        let ticked = self.edit(center, |view| {
             for &((x, y, z), block, delay) in level.live_ticks() {
                 view.schedule_block_tick(x, y, z, block, delay);
             }
+            for &((x, y, z), fluid, delay) in level.live_fluid_ticks() {
+                view.schedule_fluid_tick(x, y, z, fluid, delay);
+            }
+            for &(pos, event, data) in level.live_events() {
+                view.level_event(pos, event, data);
+            }
         });
+        edited.extend(ticked.map(|(_, edited)| edited));
         Some(edited)
     }
 
@@ -959,6 +1002,7 @@ impl ChunkService<'_> {
         let mut st = self.shared.lock();
         st.mark_ticked();
         st.ticks.set_time(now);
+        st.fluids.set_time(now);
     }
 
     /// Время суток по часам мира, его видят правки.
@@ -1008,6 +1052,17 @@ impl ChunkService<'_> {
         let mut st = self.shared.lock();
         let State { cells, ticks, .. } = &mut *st;
         ticks.collect(max, |c| ticking(c) && lit_around(cells, c))
+    }
+
+    /// То же для тиков жидкостей: ваниль выполняет их после тиков блоков.
+    pub fn due_fluid_ticks(
+        &self,
+        max: usize,
+        ticking: impl Fn(ChunkPos) -> bool,
+    ) -> Vec<(TickPos, u32)> {
+        let mut st = self.shared.lock();
+        let State { cells, fluids, .. } = &mut *st;
+        fluids.collect(max, |c| ticking(c) && lit_around(cells, c))
     }
 
     /// Забирает готовые чанки, не дожидаясь остальных.

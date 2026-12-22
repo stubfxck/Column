@@ -17,8 +17,31 @@ struct Bot {
     input: BufReader<TcpStream>,
     output: TcpStream,
     threshold: Option<usize>,
-    /// Стадия протокола: под ней пакет попадает в файл `PACKET_DUMP` для проверки кодеками ванили.
+    /// Стадия протокола.
     phase: &'static str,
+    /// Файл из `PACKET_DUMP` и принятые пакеты строками `стадия hex` для проверки кодеками ванили.
+    dump: Option<(String, String)>,
+}
+
+/// Пакеты одного соединения дописываются в файл одним куском: тесты идут параллельно, а проверке
+/// нужен порядок реестров внутри соединения.
+impl Drop for Bot {
+    fn drop(&mut self) {
+        let Some((path, lines)) = &self.dump else {
+            return;
+        };
+        static FILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = FILE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let written = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .and_then(|mut file| file.write_all(lines.as_bytes()));
+        // паника в `drop` во время другой паники оборвала бы весь прогон
+        if let Err(error) = written {
+            eprintln!("файл пакетов {path}: {error}");
+        }
+    }
 }
 
 impl Bot {
@@ -33,6 +56,9 @@ impl Bot {
             output,
             threshold: None,
             phase: if next == 1 { "status" } else { "login" },
+            dump: std::env::var("PACKET_DUMP")
+                .ok()
+                .map(|path| (path, String::new())),
         };
         let mut w = Writer::packet(ids::handshake_sb::INTENTION);
         w.varint(PROTOCOL_VERSION);
@@ -50,7 +76,10 @@ impl Bot {
 
     fn recv(&mut self) -> (i32, Vec<u8>) {
         let packet = frame::read(&mut self.input, self.threshold).expect("прием");
-        dump(self.phase, &packet);
+        if let Some((_, lines)) = &mut self.dump {
+            let hex: String = packet.iter().map(|b| format!("{b:02x}")).collect();
+            lines.push_str(&format!("{} {hex}\n", self.phase));
+        }
         let mut r = Reader::new(&packet);
         let id = r.varint().unwrap();
         let body = r.take(r.remaining()).unwrap().to_vec();
@@ -115,20 +144,6 @@ impl Bot {
         bot.phase = "play";
         bot
     }
-}
-
-/// Дописывает пакет в файл из переменной `PACKET_DUMP`, если она задана.
-fn dump(phase: &str, packet: &[u8]) {
-    let Ok(path) = std::env::var("PACKET_DUMP") else {
-        return;
-    };
-    let hex: String = packet.iter().map(|b| format!("{b:02x}")).collect();
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .expect("файл пакетов");
-    writeln!(file, "{phase} {hex}").expect("запись пакета");
 }
 
 /// Чанки, видимые из `center` при дальности [`VIEW`].
@@ -793,9 +808,11 @@ fn client_joins_loads_chunks_moves_and_chats() {
     dig(&mut first, above, 3);
     play_until(&mut first, &mut world, |w| w.acks.contains(&3));
     assert_eq!(world.blocks[&above], 0);
-    play_until(&mut second, &mut other, |w| !w.events.is_empty());
+    // событие идет раньше изменения блока, поэтому ждем само изменение
+    play_until(&mut second, &mut other, |w| {
+        w.blocks.get(&above) == Some(&0)
+    });
     assert_eq!(other.events, [(2001, above, ids_.stone)]);
-    assert_eq!(other.blocks[&above], 0);
     assert!(world.events.is_empty(), "копавшему событие не нужно");
 
     // дверь: две половины, щелчок открывает, без нижней пропадает верхняя
@@ -809,9 +826,15 @@ fn client_joins_loads_chunks_moves_and_chats() {
     play_until(&mut first, &mut world, |w| w.acks.contains(&5));
     assert!(ids_.door.contains(&world.blocks[&above]) && world.blocks[&above] != lower);
     assert!(ids_.door.contains(&world.blocks[&top]) && world.blocks[&top] != upper);
+    let opened = [
+        (2001, above, world.blocks[&above]),
+        (2001, top, world.blocks[&top]),
+    ];
     dig(&mut first, above, 6);
     play_until(&mut first, &mut world, |w| w.acks.contains(&6));
     assert_eq!((world.blocks[&above], world.blocks[&top]), (0, 0));
+    // верхнюю половину разрушил уже сам мир, поэтому о ней слышит и копавший
+    assert_eq!(world.events, opened[1..]);
 
     play_until(&mut second, &mut other, |w| {
         w.gear.get(&(first_id, 0)) == Some(&Some(ids_.door_item))
@@ -831,15 +854,16 @@ fn client_joins_loads_chunks_moves_and_chats() {
     dig(&mut first, above, 10);
     let broken = [(2001, top, ids_.cactus), (2001, tall, ids_.cactus)];
     play_until(&mut first, &mut world, |w| {
-        w.events.len() == 2 && w.blocks[&tall] == 0
+        w.events.len() == 3 && w.blocks[&tall] == 0
     });
-    assert_eq!(world.events, broken);
+    assert_eq!(world.events[1..], broken);
     assert_eq!(world.blocks[&top], 0);
     play_until(&mut second, &mut other, |w| {
-        w.events.len() == 5 && w.blocks[&tall] == 0
+        w.events.len() == 6 && w.blocks[&tall] == 0
     });
-    assert_eq!(other.events[2], (2001, above, ids_.sand));
-    assert_eq!(other.events[3..], broken);
+    assert_eq!(other.events[1..3], opened);
+    assert_eq!(other.events[3], (2001, above, ids_.sand));
+    assert_eq!(other.events[4..], broken);
     drop(first);
     play_until(&mut second, &mut other, |w| {
         w.chat.iter().any(|line| line == "Bot выходит") && !w.entities.contains_key(&first_id)

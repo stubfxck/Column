@@ -8,11 +8,13 @@ use column_worldgen::features::survival::{self, DIRECTIONS, face_name};
 use column_worldgen::features::tree::shape as tree_shape;
 use column_worldgen::random::Random;
 
+use super::fluid;
 use super::state::leaf_distance;
-use super::tick::{is_water_source, replace, wet};
+use super::tick::{is_water_source, wet};
 use super::{
-    DOWN, Pos, UP, at, attached_side, bool_text, emptied, facing, fall_delay, flagged, get, kind,
-    multiface_holds, offset, opposite, same_block, set, sturdy, tagged, wire_connects,
+    DOWN, EAST, NORTH, Pos, SOUTH, UP, WEST, at, attached_side, bool_text, emptied, facing,
+    fall_delay, flagged, get, kind, multiface_holds, offset, opposite, same_block, set, sturdy,
+    tagged, wire_connects,
 };
 
 /// `BlockBehaviour.UPDATE_SHAPE_ORDER`: запад, восток, север, юг, вниз, вверх.
@@ -37,14 +39,27 @@ pub(super) fn update_around(
     pos: Pos,
     random: &mut impl Random,
 ) {
+    let source = at(view, pos);
+    update_from(data, view, pos, source, random);
+}
+
+/// То же, но соседи видят в `pos` блок `source`: тот, что был записан, даже если его уже сменили.
+pub(super) fn update_from(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    source: StateId,
+    random: &mut impl Random,
+) {
     let mut left = CASCADE_LIMIT;
-    cascade(data, view, pos, UPDATE_LIMIT, &mut left, random);
+    cascade(data, view, pos, source, UPDATE_LIMIT, &mut left, random);
 }
 
 fn cascade(
     data: &BlockData,
     view: &mut impl BlockView,
     pos: Pos,
+    source: StateId,
     depth: u32,
     left: &mut u32,
     random: &mut impl Random,
@@ -52,25 +67,120 @@ fn cascade(
     if depth == 0 {
         return;
     }
-    let source = at(view, pos);
     for d in UPDATE_ORDER {
         let next = offset(pos, d);
         let state = at(view, next);
         let new = updated(data, view, state, next, opposite(d), source, random);
-        if new != state && *left > 0 && set_block(data, view, next, new, random) {
+        if new == state || *left == 0 {
+            continue;
+        }
+        // `Block.updateOrDestroy`: убранный блок разрушается, и соседи узнают об этом
+        let destroyed = data.is_air_state(new) || new == emptied(data, state);
+        if destroyed {
+            crumble(data, view, next, state);
+        }
+        if set_block(data, view, next, new, destroyed, random) {
             *left -= 1;
-            cascade(data, view, next, depth - 1, left, random);
+            if destroyed {
+                notify(data, view, next, random);
+            }
+            cascade(data, view, next, new, depth - 1, left, random);
         }
     }
 }
 
-/// `Level.setBlock` без обновления соседей: пишет блок и, если он изменился, выполняет `onPlace`.
-/// Ложь, если блок не записан или `onPlace` тут же заменил его: соседей тогда обновила замена.
+/// `Level.setBlock` с флагом 3: пишет блок, соседи узнают о нем (`neighborChanged`) и
+/// перестраиваются (`updateShape`).
+pub(super) fn replace(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    state: StateId,
+    random: &mut impl Random,
+) {
+    if at(view, pos) != state && set_block(data, view, pos, state, true, random) {
+        notify(data, view, pos, random);
+        update_around(data, view, pos, random);
+    }
+}
+
+/// `Level.setBlock` с флагом 2: соседи перестраиваются, но `neighborChanged` не получают.
+pub(super) fn replace_quietly(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    state: StateId,
+    random: &mut impl Random,
+) {
+    if at(view, pos) != state && set_block(data, view, pos, state, false, random) {
+        update_around(data, view, pos, random);
+    }
+}
+
+/// Звук и частицы разрушенного блока; огонь гаснет без них.
+pub(super) fn crumble(data: &BlockData, view: &mut impl BlockView, pos: Pos, state: StateId) {
+    if !matches!(kind(data, state), "fire" | "soul_fire") {
+        view.level_event(pos, 2001, i32::from(state));
+    }
+}
+
+/// Порядок `NeighborUpdater.UPDATE_ORDER`.
+const NOTIFY_ORDER: [Pos; 6] = [WEST, EAST, DOWN, UP, NORTH, SOUTH];
+
+/// `Level.updateNeighborsAt`: `neighborChanged` всех соседей.
+pub(super) fn notify(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    random: &mut impl Random,
+) {
+    for d in NOTIFY_ORDER {
+        neighbor_changed(data, view, offset(pos, d), random);
+    }
+}
+
+/// `BlockState.handleNeighborChanged`: пока соседей слышат только жидкости и губка.
+fn neighbor_changed(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    random: &mut impl Random,
+) {
+    let state = at(view, pos);
+    match kind(data, state) {
+        "liquid" => fluid::liquid_changed(data, view, pos, state, random),
+        "sponge" => fluid::absorb(data, view, pos, true, random),
+        _ => {}
+    }
+}
+
+/// `ObserverBlock.updateNeighborsInFront`: соседей будят клетка за спиной наблюдателя и ее соседи,
+/// кроме него самого.
+pub(super) fn notify_behind(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    facing: Pos,
+    random: &mut impl Random,
+) {
+    let behind = offset(pos, opposite(facing));
+    neighbor_changed(data, view, behind, random);
+    for d in NOTIFY_ORDER {
+        if d != facing {
+            neighbor_changed(data, view, offset(behind, d), random);
+        }
+    }
+}
+
+/// `Level.setBlock` без обновления соседей: пишет блок и, если он изменился, выполняет
+/// `affectNeighborsAfterRemoval` (только с флагом 1, это `loud`) и `onPlace`. Ложь, если блок не
+/// записан или эти обработчики тут же заменили его: соседей тогда обновила замена.
 pub(super) fn set_block(
     data: &BlockData,
     view: &mut impl BlockView,
     pos: Pos,
     state: StateId,
+    loud: bool,
     random: &mut impl Random,
 ) -> bool {
     let old = at(view, pos);
@@ -78,13 +188,119 @@ pub(super) fn set_block(
         return false;
     }
     if old != state {
+        if loud {
+            after_removal(data, view, pos, old, state, random);
+            if !same_block(data, at(view, pos), state) {
+                return false;
+            }
+        }
         on_place(data, view, pos, old, state, random);
     }
     at(view, pos) == state
 }
 
+/// `affectNeighborsAfterRemoval`: убранные механизмы будят соседей дальше своих.
+fn after_removal(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    old: StateId,
+    new: StateId,
+    random: &mut impl Random,
+) {
+    // рельсы отвечают и на смену своего состояния
+    let rail = matches!(kind(data, new), "rail" | "powered_rail" | "detector_rail");
+    if same_block(data, old, new) && !rail {
+        return;
+    }
+    let powered = get(data, old, "powered") == Some("true");
+    let below = offset(pos, DOWN);
+    match kind(data, old) {
+        "redstone_torch" | "redstone_wall_torch" => notify_around(data, view, pos, random),
+        "repeater" | "comparator" => notify_behind(data, view, pos, facing(data, old), random),
+        "observer" if powered => notify_behind(data, view, pos, facing(data, old), random),
+        "redstone_wire" => {
+            notify_around(data, view, pos, random);
+            notify_wires(data, view, pos, random);
+        }
+        "lever" | "button" if powered => notify_attached(data, view, pos, old, random),
+        "pressure_plate" | "weighted_pressure_plate"
+            if powered || get(data, old, "power").is_some_and(|p| p != "0") =>
+        {
+            notify(data, view, pos, random);
+            notify(data, view, below, random);
+        }
+        "rail" | "powered_rail" | "detector_rail" => {
+            if get(data, old, "shape").is_some_and(|s| s.starts_with("ascending")) {
+                notify(data, view, offset(pos, UP), random);
+            }
+            if kind(data, old) != "rail" {
+                notify(data, view, pos, random);
+                notify(data, view, below, random);
+            }
+        }
+        "lightning_rod" | "weathering_lightning_rod" if powered => {
+            notify(data, view, offset(pos, opposite(facing(data, old))), random);
+        }
+        "lectern" if powered => notify(data, view, below, random),
+        "sculk_sensor" | "calibrated_sculk_sensor"
+            if get(data, old, "sculk_sensor_phase") == Some("active") =>
+        {
+            notify(data, view, pos, random);
+            notify(data, view, below, random);
+        }
+        _ => {}
+    }
+}
+
+/// `updateNeighborsAt` всех шести клеток вокруг: так будит соседей красный факел.
+fn notify_around(data: &BlockData, view: &mut impl BlockView, pos: Pos, random: &mut impl Random) {
+    for d in DIRECTIONS {
+        notify(data, view, offset(pos, d), random);
+    }
+}
+
+/// Рычаг и кнопка будят соседей своих и блока, на котором висят.
+pub(super) fn notify_attached(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    state: StateId,
+    random: &mut impl Random,
+) {
+    notify(data, view, pos, random);
+    let support = offset(pos, opposite(attached_side(data, state)));
+    notify(data, view, support, random);
+}
+
+/// `RedStoneWireBlock.updateNeighborsOfNeighboringWires`: провода рядом, выше и ниже будят свое
+/// окружение.
+fn notify_wires(data: &BlockData, view: &mut impl BlockView, pos: Pos, random: &mut impl Random) {
+    const PLANE: [Pos; 4] = [NORTH, EAST, SOUTH, WEST];
+    for d in PLANE {
+        wire_corner(data, view, offset(pos, d), random);
+    }
+    for d in PLANE {
+        let side = offset(pos, d);
+        let step = if data.has(at(view, side), flag::CONDUCTOR) {
+            UP
+        } else {
+            DOWN
+        };
+        wire_corner(data, view, offset(side, step), random);
+    }
+}
+
+/// `checkCornerChangeAt`.
+fn wire_corner(data: &BlockData, view: &mut impl BlockView, pos: Pos, random: &mut impl Random) {
+    if kind(data, at(view, pos)) == "redstone_wire" {
+        notify(data, view, pos, random);
+        notify_around(data, view, pos, random);
+    }
+}
+
 /// `onPlace` блоков, которым он ставит тик: падающий проверит опору, коралл без воды погибнет,
-/// яйцо вылупится, вода над песком душ или магмой начнет пузыриться.
+/// яйцо вылупится, жидкость потечет, губка впитает воду.
 fn on_place(
     data: &BlockData,
     view: &mut impl BlockView,
@@ -120,10 +336,14 @@ fn on_place(
             let delay = if boosted { 4000 } else { 8000 } + random.next_int_bounded(300);
             schedule(data, view, state, pos, delay);
         }
-        "liquid"
-            if is_water_source(data, state) && column_below(data, at(view, below)).is_some() =>
-        {
-            schedule(data, view, state, pos, 20);
+        "liquid" => fluid::liquid_changed(data, view, pos, state, random),
+        "sponge" if new_block => fluid::absorb(data, view, pos, false, random),
+        "redstone_torch" | "redstone_wall_torch" => notify_around(data, view, pos, random),
+        "repeater" | "comparator" => notify_behind(data, view, pos, facing(data, state), random),
+        "redstone_wire" if new_block => {
+            notify(data, view, offset(pos, UP), random);
+            notify(data, view, below, random);
+            notify_wires(data, view, pos, random);
         }
         _ => {}
     }
@@ -421,9 +641,17 @@ fn growing(
     let growth = growth(data, state);
     let name = data.reg.name(state);
     let head = !name.ends_with("_plant");
+    // ламинария, оставаясь собой, тикает своей водой
+    let soaked = matches!(kind(data, state), "kelp" | "kelp_plant");
+    let stays = |view: &mut _| {
+        if soaked {
+            fluid::schedule_water(view, pos);
+        }
+        state
+    };
     if dir == opposite(growth) && !survives(data, view, state, pos) {
         schedule(data, view, state, pos, 1);
-        return state;
+        return stays(view);
     }
     let extended = family(data, state, neighbour);
     let other = |wanted: String| data.reg.default_state(&wanted).unwrap_or(state);
@@ -431,12 +659,12 @@ fn growing(
         let ahead = family(data, state, at(view, offset(pos, growth)));
         let buried = dir == opposite(growth) && ahead;
         if !buried && (dir != growth || !extended) {
-            return state;
+            return stays(view);
         }
         other(format!("{name}_plant"))
     } else {
         if dir != growth || extended {
-            return state;
+            return stays(view);
         }
         let head = other(name.trim_end_matches("_plant").to_string());
         let age = random.next_int_bounded(25).to_string();
@@ -492,6 +720,10 @@ pub(super) fn updated(
     if data.is_air_state(state) {
         return state;
     }
+    // Залитый водой блок при любом изменении рядом ставит тик воды.
+    if get(data, state, "waterlogged") == Some("true") {
+        fluid::schedule_water(view, pos);
+    }
     // Ответ `AIR` значит убрать блок: на его месте остается жидкость.
     let gone = emptied(data, state);
     let checked = |view: &mut _| {
@@ -515,10 +747,18 @@ pub(super) fn updated(
         | "eyeblossom" | "flower_bed" | "leaf_litter" | "dry_vegetation" | "short_dry_grass"
         | "tall_dry_grass" | "azalea" | "mushroom" | "cactus_flower" | "lily_pad"
         | "wither_rose" | "nether_roots" | "nether_fungus" | "nether_sprouts" | "nether_wart"
-        | "seagrass" | "sea_pickle" | "stem" | "crop" | "beetroot" | "carrot" | "potato"
+        | "sea_pickle" | "stem" | "crop" | "beetroot" | "carrot" | "potato"
         | "torchflower_crop" | "mangrove_propagule" | "carpet" | "wool_carpet" | "snow_layer"
         | "frogspawn" | "fire" | "soul_fire" | "rail" | "powered_rail" | "detector_rail"
         | "redstone_wire" | "repeater" | "comparator" => checked(view),
+        // `SeagrassBlock.updateShape`: пока трава держится, ее вода тикает.
+        "seagrass" => {
+            if !survives(data, view, state, pos) {
+                return gone;
+            }
+            fluid::schedule_water(view, pos);
+            state
+        }
         // Остальным опора нужна только с одной стороны.
         "torch"
         | "redstone_torch"
@@ -755,13 +995,22 @@ pub(super) fn updated(
                 state
             }
         }
-        // `LiquidBlock.updateShape`: над песком душ или магмой вода станет пузырьковым столбом.
+        // `LiquidBlock.updateShape`: у источника жидкость потечет, и вода над песком душ или
+        // магмой станет пузырьковым столбом.
         "liquid" => {
+            fluid::source_updated(data, view, pos, state, neighbour);
             if dir == DOWN
                 && is_water_source(data, state)
                 && column_below(data, neighbour).is_some()
             {
                 schedule(data, view, state, pos, 20);
+            }
+            state
+        }
+        // `ObserverBlock.updateShape`: изменение перед наблюдателем дает импульс.
+        "observer" => {
+            if facing(data, state) == dir && get(data, state, "powered") == Some("false") {
+                schedule(data, view, state, pos, 2);
             }
             state
         }
@@ -771,6 +1020,7 @@ pub(super) fn updated(
         }
         // `BubbleColumnBlock.updateShape`: столб перестраивается тиком.
         "bubble_column" => {
+            fluid::schedule_water(view, pos);
             let grows = dir == UP
                 && !same_block(data, neighbour, state)
                 && is_water_source(data, neighbour);

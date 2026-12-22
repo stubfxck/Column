@@ -317,7 +317,7 @@ impl Deco<'_, '_> {
 
     pub fn set_decoration(&mut self, p: Pos, state: StateId) -> bool {
         self.decorations.insert(p);
-        self.level.set(p.0, p.1, p.2, state)
+        self.level.tree_write(self.random, p, state)
     }
 
     pub fn try_set(&self, state: StateId, prop: &str, value: &str) -> StateId {
@@ -383,7 +383,7 @@ impl Tree<'_, '_> {
     }
 
     fn put(&mut self, p: Pos, state: StateId) -> bool {
-        self.level.set(p.0, p.1, p.2, state)
+        self.level.tree_write(self.random, p, state)
     }
 
     pub fn set_root(&mut self, p: Pos, state: StateId) -> bool {

@@ -38,6 +38,8 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.ticks.LevelChunkTicks;
 import net.minecraft.world.ticks.LevelTicks;
 import net.minecraft.world.ticks.ScheduledTick;
+import net.minecraft.world.level.block.LiquidBlock;
+import net.minecraft.world.level.block.SpongeBlock;
 
 /**
  * Эталон правой кнопки: настоящий {@code BlockItem.place} ванили на подменном мире из случайной
@@ -63,6 +65,7 @@ final class ClickOracle {
       "sugar_cane", "bamboo", "kelp", "seagrass", "sea_pickle", "big_dripleaf", "white_carpet",
       "moss_carpet", "hay_block", "bell", "cake", "flower_pot", "sweet_berry_bush", "wheat",
       "brown_mushroom", "red_mushroom_block", "pink_petals", "leaf_litter", "turtle_egg",
+      "redstone_torch", "redstone_wall_torch", "lectern",
    };
 
    /** Окрестности режима тиков: блоки с тиком и то, на чем они держатся. */
@@ -74,7 +77,7 @@ final class ClickOracle {
       "weeping_vines_plant", "twisting_vines", "twisting_vines_plant", "cave_vines", "cave_vines_plant",
       "big_dripleaf_stem", "chorus_flower", "chorus_plant", "pale_hanging_moss", "pointed_dripstone",
       "sulfur_spike", "tube_coral", "tube_coral_block", "tube_coral_fan", "tube_coral_wall_fan",
-      "fire_coral", "oak_leaves", "cherry_leaves",
+      "fire_coral", "oak_leaves", "cherry_leaves", "observer",
    };
 
    /** Место первого блока с тиком в палитре. */
@@ -102,6 +105,18 @@ final class ClickOracle {
       "copper_chest", "copper_golem_statue",
    };
 
+   /** Окрестности тиков жидкостей: жидкости, залитые и смываемые блоки, губка и соседи лавы. */
+   static final String[] FLUID_PALETTE = {
+      "stone", "dirt", "sand", "glass", "water", "lava", "water", "lava", "water", "oak_slab", "oak_stairs",
+      "oak_fence", "cobblestone_wall", "glass_pane", "iron_bars", "oak_fence_gate", "oak_trapdoor", "oak_door",
+      "ladder", "torch", "wall_torch", "snow", "short_grass", "poppy", "sugar_cane", "oak_sign", "kelp",
+      "kelp_plant", "seagrass", "tall_seagrass", "blue_ice", "soul_soil", "soul_sand", "magma_block",
+      "sponge", "barrier", "candle", "campfire", "lantern", "iron_chain", "white_carpet", "cake",
+      "glow_lichen", "vine", "oak_leaves", "end_rod", "sea_pickle", "big_dripleaf", "lever", "stone_button",
+      "bamboo", "bubble_column", "dried_ghast", "chest", "mangrove_roots", "pointed_dripstone",
+      "redstone_torch", "redstone_wall_torch", "stone_pressure_plate", "comparator",
+   };
+
    /** Предметы, поведение которых сервер пока не повторяет. */
    static final java.util.Set<String> SKIPPED = java.util.Set.of(
       // редстоун и соединения рельсов при установке
@@ -109,8 +124,44 @@ final class ClickOracle {
       // леса, вода под ногами и блоки только для операторов
       "scaffolding", "lily_pad", "frogspawn", "command_block", "chain_command_block",
       "repeating_command_block", "structure_block", "jigsaw", "test_block", "test_instance_block", "light",
-      // впитывание воды при установке
-      "sponge", "wet_sponge");
+      // вне Нижнего мира мокрая губка остается мокрой, проверять в ней нечего
+      "wet_sponge");
+
+   /**
+    * Очередь обновлений ванили: изменения внутри ответа на соседа применяются после него. Блоки, что
+    * отвечают соседям редстоуном, не слышат: сервер этого еще не умеет.
+    */
+   static final class Updater extends net.minecraft.world.level.redstone.CollectingNeighborUpdater {
+      private final MockLevel level;
+
+      Updater(MockLevel level) {
+         super(level, 1000000);
+         this.level = level;
+      }
+
+      @Override
+      public void updateNeighborsAtExceptFromFacing(BlockPos pos, Block block, Direction skip,
+            net.minecraft.world.level.redstone.Orientation orientation) {
+         for (Direction direction : NeighborUpdater.UPDATE_ORDER) {
+            if (direction != skip) neighborChanged(pos.relative(direction), block, null);
+         }
+      }
+
+      @Override
+      public void neighborChanged(BlockPos pos, Block block, net.minecraft.world.level.redstone.Orientation orientation) {
+         if (listens(level.getBlockState(pos).getBlock())) super.neighborChanged(pos, block, orientation);
+      }
+
+      private static boolean listens(Block block) {
+         if (block instanceof LiquidBlock || block instanceof SpongeBlock) return true;
+         for (Class<?> c = block.getClass(); c != BlockBehaviour.class; c = c.getSuperclass()) {
+            for (var m : c.getDeclaredMethods()) {
+               if (m.getName().equals("neighborChanged")) return false;
+            }
+         }
+         return true;
+      }
+   }
 
    /** Тот же генератор, что в тесте на стороне сервера. */
    static final class SplitMix {
@@ -138,6 +189,8 @@ final class ClickOracle {
       Map<BlockPos, BlockState> blocks;
       RandomSource mockRandom;
       List<LevelChunkTicks<Block>> queues;
+      List<LevelChunkTicks<Fluid>> fluidQueues;
+      private Updater updater;
       /** Режим случайных тиков: свет по номеру случая, атрибуты по времени суток, сундуки. */
       boolean random;
       /** Режим роста деревьев: ульям нужна блок-сущность. */
@@ -170,7 +223,15 @@ final class ClickOracle {
          BlockState old = getBlockState(pos);
          if (old == state || pos.getY() < getMinY() || pos.getY() > getMaxY()) return false;
          blocks.put(pos, state);
+         // как `LevelChunk.setBlockState`: убранные механизмы будят соседей дальше своих
+         boolean changed = !old.is(state.getBlock());
+         if ((changed || state.getBlock() instanceof net.minecraft.world.level.block.BaseRailBlock) && (flags & 1) != 0) {
+            old.affectNeighborsAfterRemoval(this, pos, (flags & 64) != 0);
+            if (!getBlockState(pos).is(state.getBlock())) return false;
+         }
          state.onPlace(this, pos, old, (flags & 64) != 0);
+         if (getBlockState(pos) != state) return true;
+         if ((flags & 1) != 0) updateNeighborsAt(pos, old.getBlock());
          if ((flags & 16) == 0 && limit > 0) {
             int neighbour = flags & -34;
             old.updateIndirectNeighbourShapes(this, pos, neighbour, limit - 1);
@@ -180,17 +241,30 @@ final class ClickOracle {
          return true;
       }
 
+      private Updater updater() {
+         if (updater == null) updater = new Updater(this);
+         return updater;
+      }
+
       @Override
       public void neighborShapeChanged(Direction direction, BlockPos pos, BlockPos neighbourPos, BlockState neighbourState, int flags, int limit) {
-         NeighborUpdater.executeShapeUpdate(this, direction, pos, neighbourPos, neighbourState, flags, limit);
+         updater().shapeUpdate(direction, neighbourState, pos, neighbourPos, flags, limit);
       }
 
       @Override
       public void updateNeighborsAt(BlockPos pos, Block block) {
+         updater().updateNeighborsAtExceptFromFacing(pos, block, null, null);
+      }
+
+      @Override
+      public void updateNeighborsAtExceptFromFacing(BlockPos pos, Block block, Direction skip,
+            net.minecraft.world.level.redstone.Orientation orientation) {
+         updater().updateNeighborsAtExceptFromFacing(pos, block, skip, null);
       }
 
       @Override
       public void updateNeighborsAt(BlockPos pos, Block block, net.minecraft.world.level.redstone.Orientation orientation) {
+         updateNeighborsAt(pos, block);
       }
 
       @Override
@@ -199,6 +273,7 @@ final class ClickOracle {
 
       @Override
       public void neighborChanged(BlockPos pos, Block block, net.minecraft.world.level.redstone.Orientation orientation) {
+         updater().neighborChanged(pos, block, orientation);
       }
 
       @Override
@@ -308,7 +383,7 @@ final class ClickOracle {
          return new WorldBorder();
       }
 
-      // Тики блоков копятся в очередях, задержка отсчитывается от нуля; жидкости не тикают.
+      // Тики копятся в очередях, задержка отсчитывается от нуля.
       @Override
       public long getGameTime() {
          return 0;
@@ -323,14 +398,6 @@ final class ClickOracle {
       @Override
       public boolean addFreshEntity(Entity entity) {
          return true;
-      }
-
-      @Override
-      public void scheduleTick(BlockPos pos, Fluid fluid, int delay) {
-      }
-
-      @Override
-      public void scheduleTick(BlockPos pos, Fluid fluid, int delay, net.minecraft.world.ticks.TickPriority priority) {
       }
 
       @Override
@@ -527,6 +594,8 @@ final class ClickOracle {
       for (Block block : palette) out.append(' ').append(BuiltInRegistries.BLOCK.getKey(block));
       out.append('\n');
       MockLevel level = allocate(MockLevel.class);
+      defaults(level);
+      noDrops();
       MockPlayer player = allocate(MockPlayer.class);
       // Игрок стоит поодаль: на эталон его место не влияет.
       setField(player, "position", new Vec3(64.5, Y, 64.5));
@@ -540,7 +609,7 @@ final class ClickOracle {
          level.blocks = new HashMap<>(blocks);
          level.mockRandom = RandomSource.create(n);
          level.queues = setTicks(level, "blockTicks");
-         setTicks(level, "fluidTicks");
+         level.fluidQueues = setTicks(level, "fluidTicks");
          if (ticking) {
             BlockPos at = tickedCell(random, palette, FIRST_TICKING, level.blocks);
             blocks = new HashMap<>(level.blocks);
@@ -615,6 +684,94 @@ final class ClickOracle {
       Files.writeString(file, out.toString());
    }
 
+   /**
+    * Смытое водой и впитанное губкой не роняет вещей: таблиц добычи у подменного мира нет. Вода
+    * смывает и то, чего не было в палитре: например камень, в который только что застыла лава.
+    */
+   static void noDrops() {
+      for (Block block : BuiltInRegistries.BLOCK) {
+         setFinal(BlockBehaviour.class, block, "drops", java.util.Optional.empty());
+      }
+   }
+
+   /** Правила и атрибуты по умолчанию: без них жидкости и губка не работают. */
+   static void defaults(MockLevel level) {
+      level.rules = new net.minecraft.world.level.gamerules.GameRules(net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS);
+      level.attributes = net.minecraft.world.attribute.EnvironmentAttributeSystem.builder().build();
+   }
+
+   /** Уровень жидкости для эталона: чаще источник. */
+   static BlockState leveled(SplitMix random, Block liquid) {
+      int pick = random.below(24);
+      return liquid.defaultBlockState().setValue(LiquidBlock.LEVEL, pick < 8 ? 0 : pick - 8);
+   }
+
+   /**
+    * Тики жидкостей: настоящий {@code FluidState.tick} клетки в середине окрестности. Строка
+    * `случай x y z | клетки, заданные поверх окрестности | изменения | тики`.
+    */
+   static void runFluid(Path file, int cases) throws IOException {
+      OracleWorld.boot();
+      List<Block> palette = new ArrayList<>();
+      for (String name : FLUID_PALETTE) palette.add(block(name));
+      noDrops();
+      MockLevel level = allocate(MockLevel.class);
+      defaults(level);
+      StringBuilder out = new StringBuilder("palette");
+      for (Block block : palette) out.append(' ').append(BuiltInRegistries.BLOCK.getKey(block));
+      out.append('\n');
+      BlockPos at = new BlockPos(0, Y, 0);
+      Map<String, Integer> errors = new TreeMap<>();
+      for (int n = 0; n < cases; n++) {
+         SplitMix random = new SplitMix(n);
+         Map<BlockPos, BlockState> start = neighbourhood(random, palette);
+         level.blocks = new HashMap<>(start);
+         // вода окрестности всегда источник, здесь нужны все уровни
+         for (var p : BlockPos.betweenClosed(-RADIUS, Y - RADIUS, -RADIUS, RADIUS, Y + RADIUS, RADIUS)) {
+            Block there = level.getBlockState(p).getBlock();
+            if (there instanceof LiquidBlock) level.blocks.put(p.immutable(), leveled(random, there));
+         }
+         level.blocks.put(at, ticked(random, palette));
+         // компаратор без опоры убирает `neighborChanged`; здесь его слышат только жидкости и губка
+         for (var p : level.blocks.keySet().stream().filter(p -> level.getBlockState(p).is(Blocks.COMPARATOR)).toList()) {
+            if (p.below().equals(at)) level.blocks.put(p, Blocks.STONE.defaultBlockState());
+            else level.blocks.put(p.below(), Blocks.STONE.defaultBlockState());
+         }
+         level.queues = setTicks(level, "blockTicks");
+         level.fluidQueues = setTicks(level, "fluidTicks");
+         level.mockRandom = RandomSource.create(n);
+         Map<BlockPos, BlockState> before = new HashMap<>(level.blocks);
+         try {
+            BlockState state = level.getBlockState(at);
+            state.getFluidState().tick(level, at, state);
+         } catch (RuntimeException e) {
+            fail(errors, e);
+            continue;
+         }
+         out.append(n).append(' ').append(at.getX()).append(' ').append(at.getY()).append(' ').append(at.getZ()).append(" |");
+         changes(out, before, start);
+         out.append(" |");
+         changes(out, level.blocks, before);
+         ticks(out, level);
+      }
+      errors.forEach((what, count) -> System.out.println("не выполнено " + count + ": " + what));
+      Files.createDirectories(file.getParent());
+      Files.writeString(file, out.toString());
+   }
+
+   /** Клетка, которой тикнет жидкость: вода, лава или залитый блок. */
+   static BlockState ticked(SplitMix random, List<Block> palette) {
+      int roll = random.below(100);
+      if (roll < 50) return leveled(random, Blocks.WATER);
+      if (roll < 85) return leveled(random, Blocks.LAVA);
+      var states = palette.get(random.below(palette.size())).getStateDefinition().getPossibleStates();
+      BlockState state = states.get(random.below(states.size()));
+      if (state.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED)) {
+         state = state.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED, true);
+      }
+      return state.getFluidState().isEmpty() ? leveled(random, Blocks.WATER) : state;
+   }
+
    /** Небесный и блочный свет клетки в случайных тиках; тест сервера считает так же. */
    static int[] light(long n, BlockPos pos) {
       long v = new SplitMix(n * 0x100000001B3L + pos.getX() * 0x10001L + pos.getY() * 0x101L + pos.getZ()).next();
@@ -662,7 +819,7 @@ final class ClickOracle {
          Map<BlockPos, BlockState> start = neighbourhood(random, palette);
          level.blocks = new HashMap<>(start);
          level.queues = setTicks(level, "blockTicks");
-         setTicks(level, "fluidTicks");
+         level.fluidQueues = setTicks(level, "fluidTicks");
          level.lightCase = n;
 
          int dayTime = random.below(24000);
@@ -954,16 +1111,20 @@ final class ClickOracle {
       errors.merge(cause.getClass().getSimpleName() + " " + at, 1, Integer::sum);
    }
 
-   /** Поставленные тики случая по порядку и конец строки. */
+   /** Поставленные тики случая и конец строки: сначала блоков по порядку, потом жидкостей с `~`. */
    static void ticks(StringBuilder out, MockLevel level) {
       out.append(" |");
-      level.queues.stream()
-         .flatMap(LevelChunkTicks::getAll)
-         .sorted(java.util.Comparator.comparingLong((ScheduledTick<Block> t) -> t.subTickOrder()))
-         .forEach(t -> out.append(' ').append(t.pos().getX()).append(' ').append(t.pos().getY()).append(' ')
-            .append(t.pos().getZ()).append(' ').append(BuiltInRegistries.BLOCK.getKey(t.type())).append(' ')
-            .append(t.triggerTick()));
+      queued(out, level.queues, type -> BuiltInRegistries.BLOCK.getKey(type).toString());
+      queued(out, level.fluidQueues, type -> "~" + BuiltInRegistries.FLUID.getKey(type));
       out.append('\n');
+   }
+
+   static <T> void queued(StringBuilder out, List<LevelChunkTicks<T>> queues, java.util.function.Function<T, String> name) {
+      queues.stream()
+         .flatMap(LevelChunkTicks::getAll)
+         .sorted(java.util.Comparator.comparingLong((ScheduledTick<T> t) -> t.subTickOrder()))
+         .forEach(t -> out.append(' ').append(t.pos().getX()).append(' ').append(t.pos().getY()).append(' ')
+            .append(t.pos().getZ()).append(' ').append(name.apply(t.type())).append(' ').append(t.triggerTick()));
    }
 
    /** Изменения блоков и поставленные тики случая. */

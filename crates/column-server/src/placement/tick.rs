@@ -10,8 +10,14 @@ use column_worldgen::random::Random;
 use super::random_tick::{change_eyeblossom, fill_cauldron};
 use super::state::creaking_state;
 use super::state::leaf_distance;
-use super::update::{column_below, set_block, survives, update_around};
-use super::{DOWN, Pos, UP, at, dig, emptied, face_name, facing, flagged, get, kind, offset, set};
+use super::update::{
+    column_below, notify, notify_behind, replace, replace_quietly, schedule, set_block, survives,
+    update_around,
+};
+use super::{
+    DOWN, Pos, UP, at, destroy, emptied, face_name, facing, flagged, get, kind, offset, opposite,
+    set,
+};
 
 /// Выполняет тик блока с номером `block` в `pos`, если там все еще он. Возвращает состояние блока,
 /// который тик разрушил (`destroyBlock`): о нем игрокам сообщают звуком и частицами.
@@ -43,14 +49,14 @@ pub fn tick(
         | "cave_vines_plant"
         | "hanging_moss" => {
             if !survives(data, view, state, pos) {
-                return dig(data, view, pos, random);
+                return destroy(data, view, pos, random);
             }
         }
         "pointed_dripstone" | "sulfur_spike" => {
             if get(data, state, "vertical_direction") == Some("down") {
                 drop_stalactite(data, view, pos, random);
             } else if !survives(data, view, state, pos) {
-                return dig(data, view, pos, random);
+                return destroy(data, view, pos, random);
             }
         }
         "liquid" if is_water_source(data, state) => bubble(data, view, pos, random),
@@ -66,16 +72,18 @@ pub fn tick(
                 .unwrap_or(0);
             if hatch < 2 {
                 let new = set(data, state, "hatch", &(hatch + 1).to_string());
-                replace(data, view, pos, new, random);
+                replace_quietly(data, view, pos, new, random);
             } else {
                 // сам нюхач появится, когда будут сущности
-                return dig(data, view, pos, random);
+                return destroy(data, view, pos, random);
             }
         }
         "eyeblossom" => change_eyeblossom(data, view, pos, state, random),
         "lightning_rod" | "weathering_lightning_rod" => {
             let off = set(data, state, "powered", "false");
             replace(data, view, pos, off, random);
+            let behind = offset(pos, opposite(facing(data, state)));
+            notify(data, view, behind, random);
         }
         "dried_ghast" => {
             let hydration: u8 = get(data, state, "hydration")
@@ -84,11 +92,11 @@ pub fn tick(
             if get(data, state, "waterlogged") != Some("true") {
                 if hydration > 0 {
                     let new = set(data, state, "hydration", &(hydration - 1).to_string());
-                    replace(data, view, pos, new, random);
+                    replace_quietly(data, view, pos, new, random);
                 }
             } else if hydration < 3 {
                 let new = set(data, state, "hydration", &(hydration + 1).to_string());
-                replace(data, view, pos, new, random);
+                replace_quietly(data, view, pos, new, random);
             } else {
                 // сам гастенок появится, когда будут сущности
                 replace(data, view, pos, emptied(data, state), random);
@@ -97,10 +105,25 @@ pub fn tick(
         "cauldron" | "layered_cauldron" => fill_cauldron(data, view, pos, state, random),
         "coral" | "coral_plant" | "coral_fan" | "coral_wall_fan" => {
             if !wet(data, view, state, pos) {
-                replace(data, view, pos, dead_coral(data, state), random);
+                replace_quietly(data, view, pos, dead_coral(data, state), random);
             }
         }
         "dirt_path" => replace(data, view, pos, dirt(data), random),
+        // `ObserverBlock.tick`: импульс длиной в два тика.
+        "observer" => {
+            let powered = get(data, state, "powered") == Some("true");
+            let new = set(
+                data,
+                state,
+                "powered",
+                if powered { "false" } else { "true" },
+            );
+            replace_quietly(data, view, pos, new, random);
+            if !powered {
+                schedule(data, view, new, pos, 2);
+            }
+            notify_behind(data, view, pos, facing(data, state), random);
+        }
         "farmland" => {
             if !survives(data, view, state, pos) {
                 replace(data, view, pos, dirt(data), random);
@@ -150,10 +173,10 @@ fn bubble(data: &BlockData, view: &mut impl BlockView, pos: Pos, random: &mut im
     } else {
         here
     };
-    replace(data, view, pos, new, random);
+    replace_quietly(data, view, pos, new, random);
     let mut above = offset(pos, UP);
     while occupiable(at(view, above)) {
-        if at(view, above) == new || !set_block(data, view, above, new, random) {
+        if at(view, above) == new || !set_block(data, view, above, new, false, random) {
             return;
         }
         update_around(data, view, above, random);
@@ -167,19 +190,6 @@ pub(super) fn wet(data: &BlockData, view: &impl BlockView, state: StateId, pos: 
         || DIRECTIONS
             .iter()
             .any(|&d| flagged(data, view, offset(pos, d), flag::WATER))
-}
-
-/// `setBlock` с обновлением соседей.
-pub(super) fn replace(
-    data: &BlockData,
-    view: &mut impl BlockView,
-    pos: Pos,
-    state: StateId,
-    random: &mut impl Random,
-) {
-    if at(view, pos) != state && set_block(data, view, pos, state, random) {
-        update_around(data, view, pos, random);
-    }
 }
 
 fn dirt(data: &BlockData) -> StateId {

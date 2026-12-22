@@ -3,8 +3,9 @@
 //! После размещения шаблона без `knownShape` ванила пересчитывает состояния блоков по соседям;
 //! здесь собраны блоки, чье состояние при этом может измениться.
 
-use super::level::{BlockView, flag};
+use super::level::{BlockData, BlockView, flag};
 use crate::blocks::StateId;
+use crate::collision::covered;
 
 type Pos = (i32, i32, i32);
 
@@ -168,15 +169,46 @@ fn wall_connects(level: &impl BlockView, n: StateId, sturdy: bool, d: Pos) -> bo
         || gate
 }
 
+/// Проверочные коробки стены в клетке над ней: столб и стороны в порядке север, восток, юг, запад
+/// (`[x0, z0, x1, z1]` в долях блока).
+const WALL_TESTS: [[f64; 4]; 5] = [
+    [0.4375, 0.4375, 0.5625, 0.5625],
+    [0.4375, 0.0, 0.5625, 0.5625],
+    [0.4375, 0.4375, 1.0, 0.5625],
+    [0.4375, 0.4375, 0.5625, 1.0],
+    [0.0, 0.4375, 0.5625, 0.5625],
+];
+
+/// Накрывает ли низ блока `above` в `pos` проверочную коробку стены номер `test`.
+fn covers_wall(data: &BlockData, above: StateId, pos: Pos, test: usize) -> bool {
+    if !data.collision.is_shifted(above) {
+        return data.has(above, flag::COVERS_WALL_TEST[test]);
+    }
+    let bottom: Vec<[f64; 4]> = data
+        .collision
+        .boxes(above, pos)
+        .iter()
+        .filter(|b| b[1] <= 1e-7)
+        .map(|b| [b[0], b[2], b[3], b[5]])
+        .collect();
+    covered(&bottom, WALL_TESTS[test])
+}
+
 /// `WallBlock.updateShape` (после выбора соединений): стороны low/tall/none и столб.
-fn wall_update(level: &impl BlockView, state: StateId, above: StateId, conn: [bool; 4]) -> StateId {
+fn wall_update(
+    level: &impl BlockView,
+    state: StateId,
+    above: StateId,
+    above_pos: Pos,
+    conn: [bool; 4],
+) -> StateId {
     const SIDES: [&str; 4] = ["north", "east", "south", "west"];
     let data = level.data();
     let mut sides = [""; 4];
     let mut s = state;
     for i in 0..4 {
         let value = if conn[i] {
-            if data.has(above, flag::COVERS_WALL_TEST[1 + i]) {
+            if covers_wall(data, above, above_pos, 1 + i) {
                 "tall"
             } else {
                 "low"
@@ -200,8 +232,7 @@ fn wall_update(level: &impl BlockView, state: StateId, above: StateId, conn: [bo
     {
         false
     } else {
-        tag(level, "minecraft:wall_post_override", above)
-            || data.has(above, flag::COVERS_WALL_TEST[0])
+        tag(level, "minecraft:wall_post_override", above) || covers_wall(data, above, above_pos, 0)
     };
     data.reg
         .with_property(s, "up", bool_text(raise))
@@ -306,7 +337,8 @@ pub fn update_shape(
                         .is_some_and(|v| v != "none")
                 };
             }
-            Some(wall_update(level, state, above, conn))
+            let above_pos = (pos.0, pos.1 + 1, pos.2);
+            Some(wall_update(level, state, above, above_pos, conn))
         }
         // `CropBlock.canSurvive` требует освещенность >= 8; в стадии FEATURES свет считается нулевым
         // (чанк еще не освещен), поэтому посевы, поставленные шаблоном, сразу исчезают.

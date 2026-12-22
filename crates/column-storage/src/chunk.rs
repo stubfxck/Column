@@ -11,6 +11,7 @@ use column_nbt::Tag;
 use column_worldgen::blocks::StateId;
 use column_worldgen::data::{DataDir, full_id};
 use column_worldgen::features::level::{BlockData, ChunkData, Heightmap};
+use column_worldgen::fluid;
 use column_worldgen::fxhash::FxHashMap;
 use column_worldgen::light::ChunkLight;
 use column_worldgen::service::StoredChunk;
@@ -69,6 +70,39 @@ fn string<'a>(tag: &'a Tag, key: &str) -> Result<&'a str> {
     tag.get(key)
         .and_then(Tag::as_str)
         .ok_or_else(|| format!("нет строки {key}"))
+}
+
+/// `SavedTick`: порядок в списке задает порядок выполнения равных по сроку и приоритету.
+fn tick_tags<'a>(ticks: &[SavedTick], name: impl Fn(u32) -> &'a str) -> Vec<Tag> {
+    ticks
+        .iter()
+        .map(|tick| {
+            let (x, y, z) = tick.pos;
+            compound(vec![
+                ("i", text(name(tick.block))),
+                ("x", Tag::Int(x)),
+                ("y", Tag::Int(y)),
+                ("z", Tag::Int(z)),
+                ("t", Tag::Int(tick.delay)),
+                ("p", Tag::Int(i32::from(tick.priority))),
+            ])
+        })
+        .collect()
+}
+
+/// Обратное к [`tick_tags`]; `None`, если имя неизвестно.
+fn read_tick(tag: &Tag, kind: impl Fn(&str) -> Option<u32>) -> Result<Option<SavedTick>> {
+    let pos = (int(tag, "x")?, int(tag, "y")?, int(tag, "z")?);
+    let Some(block) = kind(string(tag, "i")?) else {
+        return Ok(None);
+    };
+    let priority = int(tag, "p").unwrap_or(0).clamp(-3, 3);
+    Ok(Some(SavedTick {
+        pos,
+        block,
+        delay: int(tag, "t").unwrap_or(0),
+        priority: priority as i8,
+    }))
 }
 
 /// Число бит на номер в палитре из `len` записей.
@@ -317,8 +351,16 @@ impl ChunkFormat {
             ("Status", text(status)),
             ("sections", Tag::List(sections)),
             ("block_entities", Tag::List(self.block_entity_tags(chunk))),
-            ("block_ticks", Tag::List(self.tick_tags(chunk))),
-            ("fluid_ticks", Tag::List(Vec::new())),
+            (
+                "block_ticks",
+                Tag::List(tick_tags(&chunk.block_ticks, |block| {
+                    &self.data.reg.block(block).name
+                })),
+            ),
+            (
+                "fluid_ticks",
+                Tag::List(tick_tags(&chunk.fluid_ticks, fluid::name)),
+            ),
             ("PostProcessing", Tag::List(post_process)),
             ("Heightmaps", compound(heightmaps)),
             (
@@ -375,25 +417,6 @@ impl ChunkFormat {
             out.push(Tag::Compound(fields));
         }
         out
-    }
-
-    /// `SavedTick`: порядок в списке задает порядок выполнения равных по сроку и приоритету.
-    fn tick_tags(&self, chunk: &ChunkData) -> Vec<Tag> {
-        chunk
-            .block_ticks
-            .iter()
-            .map(|tick| {
-                let (x, y, z) = tick.pos;
-                compound(vec![
-                    ("i", text(&self.data.reg.block(tick.block).name)),
-                    ("x", Tag::Int(x)),
-                    ("y", Tag::Int(y)),
-                    ("z", Tag::Int(z)),
-                    ("t", Tag::Int(tick.delay)),
-                    ("p", Tag::Int(i32::from(tick.priority))),
-                ])
-            })
-            .collect()
     }
 
     /// Чанк из NBT. `None`, если у него еще нет блоков (стадии до карверов).
@@ -472,16 +495,17 @@ impl ChunkFormat {
         }
         let inside = |px: i32, pz: i32| px >> 4 == x && pz >> 4 == z;
         for tick in list(tag, "block_ticks") {
-            let pos = (int(tick, "x")?, int(tick, "y")?, int(tick, "z")?);
-            let block = self.data.reg.block_index(string(tick, "i")?);
-            if let Some(block) = block.filter(|_| inside(pos.0, pos.2)) {
-                let priority = int(tick, "p").unwrap_or(0).clamp(-3, 3);
-                chunk.save_tick(SavedTick {
-                    pos,
-                    block,
-                    delay: int(tick, "t").unwrap_or(0),
-                    priority: priority as i8,
-                });
+            if let Some(tick) = read_tick(tick, |name| self.data.reg.block_index(name))?
+                .filter(|t| inside(t.pos.0, t.pos.2))
+            {
+                chunk.save_tick(tick);
+            }
+        }
+        for tick in list(tag, "fluid_ticks") {
+            if let Some(tick) =
+                read_tick(tick, fluid::from_name)?.filter(|t| inside(t.pos.0, t.pos.2))
+            {
+                chunk.save_fluid_tick(tick);
             }
         }
         for entity in list(tag, "block_entities") {

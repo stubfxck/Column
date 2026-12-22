@@ -166,6 +166,7 @@ fn assert_state(blocks: &BlockData, want: &StoredChunk, got: &StoredChunk) {
     assert!(a.biomes == b.biomes, "биомы {pos:?}");
     assert!(a.post_process == b.post_process, "постобработка {pos:?}");
     assert!(a.block_ticks == b.block_ticks, "тики {pos:?}");
+    assert!(a.fluid_ticks == b.fluid_ticks, "тики жидкостей {pos:?}");
     assert!(a.loot == b.loot, "добыча {pos:?}");
     assert_eq!(entity_data(a), entity_data(b), "блоки-сущности {pos:?}");
     for map in [
@@ -292,6 +293,10 @@ fn unloading_and_restart_keep_the_world() {
         assert!(got.chunk.biomes == want.biomes, "биомы {pos:?}");
         assert!(got.chunk.loot == want.loot, "добыча {pos:?}");
         assert!(got.chunk.block_ticks == want.block_ticks, "тики {pos:?}");
+        assert!(
+            got.chunk.fluid_ticks == want.fluid_ticks,
+            "тики жидкостей {pos:?}"
+        );
         let light = want.light.as_deref().expect("свет эталона");
         assert!(
             got.light.sky == light.sky && got.light.block == light.block,

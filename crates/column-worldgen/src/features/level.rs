@@ -119,7 +119,7 @@ impl BlockData {
         let light = crate::light::LightTables::parse(
             &data.derived("light_data")?,
             &data.derived("light_shapes")?,
-            reg.state_count(),
+            &flags,
         )?;
         let leaves = (0..reg.state_count())
             .map(|s| reg.block_of(s as StateId).kind.ends_with("leaves"))

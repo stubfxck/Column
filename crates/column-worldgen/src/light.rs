@@ -19,6 +19,8 @@ pub struct LightTables {
     damp: Vec<u8>,
     /// Индекс формы грани окклюзии по направлениям (вниз, вверх, север, юг, запад, восток); -1 — пусто.
     shapes: Vec<[i16; 6]>,
+    /// Излучение света (`getLightEmission`) по состояниям.
+    emit: Vec<u8>,
     /// Состояние имеет хотя бы одну форму (быстрый путь для остальных).
     has_shape: Vec<bool>,
     /// Уникальные формы граней: 256 клеток 16×16.
@@ -26,7 +28,8 @@ pub struct LightTables {
 }
 
 impl LightTables {
-    pub fn parse(light_data: &str, light_shapes: &str, states: usize) -> Result<Self, String> {
+    pub fn parse(light_data: &str, light_shapes: &str, flags: &[u64]) -> Result<Self, String> {
+        let states = flags.len();
         let mut damp = Vec::with_capacity(states);
         let mut shapes = Vec::with_capacity(states);
         let mut has_shape = Vec::with_capacity(states);
@@ -68,8 +71,10 @@ impl LightTables {
             }
             table.push(words);
         }
+        let emit = flags.iter().map(|f| (f >> 16 & 15) as u8).collect();
         Ok(Self {
             damp,
+            emit,
             shapes,
             has_shape,
             table,
@@ -133,6 +138,8 @@ const W: usize = 48;
 pub struct Region {
     state: Vec<StateId>,
     ry: usize,
+    /// Первая строка, начиная с которой во всей области только воздух.
+    top: usize,
 }
 
 impl Region {
@@ -153,7 +160,20 @@ impl Region {
                 }
             }
         }
-        Self { state, ry }
+        // Верхние секции чаще всего пусты: до них не нужно ни искать излучатели, ни спускаться по колонкам.
+        let mut top = 0;
+        for chunk in blocks {
+            for section in (0..h / 16).rev() {
+                if chunk[section * 4096..(section + 1) * 4096]
+                    .iter()
+                    .any(|&s| s != data.air)
+                {
+                    top = top.max(16 + (section + 1) * 16);
+                    break;
+                }
+            }
+        }
+        Self { state, ry, top }
     }
 }
 
@@ -168,20 +188,20 @@ pub fn light_region(data: &BlockData, region: &Region) -> ChunkLight {
     let air = data.air;
     let ry = region.ry;
     let state = &region.state;
+    let top = region.top;
     let idx = |x: usize, y: usize, z: usize| (y * W + z) * W + x;
     let total = W * W * ry;
 
-    let emission = |s: StateId| -> i32 { data.light_emission(s) as i32 };
     let mut block_level = vec![0u8; total];
     let mut sky_level = vec![0u8; total];
 
     // Блочный свет: излучающие клетки и волна.
     {
         let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); 16];
-        for (i, &s) in state.iter().enumerate() {
-            let e = emission(s);
+        for (i, &s) in state[..top * W * W].iter().enumerate() {
+            let e = tables.emit[s as usize];
             if e > 0 {
-                block_level[i] = e as u8;
+                block_level[i] = e;
                 buckets[e as usize].push(i as u32);
             }
         }
@@ -193,20 +213,28 @@ pub fn light_region(data: &BlockData, region: &Region) -> ChunkLight {
         let mut lowest = vec![i32::MIN; W * W];
         for z in 0..W {
             for x in 0..W {
-                let mut top = air;
+                let mut above = air;
                 let mut found = i32::MIN;
-                for y in (0..ry).rev() {
+                for y in (0..top).rev() {
                     let bottom = state[idx(x, y, z)];
-                    if tables.edge_occluded(top, bottom) {
+                    if tables.edge_occluded(above, bottom) {
                         found = y as i32 + 1;
                         break;
                     }
-                    top = bottom;
+                    above = bottom;
                 }
                 lowest[z * W + x] = found;
             }
         }
-        let is_source = |x: usize, y: usize, z: usize| (y as i32) >= lowest[z * W + x];
+        // Небо: плоскость за плоскостью (память идёт по x), источник — клетка не ниже `lowest` колонки.
+        sky_level[top * W * W..].fill(15);
+        for y in 0..top {
+            let plane = &mut sky_level[y * W * W..(y + 1) * W * W];
+            for (cell, &first) in plane.iter_mut().zip(&lowest) {
+                *cell = if y as i32 >= first { 15 } else { 0 };
+            }
+        }
+        // Затравка: источник у нижней грани колонки и источники рядом с колонкой, где источников ещё нет.
         let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); 16];
         for z in 0..W {
             for x in 0..W {
@@ -216,21 +244,24 @@ pub fn light_region(data: &BlockData, region: &Region) -> ChunkLight {
                 } else {
                     first.max(0) as usize
                 };
-                for y in start..ry {
-                    sky_level[idx(x, y, z)] = 15;
+                let mut hi = 0;
+                for (dx, dz) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                    let (nx, nz) = (x as i32 + dx, z as i32 + dz);
+                    if nx < 0 || nz < 0 || nx >= W as i32 || nz >= W as i32 {
+                        continue;
+                    }
+                    let nf = lowest[nz as usize * W + nx as usize];
+                    if nf != i32::MIN {
+                        hi = hi.max(nf);
+                    }
                 }
-                // Источник служит затравкой, если рядом есть не источник.
-                for y in start..ry {
-                    let mut edge = y > 0 && !is_source(x, y - 1, z);
-                    if !edge {
-                        edge = (x > 0 && !is_source(x - 1, y, z))
-                            || (x + 1 < W && !is_source(x + 1, y, z))
-                            || (z > 0 && !is_source(x, y, z - 1))
-                            || (z + 1 < W && !is_source(x, y, z + 1));
-                    }
-                    if edge {
-                        buckets[15].push(idx(x, y, z) as u32);
-                    }
+                let hi = (hi.max(0) as usize).min(ry);
+                for y in start..hi {
+                    buckets[15].push(idx(x, y, z) as u32);
+                }
+                if first != i32::MIN && first > 0 && (first as usize) < ry && (first as usize) >= hi
+                {
+                    buckets[15].push(idx(x, first as usize, z) as u32);
                 }
             }
         }

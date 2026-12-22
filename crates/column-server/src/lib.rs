@@ -145,6 +145,7 @@ impl Server {
             spawn: None,
             game_time: 0,
             day_time: 1000,
+            weather: Default::default(),
         });
         if let Some(given) = config.seed.filter(|&s| s != level.seed) {
             eprintln!("зерно {given} не применяется: у мира свое {}", level.seed);

@@ -25,8 +25,10 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
+use crate::biome_source::{obfuscate_seed, zoom_quart};
 use crate::blocks::StateId;
 use crate::features::growth;
+use crate::features::level::Heightmap;
 use crate::features::level::{
     BlockData, BlockView, ChunkData, FeatureLevel, Live, ShapeRules, flag,
 };
@@ -153,6 +155,8 @@ struct State {
     fluids: Ticks,
     /// Время суток для правок (`BlockView::day_time`).
     day_time: i64,
+    /// Уровни дождя и грозы для правок (`BlockView::weather`).
+    weather: (f32, f32),
     /// Задачи, взятые потоками и еще не законченные.
     running: usize,
     /// Новые задачи не выдаются: служба закрывается.
@@ -609,6 +613,10 @@ pub struct EditView<'d> {
     events: Vec<LevelEvent>,
     /// Где стоят игроки, если огню разрешено расходиться только рядом с ними.
     players: Option<Vec<[f64; 3]>>,
+    /// Уровни дождя и грозы.
+    weather: (f32, f32),
+    /// Зерно размытия границ биомов.
+    zoom_seed: i64,
 }
 
 /// Дальность распространения огня от игрока (`fire_spread_radius_around_player`).
@@ -677,6 +685,21 @@ impl BlockView for EditView<'_> {
         biomes.get(at as usize).copied().unwrap_or("")
     }
 
+    fn block_biome(&self, x: i32, y: i32, z: i32) -> &str {
+        let (qx, qy, qz) = zoom_quart(self.zoom_seed, x, y, z);
+        self.biome(qx << 2, qy << 2, qz << 2)
+    }
+
+    fn weather(&self) -> (f32, f32) {
+        self.weather
+    }
+
+    fn height(&self, map: Heightmap, x: i32, z: i32) -> i32 {
+        self.slot(x, z).map_or(self.min_y, |i| {
+            self.chunks[i].top(map, x, z, self.data, self.min_y)
+        })
+    }
+
     fn fire_spreads(&self, pos: (i32, i32, i32)) -> bool {
         let Some(players) = &self.players else {
             return true;
@@ -736,6 +759,14 @@ impl BlockView for EditView<'_> {
 pub type LevelEvent = ((i32, i32, i32), i32, i32);
 
 /// Что изменила правка.
+/// Что случайные тики выбрали в одном чанке.
+pub struct RandomCells {
+    pub chunk: ChunkPos,
+    /// Колонки под осадки: `(x, z)`.
+    pub columns: Vec<(i32, i32)>,
+    pub cells: Vec<TickPos>,
+}
+
 #[derive(Default)]
 pub struct Edited {
     /// Новые снимки чанков, где изменились блоки или свет.
@@ -828,6 +859,7 @@ pub struct ChunkService<'s> {
     store: Option<&'s dyn ChunkStore>,
     blocks: &'s BlockData,
     min_y: i32,
+    zoom_seed: i64,
 }
 
 impl ChunkService<'_> {
@@ -912,7 +944,7 @@ impl ChunkService<'_> {
     ) -> Option<(R, Edited)> {
         let mut st = self.shared.lock();
         let window = st.window(center)?;
-        let day_time = st.day_time;
+        let (day_time, weather) = (st.day_time, st.weather);
         let State { ticks, fluids, .. } = &mut *st;
         let mut view = EditView {
             data: self.blocks,
@@ -926,6 +958,8 @@ impl ChunkService<'_> {
             day_time,
             events: Vec::new(),
             players: None,
+            weather,
+            zoom_seed: self.zoom_seed,
         };
         let result = f(&mut view);
         let events = std::mem::take(&mut view.events);
@@ -1082,15 +1116,22 @@ impl ChunkService<'_> {
         self.shared.lock().day_time = day_time;
     }
 
-    /// Клетки случайных тиков (`ServerLevel.tickChunk`): в каждом чанке из `chunks` с готовыми
-    /// соседями по `speed` клеток на секцию с тикающими блоками, `pick` дает место внутри секции.
-    /// Чанк, где сейчас не тикает ни одна из выбранных клеток, не возвращается.
+    /// Уровни дождя и грозы для следующих правок.
+    pub fn set_weather(&self, rain: f32, thunder: f32) {
+        self.shared.lock().weather = (rain, thunder);
+    }
+
+    /// Клетки случайных тиков (`ServerLevel.tickChunk`) в каждом чанке из `chunks` с готовыми
+    /// соседями: сначала до `speed` колонок под осадки (когда `falls` выпал черед), потом по
+    /// `speed` клеток на секцию с тикающими блоками. `pick` дает место внутри секции. Чанк, где
+    /// делать нечего, не возвращается.
     pub fn random_cells(
         &self,
         chunks: &[ChunkPos],
         speed: u32,
+        falls: &mut impl FnMut() -> bool,
         pick: &mut impl FnMut() -> (i32, i32, i32),
-    ) -> Vec<(ChunkPos, Vec<TickPos>)> {
+    ) -> Vec<RandomCells> {
         let st = self.shared.lock();
         let mut out = Vec::new();
         for &pos in chunks {
@@ -1100,6 +1141,13 @@ impl ChunkService<'_> {
             let Some(chunk) = st.cells[&pos].chunk.as_ref() else {
                 continue;
             };
+            let mut columns = Vec::new();
+            for _ in 0..speed {
+                if falls() {
+                    let (x, _, z) = pick();
+                    columns.push((pos.0 * 16 + x, pos.1 * 16 + z));
+                }
+            }
             let mut cells = Vec::new();
             let mut ticking = false;
             for section in chunk.ticking_sections() {
@@ -1111,8 +1159,15 @@ impl ChunkService<'_> {
                     cells.push((pos.0 * 16 + x, self.min_y + y, pos.1 * 16 + z));
                 }
             }
-            if ticking {
-                out.push((pos, cells));
+            if !ticking {
+                cells.clear();
+            }
+            if ticking || !columns.is_empty() {
+                out.push(RandomCells {
+                    chunk: pos,
+                    columns,
+                    cells,
+                });
             }
         }
         out
@@ -1199,6 +1254,7 @@ impl Pipeline<'_> {
                 store,
                 blocks: self.blocks,
                 min_y: self.vert.min_y,
+                zoom_seed: obfuscate_seed(self.seed),
             })
         })
     }

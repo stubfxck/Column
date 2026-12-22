@@ -336,7 +336,17 @@ final class ClickOracle {
 
       @Override
       public boolean isRainingAt(BlockPos pos) {
-         return false;
+         return raining && super.isRainingAt(pos);
+      }
+
+      @Override
+      public net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> getBiome(BlockPos pos) {
+         return biome;
+      }
+
+      @Override
+      public int getSeaLevel() {
+         return 63;
       }
 
       @Override
@@ -443,14 +453,14 @@ final class ClickOracle {
 
       @Override
       public int getRawBrightness(BlockPos pos, int darkening) {
-         if (!random) return 15;
+         if (!random && !weathered) return 15;
          int[] light = light(lightCase, pos);
          return Math.max(light[0] - darkening, light[1]);
       }
 
       @Override
       public boolean canSeeSky(BlockPos pos) {
-         return true;
+         return !weathered || getBrightness(net.minecraft.world.level.LightLayer.SKY, pos) >= 15;
       }
 
       @Override
@@ -490,6 +500,11 @@ final class ClickOracle {
       /** Режим огня: рядом ли игрок и измерение с его вечными опорами. */
       boolean fireSpreads = true;
       net.minecraft.world.level.dimension.DimensionType dimension;
+      /** Идет ли дождь и какой биом вокруг: для осадков и всего, что от них зависит. */
+      boolean raining;
+      /** Свет по номеру случая и там, где важно, видно ли небо. */
+      boolean weathered;
+      net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> biome;
 
       @Override
       public boolean canSpreadFireAround(BlockPos pos) {
@@ -503,7 +518,7 @@ final class ClickOracle {
 
       @Override
       public boolean isRaining() {
-         return false;
+         return raining;
       }
 
       @Override
@@ -1107,6 +1122,99 @@ final class ClickOracle {
       Files.writeString(file, out.toString());
    }
 
+   static net.minecraft.core.HolderLookup.RegistryLookup<net.minecraft.world.level.biome.Biome> biomes() {
+      return net.minecraft.data.registries.VanillaRegistries.createLookup()
+         .lookupOrThrow(net.minecraft.core.registries.Registries.BIOME);
+   }
+
+   static net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> biome(
+         net.minecraft.core.HolderLookup.RegistryLookup<net.minecraft.world.level.biome.Biome> biomes, String name) {
+      return biomes.getOrThrow(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.BIOME,
+         net.minecraft.resources.Identifier.withDefaultNamespace(name)));
+   }
+
+   /** Что мерзнет, держит снег или наполняется под дождем, и что этому мешает. */
+   static final String[] WEATHER_PALETTE = {
+      "stone", "water", "lava", "glass", "ice", "packed_ice", "snow", "snow_block", "powder_snow", "cauldron",
+      "water_cauldron", "powder_snow_cauldron", "lava_cauldron", "oak_leaves", "oak_slab", "oak_stairs", "oak_fence",
+      "torch", "barrier", "honey_block", "soul_sand", "mud", "moss_carpet", "farmland", "wheat", "grass_block",
+      "kelp_plant", "seagrass",
+   };
+
+   /** Крайние по климату биомы: дождь, снег, сухо и замерзающий местами океан. */
+   static final String[] WEATHER_BIOMES = {
+      "plains", "snowy_plains", "desert", "frozen_ocean", "deep_frozen_ocean", "snowy_taiga", "jagged_peaks",
+      "frozen_river",
+   };
+
+   /**
+    * Осадки: настоящий {@code ServerLevel.tickPrecipitation} в одной колонке и, при `case % 4 == 3`,
+    * случайный тик пашни под дождем. Строка
+    * `случай вид x y z дождь биом | клетки поверх окрестности | изменения | тики`.
+    */
+   static void runWeather(Path file, int cases) throws IOException {
+      OracleWorld.boot();
+      List<Block> palette = new ArrayList<>();
+      for (String name : WEATHER_PALETTE) palette.add(block(name));
+      noDrops();
+      MockLevel level = allocate(MockLevel.class);
+      defaults(level);
+      level.weathered = true;
+      var biomes = biomes();
+      StringBuilder out = new StringBuilder("palette");
+      for (Block block : palette) out.append(' ').append(BuiltInRegistries.BLOCK.getKey(block));
+      out.append('\n');
+      Map<String, Integer> errors = new TreeMap<>();
+      for (int n = 0; n < cases; n++) {
+         SplitMix random = new SplitMix(n);
+         Map<BlockPos, BlockState> start = neighbourhood(random, palette);
+         level.blocks = new HashMap<>(start);
+         level.queues = setTicks(level, "blockTicks");
+         level.fluidQueues = setTicks(level, "fluidTicks");
+         level.lightCase = n;
+         int kind = n % 4 == 3 ? 1 : 0;
+         BlockPos at = new BlockPos(random.below(3) - 1, Y - random.below(2), random.below(3) - 1);
+         boolean raining = random.below(4) != 0;
+         String biome = WEATHER_BIOMES[random.below(WEATHER_BIOMES.length)];
+         // сверху часто вода или котел: иначе замерзать и наполняться нечему
+         int top = random.below(8);
+         if (kind == 0 && top < 4) {
+            for (int y = Y + RADIUS; y > at.getY(); y--) {
+               level.blocks.put(new BlockPos(at.getX(), y, at.getZ()), Blocks.AIR.defaultBlockState());
+            }
+            level.blocks.put(at, top < 2 ? Blocks.WATER.defaultBlockState()
+               : top == 2 ? Blocks.CAULDRON.defaultBlockState() : Blocks.SNOW.defaultBlockState());
+         } else if (kind == 1) {
+            level.blocks.put(at, leveled7(random, Blocks.FARMLAND));
+         }
+         Map<BlockPos, BlockState> before = new HashMap<>(level.blocks);
+         level.raining = raining;
+         level.biome = biome(biomes, biome);
+         level.mockRandom = RandomSource.create(n);
+         try {
+            if (kind == 0) level.tickPrecipitation(at);
+            else level.getBlockState(at).randomTick(level, at, level.mockRandom);
+         } catch (RuntimeException e) {
+            fail(errors, e);
+            continue;
+         }
+         out.append(n).append(' ').append(kind).append(' ')
+            .append(at.getX()).append(' ').append(at.getY()).append(' ').append(at.getZ()).append(' ')
+            .append(raining ? 1 : 0).append(' ').append(biome).append(" |");
+         changes(out, before, start);
+         result(out, level, before);
+      }
+      errors.forEach((what, count) -> System.out.println("не выполнено " + count + ": " + what));
+      Files.createDirectories(file.getParent());
+      Files.writeString(file, out.toString());
+   }
+
+   /** Пашня случайной влажности. */
+   static BlockState leveled7(SplitMix random, Block farmland) {
+      return farmland.defaultBlockState()
+         .setValue(net.minecraft.world.level.block.FarmlandBlock.MOISTURE, random.below(8));
+   }
+
    /** Горючее, негорючее, вечные опоры огня, свечи с кострами и жидкости. */
    static final String[] FIRE_PALETTE = {
       "stone", "netherrack", "magma_block", "soul_sand", "soul_soil", "obsidian", "glass", "oak_planks", "oak_log",
@@ -1130,6 +1238,8 @@ final class ClickOracle {
       level.dimension = new net.minecraft.world.level.dimension.DimensionType(false, true, false, false, 1.0, -64, 384, 384,
          BuiltInRegistries.BLOCK.getOrThrow(net.minecraft.tags.BlockTags.INFINIBURN_OVERWORLD), 0.0F, null, null, null, null,
          null, java.util.Optional.empty());
+      var biomes = biomes();
+      level.weathered = true;
       MockPlayer player = allocate(MockPlayer.class);
       var abilities = new net.minecraft.world.entity.player.Abilities();
       abilities.instabuild = true;
@@ -1152,6 +1262,12 @@ final class ClickOracle {
          boolean spreads = random.below(8) != 0;
          boolean burnout = random.below(4) == 0;
          float yaw = random.below(3600) / 10.0F - 180.0F;
+         // дождь не идет в пустыне и не бывает дождем в холодном биоме
+         boolean raining = random.below(3) == 0;
+         String biome = burnout ? "jungle" : new String[] {"plains", "plains", "desert", "snowy_plains"}[random.below(4)];
+         level.raining = raining;
+         level.biome = biome(biomes, biome);
+         level.lightCase = n;
          if (kind == 0) {
             var states = Blocks.FIRE.getStateDefinition().getPossibleStates();
             BlockState fire = states.get(random.below(states.size()));
@@ -1191,7 +1307,8 @@ final class ClickOracle {
          }
          out.append(n).append(' ').append(kind).append(' ')
             .append(at.getX()).append(' ').append(at.getY()).append(' ').append(at.getZ()).append(' ')
-            .append(face).append(' ').append(spreads ? 1 : 0).append(' ').append(burnout ? 1 : 0).append(" |");
+            .append(face).append(' ').append(spreads ? 1 : 0).append(' ').append(burnout ? 1 : 0).append(' ')
+            .append(raining ? 1 : 0).append(' ').append(biome).append(" |");
          changes(out, before, start);
          result(out, level, before);
       }

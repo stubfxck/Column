@@ -11,7 +11,7 @@ use column_worldgen::features::FRandom;
 use column_worldgen::features::level::BlockView;
 use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::random::{Random, XoroshiroRandom};
-use column_worldgen::service::{ChunkPos, ChunkService, Edited};
+use column_worldgen::service::{ChunkPos, ChunkService, Edited, RandomCells};
 
 use super::{Game, Player, ticking};
 use crate::chunk::CachedChunk;
@@ -35,6 +35,8 @@ const BONE_MEAL_USED: i32 = 1505;
 const FIRE_EXTINGUISHED: i32 = 1009;
 /// Больше стольких тиков блоков за тик не выполняется.
 const MAX_BLOCK_TICKS: usize = 65_536;
+/// Колонка под осадки выпадает с шансом один из стольких на каждый проход случайных тиков.
+const PRECIPITATION_CHANCE: i32 = 48;
 
 fn chunk_of_block(pos: Pos) -> ChunkPos {
     (pos.0 >> 4, pos.2 >> 4)
@@ -402,19 +404,32 @@ impl Game<'_> {
         if speed == 0 || chunks.is_empty() {
             return;
         }
-        let seed = &mut self.cell_seed;
-        // `Level.getBlockRandomPos`
-        let cells = service.random_cells(&chunks, speed, &mut || {
-            *seed = seed.wrapping_mul(3).wrapping_add(1_013_904_223);
-            let value = *seed >> 2;
-            (value & 15, value >> 16 & 15, value >> 8 & 15)
-        });
+        let (seed, random) = (&mut self.cell_seed, &mut self.random);
+        let picked = service.random_cells(
+            &chunks,
+            speed,
+            &mut || random.next_int_bounded(PRECIPITATION_CHANCE) == 0,
+            // `Level.getBlockRandomPos`
+            &mut || {
+                *seed = seed.wrapping_mul(3).wrapping_add(1_013_904_223);
+                let value = *seed >> 2;
+                (value & 15, value >> 16 & 15, value >> 8 & 15)
+            },
+        );
         let players = self.player_positions();
-        for (chunk, cells) in cells {
+        for RandomCells {
+            chunk,
+            columns,
+            cells,
+        } in picked
+        {
             let data = &self.shared.world.blocks;
             let random = &mut self.random;
             let result = service.edit(chunk, |view| {
                 view.set_players(players.clone());
+                for &column in &columns {
+                    placement::precipitation(data, view, column, random);
+                }
                 cells
                     .iter()
                     .filter_map(|&pos| {

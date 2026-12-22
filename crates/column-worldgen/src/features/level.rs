@@ -4,6 +4,7 @@
 //! чанка от центра, карты высот `*_WG` замораживаются после карверов, "живые" карты
 //! (`OCEAN_FLOOR`, `WORLD_SURFACE`, `MOTION_BLOCKING*`) всегда соответствуют текущим блокам.
 
+use super::climate::{BiomeClimates, Precipitation};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
@@ -168,6 +169,8 @@ pub struct BlockData {
     fire: HashMap<u32, (i32, i32)>,
     /// Биомы, где огонь выгорает быстрее.
     burnout: Vec<String>,
+    /// Климат биомов: что и где идет с неба.
+    pub climates: BiomeClimates,
     day: DayCycle,
     water_block: u32,
     lava_block: u32,
@@ -245,6 +248,7 @@ impl BlockData {
             weathering,
             fire,
             burnout,
+            climates: BiomeClimates::load(data)?,
             day,
             post_process,
             water_block: reg.block_index("minecraft:water").ok_or("нет water")?,
@@ -371,6 +375,19 @@ pub enum Heightmap {
 }
 
 impl Heightmap {
+    /// Подходит ли блок под карту.
+    pub fn matches(self, state: StateId, data: &BlockData) -> bool {
+        let f = data.flags(state);
+        match self {
+            Self::WorldSurfaceWg | Self::WorldSurface => f & flag::AIR == 0,
+            Self::OceanFloorWg | Self::OceanFloor => f & flag::BLOCKS_MOTION != 0,
+            Self::MotionBlocking => f & (flag::BLOCKS_MOTION | flag::FLUID) != 0,
+            Self::MotionBlockingNoLeaves => {
+                f & (flag::BLOCKS_MOTION | flag::FLUID) != 0 && !data.is_leaves(state)
+            }
+        }
+    }
+
     pub fn parse(name: &str) -> Result<Self> {
         Ok(match name {
             "WORLD_SURFACE_WG" => Self::WorldSurfaceWg,
@@ -473,15 +490,12 @@ impl ChunkData {
         c
     }
 
-    fn matches(map: Heightmap, state: StateId, data: &BlockData) -> bool {
-        let f = data.flags(state);
-        match map {
-            Heightmap::WorldSurfaceWg | Heightmap::WorldSurface => f & flag::AIR == 0,
-            Heightmap::OceanFloorWg | Heightmap::OceanFloor => f & flag::BLOCKS_MOTION != 0,
-            Heightmap::MotionBlocking => f & (flag::BLOCKS_MOTION | flag::FLUID) != 0,
-            Heightmap::MotionBlockingNoLeaves => {
-                f & (flag::BLOCKS_MOTION | flag::FLUID) != 0 && !data.is_leaves(state)
-            }
+    /// Высота колонки по карте `map`: первое свободное место над верхним подходящим блоком.
+    pub fn top(&self, map: Heightmap, x: i32, z: i32, data: &BlockData, min_y: i32) -> i32 {
+        let col = (((z & 15) << 4) | (x & 15)) as usize;
+        match self.heights[map.index()][col] {
+            UNKNOWN => i32::from(self.scan(map, col, data, min_y)),
+            known => i32::from(known),
         }
     }
 
@@ -598,7 +612,7 @@ impl ChunkData {
         std::array::from_fn(|col| {
             (0..height)
                 .rev()
-                .find(|&y| Self::matches(map, self.blocks[(y << 8) | col], data))
+                .find(|&y| map.matches(self.blocks[(y << 8) | col], data))
                 .map_or(0, |y| y as u16 + 1)
         })
     }
@@ -606,7 +620,7 @@ impl ChunkData {
     fn scan(&self, map: Heightmap, col: usize, data: &BlockData, min_y: i32) -> i16 {
         let height = self.blocks.len() >> 8;
         for y in (0..height).rev() {
-            if Self::matches(map, self.blocks[(y << 8) | col], data) {
+            if map.matches(self.blocks[(y << 8) | col], data) {
                 return (min_y + y as i32 + 1) as i16;
             }
         }
@@ -684,6 +698,46 @@ pub trait BlockView {
     /// Биом клетки (`getNoiseBiome`); пусто, если биомы неизвестны.
     fn biome(&self, _x: i32, _y: i32, _z: i32) -> &str {
         ""
+    }
+    /// `Level.getBiome`: биом с размытыми границами.
+    fn block_biome(&self, x: i32, y: i32, z: i32) -> &str {
+        self.biome(x, y, z)
+    }
+    /// Уровни дождя и грозы (`getRainLevel`, `getThunderLevel`).
+    fn weather(&self) -> (f32, f32) {
+        (0.0, 0.0)
+    }
+    /// `Level.isRaining`.
+    fn raining(&self) -> bool {
+        f64::from(self.weather().0) > 0.2
+    }
+    /// Уровень моря: от него зависит, как холодает с высотой.
+    fn sea_level(&self) -> i32 {
+        63
+    }
+    /// `Level.precipitationAt`: что падает прямо в клетку.
+    fn precipitation_at(&self, x: i32, y: i32, z: i32) -> Precipitation {
+        if !self.raining()
+            || self.light(x, y, z).0 < 15
+            || self.height(Heightmap::MotionBlocking, x, z) > y
+        {
+            return Precipitation::None;
+        }
+        let biome = self.block_biome(x, y, z);
+        let climates = &self.data().climates;
+        climates.precipitation(biome, (x, y, z), self.sea_level())
+    }
+    /// `Level.isRainingAt`.
+    fn rain_at(&self, x: i32, y: i32, z: i32) -> bool {
+        self.precipitation_at(x, y, z) == Precipitation::Rain
+    }
+    /// Первое свободное место над верхним блоком карты `map` (`getHeightmapPos`).
+    fn height(&self, map: Heightmap, x: i32, z: i32) -> i32 {
+        let data = self.data();
+        (-64..320)
+            .rev()
+            .find(|&y| map.matches(self.get(x, y, z), data))
+            .map_or(-64, |y| y + 1)
     }
     /// `canSpreadFireAround`: огонь расходится только вблизи игроков.
     fn fire_spreads(&self, _pos: (i32, i32, i32)) -> bool {

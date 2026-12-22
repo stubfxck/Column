@@ -292,7 +292,9 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
     /// `getMaxLocalRawBrightness`: небесный свет затемняется по времени суток.
     fn local_brightness(&self, pos: Pos) -> u8 {
         let (sky, block) = self.view.light(pos.0, pos.1, pos.2);
-        let darken = self.data.daytime(self.view.day_time()).sky_darken;
+        let (rain, thunder) = self.view.weather();
+        let daytime = self.data.daytime(self.view.day_time());
+        let darken = daytime.sky_darken(rain, thunder);
         sky.saturating_sub(darken).max(block)
     }
 
@@ -871,7 +873,7 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
                 (pos.2 - 4..=pos.2 + 4).any(|z| self.data.has(self.at((x, y, z)), flag::WATER))
             })
         });
-        if water {
+        if water || self.view.rain_at(pos.0, pos.1 + 1, pos.2) {
             if moisture < 7 {
                 let new = self.set(state, "moisture", "7");
                 self.put_quietly(pos, new);

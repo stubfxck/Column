@@ -16,6 +16,7 @@ mod ray;
 mod state;
 mod tick;
 mod update;
+mod weather;
 
 use column_worldgen::blocks::StateId;
 use column_worldgen::data::DataDir;
@@ -37,6 +38,7 @@ pub use random_tick::{Effect, bone_meal, random_tick};
 use state::state_for;
 pub use tick::{Ticked, post_process, tick};
 use update::{notify, notify_attached, replace, set_block, survives, update_around};
+pub use weather::precipitation;
 
 pub type Pos = (i32, i32, i32);
 

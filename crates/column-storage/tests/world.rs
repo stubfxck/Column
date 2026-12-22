@@ -8,7 +8,7 @@ use std::fmt::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use column_storage::{ChunkFormat, LevelInfo, WorldDir, WorldStore};
+use column_storage::{ChunkFormat, LevelInfo, WeatherData, WorldDir, WorldStore};
 use column_worldgen::biome_source::MultiNoiseBiomes;
 use column_worldgen::carver::Carvers;
 use column_worldgen::data::DataDir;
@@ -276,6 +276,7 @@ fn unloading_and_restart_keep_the_world() {
         spawn: Some((8, 70, 8)),
         game_time: 100,
         day_time: 200,
+        weather: Default::default(),
     };
     world.save_level(&info).unwrap();
     assert_eq!(run2.len(), wanted.len());
@@ -391,6 +392,13 @@ fn level_info_survives_and_world_is_locked() {
         spawn: Some((8, 70, 8)),
         game_time: 1234,
         day_time: 6000,
+        weather: WeatherData {
+            clear_weather_time: 0,
+            rain_time: 12000,
+            thunder_time: 3600,
+            raining: true,
+            thundering: false,
+        },
     };
     world.save_level(&info).unwrap();
     assert!(WorldDir::open(&path).is_err(), "мир открыт дважды");

@@ -1,5 +1,5 @@
-//! Огонь (`FireBlock`, `BaseFireBlock`), поджоги лавой и огниво. Дождя еще нет, порталы не
-//! зажигаются, подожженный динамит просто сгорает: для него нужны сущности.
+//! Огонь (`FireBlock`, `BaseFireBlock`), поджоги лавой и огниво. Порталы не зажигаются,
+//! подожженный динамит просто сгорает: для него нужны сущности.
 
 use column_worldgen::blocks::StateId;
 use column_worldgen::features::level::{BlockData, BlockView, flag};
@@ -110,6 +110,14 @@ pub(super) fn tick(
     let below = offset(pos, DOWN);
     let eternal = tagged(data, "minecraft:infiniburn_overworld", at(view, below));
     let age = age(data, state);
+    if !eternal
+        && view.raining()
+        && near_rain(view, pos)
+        && random.next_float() < 0.2 + age as f32 * 0.03
+    {
+        remove(data, view, pos, random);
+        return;
+    }
     let older = (age + random.next_int_bounded(3) / 2).min(15);
     if age != older {
         let aged = set(data, state, "age", &older.to_string());
@@ -159,7 +167,10 @@ pub(super) fn tick(
                 if faster {
                     odds /= 2;
                 }
-                if odds > 0 && random.next_int_bounded(rate) <= odds {
+                if odds > 0
+                    && random.next_int_bounded(rate) <= odds
+                    && !(view.raining() && near_rain(view, target))
+                {
                     let age = (age + random.next_int_bounded(5) / 4).min(15);
                     let fire = with_age(data, view, target, age);
                     replace(data, view, target, fire, random);
@@ -167,6 +178,13 @@ pub(super) fn tick(
             }
         }
     }
+}
+
+/// `isNearRain`: дождь идет в клетке или у одного из четырех соседей по горизонтали.
+fn near_rain(view: &impl BlockView, pos: Pos) -> bool {
+    [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)]
+        .iter()
+        .any(|&(x, z)| view.rain_at(pos.0 + x, pos.1, pos.2 + z))
 }
 
 /// Насколько охотно вспыхнет пустая клетка: по самому горючему из соседей.
@@ -194,7 +212,7 @@ fn burn_out(
     if random.next_int_bounded(chance) >= odds {
         return;
     }
-    if random.next_int_bounded(age + 10) < 5 {
+    if random.next_int_bounded(age + 10) < 5 && !view.rain_at(pos.0, pos.1, pos.2) {
         let age = (age + random.next_int_bounded(5) / 4).min(15);
         let fire = with_age(data, view, pos, age);
         replace(data, view, pos, fire, random);

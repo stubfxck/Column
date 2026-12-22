@@ -5,6 +5,7 @@ mod actions;
 mod entities;
 mod falling;
 mod spawn;
+mod weather;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -145,6 +146,7 @@ pub struct Game<'a> {
     spawn: [f64; 3],
     game_time: i64,
     day_time: i64,
+    weather: weather::Weather,
     next_entity: i32,
     /// Падающие блоки в полете.
     falling: Vec<falling::Thrown>,
@@ -180,6 +182,7 @@ impl<'a> Game<'a> {
             spawn: [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
             game_time: level.game_time,
             day_time: level.day_time,
+            weather: weather::Weather::new(level.weather),
             next_entity: 1,
             falling: Vec::new(),
             next_teleport: 1,
@@ -202,6 +205,7 @@ impl<'a> Game<'a> {
             spawn: Some(self.spawn_block()),
             game_time: self.game_time,
             day_time: self.day_time,
+            weather: self.weather.data,
         }
     }
 
@@ -261,6 +265,11 @@ impl<'a> Game<'a> {
     }
 
     fn tick(&mut self, service: &ChunkService) {
+        for packet in self.weather.advance(&mut self.random) {
+            self.broadcast(&packet);
+        }
+        let (rain, thunder) = self.weather.levels();
+        service.set_weather(rain, thunder);
         self.game_time += 1;
         self.day_time += 1;
         service.set_time(self.game_time);
@@ -554,6 +563,9 @@ impl<'a> Game<'a> {
             0.0,
             0.0,
         ));
+        for packet in self.weather.greeting() {
+            out.packet(packet);
+        }
         out.packet(play::game_event(play::LEVEL_CHUNKS_LOAD_START, 0.0));
         let center = chunk_of(player.position);
         out.packet(play::set_chunk_cache_center(center.0, center.1));

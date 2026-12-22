@@ -252,7 +252,7 @@ final class BlockFlagsDump {
          float level = sky.applyTimeBased(net.minecraft.world.attribute.EnvironmentAttributes.SKY_LIGHT_LEVEL.defaultValue(), tick);
          float chance = turtle.applyTimeBased(net.minecraft.world.attribute.EnvironmentAttributes.TURTLE_EGG_HATCH_CHANCE.defaultValue(), tick);
          boolean open = blossom.applyTimeBased(net.minecraft.util.TriState.DEFAULT, tick) == net.minecraft.util.TriState.TRUE;
-         String line = (int) (15.0F - level) + " " + (creaking.applyTimeBased(false, tick) ? 1 : 0) + " " + (open ? 1 : 0) + " " + chance;
+         String line = level + " " + (creaking.applyTimeBased(false, tick) ? 1 : 0) + " " + (open ? 1 : 0) + " " + chance;
          if (!line.equals(last)) out.append(t).append(' ').append(line).append('\n');
          last = line;
       }

@@ -14,6 +14,7 @@ use crate::{DATA_VERSION, Result};
 
 const SETTINGS: &str = "data/minecraft/world_gen_settings.dat";
 const CLOCKS: &str = "data/minecraft/world_clocks.dat";
+const WEATHER: &str = "data/minecraft/weather.dat";
 const LEVEL: &str = "level.dat";
 
 /// Что сервер помнит о мире между запусками.
@@ -23,6 +24,44 @@ pub struct LevelInfo {
     pub spawn: Option<(i32, i32, i32)>,
     pub game_time: i64,
     pub day_time: i64,
+    pub weather: WeatherData,
+}
+
+/// Погода, как ее хранит ваниль (`WeatherData`): счетчики тиков до перемен.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WeatherData {
+    pub clear_weather_time: i32,
+    pub rain_time: i32,
+    pub thunder_time: i32,
+    pub raining: bool,
+    pub thundering: bool,
+}
+
+impl WeatherData {
+    fn from_nbt(tag: Option<&Tag>) -> Self {
+        let number = |name: &str| {
+            tag.and_then(|t| t.get(name))
+                .and_then(Tag::as_int)
+                .unwrap_or(0)
+        };
+        Self {
+            clear_weather_time: number("clear_weather_time"),
+            rain_time: number("rain_time"),
+            thunder_time: number("thunder_time"),
+            raining: number("raining") != 0,
+            thundering: number("thundering") != 0,
+        }
+    }
+
+    fn to_nbt(self) -> Tag {
+        compound(vec![
+            ("clear_weather_time", Tag::Int(self.clear_weather_time)),
+            ("rain_time", Tag::Int(self.rain_time)),
+            ("thunder_time", Tag::Int(self.thunder_time)),
+            ("raining", Tag::Byte(i8::from(self.raining))),
+            ("thundering", Tag::Byte(i8::from(self.thundering))),
+        ])
+    }
 }
 
 /// Открытая папка мира; пока значение живо, другой сервер ее не откроет.
@@ -198,6 +237,9 @@ impl WorldDir {
                 .and_then(Tag::as_long)
                 .unwrap_or(0),
             day_time,
+            weather: WeatherData::from_nbt(
+                self.read(WEATHER)?.as_ref().and_then(|w| w.get("data")),
+            ),
         }))
     }
 
@@ -230,6 +272,7 @@ impl WorldDir {
         set(&mut overworld, "total_ticks", Tag::Long(info.day_time));
         set(&mut all, "minecraft:overworld", Tag::Compound(overworld));
         self.write(CLOCKS, &versioned(Tag::Compound(all)))?;
+        self.write(WEATHER, &versioned(info.weather.to_nbt()))?;
 
         let level = self.read(LEVEL)?;
         let mut data = fields(level.as_ref().and_then(|l| l.get("Data")));

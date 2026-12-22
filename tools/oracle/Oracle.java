@@ -272,6 +272,21 @@ public class Oracle {
    }
 
    /** Таблицы параметров биомов и результаты поиска (в том числе по настоящему сэмплеру). */
+   /** Точки, с которых ваниль начинает искать место появления: `зерно : x z`. */
+   static void spawnSearch() {
+      SharedConstants.tryDetectVersion();
+      Bootstrap.bootStrap();
+      HolderLookup.Provider lookup = VanillaRegistries.createLookup();
+      NoiseGeneratorSettings settings = lookup.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
+      HolderGetter<NormalNoise.NoiseParameters> noises = lookup.lookupOrThrow(Registries.NOISE);
+      Random seeds = new Random(7L);
+      for (int i = 0; i < 40; i++) {
+         long seed = i < 3 ? new long[]{0L, 12345L, -987654321L}[i] : seeds.nextLong();
+         var found = RandomState.create(settings, noises, seed).sampler().findSpawnPosition();
+         emit("spawn " + seed, List.of((long) found.getX(), (long) found.getZ()));
+      }
+   }
+
    static void biomes() {
       SharedConstants.tryDetectVersion();
       Bootstrap.bootStrap();
@@ -591,6 +606,11 @@ public class Oracle {
          GrowOracle.run(clicks.resolveSibling("grow_trees.txt"), trees);
          return;
       }
+      if ("spawn".equals(System.getenv("ORACLE_ONLY"))) {
+         spawnSearch();
+         Files.writeString(dir.resolve("spawn.txt"), OUT.toString());
+         return;
+      }
       if ("world".equals(System.getenv("ORACLE_ONLY"))) {
          WorldCheck.run(Path.of(System.getenv("WORLD")));
          return;
@@ -632,6 +652,9 @@ public class Oracle {
       OUT.setLength(0);
       surface();
       Files.writeString(dir.resolve("surface.txt"), OUT.toString());
+      OUT.setLength(0);
+      spawnSearch();
+      Files.writeString(dir.resolve("spawn.txt"), OUT.toString());
       OUT.setLength(0);
       OUT.append("sin ").append(sinTableHash()).append('\n');
       Files.writeString(dir.resolve("sin.txt"), OUT.toString());

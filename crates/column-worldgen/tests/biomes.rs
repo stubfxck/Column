@@ -6,7 +6,9 @@ use column_worldgen::biome_source::{ClimateSampler, MultiNoiseBiomes};
 use column_worldgen::climate::{ParameterPoint, Searcher, TargetPoint};
 use column_worldgen::data::DataDir;
 use column_worldgen::density::{Builder, Noises};
+use column_worldgen::noise_chunk::WorldNoise;
 use column_worldgen::random::java_string_hash;
+use column_worldgen::spawn;
 
 fn fingerprints(points: &[(ParameterPoint, &str)]) -> Vec<(usize, i64)> {
     let mut fp = 0i64;
@@ -158,5 +160,27 @@ fn hinted_search_equals_plain() {
                 "цель {i}, подсказка {hint:?}"
             );
         }
+    }
+}
+
+#[test]
+fn spawn_search_matches_vanilla() {
+    let Some(data) = DataDir::vanilla() else {
+        return;
+    };
+    let path = format!("{}/tests/golden/spawn.txt", env!("CARGO_MANIFEST_DIR"));
+    let settings = data
+        .worldgen("noise_settings", "minecraft:overworld")
+        .unwrap();
+    let targets = spawn::targets(&settings).unwrap();
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        let fields: Vec<&str> = line.split(' ').collect();
+        let ["spawn", seed, ":", x, z] = fields[..] else {
+            panic!("строка эталона: {line}");
+        };
+        let world = WorldNoise::new(&data, "minecraft:overworld", seed.parse().unwrap()).unwrap();
+        let sampler = ClimateSampler::new(&world.graph, &world.noises, world.router);
+        let found = spawn::find(&targets, &sampler);
+        assert_eq!(found, (x.parse().unwrap(), z.parse().unwrap()), "{line}");
     }
 }

@@ -147,6 +147,14 @@ impl Bot {
 }
 
 /// Чанки, видимые из `center` при дальности [`VIEW`].
+/// Чанк, в котором стоит игрок.
+fn chunk_of(position: [f64; 3]) -> (i32, i32) {
+    (
+        (position[0].floor() as i32) >> 4,
+        (position[2].floor() as i32) >> 4,
+    )
+}
+
 fn visible(center: (i32, i32)) -> BTreeSet<(i32, i32)> {
     let gap = |a: i32, b: i32| i64::from(a.abs_diff(b).saturating_sub(1));
     let r = VIEW + 1;
@@ -331,7 +339,9 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 let pos = unpack_position(r.i64().unwrap());
                 // только стройка бота: вдали природный песок осыпается под растениями, а лава из
                 // генератора дотекает до воды и шипит
-                if event != 1501 && pos.0.abs_diff(10) < 8 && pos.2.abs_diff(8) < 8 {
+                let home = chunk_of(world.spawn);
+                let build = (home.0 * 16 + 10, home.1 * 16 + 8);
+                if event != 1501 && pos.0.abs_diff(build.0) < 8 && pos.2.abs_diff(build.1) < 8 {
                     world.events.push((event, pos, r.i32().unwrap()));
                 }
             }
@@ -767,11 +777,11 @@ fn client_joins_loads_chunks_moves_and_chats() {
     let mut first = Bot::join(address, "Bot");
     let login = first.expect(ids::play_cb::LOGIN);
     let mut world = new_world();
-    let spawn_view = visible((0, 0));
-    play_until(&mut first, &mut world, |w| {
-        w.loaded.len() == spawn_view.len()
-    });
-    assert_eq!(world.center, (0, 0));
+    let count = visible((0, 0)).len();
+    play_until(&mut first, &mut world, |w| w.loaded.len() == count);
+    let home = world.center;
+    let spawn_view = visible(home);
+    assert_eq!(chunk_of(world.spawn), home);
     assert_eq!(world.loaded, spawn_view);
     assert!(world.spawn[1] > -64.0 && world.spawn[1] < 320.0);
     let spawn = world.spawn;
@@ -784,9 +794,9 @@ fn client_joins_loads_chunks_moves_and_chats() {
     w.f64(world.spawn[2]);
     w.u8(0);
     first.send(w);
-    let moved = visible((3, 0));
+    let moved = visible((home.0 + 3, home.1));
     play_until(&mut first, &mut world, |w| w.loaded == moved);
-    assert_eq!(world.center, (3, 0));
+    assert_eq!(world.center, (home.0 + 3, home.1));
 
     // второй игрок видит тот же мир, а первый узнает о нем
     let mut second = Bot::join(address, "Friend");
@@ -847,13 +857,23 @@ fn client_joins_loads_chunks_moves_and_chats() {
 
     // постройка: первый игрок снова рядом со вторым и строит у него на глазах
     play_until(&mut first, &mut world, |w| w.loaded == spawn_view);
-    let free = free_above(&seen[&(0, 0)], 10, 8);
-    let base = (10, free + 2, 8);
-    let above = (10, free + 3, 8);
+    let corner = (home.0 * 16, home.1 * 16);
+    let floor = free_above(&seen[&home], 8, 8);
+    let spot = [
+        f64::from(corner.0) + 8.5,
+        f64::from(floor),
+        f64::from(corner.1) + 8.5,
+    ];
+    move_to(&mut first, spot);
+    move_to(&mut second, spot);
+    let free = free_above(&seen[&home], 10, 8);
+    let (bx, bz) = (corner.0 + 10, corner.1 + 8);
+    let base = (bx, free + 2, bz);
+    let above = (bx, free + 3, bz);
     click_top(&mut first, base, 1);
     play_until(&mut first, &mut world, |w| w.acks.contains(&1));
     assert_eq!(world.blocks[&base], ids_.stone);
-    assert!(world.relit.contains(&(0, 0)), "тень под блоком не пришла");
+    assert!(world.relit.contains(&home), "тень под блоком не пришла");
     click_top(&mut first, base, 2);
     play_until(&mut first, &mut world, |w| w.acks.contains(&2));
     assert_eq!(world.blocks[&above], ids_.stone);
@@ -861,7 +881,7 @@ fn client_joins_loads_chunks_moves_and_chats() {
         w.blocks.get(&above) == Some(&ids_.stone)
     });
     assert_eq!(other.blocks[&base], ids_.stone);
-    assert!(other.relit.contains(&(0, 0)));
+    assert!(other.relit.contains(&home));
 
     dig(&mut first, above, 3);
     play_until(&mut first, &mut world, |w| w.acks.contains(&3));
@@ -874,7 +894,7 @@ fn client_joins_loads_chunks_moves_and_chats() {
     assert!(world.events.is_empty(), "копавшему событие не нужно");
 
     // дверь: две половины, щелчок открывает, без нижней пропадает верхняя
-    let top = (10, free + 4, 8);
+    let top = (bx, free + 4, bz);
     hold(&mut first, ids_.door_item);
     click_top(&mut first, base, 4);
     play_until(&mut first, &mut world, |w| w.acks.contains(&4));
@@ -899,7 +919,7 @@ fn client_joins_loads_chunks_moves_and_chats() {
     });
 
     // кактус на песке в два блока: без песка он рассыпается тиками, по блоку за тик
-    let tall = (10, free + 5, 8);
+    let tall = (bx, free + 5, bz);
     hold(&mut first, ids_.sand_item);
     click_top(&mut first, above, 7);
     hold(&mut first, ids_.cactus_item);
@@ -924,8 +944,12 @@ fn client_joins_loads_chunks_moves_and_chats() {
     assert_eq!(other.events[4..], broken);
 
     // ведро: вылитую воду видят оба, пустое ведро ее забирает, и растекшееся пересыхает
-    let eye = [spawn[0], spawn[1] + 1.62, spawn[2]];
-    let side = [10.5, f64::from(base.1) + 0.5, 8.5];
+    let eye = [spot[0], spot[1] + 1.62, spot[2]];
+    let side = [
+        f64::from(bx) + 0.5,
+        f64::from(base.1) + 0.5,
+        f64::from(bz) + 0.5,
+    ];
     // считаются только новые клетки воды у постройки: природная вода есть и растекается сама
     let water = |w: &World| {
         let near = |p: &(i32, i32, i32)| {
@@ -1032,7 +1056,7 @@ fn client_joins_loads_chunks_moves_and_chats() {
     // мир живет: вода и лава из генератора дотекают, смытые растения меняют соседей. Прочитанный с
     // диска чанк отличается от отправленного лишь такими клетками, их мало против потерянной секции
     for (pos, packet) in &reloaded.packets {
-        if *pos == (0, 0) || seen[pos] == *packet {
+        if *pos == home || seen[pos] == *packet {
             continue;
         }
         let changed = chunk_blocks(&seen[pos])
@@ -1045,7 +1069,7 @@ fn client_joins_loads_chunks_moves_and_chats() {
             "чанк {pos:?} изменился после перезапуска: клеток {changed}"
         );
     }
-    let built = &reloaded.packets[&(0, 0)];
+    let built = &reloaded.packets[&home];
     assert_eq!(block_in_chunk(built, 10, base.1, 8), ids_.stone);
     assert_eq!(block_in_chunk(built, 10, above.1, 8), 0);
     drop(again);
@@ -1084,8 +1108,16 @@ fn random_ticks_run_on_the_server() {
         w.loaded.len() == visible((0, 0)).len()
     });
     let ids_ = ids_from_reports(data_dir);
-    let free = free_above(&world.packets[&(0, 0)], 10, 8);
-    let bed = (10, free + 2, 8);
+    let home = world.center;
+    let floor = free_above(&world.packets[&home], 8, 8);
+    let spot = [
+        f64::from(home.0 * 16) + 8.5,
+        f64::from(floor),
+        f64::from(home.1 * 16) + 8.5,
+    ];
+    move_to(&mut bot, spot);
+    let free = free_above(&world.packets[&home], 10, 8);
+    let bed = (home.0 * 16 + 10, free + 2, home.1 * 16 + 8);
     hold(&mut bot, ids_.farmland_item);
     click_top(&mut bot, bed, 1);
     play_until(&mut bot, &mut world, |w| {

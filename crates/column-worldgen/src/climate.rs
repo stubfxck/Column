@@ -89,6 +89,12 @@ impl ParameterPoint {
         }
     }
 
+    /// Квадрат расстояния до точки вместе с надбавкой `offset`.
+    pub fn fitness(&self, target: &TargetPoint) -> i64 {
+        let pairs = self.space().into_iter().zip(target.array());
+        pairs.map(|(p, t)| p.distance(t).pow(2)).sum()
+    }
+
     fn space(&self) -> [Parameter; 7] {
         [
             self.temperature,

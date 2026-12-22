@@ -3,8 +3,10 @@
 use std::sync::Arc;
 
 use column_storage::{ChunkFormat, WorldDir, WorldStore};
+use column_worldgen::biome_source::ClimateSampler;
 use column_worldgen::biome_source::MultiNoiseBiomes;
 use column_worldgen::carver::Carvers;
+use column_worldgen::climate::ParameterPoint;
 use column_worldgen::data::DataDir;
 use column_worldgen::features::Decorator;
 use column_worldgen::features::growth::Trees;
@@ -12,6 +14,7 @@ use column_worldgen::features::level::BlockData;
 use column_worldgen::features::providers::Vertical;
 use column_worldgen::noise_chunk::WorldNoise;
 use column_worldgen::pipeline::Pipeline;
+use column_worldgen::spawn;
 use column_worldgen::structure::world::StructureWorld;
 use column_worldgen::surface::SurfaceWorld;
 
@@ -36,6 +39,7 @@ pub struct World {
     surface: SurfaceWorld,
     carvers: Carvers,
     structures: StructureWorld,
+    spawn_targets: Vec<ParameterPoint>,
 }
 
 impl World {
@@ -56,6 +60,7 @@ impl World {
         let carvers = Carvers::new(&data, &mut noise, seed, &biomes)?;
         let structures = StructureWorld::new(&data, &noise, &biomes, seed)?;
         let sea_level = noise.settings.sea_level;
+        let spawn_targets = spawn::targets(&data.worldgen("noise_settings", settings)?)?;
         Ok(Self {
             data,
             blocks,
@@ -68,7 +73,15 @@ impl World {
             surface,
             carvers,
             structures,
+            spawn_targets,
         })
+    }
+
+    /// Блоковые `x` и `z`, вокруг которых ваниль ищет точку появления.
+    pub fn spawn_search(&self) -> (i32, i32) {
+        let noise = &self.noise;
+        let sampler = ClimateSampler::new(&noise.graph, &noise.noises, noise.router);
+        spawn::find(&self.spawn_targets, &sampler)
     }
 
     /// Хранилище чанков мира из папки `dir`.

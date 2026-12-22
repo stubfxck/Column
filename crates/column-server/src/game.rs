@@ -4,6 +4,7 @@
 mod actions;
 mod entities;
 mod falling;
+mod spawn;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -15,7 +16,6 @@ use column_protocol::clientbound::play;
 use column_protocol::serverbound::Play;
 use column_storage::LevelInfo;
 use column_worldgen::biome_source::obfuscate_seed;
-use column_worldgen::features::level::Heightmap;
 use column_worldgen::fxhash::{FxBuild, FxHashMap};
 use column_worldgen::random::LegacyRandom;
 use column_worldgen::service::{ChunkPos, ChunkService, ChunkStore, FullChunk};
@@ -24,7 +24,6 @@ use crate::chunk::CachedChunk;
 use crate::connection::{Event, Joined, Outbox};
 use crate::placement;
 use crate::tracking::Tracker;
-use crate::world::VERTICAL;
 use crate::{Saved, Shared};
 
 const TICK: Duration = Duration::from_millis(50);
@@ -161,27 +160,16 @@ pub struct Game<'a> {
 }
 
 impl<'a> Game<'a> {
-    /// Берет точку появления из мира. В новом мире ставит ее на поверхность чанка начала координат.
+    /// Берет точку появления из мира. В новом мире ищет ее как ваниль.
     pub fn new(
         shared: &'a Shared,
         service: &ChunkService,
         saved: Option<&'a Saved>,
         level: LevelInfo,
     ) -> Self {
-        let (x, y, z) = level.spawn.unwrap_or_else(|| {
-            service.request(&[(0, 0)]);
-            let origin = loop {
-                let chunks = service.wait();
-                if let Some(found) = chunks.into_iter().find(|c| c.pos == (0, 0)) {
-                    break found;
-                }
-            };
-            service.release(&[(0, 0)]);
-            let heights = origin
-                .chunk
-                .surface_heights(Heightmap::MotionBlocking, &shared.world.blocks);
-            (8, VERTICAL.min_y + i32::from(heights[8 * 16 + 8]), 8)
-        });
+        let (x, y, z) = level
+            .spawn
+            .unwrap_or_else(|| spawn::initial(shared, service));
         Self {
             shared,
             players: BTreeMap::new(),

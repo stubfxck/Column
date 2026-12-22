@@ -31,6 +31,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "column-server"
+version = "0.0.1"
+dependencies = [
+ "column-protocol",
+ "column-worldgen",
+ "serde_json",
+]
+
+[[package]]
 name = "column-worldgen"
 version = "0.0.1"
 dependencies = [

@@ -1,0 +1,312 @@
+//! Одно соединение: поток чтения ведет рукопожатие, статус, вход и настройку, а в игре разбирает
+//! пакеты и отдает их тику; поток записи кодирует кадры и чанки.
+
+use std::io::{self, BufReader, BufWriter, Write};
+use std::net::{Shutdown, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use column_protocol::clientbound::{configuration, login, status};
+use column_protocol::serverbound::{self, Configuration, Login, Play, Status};
+use column_protocol::{GAME_VERSION, PROTOCOL_VERSION, frame};
+use column_worldgen::md5;
+
+use crate::Shared;
+use crate::chunk::CachedChunk;
+
+/// Сколько ждать очередной пакет до игры и в игре.
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(30);
+const PLAY_TIMEOUT: Duration = Duration::from_secs(60);
+
+pub enum Out {
+    /// Пакет без кадра.
+    Packet(Vec<u8>),
+    Chunk(Arc<CachedChunk>),
+    /// С этого места кадры сжимаются.
+    Compression(usize),
+    Close,
+}
+
+/// Очередь потока записи. Ошибки отправки не важны: значит, соединение уже закрыто.
+#[derive(Clone)]
+pub struct Outbox(Sender<Out>);
+
+impl Outbox {
+    pub fn packet(&self, packet: Vec<u8>) {
+        let _ = self.0.send(Out::Packet(packet));
+    }
+
+    pub fn chunk(&self, chunk: Arc<CachedChunk>) {
+        let _ = self.0.send(Out::Chunk(chunk));
+    }
+
+    /// Закрывает соединение после всего, что уже в очереди.
+    pub fn close(&self) {
+        let _ = self.0.send(Out::Close);
+    }
+}
+
+/// Игрок, прошедший настройку.
+pub struct Joined {
+    pub id: u64,
+    pub name: String,
+    pub uuid: u128,
+    pub view_distance: i32,
+    pub out: Outbox,
+}
+
+/// Сообщения тику от потоков соединений.
+pub enum Event {
+    Join(Joined),
+    Play(u64, Play),
+    Left(u64),
+    Shutdown,
+}
+
+fn invalid(what: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, what.into())
+}
+
+/// `UUID.nameUUIDFromBytes("OfflinePlayer:" + name)`.
+pub fn offline_uuid(name: &str) -> u128 {
+    let mut hash = md5(format!("OfflinePlayer:{name}").as_bytes());
+    hash[6] = (hash[6] & 0x0F) | 0x30;
+    hash[8] = (hash[8] & 0x3F) | 0x80;
+    u128::from_be_bytes(hash)
+}
+
+fn session_id(id: u64) -> u128 {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    u128::from_be_bytes(md5(format!("{now}:{id}").as_bytes()))
+}
+
+fn write_loop(stream: &TcpStream, queue: &Receiver<Out>, shared: &Shared) -> io::Result<()> {
+    let mut w = BufWriter::with_capacity(64 * 1024, stream);
+    let mut threshold = None;
+    loop {
+        let message = match queue.try_recv() {
+            Ok(m) => m,
+            Err(TryRecvError::Empty) => {
+                w.flush()?;
+                match queue.recv() {
+                    Ok(m) => m,
+                    Err(_) => break,
+                }
+            }
+            Err(TryRecvError::Disconnected) => break,
+        };
+        match message {
+            Out::Packet(p) => w.write_all(&frame::encode(&p, threshold))?,
+            Out::Chunk(c) => {
+                let threshold = threshold.ok_or_else(|| invalid("чанк до включения сжатия"))?;
+                w.write_all(c.frame(&shared.encoder, &shared.world.blocks, threshold))?;
+            }
+            Out::Compression(t) => threshold = Some(t),
+            Out::Close => break,
+        }
+    }
+    w.flush()
+}
+
+/// Ведет соединение до его конца.
+pub fn serve(
+    stream: TcpStream,
+    id: u64,
+    shared: &Arc<Shared>,
+    events: &SyncSender<Event>,
+) -> io::Result<()> {
+    stream.set_nodelay(true)?;
+    stream.set_read_timeout(Some(LOGIN_TIMEOUT))?;
+    stream.set_write_timeout(Some(LOGIN_TIMEOUT))?;
+    let (sender, queue) = mpsc::channel();
+    let write_half = stream.try_clone()?;
+    let writer_shared = Arc::clone(shared);
+    std::thread::Builder::new()
+        .name(format!("net-out-{id}"))
+        .spawn(move || {
+            // Ошибка записи значит, что клиент ушел; поток чтения увидит это после shutdown.
+            let _ = write_loop(&write_half, &queue, &writer_shared);
+            let _ = write_half.shutdown(Shutdown::Both);
+        })?;
+    let out = Outbox(sender);
+    let mut input = BufReader::new(stream.try_clone()?);
+
+    let first = frame::read(&mut input, None)?;
+    let hello = serverbound::handshake(&first).map_err(invalid)?;
+    match hello.next {
+        1 => server_status(&mut input, &out, shared),
+        2 | 3 => {
+            let Some((name, uuid, threshold)) =
+                log_in(&mut input, &out, shared, id, hello.protocol)?
+            else {
+                out.close();
+                return Ok(());
+            };
+            let view_distance = configure(&mut input, &out, shared, threshold)?;
+            stream.set_read_timeout(Some(PLAY_TIMEOUT))?;
+            let joined = Joined {
+                id,
+                name,
+                uuid,
+                view_distance,
+                out: out.clone(),
+            };
+            if events.send(Event::Join(joined)).is_err() {
+                return Ok(());
+            }
+            let result = play(&mut input, id, events, threshold);
+            let _ = events.send(Event::Left(id));
+            result
+        }
+        other => Err(invalid(format!("неизвестное намерение {other}"))),
+    }
+}
+
+fn server_status(
+    input: &mut BufReader<TcpStream>,
+    out: &Outbox,
+    shared: &Shared,
+) -> io::Result<()> {
+    // Запрос и пинг приходят по одному разу; после пинга соединение закрывается.
+    for _ in 0..2 {
+        let packet = frame::read(input, None)?;
+        match serverbound::status(&packet).map_err(invalid)? {
+            Status::Request => {
+                let json = serde_json::json!({
+                    "version": { "name": GAME_VERSION, "protocol": PROTOCOL_VERSION },
+                    "players": {
+                        "max": shared.config.max_players,
+                        "online": shared.online.load(Ordering::Relaxed),
+                    },
+                    "description": { "text": shared.config.motd },
+                });
+                out.packet(status::response(&json.to_string()));
+            }
+            Status::Ping(time) => {
+                out.packet(status::pong(time));
+                break;
+            }
+        }
+    }
+    out.close();
+    Ok(())
+}
+
+/// Вход без проверки учетной записи (offline mode). `None`, если игроку отказано.
+fn log_in(
+    input: &mut BufReader<TcpStream>,
+    out: &Outbox,
+    shared: &Shared,
+    id: u64,
+    protocol: i32,
+) -> io::Result<Option<(String, u128, usize)>> {
+    let refuse = |reason: &str| {
+        let json = serde_json::json!({ "text": reason });
+        out.packet(login::disconnect(&json.to_string()));
+        Ok(None)
+    };
+    let packet = frame::read(input, None)?;
+    let Login::Hello { name, .. } = serverbound::login(&packet).map_err(invalid)? else {
+        return Err(invalid("ожидалось приветствие"));
+    };
+    if protocol != PROTOCOL_VERSION {
+        return refuse(&format!("Нужна версия {GAME_VERSION}"));
+    }
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_graphic()) {
+        return refuse("Недопустимое имя");
+    }
+    if shared.online.load(Ordering::Relaxed) >= shared.config.max_players as usize {
+        return refuse("Сервер заполнен");
+    }
+    let threshold = shared.config.compression;
+    out.packet(login::compression(threshold as i32));
+    let _ = out.0.send(Out::Compression(threshold));
+    let uuid = offline_uuid(&name);
+    out.packet(login::finished(uuid, &name, session_id(id)));
+    loop {
+        let packet = frame::read(input, Some(threshold))?;
+        match serverbound::login(&packet).map_err(invalid)? {
+            Login::Acknowledged => return Ok(Some((name, uuid, threshold))),
+            Login::Other(_) => {}
+            Login::Hello { .. } => return Err(invalid("повторное приветствие")),
+        }
+    }
+}
+
+/// Стадия настройки: набор данных, реестры, теги. Возвращает дальность видимости клиента.
+fn configure(
+    input: &mut BufReader<TcpStream>,
+    out: &Outbox,
+    shared: &Shared,
+    threshold: usize,
+) -> io::Result<i32> {
+    out.packet(configuration::brand("Column"));
+    out.packet(configuration::enabled_features(&["minecraft:vanilla"]));
+    out.packet(configuration::select_known_packs(&[(
+        "minecraft",
+        "core",
+        GAME_VERSION,
+    )]));
+    let mut view_distance = shared.config.view_distance;
+    loop {
+        let packet = frame::read(input, Some(threshold))?;
+        match serverbound::configuration(&packet).map_err(invalid)? {
+            Configuration::ClientInformation(info) => {
+                view_distance = i32::from(info.view_distance);
+            }
+            Configuration::SelectKnownPacks(packs) => {
+                let known = packs
+                    .iter()
+                    .any(|(ns, pack, v)| ns == "minecraft" && pack == "core" && v == GAME_VERSION);
+                if !known {
+                    let reason = format!("Нужен набор данных клиента {GAME_VERSION}");
+                    out.packet(configuration::disconnect(&reason));
+                    return Err(invalid("клиент без набора minecraft:core"));
+                }
+                for p in &shared.registries.packets {
+                    out.packet(p.clone());
+                }
+                out.packet(configuration::finish());
+            }
+            Configuration::Finish => return Ok(view_distance),
+            Configuration::KeepAlive(_) | Configuration::Other(_) => {}
+        }
+    }
+}
+
+fn play(
+    input: &mut BufReader<TcpStream>,
+    id: u64,
+    events: &SyncSender<Event>,
+    threshold: usize,
+) -> io::Result<()> {
+    loop {
+        let packet = frame::read(input, Some(threshold))?;
+        let packet = serverbound::play(&packet).map_err(invalid)?;
+        // Концы тиков и прочее неразобранное тику не нужны.
+        if matches!(packet, Play::Other(_) | Play::TickEnd) {
+            continue;
+        }
+        if events.send(Event::Play(id, packet)).is_err() {
+            return Ok(());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offline_uuid_matches_java() {
+        // UUID.nameUUIDFromBytes("OfflinePlayer:Notch".getBytes(UTF_8))
+        assert_eq!(
+            offline_uuid("Notch"),
+            0xb50a_d385_829d_3141_a216_7e7d_7539_ba7f
+        );
+    }
+}

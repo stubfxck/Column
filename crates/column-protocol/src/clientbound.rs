@@ -49,8 +49,11 @@ pub mod login {
     }
 }
 
+/// Теги реестров: имя реестра и его теги с номерами записей.
+pub type RegistryTags = [(String, Vec<(String, Vec<i32>)>)];
+
 pub mod configuration {
-    use super::{Tag, Writer};
+    use super::{RegistryTags, Tag, Writer};
     use crate::ids::configuration_cb as id;
 
     pub fn brand(name: &str) -> Vec<u8> {
@@ -112,14 +115,14 @@ pub mod configuration {
     }
 
     /// Теги: по реестрам, для каждого тега номера его записей.
-    pub fn update_tags(registries: &[(String, Vec<(String, Vec<i32>)>)]) -> Vec<u8> {
+    pub fn update_tags(registries: &RegistryTags) -> Vec<u8> {
         let mut w = Writer::packet(id::UPDATE_TAGS);
         super::write_tags(&mut w, registries);
         w.into_vec()
     }
 }
 
-fn write_tags(w: &mut Writer, registries: &[(String, Vec<(String, Vec<i32>)>)]) {
+fn write_tags(w: &mut Writer, registries: &RegistryTags) {
     w.varint(registries.len() as i32);
     for (registry, tags) in registries {
         w.string(registry);

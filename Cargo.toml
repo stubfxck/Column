@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/column-nbt",
     "crates/column-protocol",
+    "crates/column-server",
     "crates/column-worldgen",
 ]
 

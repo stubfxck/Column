@@ -159,5 +159,21 @@ final class BlockFlagsDump {
       Files.writeString(file.resolveSibling("state_transforms.txt"), transforms.toString());
       Files.writeString(file.resolveSibling("light_data.txt"), lightData.toString());
       Files.writeString(file.resolveSibling("light_shapes.txt"), String.join("\n", lightShapes.keySet()) + "\n");
+      blockEntities(file.resolveSibling("block_entities.txt"));
+   }
+
+   /** Блоки с блок-сущностью и номер ее типа в реестре: строки `имя номер`. */
+   private static void blockEntities(Path file) throws IOException {
+      var types = net.minecraft.core.registries.BuiltInRegistries.BLOCK_ENTITY_TYPE;
+      StringBuilder out = new StringBuilder();
+      for (var block : net.minecraft.core.registries.BuiltInRegistries.BLOCK) {
+         for (var type : types) {
+            if (type.isValid(block.defaultBlockState())) {
+               out.append(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block)).append(' ').append(types.getId(type)).append('\n');
+               break;
+            }
+         }
+      }
+      Files.writeString(file, out.toString());
    }
 }

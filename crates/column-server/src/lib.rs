@@ -1,0 +1,202 @@
+//! Сервер Column: принимает клиентов Java Edition в режиме без проверки учетных записей, строит
+//! мир и отдает его вокруг игроков.
+
+mod chunk;
+mod connection;
+mod game;
+mod registries;
+mod tracking;
+mod world;
+
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender};
+
+use column_worldgen::data::DataDir;
+
+use crate::chunk::ChunkEncoder;
+use crate::connection::Event;
+use crate::registries::Registries;
+use crate::world::World;
+
+pub use column_protocol::GAME_VERSION;
+
+pub type Result<T> = std::result::Result<T, String>;
+
+/// Сколько событий соединений может ждать тика, прежде чем чтение притормозит.
+const EVENT_QUEUE: usize = 4096;
+/// Соединений сверх числа игроков: пинг из списка серверов и входящие.
+const SPARE_CONNECTIONS: usize = 32;
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub address: String,
+    /// Каталог с выводом генератора данных ванили (`data`, `reports`, `derived`).
+    pub data_dir: PathBuf,
+    pub seed: i64,
+    /// Наибольшая дальность видимости в чанках.
+    pub view_distance: i32,
+    pub max_players: u32,
+    pub motd: String,
+    /// Потоки генерации.
+    pub threads: usize,
+    /// Пакеты не короче этого сжимаются.
+    pub compression: usize,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            address: "127.0.0.1:25565".into(),
+            data_dir: "reference/vanilla-data".into(),
+            seed: 0,
+            view_distance: 10,
+            max_players: 20,
+            motd: "Column".into(),
+            threads: std::thread::available_parallelism().map_or(1, usize::from),
+            compression: 256,
+        }
+    }
+}
+
+/// Общее для всех потоков.
+struct Shared {
+    config: Config,
+    world: World,
+    registries: Registries,
+    encoder: ChunkEncoder,
+    online: AtomicUsize,
+    connections: AtomicUsize,
+}
+
+pub struct Server {
+    listener: TcpListener,
+    address: SocketAddr,
+    shared: Arc<Shared>,
+    events: SyncSender<Event>,
+    queue: Receiver<Event>,
+    stopping: Arc<AtomicBool>,
+}
+
+/// Останавливает работающий сервер из другого потока.
+#[derive(Clone)]
+pub struct Stopper {
+    address: SocketAddr,
+    events: SyncSender<Event>,
+    stopping: Arc<AtomicBool>,
+}
+
+impl Stopper {
+    pub fn stop(&self) {
+        self.stopping.store(true, Ordering::Release);
+        let _ = self.events.send(Event::Shutdown);
+        // Будит поток, ждущий новых соединений.
+        let _ = TcpStream::connect(self.address);
+    }
+}
+
+impl Server {
+    /// Загружает данные мира и занимает порт.
+    pub fn bind(config: Config) -> Result<Self> {
+        let data = DataDir::new(&config.data_dir);
+        let world = World::load(data, config.seed)?;
+        let registries = Registries::load(&world.data)?;
+        let encoder = ChunkEncoder::new(&world, &registries)?;
+        let fail = |e: std::io::Error| format!("{}: {e}", config.address);
+        let listener = TcpListener::bind(&config.address).map_err(fail)?;
+        let address = listener.local_addr().map_err(fail)?;
+        let (events, queue) = mpsc::sync_channel(EVENT_QUEUE);
+        Ok(Self {
+            listener,
+            address,
+            shared: Arc::new(Shared {
+                config,
+                world,
+                registries,
+                encoder,
+                online: AtomicUsize::new(0),
+                connections: AtomicUsize::new(0),
+            }),
+            events,
+            queue,
+            stopping: Arc::default(),
+        })
+    }
+
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+
+    pub fn stopper(&self) -> Stopper {
+        Stopper {
+            address: self.address,
+            events: self.events.clone(),
+            stopping: Arc::clone(&self.stopping),
+        }
+    }
+
+    /// Работает до [`Stopper::stop`].
+    pub fn run(self) -> Result<()> {
+        let stopper = self.stopper();
+        let listener = self.listener;
+        let shared = Arc::clone(&self.shared);
+        let events = self.events;
+        let stopping = self.stopping;
+        let accept = std::thread::Builder::new()
+            .name("net-accept".into())
+            .spawn(move || accept_loop(&listener, &shared, &events, &stopping))
+            .map_err(|e| format!("поток приема соединений: {e}"))?;
+        let result = game::run(&self.shared, &self.queue);
+        // Очередь закрывается, чтобы потоки соединений не ждали тика, которого не будет.
+        drop(self.queue);
+        stopper.stop();
+        let _ = accept.join();
+        result
+    }
+}
+
+/// Уменьшает счетчик соединений, когда соединение закончено.
+struct Connection(Arc<Shared>);
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.0.connections.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+fn accept_loop(
+    listener: &TcpListener,
+    shared: &Arc<Shared>,
+    events: &SyncSender<Event>,
+    stopping: &AtomicBool,
+) {
+    let limit = shared.config.max_players as usize + SPARE_CONNECTIONS;
+    for (id, stream) in (1u64..).zip(listener.incoming()) {
+        if stopping.load(Ordering::Acquire) {
+            break;
+        }
+        let Ok(stream) = stream else {
+            continue;
+        };
+        if shared.connections.load(Ordering::Relaxed) >= limit {
+            continue;
+        }
+        shared.connections.fetch_add(1, Ordering::Relaxed);
+        let connection = Connection(Arc::clone(shared));
+        let events = events.clone();
+        let spawned = std::thread::Builder::new()
+            .name(format!("net-in-{id}"))
+            .spawn(move || {
+                if let Err(e) = connection::serve(stream, id, &connection.0, &events)
+                    && e.kind() == std::io::ErrorKind::InvalidData
+                {
+                    eprintln!("соединение {id}: {e}");
+                }
+            });
+        if let Err(e) = spawned {
+            eprintln!("соединение {id}: {e}");
+        }
+    }
+}

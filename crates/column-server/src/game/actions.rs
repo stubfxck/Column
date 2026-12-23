@@ -1,6 +1,7 @@
 //! Действия игрока с блоками: копание и установка в творческом режиме, рассылка изменений блоков и
 //! света тем, кто видит чанк.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -672,13 +673,15 @@ impl Game<'_> {
         });
         let players = self.player_positions();
         let started = self.shared.pulse.is_some().then(Instant::now);
-        // подряд идущие тики одного чанка выполняются одной правкой
+        // подряд идущие тики одного чанка выполняются одной правкой, все правки одной пачкой
         let mut edits = 0;
+        let (mut broken, mut fallen) = (Vec::new(), Vec::new());
+        let mut session = service.session();
         for batch in due.chunk_by(|a, b| chunk_of_block(a.0) == chunk_of_block(b.0)) {
             edits += 1;
             let data = &self.shared.world.blocks;
             let random = &mut self.random;
-            let result = service.edit(chunk_of_block(batch[0].0), |view| {
+            let done = session.edit(chunk_of_block(batch[0].0), |view| {
                 view.set_players(players.clone());
                 view.set_in_tick();
                 batch
@@ -689,21 +692,18 @@ impl Game<'_> {
                     })
                     .collect::<Vec<_>>()
             });
-            let Some((done, edited)) = result else {
-                continue;
-            };
-            let (mut broken, mut fallen) = (Vec::new(), Vec::new());
-            for (pos, done) in done {
+            for (pos, done) in done.into_iter().flatten() {
                 match done {
                     Ticked::Broke(old) => broken.push((pos, old)),
                     Ticked::Fall(state) => fallen.push((pos, state)),
                 }
             }
-            self.broke(&broken);
-            self.publish(edited);
-            for (pos, state) in fallen {
-                self.drop_block(pos, state);
-            }
+        }
+        let edited = session.finish();
+        self.broke(&broken);
+        self.publish(edited);
+        for (pos, state) in fallen {
+            self.drop_block(pos, state);
         }
         if let Some(took) = started.map(|s| s.elapsed()).filter(|&t| t > profile::SLOW) {
             let names = due
@@ -796,19 +796,19 @@ impl Game<'_> {
         });
         let started = self.shared.pulse.is_some().then(Instant::now);
         let mut edits = 0;
+        let mut session = service.session();
         for batch in due.chunk_by(|a, b| chunk_of_block(a.0) == chunk_of_block(b.0)) {
             edits += 1;
             let data = &self.shared.world.blocks;
             let random = &mut self.random;
-            let result = service.edit(chunk_of_block(batch[0].0), |view| {
+            session.edit(chunk_of_block(batch[0].0), |view| {
                 for &(pos, fluid) in batch {
                     placement::fluid_tick(data, view, pos, fluid, random);
                 }
             });
-            if let Some(((), edited)) = result {
-                self.publish(edited);
-            }
         }
+        let edited = session.finish();
+        self.publish(edited);
         if let Some(took) = started.map(|s| s.elapsed()).filter(|&t| t > profile::SLOW) {
             let names = due.iter().map(|&(_, id)| column_worldgen::fluid::name(id));
             profile::ticked("жидкостей", took, due.len(), edits, names);
@@ -848,6 +848,8 @@ impl Game<'_> {
         let players = self.player_positions();
         let started = self.shared.pulse.is_some().then(Instant::now);
         let (mut count, mut edits, mut changed) = (0, 0, Vec::new());
+        let mut broken = Vec::new();
+        let mut session = service.session();
         for RandomCells {
             chunk,
             columns,
@@ -857,7 +859,7 @@ impl Game<'_> {
             count += cells.len();
             let data = &self.shared.world.blocks;
             let random = &mut self.random;
-            let result = service.edit(chunk, |view| {
+            let effects = session.edit(chunk, |view| {
                 view.set_players(players.clone());
                 view.set_in_tick();
                 for &column in &columns {
@@ -870,26 +872,30 @@ impl Game<'_> {
                     })
                     .collect::<Vec<_>>()
             });
-            let Some((effects, edited)) = result else {
-                continue;
-            };
-            let (mut broken, mut saplings) = (Vec::new(), Vec::new());
-            for (pos, effect) in effects {
+            let mut saplings = Vec::new();
+            for (pos, effect) in effects.into_iter().flatten() {
                 match effect {
                     Effect::Broke(old) => broken.push((pos, old)),
                     Effect::Grow => saplings.push(pos),
                 }
             }
-            self.broke(&broken);
-            if started.is_some() && !edited.blocks.is_empty() {
-                edits += 1;
+            // дерево растет отдельной правкой и должно видеть все, что было до него
+            if !saplings.is_empty() {
+                let edited = session.finish();
+                edits += edited.chunks.len();
                 changed.extend(edited.blocks.iter().map(|&(_, state)| state));
-            }
-            self.publish(edited);
-            for pos in saplings {
-                self.grow(service, pos);
+                self.publish(edited);
+                for pos in saplings {
+                    self.grow(service, pos);
+                }
+                session = service.session();
             }
         }
+        let edited = session.finish();
+        edits += edited.chunks.len();
+        changed.extend(edited.blocks.iter().map(|&(_, state)| state));
+        self.broke(&broken);
+        self.publish(edited);
         if let Some(took) = started.map(|s| s.elapsed()).filter(|&t| t > profile::SLOW) {
             let reg = &self.shared.world.blocks.reg;
             let names = changed.iter().map(|&state| reg.name(state));
@@ -946,14 +952,7 @@ impl Game<'_> {
         for primed in edited.tnt {
             self.spawn_tnt(primed);
         }
-        for (pos, state) in edited.blocks {
-            // едущие блоки клиент расставляет сам по событию поршня, ваниль их не шлет
-            if self.shared.world.blocks.reg.name(state) == "minecraft:moving_piston" {
-                continue;
-            }
-            let packet = play::block_update(pos, u32::from(state));
-            self.send_to_viewers(chunk_of_block(pos), &packet, None);
-        }
+        let mut packets = self.block_packets(&edited.blocks);
         for (pos, sections) in edited.light {
             let Some(chunk) = self.slots.get(&pos).and_then(|s| s.chunk.clone()) else {
                 continue;
@@ -965,11 +964,37 @@ impl Game<'_> {
                 sections.sky,
                 sections.block,
             );
-            let packet = play::light_update(pos.0, pos.1, &part);
-            self.send_to_viewers(pos, &packet, None);
+            packets.push((pos, play::light_update(pos.0, pos.1, &part)));
         }
+        self.send_all_to_viewers(&packets);
         self.spill(edited.spilled);
         self.drop_loot(edited.destroyed, None);
+    }
+
+    /// Пакеты об изменившихся блоках, как у ванили (`ChunkHolder.broadcastChanges`): одна
+    /// клетка секции идет своим пакетом, несколько общим.
+    fn block_packets(&self, blocks: &[(Pos, StateId)]) -> Vec<(ChunkPos, Vec<u8>)> {
+        let moving = self.shared.world.blocks.reg.block_index("minecraft:moving_piston");
+        let mut sections: BTreeMap<(i32, i32, i32), Vec<(Pos, u32)>> = BTreeMap::new();
+        for &(pos, state) in blocks {
+            // едущие блоки клиент расставляет сам по событию поршня, ваниль их не шлет
+            if Some(self.shared.world.blocks.reg.block_index_of(state)) == moving {
+                continue;
+            }
+            let section = (pos.0 >> 4, pos.1 >> 4, pos.2 >> 4);
+            let change = (pos, u32::from(state));
+            sections.entry(section).or_default().push(change);
+        }
+        sections
+            .into_iter()
+            .map(|(section, changes)| {
+                let packet = match changes[..] {
+                    [(pos, state)] => play::block_update(pos, state),
+                    _ => play::section_blocks_update(section, &changes),
+                };
+                ((section.0, section.2), packet)
+            })
+            .collect()
     }
 
     /// Звук мира слышно на шестнадцать блоков, а громкий на столько же за каждую единицу
@@ -1014,6 +1039,21 @@ impl Game<'_> {
         for (&id, player) in &self.players {
             if Some(id) != except && player.tracker.has_sent(chunk) {
                 player.out.packet(packet.to_vec());
+            }
+        }
+    }
+
+    /// Пакеты по чанкам всем, кто их получил, одной посылкой на игрока: иначе поток записи
+    /// просыпается и уходит в сеть на каждый пакет отдельно.
+    fn send_all_to_viewers(&self, packets: &[(ChunkPos, Vec<u8>)]) {
+        for player in self.players.values() {
+            let seen: Vec<Vec<u8>> = packets
+                .iter()
+                .filter(|(chunk, _)| player.tracker.has_sent(*chunk))
+                .map(|(_, packet)| packet.clone())
+                .collect();
+            if !seen.is_empty() {
+                player.out.packets(seen);
             }
         }
     }

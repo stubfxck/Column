@@ -620,8 +620,10 @@ impl<'a> Game<'a> {
     /// Постобработка видимых чанков, чьи соседи уже построены (`ChunkMap.prepareTickingChunk`).
     fn post_process(&mut self, service: &ChunkService) {
         let started = Instant::now();
-        let (mut chunks, mut marked_blocks, mut changes) = (0, 0, 0);
+        let mut marked_blocks = 0;
         // недоделанное остается в очереди и идет первым в следующем тике
+        let mut done = Vec::new();
+        let mut session = service.session();
         while let Some(pos) = self.unfinished.pop() {
             let marked = self
                 .slots
@@ -634,7 +636,7 @@ impl<'a> Game<'a> {
             let data = &self.shared.world.blocks;
             let random = &mut self.random;
             // Окна еще нет: чанк вернется в список вместе с недостающим соседом.
-            let Some((found, edited)) = service.post_process(pos, |view, marks| {
+            let Some(found) = session.post_process(pos, |view, marks| {
                 for &mark in marks {
                     placement::post_process(data, view, mark, random);
                 }
@@ -642,19 +644,22 @@ impl<'a> Game<'a> {
             }) else {
                 continue;
             };
-            chunks += 1;
             marked_blocks += found;
-            changes += edited.blocks.len();
-            self.publish(edited);
+            done.push(pos);
+            // пачка только что пришедших чанков не должна растягивать тик
+            if started.elapsed() > POST_BUDGET {
+                break;
+            }
+        }
+        let edited = session.finish();
+        let (chunks, changes) = (done.len(), edited.blocks.len());
+        self.publish(edited);
+        for pos in done {
             if finished(&self.slots, pos) {
                 self.encode_ahead(pos);
                 for player in self.players.values_mut() {
                     player.tracker.chunk_ready(pos);
                 }
-            }
-            // пачка только что пришедших чанков не должна растягивать тик
-            if started.elapsed() > POST_BUDGET {
-                break;
             }
         }
         let took = started.elapsed();

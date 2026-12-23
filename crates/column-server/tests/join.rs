@@ -404,6 +404,27 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 let pos = unpack_position(r.i64().unwrap());
                 world.blocks.insert(pos, r.varint().unwrap());
             }
+            cb::SECTION_BLOCKS_UPDATE => {
+                let section = r.i64().unwrap();
+                // x в старших 22 битах, z следом, y в младших 20, все со знаком
+                let (x, y, z) = (section >> 42, section << 44 >> 44, section << 22 >> 42);
+                let [x, y, z] = [x, y, z].map(|v| v as i32 * 16);
+                for _ in 0..r.varint().unwrap() {
+                    // VarLong: младшие 12 бит это место в секции, выше состояние
+                    let (mut change, mut shift) = (0u64, 0);
+                    loop {
+                        let byte = r.u8().unwrap();
+                        change |= u64::from(byte & 0x7F) << shift;
+                        shift += 7;
+                        if byte < 0x80 {
+                            break;
+                        }
+                    }
+                    let at = (change & 0xFFF) as i32;
+                    let pos = (x + (at >> 8), y + (at & 15), z + (at >> 4 & 15));
+                    world.blocks.insert(pos, (change >> 12) as i32);
+                }
+            }
             cb::BLOCK_CHANGED_ACK => world.acks.push(r.varint().unwrap()),
             cb::COMMANDS => world.trees.push(r.varint().unwrap()),
             cb::ENTITY_EVENT => world.statuses.push((r.i32().unwrap(), r.u8().unwrap())),
@@ -3898,8 +3919,9 @@ fn flight_latency() {
         return;
     }
     const FAR: i32 = 10;
-    const SPEED: f64 = 33.0;
-    const SECONDS: f64 = 30.0;
+    // блоков в секунду и сколько лететь
+    let speed: f64 = std::env::var("SPEED").map_or(33.0, |v| v.parse().unwrap());
+    let seconds: f64 = std::env::var("SECONDS").map_or(30.0, |v| v.parse().unwrap());
     // для сравнения: LOOKAHEAD=0 выключает запас по курсу
     let lookahead = std::env::var("LOOKAHEAD").map_or(8, |v| v.parse().unwrap());
     let server = Server::bind(Config {
@@ -4005,7 +4027,7 @@ fn flight_latency() {
         while !stop.load(std::sync::atomic::Ordering::Relaxed) {
             let t = f64::from(step) * 0.05;
             let mut w = Writer::packet(ids::play_sb::MOVE_PLAYER_POS);
-            for v in [start[0] + SPEED * t, start[1], start[2]] {
+            for v in [start[0] + speed * t, start[1], start[2]] {
                 w.f64(v);
             }
             w.u8(0);
@@ -4021,11 +4043,11 @@ fn flight_latency() {
     let center = |x: f64| (x.floor() as i32) >> 4;
     let row = center(start[2]);
     let first = center(start[0]);
-    let last = center(start[0] + SPEED * SECONDS);
+    let last = center(start[0] + speed * seconds);
     let mut got = BTreeMap::new();
     // когда сервер сообщил о переходе игрока в следующий чанк
     let mut moved = BTreeMap::new();
-    while began.elapsed().as_secs_f64() < SECONDS + 2.0 {
+    while began.elapsed().as_secs_f64() < seconds + 2.0 {
         let (id, body) = receive(&mut bot);
         let at = began.elapsed().as_secs_f64();
         if id == ids::play_cb::LEVEL_CHUNK_WITH_LIGHT {
@@ -4050,7 +4072,7 @@ fn flight_latency() {
             let Some(entered) = (first..=last).find(|&c| seen((c, row), (x, z))) else {
                 continue;
             };
-            let at = (f64::from(entered * 16) - start[0]) / SPEED;
+            let at = (f64::from(entered * 16) - start[0]) / speed;
             match got.get(&(x, z)) {
                 Some(&received) => {
                     waits.push((received - at).max(0.0) * 1000.0);
@@ -4059,7 +4081,7 @@ fn flight_latency() {
                     }
                 }
                 // не дошедшие за две секунды после конца полета
-                None if at < SECONDS => missing += 1,
+                None if at < seconds => missing += 1,
                 None => {}
             }
         }

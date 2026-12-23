@@ -752,6 +752,24 @@ pub mod play {
         w.into_vec()
     }
 
+    /// Несколько блоков одной секции `(x, y, z)`: позиция и новое состояние каждого.
+    pub fn section_blocks_update(
+        (x, y, z): (i32, i32, i32),
+        changes: &[((i32, i32, i32), u32)],
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(id::SECTION_BLOCKS_UPDATE);
+        let section = (i64::from(x) & 0x3F_FFFF) << 42
+            | (i64::from(z) & 0x3F_FFFF) << 20
+            | (i64::from(y) & 0xF_FFFF);
+        w.i64(section);
+        w.varint(changes.len() as i32);
+        for &((x, y, z), state) in changes {
+            let at = ((x & 15) << 8) | ((z & 15) << 4) | (y & 15);
+            w.varlong(i64::from(state) << 12 | i64::from(at));
+        }
+        w.into_vec()
+    }
+
     pub fn block_changed_ack(sequence: i32) -> Vec<u8> {
         let mut w = Writer::packet(id::BLOCK_CHANGED_ACK);
         w.varint(sequence);

@@ -23,6 +23,8 @@ const PLAY_TIMEOUT: Duration = Duration::from_secs(60);
 pub enum Out {
     /// Пакет без кадра.
     Packet(Vec<u8>),
+    /// Несколько пакетов без кадров разом.
+    Packets(Vec<Vec<u8>>),
     Chunk(Arc<CachedChunk>),
     /// С этого места кадры сжимаются.
     Compression(usize),
@@ -36,6 +38,10 @@ pub struct Outbox(Sender<Out>);
 impl Outbox {
     pub fn packet(&self, packet: Vec<u8>) {
         let _ = self.0.send(Out::Packet(packet));
+    }
+
+    pub fn packets(&self, packets: Vec<Vec<u8>>) {
+        let _ = self.0.send(Out::Packets(packets));
     }
 
     pub fn chunk(&self, chunk: Arc<CachedChunk>) {
@@ -103,6 +109,11 @@ fn write_loop(stream: &TcpStream, queue: &Receiver<Out>, shared: &Shared) -> io:
         };
         match message {
             Out::Packet(p) => w.write_all(&frame::encode(&p, threshold))?,
+            Out::Packets(packets) => {
+                for p in packets {
+                    w.write_all(&frame::encode(&p, threshold))?;
+                }
+            }
             Out::Chunk(c) => {
                 let threshold = threshold.ok_or_else(|| invalid("чанк до включения сжатия"))?;
                 w.write_all(c.frame(&shared.encoder, &shared.world.blocks, threshold))?;

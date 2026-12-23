@@ -22,7 +22,7 @@
 //! саженцев) идут через [`ChunkService::feature_edit`].
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BinaryHeap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -194,7 +194,7 @@ struct State {
     /// Выключения красных факелов за последние 60 тиков.
     toggles: Toggles,
     /// Тики блоков, набранные на этот игровой тик и еще не выполненные.
-    due: HashSet<((i32, i32, i32), u32)>,
+    due: FxHashSet<((i32, i32, i32), u32)>,
     /// Едущие блоки поршней.
     moving: MovingList,
     /// Номер последней записи в `moving`.
@@ -778,7 +778,7 @@ pub struct EditView<'d> {
     updates: Updates,
     toggles: &'d mut Toggles,
     /// Тики блоков, набранные на этот игровой тик и еще не выполненные.
-    due: &'d mut HashSet<((i32, i32, i32), u32)>,
+    due: &'d mut FxHashSet<((i32, i32, i32), u32)>,
     moving: &'d mut MovingList,
     moved: &'d mut u64,
     block_events: &'d mut BlockEvents,
@@ -1281,6 +1281,152 @@ impl Drop for FailOnPanic<'_, '_, '_> {
     }
 }
 
+/// Несколько правок под одним замком. Тики мира меняют одни и те же чанки тысячами раз за тик,
+/// поэтому чанк копируется, освещается и запоминается один раз, в [`Session::finish`]. Пока
+/// пачка жива, любой другой вызов службы из того же потока зависнет.
+pub struct Session<'a, 's> {
+    service: &'a ChunkService<'s>,
+    st: MutexGuard<'a, State>,
+    /// Измененные чанки, служба о них еще не знает.
+    held: FxHashMap<ChunkPos, Arc<ChunkData>>,
+    /// Изменившиеся позиции по порядку первого изменения.
+    changed: Vec<(i32, i32, i32)>,
+    seen: FxHashSet<(i32, i32, i32)>,
+    /// Изменения по окнам, в которых пересчитывать свет.
+    relit: BTreeMap<ChunkPos, Vec<Change>>,
+    edited: Edited,
+}
+
+impl Session<'_, '_> {
+    /// Одна правка пачки, как [`ChunkService::edit`]. Свет до конца пачки остается прежним.
+    pub fn edit<R>(&mut self, center: ChunkPos, f: impl FnOnce(&mut EditView) -> R) -> Option<R> {
+        let window = self.st.window(center)?;
+        let around = footprint(center.0, center.1);
+        let (day_time, weather) = (self.st.day_time, self.st.weather);
+        let State {
+            ticks,
+            fluids,
+            toggles,
+            due,
+            moving,
+            moved,
+            block_events,
+            cells,
+            ..
+        } = &mut *self.st;
+        let service = self.service;
+        let held = &mut self.held;
+        let mut view = EditView {
+            data: service.blocks,
+            dimension: service.dimension,
+            min_y: service.min_y,
+            center,
+            chunks: std::array::from_fn(|i| {
+                held.remove(&around[i])
+                    .unwrap_or_else(|| window[i].0.clone())
+            }),
+            light: std::array::from_fn(|i| window[i].1.clone()),
+            changes: Vec::new(),
+            seen: FxHashSet::default(),
+            ticks,
+            fluids,
+            day_time,
+            events: Vec::new(),
+            sounds: Vec::new(),
+            tnt: Vec::new(),
+            spilled: Vec::new(),
+            destroyed: Vec::new(),
+            updates: Updates::default(),
+            toggles,
+            due,
+            moving,
+            moved,
+            block_events,
+            in_tick: false,
+            writable: [None; 9],
+            cells,
+            players: None,
+            weather,
+            zoom_seed: service.zoom_seed,
+        };
+        let result = f(&mut view);
+        self.edited.events.append(&mut view.events);
+        self.edited.sounds.append(&mut view.sounds);
+        self.edited.tnt.append(&mut view.tnt);
+        self.edited.spilled.append(&mut view.spilled);
+        self.edited.destroyed.append(&mut view.destroyed);
+        // свет ближних изменений считается в окне правки, дальних в окне их чанка
+        let near = |x: i32, z: i32| {
+            let (lx, lz) = (x - center.0 * 16, z - center.1 * 16);
+            (-1..=16).contains(&lx) && (-1..=16).contains(&lz)
+        };
+        for &(pos, old) in &view.changes {
+            if !self.seen.insert(pos) {
+                continue;
+            }
+            self.changed.push(pos);
+            let (x, y, z) = pos;
+            let of = if near(x, z) { center } else { (x >> 4, z >> 4) };
+            self.relit.entry(of).or_default().push(Change {
+                x: (x - (of.0 - 1) * 16) as usize,
+                y: (y - service.min_y) as usize,
+                z: (z - (of.1 - 1) * 16) as usize,
+                old,
+            });
+        }
+        for (i, chunk) in view.chunks.into_iter().enumerate() {
+            // не только блоки: могли сняться пометки или смениться данные блоков-сущностей
+            if !Arc::ptr_eq(&chunk, &window[i].0) {
+                self.held.insert(around[i], chunk);
+            }
+        }
+        Some(result)
+    }
+
+    /// Постобработка чанка `center` (`LevelChunk.postProcessGeneration`): пометки снимаются, `f`
+    /// получает их позиции. `None`, если не все чанки 3x3 готовы: тогда пометки остаются.
+    pub fn post_process<R>(
+        &mut self,
+        center: ChunkPos,
+        f: impl FnOnce(&mut EditView, &[(i32, i32, i32)]) -> R,
+    ) -> Option<R> {
+        self.edit(center, |view| {
+            let marks = view.take_marks();
+            f(view, &marks)
+        })
+    }
+
+    /// Запоминает измененные чанки, пересчитывает свет и отдает все изменения пачки.
+    pub fn finish(mut self) -> Edited {
+        let mut chunks = BTreeMap::new();
+        for (pos, chunk) in std::mem::take(&mut self.held) {
+            let light = self.st.cells[&pos].full_light.clone();
+            let light = light.expect("чанк брали освещенным");
+            chunks.insert(pos, self.st.store(pos, chunk, light));
+        }
+        let mut sections = BTreeMap::new();
+        for (center, changes) in std::mem::take(&mut self.relit) {
+            self.service
+                .relight(&mut self.st, center, &changes, &mut chunks, &mut sections);
+        }
+        let min_y = self.service.min_y;
+        let cells = &self.st.cells;
+        self.edited.blocks = self
+            .changed
+            .iter()
+            .map(|&(x, y, z)| {
+                let chunk = cells[&(x >> 4, z >> 4)].chunk.as_ref();
+                let at = (((y - min_y) as usize) << 8) | (((z & 15) << 4) | (x & 15)) as usize;
+                let state = chunk.expect("чанк только что правили").blocks[at];
+                ((x, y, z), state)
+            })
+            .collect();
+        self.edited.chunks = chunks.into_values().collect();
+        self.edited.light = sections.into_iter().collect();
+        self.edited
+    }
+}
+
 /// Доступ к работающей службе (см. [`Pipeline::serve`]).
 pub struct ChunkService<'s> {
     shared: &'s Shared,
@@ -1371,139 +1517,33 @@ impl ChunkService<'_> {
         center: ChunkPos,
         f: impl FnOnce(&mut EditView) -> R,
     ) -> Option<(R, Edited)> {
-        let mut st = self.shared.lock();
-        let window = st.window(center)?;
-        let (day_time, weather) = (st.day_time, st.weather);
-        let State {
-            ticks,
-            fluids,
-            toggles,
-            due,
-            moving,
-            moved,
-            block_events,
-            cells,
-            ..
-        } = &mut *st;
-        let mut view = EditView {
-            data: self.blocks,
-            dimension: self.dimension,
-            min_y: self.min_y,
-            center,
-            chunks: std::array::from_fn(|i| window[i].0.clone()),
-            light: std::array::from_fn(|i| window[i].1.clone()),
-            changes: Vec::new(),
-            seen: FxHashSet::default(),
-            ticks,
-            fluids,
-            day_time,
-            events: Vec::new(),
-            sounds: Vec::new(),
-            tnt: Vec::new(),
-            spilled: Vec::new(),
-            destroyed: Vec::new(),
-            updates: Updates::default(),
-            toggles,
-            due,
-            moving,
-            moved,
-            block_events,
-            in_tick: false,
-            writable: [None; 9],
-            cells,
-            players: None,
-            weather,
-            zoom_seed: self.zoom_seed,
-        };
-        let result = f(&mut view);
-        let events = std::mem::take(&mut view.events);
-        let sounds = std::mem::take(&mut view.sounds);
-        let tnt = std::mem::take(&mut view.tnt);
-        let spilled = std::mem::take(&mut view.spilled);
-        let destroyed = std::mem::take(&mut view.destroyed);
-        if view.changes.is_empty() {
-            let mut edited = Edited {
-                events,
-                sounds,
-                tnt,
-                spilled,
-                destroyed,
-                ..Edited::default()
-            };
-            // блоки те же, но могли сняться пометки или смениться данные блоков-сущностей
-            let chunks = view.chunks;
-            for (i, pos) in footprint(center.0, center.1).into_iter().enumerate() {
-                if !Arc::ptr_eq(&chunks[i], &window[i].0) {
-                    let light = window[i].1.clone();
-                    edited.chunks.push(st.store(pos, chunks[i].clone(), light));
-                }
-            }
-            return Some((result, edited));
-        }
-        // свет ближних изменений считается в своем окне, дальние идут потом по чанкам
-        let near = |x: i32, z: i32| {
-            let (lx, lz) = (x - center.0 * 16, z - center.1 * 16);
-            (-1..=16).contains(&lx) && (-1..=16).contains(&lz)
-        };
-        let change = |of: ChunkPos, (x, y, z): (i32, i32, i32), old| Change {
-            x: (x - (of.0 - 1) * 16) as usize,
-            y: (y - self.min_y) as usize,
-            z: (z - (of.1 - 1) * 16) as usize,
-            old,
-        };
-        let mut changes = Vec::new();
-        let mut far: BTreeMap<ChunkPos, Vec<Change>> = BTreeMap::new();
-        for &(pos, old) in &view.changes {
-            if near(pos.0, pos.2) {
-                changes.push(change(center, pos, old));
-            } else {
-                let chunk = (pos.0 >> 4, pos.2 >> 4);
-                far.entry(chunk).or_default().push(change(chunk, pos, old));
-            }
-        }
-        let mut light = Window {
-            blocks: std::array::from_fn(|i| &view.chunks[i].blocks),
-            light: std::array::from_fn(|i| window[i].1.clone()),
-            sky: self.dimension.sky_light,
-        };
-        let sections = light::update(self.blocks, &mut light, &changes);
-        let relit = light.light;
-
-        let mut edited = Edited {
-            blocks: view
-                .changes
-                .iter()
-                .map(|&((x, y, z), _)| ((x, y, z), view.get(x, y, z)))
-                .collect(),
-            events,
-            sounds,
-            tnt,
-            spilled,
-            destroyed,
-            ..Edited::default()
-        };
-        let chunks = view.chunks;
-        for (i, pos) in footprint(center.0, center.1).into_iter().enumerate() {
-            let blocks_changed = !Arc::ptr_eq(&chunks[i], &window[i].0);
-            let light_changed = !sections[i].is_empty();
-            if light_changed {
-                edited.light.push((pos, sections[i]));
-            }
-            if !blocks_changed && !light_changed {
-                continue;
-            }
-            edited
-                .chunks
-                .push(st.store(pos, chunks[i].clone(), relit[i].clone()));
-        }
-        for (chunk, changes) in far {
-            self.relight(&mut st, chunk, &changes, &mut edited);
-        }
-        Some((result, edited))
+        let mut session = self.session();
+        let result = session.edit(center, f)?;
+        Some((result, session.finish()))
     }
 
-    /// Пересчет света после изменений в чанке `center`, блоки которых уже записаны.
-    fn relight(&self, st: &mut State, center: ChunkPos, changes: &[Change], edited: &mut Edited) {
+    /// Начинает пачку правок, см. [`Session`].
+    pub fn session(&self) -> Session<'_, '_> {
+        Session {
+            service: self,
+            st: self.shared.lock(),
+            held: FxHashMap::default(),
+            changed: Vec::new(),
+            seen: FxHashSet::default(),
+            relit: BTreeMap::new(),
+            edited: Edited::default(),
+        }
+    }
+
+    /// Пересчет света после изменений в окне `center`, блоки которых уже записаны.
+    fn relight(
+        &self,
+        st: &mut State,
+        center: ChunkPos,
+        changes: &[Change],
+        chunks: &mut BTreeMap<ChunkPos, FullChunk>,
+        relit: &mut BTreeMap<ChunkPos, Sections>,
+    ) {
         let window = st
             .window(center)
             .expect("окрестность проверена перед правкой");
@@ -1513,27 +1553,27 @@ impl ChunkService<'_> {
             sky: self.dimension.sky_light,
         };
         let sections = light::update(self.blocks, &mut light, changes);
-        let relit = light.light;
+        let updated = light.light;
         for (i, pos) in footprint(center.0, center.1).into_iter().enumerate() {
             if !sections[i].is_empty() {
-                edited.light.push((pos, sections[i]));
+                let total = relit.entry(pos).or_default();
+                total.sky |= sections[i].sky;
+                total.block |= sections[i].block;
                 let chunk = window[i].0.clone();
-                edited.chunks.push(st.store(pos, chunk, relit[i].clone()));
+                chunks.insert(pos, st.store(pos, chunk, updated[i].clone()));
             }
         }
     }
 
-    /// Постобработка чанка `center` (`LevelChunk.postProcessGeneration`): пометки снимаются, `f`
-    /// получает их позиции. `None`, если не все чанки 3x3 готовы: тогда пометки остаются.
+    /// Постобработка одного чанка, см. [`Session::post_process`].
     pub fn post_process<R>(
         &self,
         center: ChunkPos,
         f: impl FnOnce(&mut EditView, &[(i32, i32, i32)]) -> R,
     ) -> Option<(R, Edited)> {
-        self.edit(center, |view| {
-            let marks = view.take_marks();
-            f(view, &marks)
-        })
+        let mut session = self.session();
+        let result = session.post_process(center, f)?;
+        Some((result, session.finish()))
     }
 
     /// Фича в живом мире (дерево из саженца): `f` видит копию готовых чанков 3x3 глазами генератора,

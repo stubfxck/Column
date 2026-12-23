@@ -22,6 +22,7 @@ use crate::dimension::Dimension;
 use crate::light::ChunkLight;
 use crate::nbt::Tag;
 use crate::noise_chunk::{AnyRandom, Factory};
+use crate::paged::Paged;
 use crate::ticks::{self, SavedTick};
 
 /// Флаги состояния блока из `derived/block_flags.txt` (считаются кодом ванили).
@@ -235,6 +236,8 @@ pub struct BlockData {
     /// Наибольшая стопка по имени предмета: по ней компаратор считает заполненность. Таблицу
     /// предметов кладет сервер.
     pub stack_limits: std::sync::OnceLock<HashMap<String, i32>>,
+    /// Сигнал компаратора проигрывателя по имени пластинки; заполняет сервер.
+    pub record_signals: std::sync::OnceLock<HashMap<String, u8>>,
 }
 
 impl BlockData {
@@ -313,6 +316,7 @@ impl BlockData {
             day,
             post_process,
             stack_limits: Default::default(),
+            record_signals: Default::default(),
             water_block: reg.block_index("minecraft:water").ok_or("нет water")?,
             lava_block: reg.block_index("minecraft:lava").ok_or("нет lava")?,
             bedrock: reg
@@ -501,16 +505,20 @@ pub struct ChunkData {
     pub x: i32,
     pub z: i32,
     /// Индекс `((y - min_y) << 8) | (z << 4) | x`.
-    pub blocks: Vec<StateId>,
+    pub blocks: Paged<StateId>,
     /// Биомы по четвертям, индекс `(qy << 4) | (qz << 2) | qx` от низа мира (стадия BIOMES). Пусто,
     /// пока не заполнено.
-    pub biomes: Vec<&'static str>,
+    pub biomes: Arc<Vec<&'static str>>,
     heights: [[i16; 256]; 6],
     /// Число не-воздушных блоков в каждой секции (`LevelChunkSection.nonEmptyBlockCount`):
     /// в секции без них любое чтение дает воздух, даже если там лежит `cave_air`.
     non_air: Vec<u16>,
     /// Число блоков со случайными тиками в каждой секции (`tickingBlockCount`).
     random: Vec<u16>,
+    /// Число блоков с жидкостью в каждой секции (пакет чанка называет его клиенту).
+    fluid: Vec<u16>,
+    /// Клетки с блоками, у которых есть блок-сущность: чтобы их не искать перебором чанка.
+    entities: std::collections::BTreeSet<u32>,
     /// Позиции для постобработки по секциям (`markPosForPostProcessing`).
     pub post_process: Vec<Vec<u16>>,
     /// Отложенные тики блоков (`ProtoChunk.getBlockTicks`) в порядке постановки. У готового чанка
@@ -530,36 +538,84 @@ pub struct ChunkData {
 impl ChunkData {
     /// Чанк после карверов: карты `*_WG` вычисляются сейчас и больше не меняются.
     pub fn new(x: i32, z: i32, blocks: Vec<StateId>, data: &BlockData, min_y: i32) -> Self {
-        let blocks_len = blocks.len();
-        let mut non_air = vec![0u16; blocks_len >> 12];
-        let mut random = vec![0u16; blocks_len >> 12];
-        for (section, states) in blocks.chunks(4096).enumerate() {
-            for &b in states {
-                let flags = data.flags(b);
-                non_air[section] += u16::from(flags & flag::AIR == 0);
-                random[section] += u16::from(flags & flag::RANDOM_TICKS != 0);
-            }
+        let mut c = Self::from_paged(x, z, Paged::from_slice(&blocks), data);
+        for col in 0..256 {
+            c.heights[0][col] = c.scan(Heightmap::WorldSurfaceWg, col, data, min_y);
+            c.heights[2][col] = c.scan(Heightmap::OceanFloorWg, col, data, min_y);
         }
-        let mut c = Self {
+        c
+    }
+
+    /// Чанк из готовых секций без карт высот: непосчитанные карты считаются по блокам.
+    pub fn from_paged(x: i32, z: i32, blocks: Paged<StateId>, data: &BlockData) -> Self {
+        let sections = blocks.len() >> 12;
+        let mut chunk = Self {
             x,
             z,
             blocks,
-            biomes: Vec::new(),
+            biomes: Arc::default(),
             heights: [[UNKNOWN; 256]; 6],
-            non_air,
-            random,
-            post_process: vec![Vec::new(); blocks_len >> 12],
+            non_air: vec![0; sections],
+            random: vec![0; sections],
+            fluid: vec![0; sections],
+            entities: Default::default(),
+            post_process: vec![Vec::new(); sections],
             block_ticks: Vec::new(),
             fluid_ticks: Vec::new(),
             loot: std::collections::HashMap::new(),
             block_entity_nbt: std::collections::HashMap::new(),
             light: None,
         };
-        for col in 0..256 {
-            c.heights[0][col] = c.scan(Heightmap::WorldSurfaceWg, col, data, min_y);
-            c.heights[2][col] = c.scan(Heightmap::OceanFloorWg, col, data, min_y);
+        for section in 0..sections {
+            chunk.count(section, data);
         }
-        c
+        chunk
+    }
+
+    /// Счетчики секции и клетки с блок-сущностями: один проход, а секция из одного значения за
+    /// один шаг.
+    fn count(&mut self, section: usize, data: &BlockData) {
+        let base = (section << 12) as u32;
+        if let Some(state) = self.blocks.uniform(section) {
+            let flags = data.flags(state);
+            let all = |set: bool| if set { 4096 } else { 0 };
+            self.non_air[section] = all(flags & flag::AIR == 0);
+            self.random[section] = all(flags & flag::RANDOM_TICKS != 0);
+            self.fluid[section] = all(flags & flag::FLUID != 0);
+            if flags & flag::BLOCK_ENTITY != 0 {
+                self.entities.extend(base..base + 4096);
+            }
+            return;
+        }
+        let (mut non_air, mut random, mut fluid) = (0, 0, 0);
+        for (i, &state) in self.blocks.page(section).iter().enumerate() {
+            let flags = data.flags(state);
+            non_air += u16::from(flags & flag::AIR == 0);
+            random += u16::from(flags & flag::RANDOM_TICKS != 0);
+            fluid += u16::from(flags & flag::FLUID != 0);
+            if flags & flag::BLOCK_ENTITY != 0 {
+                self.entities.insert(base + i as u32);
+            }
+        }
+        self.non_air[section] = non_air;
+        self.random[section] = random;
+        self.fluid[section] = fluid;
+    }
+
+    /// Не-воздушные блоки и блоки с жидкостью в секции.
+    pub fn section_counts(&self, section: usize) -> (u16, u16) {
+        (self.non_air[section], self.fluid[section])
+    }
+
+    /// Номера клеток в [`ChunkData::blocks`], где стоят блоки с блок-сущностями, по возрастанию.
+    pub fn entity_cells(&self) -> impl Iterator<Item = usize> + '_ {
+        self.entities.iter().map(|&cell| cell as usize)
+    }
+
+    /// Высота (от низа мира), выше которой только воздух.
+    fn filled_height(&self) -> usize {
+        let top = self.non_air.iter().rposition(|&count| count > 0);
+        top.map_or(0, |section| (section + 1) * 16)
     }
 
     /// Высота колонки по карте `map`: первое свободное место над верхним подходящим блоком.
@@ -676,13 +732,25 @@ impl ChunkData {
         if data.has(state, flag::RANDOM_TICKS) {
             self.random[section] += 1;
         }
+        if data.has(old, flag::FLUID) {
+            self.fluid[section] -= 1;
+        }
+        if data.has(state, flag::FLUID) {
+            self.fluid[section] += 1;
+        }
+        if data.has(state, flag::BLOCK_ENTITY) {
+            self.entities.insert(at as u32);
+        } else if data.has(old, flag::BLOCK_ENTITY) {
+            self.entities.remove(&(at as u32));
+        }
         old
     }
 
     /// Высоты колонок (`x + z * 16`) по окончательным блокам: первое свободное место над верхним
     /// подходящим блоком, считая от низа мира. Так карты высот передаются клиенту.
     pub fn surface_heights(&self, map: Heightmap, data: &BlockData) -> [u16; 256] {
-        let height = self.blocks.len() >> 8;
+        // ни одна карта не считает воздух, так что пустые верхние секции пропускаются
+        let height = self.filled_height();
         std::array::from_fn(|col| {
             (0..height)
                 .rev()
@@ -692,7 +760,7 @@ impl ChunkData {
     }
 
     fn scan(&self, map: Heightmap, col: usize, data: &BlockData, min_y: i32) -> i16 {
-        let height = self.blocks.len() >> 8;
+        let height = self.filled_height();
         for y in (0..height).rev() {
             if map.matches(self.blocks[(y << 8) | col], data) {
                 return (min_y + y as i32 + 1) as i16;
@@ -849,7 +917,7 @@ pub struct Sound {
     pub own: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BlockEvent {
     pub pos: (i32, i32, i32),
     /// Номер блока: событие пропадает, если на месте уже другой.
@@ -1295,8 +1363,12 @@ impl<'a> FeatureLevel<'a> {
         let air = self.data.air;
         for c in &mut self.chunks {
             for (section, count) in c.non_air.iter().enumerate() {
-                if *count == 0 {
-                    c.blocks[section * 4096..(section + 1) * 4096].fill(air);
+                // в таких секциях еще может лежать другой воздух
+                if *count == 0
+                    && c.blocks.uniform(section) != Some(air)
+                    && c.blocks.page(section).iter().any(|&s| s != air)
+                {
+                    c.blocks.fill_page(section, air);
                 }
             }
         }

@@ -15,6 +15,7 @@ use column_worldgen::features::level::{BlockData, ChunkData, Heightmap};
 use column_worldgen::fluid;
 use column_worldgen::fxhash::FxHashMap;
 use column_worldgen::light::ChunkLight;
+use column_worldgen::paged::Paged;
 use column_worldgen::service::StoredChunk;
 use column_worldgen::ticks::SavedTick;
 
@@ -140,6 +141,11 @@ fn unpack(data: &[i64], bits: u32, count: usize) -> Result<impl Iterator<Item = 
         .map(move |i| (data[i / per_long] as u64) >> ((i % per_long) as u32 * bits) & mask))
 }
 
+/// То же, что [`paletted`] пишет для одинаковых значений, без их перебора.
+fn single(entry: Tag) -> Tag {
+    compound(vec![("palette", Tag::List(vec![entry]))])
+}
+
 /// Палитра и упакованные номера (`PalettedContainer`): номера не нужны, если значение одно.
 fn paletted<T: Copy + Eq + std::hash::Hash>(
     values: &[T],
@@ -194,35 +200,43 @@ fn nibbles(values: &[u8]) -> Tag {
     Tag::ByteArray(pairs.iter().map(|&[low, high]| low | high << 4).collect())
 }
 
+/// Единственный вариант палитры, если номеров у контейнера нет.
+fn only_entry(tag: &Tag) -> Option<&Tag> {
+    match list(tag, "palette") {
+        [entry] if tag.get("data").is_none() => Some(entry),
+        _ => None,
+    }
+}
+
 /// Свет 26 секций из тегов секций. Ваниль не пишет небесный свет секций над самой верхней из
 /// сохраненных: там он полный.
 fn read_light(sections: &[Option<&Tag>], sky: bool) -> Result<ChunkLight> {
-    let mut light = ChunkLight {
-        sky: vec![0; sections.len() * 4096],
-        block: vec![0; sections.len() * 4096],
-    };
+    let mut sky_light = Paged::filled(sections.len(), 0);
+    let mut block_light = Paged::filled(sections.len(), 0);
     let mut above = true;
     for (i, section) in sections.iter().enumerate().rev() {
-        let at = i * 4096..(i + 1) * 4096;
         for (key, out) in [
-            ("SkyLight", &mut light.sky[at.clone()]),
-            ("BlockLight", &mut light.block[at]),
+            ("SkyLight", &mut sky_light),
+            ("BlockLight", &mut block_light),
         ] {
             match section.and_then(|s| s.get(key)) {
                 Some(Tag::ByteArray(bytes)) if bytes.len() == 2048 => {
-                    for (pair, &byte) in out.as_chunks_mut::<2>().0.iter_mut().zip(bytes) {
+                    for (pair, &byte) in out.page_mut(i).as_chunks_mut::<2>().0.iter_mut().zip(bytes) {
                         pair[0] = byte & 15;
                         pair[1] = byte >> 4;
                     }
                     above &= key != "SkyLight";
                 }
                 Some(_) => return Err(format!("{key}: не 2048 байт")),
-                None if sky && key == "SkyLight" && above => out.fill(15),
+                None if sky && key == "SkyLight" && above => out.fill_page(i, 15),
                 None => {}
             }
         }
     }
-    Ok(light)
+    Ok(ChunkLight {
+        sky: sky_light,
+        block: block_light,
+    })
 }
 
 impl ChunkFormat {
@@ -312,19 +326,18 @@ impl ChunkFormat {
         for i in 0..self.sections() + 2 {
             let mut section = vec![("Y", Tag::Byte((min_section - 1 + i as i32) as i8))];
             if let Some(s) = i.checked_sub(1).filter(|&s| s < self.sections()) {
-                let states = &chunk.blocks[s * 4096..(s + 1) * 4096];
-                section.push((
-                    "block_states",
-                    paletted(states, 4, |state| self.state_tag(state)),
-                ));
+                let states = match chunk.blocks.uniform(s) {
+                    Some(state) => single(self.state_tag(state)),
+                    None => paletted(chunk.blocks.page(s), 4, |state| self.state_tag(state)),
+                };
+                section.push(("block_states", states));
                 let biomes = &chunk.biomes[s * 64..(s + 1) * 64];
                 section.push(("biomes", paletted(biomes, 0, |b| Tag::String(full_id(b)))));
             }
             if let Some(light) = &stored.light {
-                let at = i * 4096..(i + 1) * 4096;
-                section.push(("BlockLight", nibbles(&light.block[at.clone()])));
+                section.push(("BlockLight", nibbles(light.block.page(i))));
                 if self.sky {
-                    section.push(("SkyLight", nibbles(&light.sky[at])));
+                    section.push(("SkyLight", nibbles(light.sky.page(i))));
                 }
             }
             if section.len() > 1 {
@@ -392,8 +405,8 @@ impl ChunkFormat {
 
     fn block_entity_tags(&self, chunk: &ChunkData) -> Vec<Tag> {
         let mut out = Vec::new();
-        for (i, &state) in chunk.blocks.iter().enumerate() {
-            let block = self.data.reg.block_index_of(state);
+        for i in chunk.entity_cells() {
+            let block = self.data.reg.block_index_of(chunk.blocks[i]);
             let Some(kind) = self.block_entities.get(&block) else {
                 continue;
             };
@@ -442,7 +455,7 @@ impl ChunkFormat {
         let (x, z) = (int(tag, "xPos")?, int(tag, "zPos")?);
         let min_section = self.min_y >> 4;
 
-        let mut blocks: Vec<StateId> = vec![self.data.air; self.height * 256];
+        let mut blocks: Paged<StateId> = Paged::filled(self.sections(), self.data.air);
         let plains = *self
             .biomes
             .get("minecraft:plains")
@@ -464,8 +477,10 @@ impl ChunkFormat {
                 continue;
             };
             if let Some(states) = section.get("block_states") {
-                let out = &mut blocks[s * 4096..(s + 1) * 4096];
-                unpaletted(states, 4, out, |t| self.state_of(t))?;
+                match only_entry(states) {
+                    Some(entry) => blocks.fill_page(s, self.state_of(entry)?),
+                    None => unpaletted(states, 4, blocks.page_mut(s), |t| self.state_of(t))?,
+                }
             }
             if let Some(names) = section.get("biomes") {
                 let out = &mut biomes[s * 64..(s + 1) * 64];
@@ -483,8 +498,9 @@ impl ChunkFormat {
             None
         };
 
-        let mut chunk = ChunkData::new(x, z, blocks, &self.data, self.min_y);
-        chunk.biomes = biomes;
+        // карты высот читаются ниже, а чего нет в файле, посчитается при обращении
+        let mut chunk = ChunkData::from_paged(x, z, blocks, &self.data);
+        chunk.biomes = Arc::new(biomes);
         self.read_heights(tag, &mut chunk)?;
         for (section, offsets) in chunk
             .post_process
@@ -601,7 +617,7 @@ mod tests {
         let section = compound(vec![("SkyLight", Tag::ByteArray(vec![0x21; 2048]))]);
         let light = read_light(&[None, Some(&section), None], true).unwrap();
         assert_eq!(light.sky[0], 0);
-        assert_eq!(&light.sky[4096..4098], &[1, 2]);
+        assert_eq!(&light.sky.page(1)[..2], &[1, 2]);
         assert_eq!(light.sky[2 * 4096], 15);
         assert!(light.block.iter().all(|&v| v == 0));
     }

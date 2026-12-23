@@ -283,20 +283,27 @@ fn comparator_input(data: &BlockData, view: &impl BlockView, pos: Pos, state: St
     let near = offset(pos, ahead);
     let target = at(view, near);
     let input = diode_input(data, view, pos, state);
-    if let Some(analog) = analog_output(data, view, near, target) {
+    if let Some(analog) = analog_output(data, view, near, target, ahead) {
         return analog;
     }
     if input < 15 && data.has(target, flag::CONDUCTOR) {
         let far = offset(near, ahead);
-        if let Some(analog) = analog_output(data, view, far, at(view, far)) {
+        if let Some(analog) = analog_output(data, view, far, at(view, far), ahead) {
             return analog;
         }
     }
     input
 }
 
-/// `getAnalogOutputSignal` блоков, чей уровень записан в их состоянии или блок-сущности.
-fn analog_output(data: &BlockData, view: &impl BlockView, pos: Pos, state: StateId) -> Option<u8> {
+/// `getAnalogOutputSignal` блоков, чей уровень записан в их состоянии или блок-сущности;
+/// `ahead` направление от компаратора к блоку.
+fn analog_output(
+    data: &BlockData,
+    view: &impl BlockView,
+    pos: Pos,
+    state: StateId,
+    ahead: Pos,
+) -> Option<u8> {
     let number = |property: &str| {
         get(data, state, property)
             .and_then(|v| v.parse::<u8>().ok())
@@ -341,6 +348,20 @@ fn analog_output(data: &BlockData, view: &impl BlockView, pos: Pos, state: State
         "hopper" | "brewing_stand" => fullness(data, view, &[pos], 5),
         "dispenser" | "dropper" => fullness(data, view, &[pos], 9),
         "crafter" => crafter_signal(view, pos),
+        "decorated_pot" => pot_signal(data, view, pos),
+        "jukebox" => record_signal(data, view, pos),
+        "chiseled_book_shelf" => view
+            .entity_data(pos.0, pos.1, pos.2)
+            .and_then(|tag| tag.get("last_interacted_slot").and_then(Tag::as_int))
+            .map_or(0, |slot| (slot + 1).clamp(0, 15) as u8),
+        // полка отдает сигнал только назад: по биту на занятую ячейку
+        "shelf" => {
+            if facing(data, state) == ahead {
+                shelf_signal(view, pos)
+            } else {
+                0
+            }
+        }
         // сигнал дают только вагонетки, их пока нет
         "detector_rail" => 0,
         _ => return None,
@@ -370,6 +391,35 @@ fn chest_signal(data: &BlockData, view: &impl BlockView, pos: Pos, state: StateI
     fullness(data, view, &halves, size)
 }
 
+/// Заполненность вазы: в ней одна стопка в поле `item`.
+fn pot_signal(data: &BlockData, view: &impl BlockView, pos: Pos) -> u8 {
+    let Some(tag) = view.entity_data(pos.0, pos.1, pos.2) else {
+        return 0;
+    };
+    tag.get("item")
+        .map_or(0, |item| stacks_signal(data, std::slice::from_ref(item), 1))
+}
+
+fn record_signal(data: &BlockData, view: &impl BlockView, pos: Pos) -> u8 {
+    view.entity_data(pos.0, pos.1, pos.2)
+        .and_then(|tag| {
+            let id = tag.get("RecordItem")?.get("id")?.as_str()?;
+            data.record_signals.get()?.get(id).copied()
+        })
+        .unwrap_or(0)
+}
+
+fn shelf_signal(view: &impl BlockView, pos: Pos) -> u8 {
+    let Some(tag) = view.entity_data(pos.0, pos.1, pos.2) else {
+        return 0;
+    };
+    let items = tag.get("Items").and_then(Tag::as_list).unwrap_or(&[]);
+    items
+        .iter()
+        .filter_map(|item| item.get("Slot").and_then(Tag::as_int))
+        .fold(0, |mask, slot| mask | 1 << (slot & 3))
+}
+
 /// Крафтер считает занятые и отключенные ячейки (`getRedstoneSignal`).
 fn crafter_signal(view: &impl BlockView, pos: Pos) -> u8 {
     let Some(tag) = view.entity_data(pos.0, pos.1, pos.2) else {
@@ -388,24 +438,31 @@ fn crafter_signal(view: &impl BlockView, pos: Pos) -> u8 {
 
 /// `getRedstoneSignalFromContainer`: средняя заполненность ячеек в долях от 15.
 fn fullness(data: &BlockData, view: &impl BlockView, cells: &[Pos], size: u32) -> u8 {
-    let limits = data.stack_limits.get();
-    let mut total = 0.0f32;
+    let mut items = Vec::new();
     for &(x, y, z) in cells {
         let Some(tag) = view.entity_data(x, y, z) else {
             continue;
         };
-        for item in tag.get("Items").and_then(Tag::as_list).unwrap_or(&[]) {
-            let count = item.get("count").and_then(Tag::as_int).unwrap_or(1);
-            let own = item
-                .get("components")
-                .and_then(|c| c.get("minecraft:max_stack_size"))
-                .and_then(Tag::as_int);
-            let limit = own.or_else(|| {
-                let id = item.get("id")?.as_str()?;
-                limits?.get(id).copied()
-            });
-            total += count as f32 / limit.unwrap_or(64) as f32;
-        }
+        items.extend_from_slice(tag.get("Items").and_then(Tag::as_list).unwrap_or(&[]));
+    }
+    stacks_signal(data, &items, size)
+}
+
+/// Сигнал по заполненности `size` ячеек этими стопками (`getRedstoneSignalFromContainer`).
+fn stacks_signal(data: &BlockData, items: &[Tag], size: u32) -> u8 {
+    let limits = data.stack_limits.get();
+    let mut total = 0.0f32;
+    for item in items {
+        let count = item.get("count").and_then(Tag::as_int).unwrap_or(1);
+        let own = item
+            .get("components")
+            .and_then(|c| c.get("minecraft:max_stack_size"))
+            .and_then(Tag::as_int);
+        let limit = own.or_else(|| {
+            let id = item.get("id")?.as_str()?;
+            limits?.get(id).copied()
+        });
+        total += count as f32 / limit.unwrap_or(64) as f32;
     }
     total /= size as f32;
     (total * 14.0).floor() as u8 + u8::from(total > 0.0)

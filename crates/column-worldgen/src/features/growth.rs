@@ -82,12 +82,13 @@ pub fn changes(level: &FeatureLevel, before: &[&ChunkData]) -> Vec<((i32, i32, i
     let min_y = level.min_y();
     let mut blocks = Vec::new();
     for (new, old) in level.chunks().iter().zip(before) {
-        let sections = new.blocks.chunks(4096).zip(old.blocks.chunks(4096));
-        for (section, (new_states, old_states)) in sections.enumerate() {
-            if new_states == old_states {
+        for section in 0..new.blocks.len() / 4096 {
+            // нетронутая секция это та же самая страница, ее не нужно ни с чем сравнивать
+            if new.blocks.same_page(&old.blocks, section) {
                 continue;
             }
-            for (i, (&state, &was)) in new_states.iter().zip(old_states).enumerate() {
+            let pages = new.blocks.page(section).iter().zip(old.blocks.page(section));
+            for (i, (&state, &was)) in pages.enumerate() {
                 if state != was {
                     let at = section * 4096 + i;
                     let pos = (

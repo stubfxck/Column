@@ -69,6 +69,16 @@ final class CraftOracle {
    static final class CraftLevel extends ClickOracle.MockLevel {
       RecipeManager recipes;
       net.minecraft.world.level.block.entity.FuelValues fuel;
+      private net.minecraft.world.item.alchemy.PotionBrewing brewing;
+
+      /** Варочной стойке: что годится в ингредиенты. */
+      @Override
+      public net.minecraft.world.item.alchemy.PotionBrewing potionBrewing() {
+         if (brewing == null) {
+            brewing = net.minecraft.world.item.alchemy.PotionBrewing.bootstrap(net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS);
+         }
+         return brewing;
+      }
 
       @Override
       public RecipeManager recipeAccess() {

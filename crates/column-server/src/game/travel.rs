@@ -263,7 +263,7 @@ impl Game<'_> {
         player.won = true;
         player.seen_credits = true;
         player.out.packet(play::game_event(play::WIN_GAME, 0.0));
-        for pos in std::mem::take(&mut player.tracker).tracked() {
+        for pos in std::mem::take(&mut player.tracker).held() {
             unhold(&mut self.slots, &mut self.dirty, pos);
         }
         let watchers = std::mem::take(&mut player.watchers);
@@ -419,7 +419,7 @@ impl Game<'_> {
     pub(super) fn take(&mut self, id: u64) -> Option<Player> {
         self.drop_window(id);
         let player = self.players.remove(&id)?;
-        for pos in player.tracker.tracked() {
+        for pos in player.tracker.held() {
             unhold(&mut self.slots, &mut self.dirty, pos);
         }
         self.focus_changed = true;

@@ -184,6 +184,7 @@ final class BlockFlagsDump {
       blockEntities(file.resolveSibling("block_entities.txt"));
       blockItems(file.resolveSibling("block_items.txt"));
       pickItems(file.resolveSibling("pick_items.txt"));
+      holders(file.resolveSibling("holders.txt"));
       lootTables(file.resolveSibling("loot_tables.txt"));
       mining(file.resolveSibling("mining.txt"));
       sounds(file.resolveSibling("sounds.txt"));
@@ -388,6 +389,23 @@ final class BlockFlagsDump {
             }
          }
          out.append('\n');
+      }
+      Files.writeString(file, out.toString());
+   }
+
+   /** Что берут варочная стойка (`ingredient имя`) и компостер (`compost имя шанс`). */
+   private static void holders(Path file) throws IOException {
+      var items = net.minecraft.core.registries.BuiltInRegistries.ITEM;
+      var brewing = net.minecraft.world.item.alchemy.PotionBrewing.bootstrap(net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS);
+      StringBuilder out = new StringBuilder();
+      for (var item : items) {
+         if (brewing.isIngredient(new net.minecraft.world.item.ItemStack(item))) {
+            out.append("ingredient ").append(items.getKey(item)).append('\n');
+         }
+         var compost = net.minecraft.world.level.block.ComposterBlock.COMPOSTABLES;
+         if (compost.containsKey(item)) {
+            out.append("compost ").append(items.getKey(item)).append(' ').append(compost.getFloat(item)).append('\n');
+         }
       }
       Files.writeString(file, out.toString());
    }

@@ -7,6 +7,7 @@ use super::actions::chunk_of_block;
 use crate::furnace::{Cooker, Furnace};
 use crate::placement::{self, Pos};
 use column_worldgen::features::level::BlockView;
+use column_worldgen::fxhash::FxHashSet;
 use column_worldgen::nbt::Tag;
 use column_worldgen::service::{ChunkPos, ChunkService};
 use std::sync::Arc;
@@ -119,7 +120,11 @@ impl Game<'_> {
     }
 
     /// Дописывает ушедшие вперед счетчики печей: всех или только из этих чанков.
-    pub(super) fn flush_furnaces(&mut self, chunks: Option<&[ChunkPos]>, service: &ChunkService) {
+    pub(super) fn flush_furnaces(
+        &mut self,
+        chunks: Option<&FxHashSet<ChunkPos>>,
+        service: &ChunkService,
+    ) {
         let stale: Vec<Pos> = self
             .furnaces
             .iter()

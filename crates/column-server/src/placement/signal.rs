@@ -64,6 +64,11 @@ pub(super) fn is_source(data: &BlockData, state: StateId) -> bool {
 /// `ownSignal`: уровень самого блока.
 fn own_signal(data: &BlockData, view: &impl BlockView, pos: Pos, state: StateId) -> u8 {
     match kind(data, state) {
+        // пока играет песня
+        "jukebox" => full(
+            view.entity_data(pos.0, pos.1, pos.2)
+                .is_some_and(|tag| tag.get("ticks_since_song_started").is_some()),
+        ),
         "powered" => 15,
         "redstone_wire"
         | "daylight_detector"

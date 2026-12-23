@@ -28,6 +28,8 @@ pub struct Items {
     guards: Vec<Option<Guard>>,
     /// Ячейка инвентаря, в которую предмет надевается.
     equips: Vec<Option<usize>>,
+    /// Пластинки и имена их песен.
+    songs: Vec<(i32, String)>,
     /// Типы компонентов по номерам.
     components: Vec<String>,
     max_stack_type: i32,
@@ -127,6 +129,7 @@ impl Items {
         let mut meals = Vec::with_capacity(names.len());
         let mut guards = Vec::with_capacity(names.len());
         let mut equips = Vec::with_capacity(names.len());
+        let mut songs = Vec::new();
         let ids: FxHashMap<String, i32> = names.iter().cloned().zip(0..).collect();
         for name in &names {
             let report = data.report(&format!("minecraft/components/item/{}", path(name)))?;
@@ -142,6 +145,9 @@ impl Items {
             meals.push(meal(components, &ids));
             guards.push(guard(components));
             equips.push(equip(components));
+            if let Some(song) = components["minecraft:jukebox_playable"].as_str() {
+                songs.push((ids[name], song.to_string()));
+            }
         }
         let kind = |name| registries.id("data_component_type", name);
         let max_stack_type = kind("minecraft:max_stack_size")?;
@@ -156,6 +162,7 @@ impl Items {
             meals,
             guards,
             equips,
+            songs,
             components,
             max_stack_type,
             damage_type,
@@ -174,6 +181,11 @@ impl Items {
                 .saved
                 .as_deref()
                 .is_some_and(|c| c.get("minecraft:enchantments").is_some())
+    }
+
+    /// Пластинки проигрывателя и их песни.
+    pub fn records(&self) -> impl Iterator<Item = (i32, &str)> {
+        self.songs.iter().map(|(item, song)| (*item, song.as_str()))
     }
 
     pub fn meal(&self, item: i32) -> Option<Meal> {

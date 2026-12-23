@@ -45,6 +45,10 @@ pub struct Tracker {
     /// Готовы, но еще не отправлены.
     ready: Set,
     sent: Set,
+    /// Чанки впереди по курсу: загружаются заранее, клиенту не идут, пока не станут видимыми.
+    ahead: Set,
+    /// Откуда и с какой дальностью посчитан `ahead`: свой центр, точка впереди, дальность.
+    ahead_of: (ChunkPos, ChunkPos, i32),
     rate: f32,
     quota: f32,
     unacknowledged: u32,
@@ -58,6 +62,8 @@ impl Default for Tracker {
             tracked: Set::default(),
             ready: Set::default(),
             sent: Set::default(),
+            ahead: Set::default(),
+            ahead_of: ((0, 0), (0, 0), 0),
             rate: START_RATE,
             quota: 0.0,
             unacknowledged: 0,
@@ -71,9 +77,36 @@ impl Tracker {
         self.center
     }
 
-    /// Все видимые чанки.
-    pub fn tracked(&self) -> impl Iterator<Item = ChunkPos> {
-        self.tracked.iter().copied()
+    /// Все чанки, что держатся ради игрока: видимые и взятые заранее.
+    pub fn held(&self) -> impl Iterator<Item = ChunkPos> {
+        self.tracked.iter().chain(&self.ahead).copied()
+    }
+
+    /// Держится ли чанк ради игрока.
+    pub fn holds(&self, pos: ChunkPos) -> bool {
+        self.tracked.contains(&pos) || self.ahead.contains(&pos)
+    }
+
+    /// Запас по курсу: чанки, что станут видны из `lead`, но еще не видны сейчас. Возвращает, что
+    /// взять и что отпустить. Взятые раньше держатся, пока не отстанут больше чем на чанк, иначе
+    /// при дрожании скорости край грузился бы и выгружался по кругу.
+    pub fn set_ahead(&mut self, lead: ChunkPos, view: i32) -> (Vec<ChunkPos>, Vec<ChunkPos>) {
+        let of = (self.center, lead, view);
+        if of == self.ahead_of {
+            return (Vec::new(), Vec::new());
+        }
+        self.ahead_of = of;
+        let mut next = Set::default();
+        if lead != self.center {
+            let kept = self.ahead.iter().copied();
+            next.extend(kept.filter(|&p| is_visible(lead, view + 1, p)));
+            next.extend(visible(lead, view));
+            next.retain(|p| !self.tracked.contains(p));
+        }
+        let added = next.difference(&self.ahead).copied().collect();
+        let removed = self.ahead.difference(&next).copied().collect();
+        self.ahead = next;
+        (added, removed)
     }
 
     pub fn set_view(&mut self, center: ChunkPos, view: i32) -> Change {
@@ -90,11 +123,6 @@ impl Tracker {
         change.added = next.difference(&self.tracked).copied().collect();
         self.tracked = next;
         change
-    }
-
-    /// Виден ли чанк игроку.
-    pub fn is_tracked(&self, pos: ChunkPos) -> bool {
-        self.tracked.contains(&pos)
     }
 
     /// Отправлен ли чанк клиенту.
@@ -121,6 +149,19 @@ impl Tracker {
             return Vec::new();
         }
         self.quota = (self.quota + self.rate).min(self.rate.max(1.0));
+        self.take_batch()
+    }
+
+    /// Пакет вне очереди тика, из того, что от темпа тика еще осталось: чанки, уже готовые к
+    /// мгновению, когда игрок их увидел, не ждут следующего тика.
+    pub fn next_batch_now(&mut self) -> Vec<ChunkPos> {
+        if self.unacknowledged >= self.max_unacknowledged {
+            return Vec::new();
+        }
+        self.take_batch()
+    }
+
+    fn take_batch(&mut self) -> Vec<ChunkPos> {
         if self.quota < 1.0 || self.ready.is_empty() {
             return Vec::new();
         }
@@ -191,6 +232,23 @@ mod tests {
         assert!(t.next_batch().is_empty(), "первый пакет еще не подтвержден");
         t.batch_received(64.0);
         assert!(t.next_batch().len() > 9);
+    }
+
+    #[test]
+    fn chunks_ahead_are_held_but_not_sent() {
+        let mut t = Tracker::default();
+        t.set_view((0, 0), 3);
+        let (added, removed) = t.set_ahead((4, 0), 3);
+        assert!(removed.is_empty() && !added.is_empty());
+        assert!(added.iter().all(|&p| t.holds(p) && !t.tracked.contains(&p)));
+        t.chunk_ready(added[0]);
+        assert_eq!(t.backlog().0, 0);
+        // долетели: запас стал видимым и из него ушел
+        t.set_view((4, 0), 3);
+        let (again, gone) = t.set_ahead((4, 0), 3);
+        assert!(again.is_empty());
+        assert_eq!(gone.len(), added.len());
+        assert!(t.held().count() == t.held().collect::<HashSet<_>>().len());
     }
 
     #[test]

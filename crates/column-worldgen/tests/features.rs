@@ -151,16 +151,20 @@ fn features_match_vanilla() {
             min_y: vert.min_y,
         };
         let chunks = terrain.around(cx, cz);
-        let before = hashes(&block_data, &chunks[4].blocks, &mut names);
+        let before = hashes(&block_data, &chunks[4].blocks.to_vec(), &mut names);
         let before_blocks = chunks[4].blocks.clone();
         let lookup = surface.biome_lookup(world, &biomes);
         let mut level = FeatureLevel::new(&block_data, vert, seed, 63, (cx, cz), chunks, lookup);
         decorator.decorate(&mut level);
         let chunks = level.into_chunks();
-        let after = hashes(&block_data, &chunks[4].blocks, &mut names);
+        let after = hashes(&block_data, &chunks[4].blocks.to_vec(), &mut names);
         if std::env::var("DUMP").is_ok_and(|d| d == format!("{seed}:{cx}:{cz}")) {
             let mut out = String::new();
-            for (i, (b, a)) in before_blocks.iter().zip(&chunks[4].blocks).enumerate() {
+            for (i, (b, a)) in before_blocks
+                .iter()
+                .zip(chunks[4].blocks.iter())
+                .enumerate()
+            {
                 if b != a {
                     let y = (i >> 8) as i32 + vert.min_y;
                     let (x, z) = (cx * 16 + (i & 15) as i32, cz * 16 + ((i >> 4) & 15) as i32);
@@ -178,7 +182,7 @@ fn features_match_vanilla() {
         let mut got = Vec::new();
         for c in &chunks {
             got.push(
-                hashes(&block_data, &c.blocks, &mut names)
+                hashes(&block_data, &c.blocks.to_vec(), &mut names)
                     .iter()
                     .fold(0i64, |a, h| a.wrapping_add(*h)),
             );
@@ -190,7 +194,7 @@ fn features_match_vanilla() {
             bad.push(format!("{set} seed {seed} chunk ({cx},{cz}): {diff:?}"));
         }
         if let Some(want_light) = lights.get(&format!("{seed} {cx} {cz}")) {
-            let refs: Vec<&[u16]> = chunks.iter().map(|c| c.blocks.as_slice()).collect();
+            let refs: Vec<_> = chunks.iter().map(|c| &c.blocks).collect();
             let light =
                 column_worldgen::light::light_chunk(&block_data, &refs, vert.min_y, vert.height);
             let sections = light.sky.len() / 4096;
@@ -201,7 +205,7 @@ fn features_match_vanilla() {
             let mut got_light = Vec::new();
             for layer in [&light.sky, &light.block] {
                 for s in 0..sections {
-                    got_light.push(hash(&layer[s * 4096..(s + 1) * 4096]));
+                    got_light.push(hash(layer.page(s)));
                 }
             }
             let bad_sections: Vec<usize> = (0..want_light.len())
@@ -339,7 +343,7 @@ fn forced_features_match_vanilla() {
             let mut out = String::new();
             for (ci, c) in chunks.iter().enumerate() {
                 let (dx, dz) = (ci as i32 % 3 - 1, ci as i32 / 3 - 1);
-                for (i, (b, a)) in before[ci].blocks.iter().zip(&c.blocks).enumerate() {
+                for (i, (b, a)) in before[ci].blocks.iter().zip(c.blocks.iter()).enumerate() {
                     if b != a {
                         let y = (i >> 8) as i32 + vert.min_y;
                         let (bx, bz) = (
@@ -360,7 +364,7 @@ fn forced_features_match_vanilla() {
         let mut got: Vec<i64> = chunks
             .iter()
             .map(|c| {
-                hashes(&block_data, &c.blocks, &mut names)
+                hashes(&block_data, &c.blocks.to_vec(), &mut names)
                     .iter()
                     .fold(0i64, |a, h| a.wrapping_add(*h))
             })

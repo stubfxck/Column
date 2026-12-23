@@ -8,6 +8,7 @@ use column_worldgen::blocks::StateId;
 use column_worldgen::data::DataDir;
 use column_worldgen::features::level::BlockData;
 use column_worldgen::light::{Change, ChunkLight, Window, light_chunk, update};
+use column_worldgen::paged::Paged;
 
 const HEIGHT: i32 = 384;
 const SIDE: usize = 5;
@@ -53,9 +54,10 @@ fn build(data: &BlockData, rng: &mut Random, palette: &[StateId]) -> Vec<Vec<Sta
 
 /// Свет чанка `(cx, cz)` мира 5x5, посчитанный заново.
 fn full(data: &BlockData, world: &[Vec<StateId>], cx: usize, cz: usize) -> ChunkLight {
-    let blocks: Vec<&[StateId]> = (0..9)
-        .map(|i| world[(cz + i / 3 - 1) * SIDE + cx + i % 3 - 1].as_slice())
+    let paged: Vec<Paged<StateId>> = (0..9)
+        .map(|i| Paged::from_slice(&world[(cz + i / 3 - 1) * SIDE + cx + i % 3 - 1]))
         .collect();
+    let blocks: Vec<&Paged<StateId>> = paged.iter().collect();
     light_chunk(data, &blocks, -64, HEIGHT)
 }
 
@@ -132,8 +134,9 @@ fn updated_light_equals_recomputed() {
                 });
                 chunk[at] = new;
             }
-            let blocks: [&[StateId]; 9] =
-                std::array::from_fn(|i| world[(1 + i / 3) * SIDE + 1 + i % 3].as_slice());
+            let paged: [Paged<StateId>; 9] =
+                std::array::from_fn(|i| Paged::from_slice(&world[(1 + i / 3) * SIDE + 1 + i % 3]));
+            let blocks: [&Paged<StateId>; 9] = std::array::from_fn(|i| &paged[i]);
             let mut window = Window {
                 sky: true,
                 blocks,
@@ -155,17 +158,16 @@ fn updated_light_equals_recomputed() {
                         changed[i].block,
                     ),
                 ] {
-                    if let Some(at) = got.iter().zip(want).position(|(a, b)| a != b) {
+                    if let Some(at) = got.iter().zip(want.iter()).position(|(a, b)| a != b) {
                         panic!(
                             "раунд {round}, чанк {i}: свет {name} в клетке {at} это {}, а заново {} ({changes:?})",
                             got[at], want[at]
                         );
                     }
                     for s in 0..got.len() / 4096 {
-                        let range = s * 4096..(s + 1) * 4096;
                         assert_eq!(
                             mask >> s & 1 == 1,
-                            got[range.clone()] != old[range],
+                            got.page(s) != old.page(s),
                             "раунд {round}, чанк {i}: маска секции {s} света {name}"
                         );
                     }

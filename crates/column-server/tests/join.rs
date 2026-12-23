@@ -2012,6 +2012,137 @@ fn wheel_picks_blocks_and_switcher_changes_mode() {
 }
 
 #[test]
+fn dropped_items_go_through_hoppers_into_pots_and_jukeboxes() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        seed: Some(12345),
+        view_distance: VIEW,
+        simulation_distance: 2,
+        random_tick_speed: 0,
+        ..Config::default()
+    })
+    .unwrap();
+    let address = server.address();
+    let stopper = server.stopper();
+    let console = server.console();
+    let running = std::thread::spawn(move || server.run());
+    let report = |name: &str| -> serde_json::Value {
+        let path = std::path::Path::new(data_dir).join("reports").join(name);
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    };
+    let blocks = report("blocks.json");
+    let states_with = |block: &str, property: &str, value: &str| -> Vec<i32> {
+        let states = blocks[block]["states"].as_array().unwrap();
+        states
+            .iter()
+            .filter(|s| s["properties"][property] == value)
+            .map(|s| s["id"].as_i64().unwrap() as i32)
+            .collect()
+    };
+    let powered = states_with("minecraft:comparator", "powered", "true");
+    let held = states_with("minecraft:hopper", "enabled", "false");
+    let registries = report("registries.json");
+    let item = |name: &str| {
+        let entry = &registries["minecraft:item"]["entries"][name];
+        entry["protocol_id"].as_i64().unwrap() as i32
+    };
+
+    let mut bot = Bot::join(address, "Sorter");
+    bot.expect(ids::play_cb::LOGIN);
+    let mut world = new_world();
+    play_until(&mut bot, &mut world, |w| {
+        w.loaded.len() == visible((0, 0)).len()
+    });
+    assert!(console.run("op Sorter"));
+    answer(&mut bot, &mut world, "chat.type.admin");
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    let set = |bot: &mut Bot, world: &mut World, (x, y, z): (i32, i32, i32), block: &str| {
+        let line = format!("setblock {x} {y} {z} {block}");
+        done(bot, world, &line, "commands.setblock.success");
+        world.chat.clear();
+    };
+    // ваза с компаратором сбоку и проигрыватель поодаль, над каждым воронка
+    let pot = (x + 2, y + 1, z);
+    let comparator = (pot.0 + 1, pot.1, pot.2);
+    let jukebox = (pot.0, pot.1, pot.2 + 3);
+    // у точки появления растет дерево: листва над воронкой не дала бы ей подобрать брошенное
+    let clear = format!(
+        "fill {} {} {} {} {} {} air",
+        pot.0 - 1,
+        pot.1,
+        pot.2 - 1,
+        comparator.0 + 1,
+        pot.1 + 5,
+        jukebox.2 + 1
+    );
+    done(&mut bot, &mut world, &clear, "commands.fill.success");
+    world.chat.clear();
+    set(&mut bot, &mut world, pot, "decorated_pot");
+    set(
+        &mut bot,
+        &mut world,
+        (pot.0, pot.1 + 1, pot.2),
+        "hopper[facing=down]",
+    );
+    set(
+        &mut bot,
+        &mut world,
+        (comparator.0, comparator.1 - 1, comparator.2),
+        "stone",
+    );
+    set(&mut bot, &mut world, comparator, "comparator[facing=west]");
+    set(&mut bot, &mut world, jukebox, "jukebox");
+    set(
+        &mut bot,
+        &mut world,
+        (jukebox.0, jukebox.1 + 1, jukebox.2),
+        "hopper[facing=down]",
+    );
+
+    // бросает предмет из руки в воронку под ногами
+    let throw_in = |bot: &mut Bot, (x, y, z): (i32, i32, i32), item: i32| {
+        put(bot, 36, item);
+        move_to(
+            bot,
+            [f64::from(x) + 0.5, f64::from(y) + 3.0, f64::from(z) + 0.5],
+        );
+        let mut w = Writer::packet(ids::play_sb::MOVE_PLAYER_ROT);
+        w.f32(0.0);
+        w.f32(90.0);
+        w.u8(0);
+        bot.send(w);
+        let mut w = Writer::packet(ids::play_sb::PLAYER_ACTION);
+        w.varint(4);
+        w.position(0, 0, 0);
+        w.u8(0);
+        w.varint(0);
+        bot.send(w);
+    };
+    throw_in(&mut bot, pot, item("minecraft:stone"));
+    play_until(&mut bot, &mut world, |w| {
+        w.blocks
+            .get(&comparator)
+            .is_some_and(|s| powered.contains(s))
+    });
+    // пластинка заиграла, и сигнал проигрывателя выключил воронку
+    let above = (jukebox.0, jukebox.1 + 1, jukebox.2);
+    throw_in(&mut bot, jukebox, item("minecraft:music_disc_13"));
+    play_until(&mut bot, &mut world, |w| {
+        w.blocks.get(&above).is_some_and(|s| held.contains(s))
+    });
+
+    drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
+}
+
+#[test]
 fn containers_keep_items_and_show_them_to_everyone() {
     let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
     if !std::path::Path::new(data_dir).join("data").is_dir() {
@@ -3746,6 +3877,208 @@ fn tnt_explodes_hurts_and_leaves_drops() {
         w.blocks.get(&anchor) != Some(&state("minecraft:respawn_anchor"))
             && w.blasts.iter().any(|b| b.0 == 5.0)
     });
+
+    drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
+}
+
+/// Замер прогрузки в полете на элитрах: сколько проходит от появления чанка в поле зрения до его
+/// получения. Запуск: `cargo test --release -p column-server --test join flight -- --ignored
+/// --nocapture`.
+#[test]
+#[ignore]
+fn flight_latency() {
+    // DATA=путь позволяет мерить на данных с быстрого диска
+    let data_dir = std::env::var("DATA").unwrap_or_else(|_| {
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data").into()
+    });
+    if !std::path::Path::new(&data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    const FAR: i32 = 10;
+    const SPEED: f64 = 33.0;
+    const SECONDS: f64 = 30.0;
+    // для сравнения: LOOKAHEAD=0 выключает запас по курсу
+    let lookahead = std::env::var("LOOKAHEAD").map_or(8, |v| v.parse().unwrap());
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.as_str().into(),
+        seed: Some(12345),
+        view_distance: FAR,
+        lookahead,
+        // PROFILE=1 печатает долгие тики сервера
+        profile: std::env::var_os("PROFILE").is_some(),
+        ..Config::default()
+    })
+    .unwrap();
+    let address = server.address();
+    let stopper = server.stopper();
+    let running = std::thread::spawn(move || server.run());
+
+    let seen = |center: (i32, i32), (x, z): (i32, i32)| {
+        let gap = |a: i32, b: i32| i64::from(a.abs_diff(b).saturating_sub(1));
+        let (dx, dz) = (gap(center.0, x), gap(center.1, z));
+        dx * dx + dz * dz < i64::from(FAR) * i64::from(FAR)
+    };
+    let joining = Instant::now();
+    let mut bot = Bot::join(address, "Flyer");
+    bot.expect(ids::play_cb::LOGIN);
+    let mut w = Writer::packet(ids::play_sb::CLIENT_INFORMATION);
+    w.string("ru_ru");
+    w.i8(FAR as i8);
+    w.varint(0);
+    w.bool(true);
+    w.u8(0x7F);
+    w.varint(1);
+    w.bool(false);
+    w.bool(true);
+    w.varint(0);
+    bot.send(w);
+    // разбор пакетов общим ботом тут лишний: нужны только место и номера чанков
+    let receive = |bot: &mut Bot| -> (i32, Vec<u8>) {
+        let (id, body) = bot.recv();
+        let mut r = Reader::new(&body);
+        match id {
+            ids::play_cb::CHUNK_BATCH_FINISHED => {
+                let mut w = Writer::packet(ids::play_sb::CHUNK_BATCH_RECEIVED);
+                w.f32(64.0);
+                bot.send(w);
+            }
+            ids::play_cb::KEEP_ALIVE => {
+                let mut w = Writer::packet(ids::play_sb::KEEP_ALIVE);
+                w.i64(r.i64().unwrap());
+                bot.send(w);
+            }
+            _ => {}
+        }
+        (id, body)
+    };
+    let chunk_of_packet = |body: &[u8]| {
+        let mut r = Reader::new(body);
+        (r.i32().unwrap(), r.i32().unwrap())
+    };
+    let mut start = None;
+    let mut loaded = BTreeSet::new();
+    loop {
+        let (id, body) = receive(&mut bot);
+        match id {
+            ids::play_cb::PLAYER_POSITION => {
+                let mut r = Reader::new(&body);
+                let teleport = r.varint().unwrap();
+                start = Some([r.f64().unwrap(), r.f64().unwrap(), r.f64().unwrap()]);
+                let mut w = Writer::packet(ids::play_sb::ACCEPT_TELEPORTATION);
+                w.varint(teleport);
+                bot.send(w);
+            }
+            ids::play_cb::LEVEL_CHUNK_WITH_LIGHT => {
+                loaded.insert(chunk_of_packet(&body));
+            }
+            _ => {}
+        }
+        let Some([x, _, z]) = start else {
+            continue;
+        };
+        let center = ((x.floor() as i32) >> 4, (z.floor() as i32) >> 4);
+        let whole = (center.0 - FAR - 1..=center.0 + FAR + 1)
+            .flat_map(|x| (center.1 - FAR - 1..=center.1 + FAR + 1).map(move |z| (x, z)));
+        if whole.filter(|&p| seen(center, p)).all(|p| loaded.contains(&p)) {
+            break;
+        }
+    }
+    println!(
+        "вход: {} чанков за {:.2} с",
+        loaded.len(),
+        joining.elapsed().as_secs_f64()
+    );
+    let mut start: [f64; 3] = start.unwrap();
+    start[1] += 60.0;
+
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut wire = bot.output.try_clone().unwrap();
+    let threshold = bot.threshold;
+    let began = Instant::now();
+    let stop = done.clone();
+    let mover = std::thread::spawn(move || {
+        let mut step = 0u32;
+        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+            let t = f64::from(step) * 0.05;
+            let mut w = Writer::packet(ids::play_sb::MOVE_PLAYER_POS);
+            for v in [start[0] + SPEED * t, start[1], start[2]] {
+                w.f64(v);
+            }
+            w.u8(0);
+            wire.write_all(&frame::encode(&w.into_vec(), threshold))
+                .expect("отправка");
+            step += 1;
+            std::thread::sleep(
+                (Duration::from_millis(50) * step).saturating_sub(began.elapsed()),
+            );
+        }
+    });
+
+    let center = |x: f64| (x.floor() as i32) >> 4;
+    let row = center(start[2]);
+    let first = center(start[0]);
+    let last = center(start[0] + SPEED * SECONDS);
+    let mut got = BTreeMap::new();
+    // когда сервер сообщил о переходе игрока в следующий чанк
+    let mut moved = BTreeMap::new();
+    while began.elapsed().as_secs_f64() < SECONDS + 2.0 {
+        let (id, body) = receive(&mut bot);
+        let at = began.elapsed().as_secs_f64();
+        if id == ids::play_cb::LEVEL_CHUNK_WITH_LIGHT {
+            got.entry(chunk_of_packet(&body)).or_insert(at);
+        } else if id == ids::play_cb::SET_CHUNK_CACHE_CENTER {
+            moved.entry(Reader::new(&body).varint().unwrap()).or_insert(at);
+        }
+    }
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    mover.join().unwrap();
+
+    // ждут от мгновения, когда чанк впервые попал в поле зрения летящего
+    let mut waits = Vec::new();
+    // из них ушло на сеть и очередь после того, как сервер увидел переход
+    let mut served = Vec::new();
+    let mut missing = 0;
+    for x in first - FAR - 1..=last + FAR + 1 {
+        for z in row - FAR - 1..=row + FAR + 1 {
+            if seen((first, row), (x, z)) {
+                continue;
+            }
+            let Some(entered) = (first..=last).find(|&c| seen((c, row), (x, z))) else {
+                continue;
+            };
+            let at = (f64::from(entered * 16) - start[0]) / SPEED;
+            match got.get(&(x, z)) {
+                Some(&received) => {
+                    waits.push((received - at).max(0.0) * 1000.0);
+                    if let Some(&seen_at) = moved.get(&entered) {
+                        served.push((received - seen_at).max(0.0) * 1000.0);
+                    }
+                }
+                // не дошедшие за две секунды после конца полета
+                None if at < SECONDS => missing += 1,
+                None => {}
+            }
+        }
+    }
+    println!("чанков {}, не пришло {missing}", waits.len());
+    for (name, list) in [
+        ("ожидание", &mut waits),
+        ("от перехода на сервере", &mut served),
+    ] {
+        list.sort_by(f64::total_cmp);
+        let part = |share: f64| list[((list.len() - 1) as f64 * share) as usize];
+        println!(
+            "{name}, мс: половина {:.0}, 95% {:.0}, 99% {:.0}, худшее {:.0}",
+            part(0.5),
+            part(0.95),
+            part(0.99),
+            part(1.0)
+        );
+    }
 
     drop(bot);
     stopper.stop();

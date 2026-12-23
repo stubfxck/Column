@@ -189,7 +189,7 @@ fn check_dimension(dim: &str, settings_id: &str, biomes: MultiNoiseBiomes, vert:
         if !stage_ok {
             continue;
         }
-        let before: Vec<Vec<u16>> = chunks.iter().map(|c| c.blocks.clone()).collect();
+        let before: Vec<Vec<u16>> = chunks.iter().map(|c| c.blocks.to_vec()).collect();
         let lookup = surface.biome_lookup(world, &biomes);
         let mut level = FeatureLevel::new(
             &block_data,
@@ -222,12 +222,16 @@ fn check_dimension(dim: &str, settings_id: &str, biomes: MultiNoiseBiomes, vert:
         let mut got = Vec::new();
         for c in &chunks {
             got.push(
-                state_hashes(&block_data, &c.blocks, &mut names)
+                state_hashes(&block_data, &c.blocks.to_vec(), &mut names)
                     .iter()
                     .fold(0i64, |a, h| a.wrapping_add(*h)),
             );
         }
-        got.extend(state_hashes(&block_data, &chunks[4].blocks, &mut names));
+        got.extend(state_hashes(
+            &block_data,
+            &chunks[4].blocks.to_vec(),
+            &mut names,
+        ));
         report("features", &got);
     }
     assert!(checked > 0, "ничего не проверено");

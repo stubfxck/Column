@@ -4,6 +4,7 @@
 use column_worldgen::data::DataDir;
 use column_worldgen::features::level::BlockData;
 use column_worldgen::light::light_chunk;
+use column_worldgen::paged::Paged;
 
 fn mix(mut z: u64) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
@@ -90,7 +91,8 @@ fn light_matches_vanilla_on_random_states() {
             .collect();
         let stone = want[0] as u16;
         let chunks = region(case, stone, count, blocks.air);
-        let refs: Vec<&[u16]> = chunks.iter().map(|c| c.as_slice()).collect();
+        let paged: Vec<Paged<u16>> = chunks.iter().map(|c| Paged::from_slice(c)).collect();
+        let refs: Vec<&Paged<u16>> = paged.iter().collect();
         let light = light_chunk(&blocks, &refs, -64, 384);
         let hash = |v: &[u8]| {
             v.iter()
@@ -99,7 +101,7 @@ fn light_matches_vanilla_on_random_states() {
         let mut got = Vec::new();
         for layer in [&light.sky, &light.block] {
             for s in 0..layer.len() / 4096 {
-                got.push(hash(&layer[s * 4096..(s + 1) * 4096]));
+                got.push(hash(layer.page(s)));
             }
         }
         let diff: Vec<usize> = (0..got.len()).filter(|&i| got[i] != want[1 + i]).collect();

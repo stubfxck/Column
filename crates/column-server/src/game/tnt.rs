@@ -323,15 +323,18 @@ impl Game<'_> {
                 max: [x + half, y + height, z + half],
             })
         });
-        let items = self.drops.iter().map(|(&id, item)| {
+        // предметы только из клеток вокруг коробки: на куче динамита их тысячи
+        let near = self.drops.around(low.map(|v| v - 1.0), high.map(|v| v + 1.0));
+        let items = near.into_iter().filter_map(|id| {
+            let item = self.drops.get(&id)?;
             let (min, max) = item.bounds();
-            Target {
+            Some(Target {
                 body: Body::Item(id),
                 position: item.position(),
                 eyes: item.position()[1] + f64::from(0.2125_f32),
                 min,
                 max,
-            }
+            })
         });
         let tnt = self.tnt.iter().map(|(&id, lit)| {
             let (min, max) = lit.bounds();

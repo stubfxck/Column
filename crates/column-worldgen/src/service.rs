@@ -22,7 +22,7 @@
 //! саженцев) идут через [`ChunkService::feature_edit`].
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap, HashSet};
+use std::collections::{BTreeMap, BinaryHeap, HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -36,7 +36,7 @@ use crate::features::level::{
     ShapeRules, Sound, Toggles, Updates, flag,
 };
 use crate::features::providers::Vertical;
-use crate::fxhash::FxHashMap;
+use crate::fxhash::{FxHashMap, FxHashSet};
 use crate::light::{self, Change, ChunkLight, Sections, Window};
 use crate::nbt::Tag;
 use crate::pipeline::{Pipeline, footprint};
@@ -202,7 +202,7 @@ struct State {
     /// Готовые чанки, чьи едущие блоки еще не подняты из данных.
     asleep: Vec<ChunkPos>,
     /// События блоков, ждущие своей очереди.
-    block_events: Vec<BlockEvent>,
+    block_events: BlockEvents,
     /// Время суток для правок (`BlockView::day_time`).
     day_time: i64,
     /// Уровни дождя и грозы для правок (`BlockView::weather`).
@@ -213,6 +213,27 @@ struct State {
     closing: bool,
     shutdown: bool,
     failed: bool,
+}
+
+/// Очередь событий блоков: в порядке поступления, одинаковое событие стоит в ней один раз.
+#[derive(Default)]
+struct BlockEvents {
+    queue: VecDeque<BlockEvent>,
+    waiting: FxHashSet<BlockEvent>,
+}
+
+impl BlockEvents {
+    fn push(&mut self, event: BlockEvent) {
+        if self.waiting.insert(event) {
+            self.queue.push_back(event);
+        }
+    }
+
+    fn pop(&mut self) -> Option<BlockEvent> {
+        let event = self.queue.pop_front()?;
+        self.waiting.remove(&event);
+        Some(event)
+    }
 }
 
 /// Кладет в чанк то, что ждет в очередях, перед сохранением.
@@ -738,6 +759,8 @@ pub struct EditView<'d> {
     light: [Arc<ChunkLight>; 9],
     /// Измененные позиции и состояния, что были там до правки.
     changes: Vec<((i32, i32, i32), StateId)>,
+    /// Позиции из `changes`.
+    seen: FxHashSet<(i32, i32, i32)>,
     ticks: &'d mut Ticks,
     fluids: &'d mut Ticks,
     day_time: i64,
@@ -758,11 +781,13 @@ pub struct EditView<'d> {
     due: &'d mut HashSet<((i32, i32, i32), u32)>,
     moving: &'d mut MovingList,
     moved: &'d mut u64,
-    block_events: &'d mut Vec<BlockEvent>,
+    block_events: &'d mut BlockEvents,
     /// Правка идет из тиков мира.
     in_tick: bool,
-    /// В каких чанках области можно писать дальше блока от центрального.
-    writable: [bool; 9],
+    /// В каких чанках области можно писать дальше блока от центрального; выясняется, когда туда
+    /// впервые пишут: обычной правке это не нужно.
+    writable: [Option<bool>; 9],
+    cells: &'d FxHashMap<ChunkPos, Cell>,
 }
 
 /// Дальность распространения огня от игрока (`fire_spread_radius_around_player`).
@@ -923,7 +948,11 @@ impl BlockView for EditView<'_> {
         let Some(i) = self.slot(x, z) else {
             return false;
         };
-        if !self.inside(y) || !near && !self.writable[i] {
+        if !self.inside(y) {
+            return false;
+        }
+        let cells = self.cells;
+        if !near && !*self.writable[i].get_or_insert_with(|| lit_around(cells, (x >> 4, z >> 4))) {
             return false;
         }
         if self.get(x, y, z) == state {
@@ -952,7 +981,7 @@ impl BlockView for EditView<'_> {
                 biome,
             });
         }
-        if !self.changes.iter().any(|(p, _)| *p == (x, y, z)) {
+        if self.seen.insert((x, y, z)) {
             self.changes.push(((x, y, z), old));
         }
         true
@@ -1015,9 +1044,7 @@ impl BlockView for EditView<'_> {
             action,
             value,
         };
-        if !self.block_events.contains(&event) {
-            self.block_events.push(event);
-        }
+        self.block_events.push(event);
     }
 
     fn moving(&self, x: i32, y: i32, z: i32) -> Option<Moving> {
@@ -1347,8 +1374,6 @@ impl ChunkService<'_> {
         let mut st = self.shared.lock();
         let window = st.window(center)?;
         let (day_time, weather) = (st.day_time, st.weather);
-        let around = footprint(center.0, center.1);
-        let writable = std::array::from_fn(|i| lit_around(&st.cells, around[i]));
         let State {
             ticks,
             fluids,
@@ -1357,6 +1382,7 @@ impl ChunkService<'_> {
             moving,
             moved,
             block_events,
+            cells,
             ..
         } = &mut *st;
         let mut view = EditView {
@@ -1367,6 +1393,7 @@ impl ChunkService<'_> {
             chunks: std::array::from_fn(|i| window[i].0.clone()),
             light: std::array::from_fn(|i| window[i].1.clone()),
             changes: Vec::new(),
+            seen: FxHashSet::default(),
             ticks,
             fluids,
             day_time,
@@ -1382,7 +1409,8 @@ impl ChunkService<'_> {
             moved,
             block_events,
             in_tick: false,
-            writable,
+            writable: [None; 9],
+            cells,
             players: None,
             weather,
             zoom_seed: self.zoom_seed,
@@ -1434,7 +1462,7 @@ impl ChunkService<'_> {
             }
         }
         let mut light = Window {
-            blocks: std::array::from_fn(|i| view.chunks[i].blocks.as_slice()),
+            blocks: std::array::from_fn(|i| &view.chunks[i].blocks),
             light: std::array::from_fn(|i| window[i].1.clone()),
             sky: self.dimension.sky_light,
         };
@@ -1480,7 +1508,7 @@ impl ChunkService<'_> {
             .window(center)
             .expect("окрестность проверена перед правкой");
         let mut light = Window {
-            blocks: std::array::from_fn(|i| window[i].0.blocks.as_slice()),
+            blocks: std::array::from_fn(|i| &window[i].0.blocks),
             light: std::array::from_fn(|i| window[i].1.clone()),
             sky: self.dimension.sky_light,
         };
@@ -1652,12 +1680,15 @@ impl ChunkService<'_> {
     /// Следующее событие блока; появившиеся по ходу выполнения встают в конец той же очереди.
     pub fn next_block_event(&self) -> Option<BlockEvent> {
         let mut st = self.shared.lock();
-        (!st.block_events.is_empty()).then(|| st.block_events.remove(0))
+        st.block_events.pop()
     }
 
     /// Возвращает события чанков, что сейчас не тикают.
     pub fn keep_block_events(&self, events: Vec<BlockEvent>) {
-        self.shared.lock().block_events.extend(events);
+        let mut st = self.shared.lock();
+        for event in events {
+            st.block_events.push(event);
+        }
     }
 
     /// Едущие блоки в порядке их шагов: позиция и номер записи.
@@ -1832,8 +1863,23 @@ fn next_job(lanes: &[Lane], work: &Signal) -> Option<(usize, Job)> {
     }
 }
 
+/// Потоки генерации уступают ядра тику: при занятых всех ядрах главный поток сервера получает
+/// свое первым, и тик не растягивается, пока строятся чанки.
+fn yield_to_ticks() {
+    #[cfg(target_os = "linux")]
+    {
+        unsafe extern "C" {
+            fn setpriority(which: i32, who: u32, priority: i32) -> i32;
+        }
+        // PRIO_PROCESS и 0 значат вызывающий поток: в Linux приоритет у каждого потока свой.
+        // SAFETY: вызов не читает и не пишет память процесса.
+        unsafe { setpriority(0, 0, 5) };
+    }
+}
+
 fn worker(lanes: &[Lane], work: &Signal) {
     let _fail = FailOnPanic(lanes);
+    yield_to_ticks();
     // у каждого потока свои кэши структур на каждую службу
     let mut generators: Vec<_> = lanes.iter().map(|_| None).collect();
     while let Some((at, job)) = next_job(lanes, work) {

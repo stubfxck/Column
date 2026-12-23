@@ -1,17 +1,19 @@
 //! Предметы на земле: падение и столкновения (`ItemEntity.tick`), слияние стопок, подбор игроками и
 //! то, что видят клиенты. Предметы живут, пока идет сервер: в мир они еще не сохраняются.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use column_protocol::clientbound::play::{self, EntityData};
 use column_worldgen::blocks::StateId;
 use column_worldgen::features::level::flag;
 use column_worldgen::fluid::Fluid;
+use column_worldgen::fxhash::FxHashMap;
 use column_worldgen::random::Random;
 use column_worldgen::service::{Destroyed, Spilled};
 
 use super::actions::{HOTBAR, OFFHAND, chunk_of_block};
 use super::containers::{Storage, add_to_inventory, read_items};
+use super::holders::{Holder, SONG_STOPPED};
 use super::survival::SPECTATOR;
 use super::{Game, chunk_of};
 use crate::items::Stack;
@@ -85,6 +87,85 @@ impl Dropped {
         }
         self.jolted = true;
         self.health > 0
+    }
+}
+
+/// Сторона клетки, по которой раскладываются предметы.
+const BUCKET: f64 = 4.0;
+
+fn bucket(position: [f64; 3]) -> [i32; 3] {
+    position.map(|v| (v / BUCKET).floor() as i32)
+}
+
+/// Предметы на земле по номерам и по клеткам: воронке или соседу не приходится сверяться со всеми
+/// предметами мира. Место предмета меняется только между `remove` и `insert`.
+#[derive(Default)]
+pub(super) struct Drops {
+    items: BTreeMap<i32, Dropped>,
+    buckets: FxHashMap<[i32; 3], BTreeSet<i32>>,
+}
+
+impl Drops {
+    pub(super) fn insert(&mut self, id: i32, item: Dropped) {
+        let at = bucket(item.position);
+        self.buckets.entry(at).or_default().insert(id);
+        self.items.insert(id, item);
+    }
+
+    pub(super) fn remove(&mut self, id: &i32) -> Option<Dropped> {
+        let item = self.items.remove(id)?;
+        let at = bucket(item.position);
+        if let Some(ids) = self.buckets.get_mut(&at) {
+            ids.remove(id);
+            if ids.is_empty() {
+                self.buckets.remove(&at);
+            }
+        }
+        Some(item)
+    }
+
+    pub(super) fn get(&self, id: &i32) -> Option<&Dropped> {
+        self.items.get(id)
+    }
+
+    pub(super) fn get_mut(&mut self, id: &i32) -> Option<&mut Dropped> {
+        self.items.get_mut(id)
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&i32, &Dropped)> {
+        self.items.iter()
+    }
+
+    /// Место через эти ссылки не меняют: клетки остались бы прежними.
+    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = (&i32, &mut Dropped)> {
+        self.items.iter_mut()
+    }
+
+    pub(super) fn keys(&self) -> impl Iterator<Item = &i32> {
+        self.items.keys()
+    }
+
+    /// Номера предметов, что могут лежать в коробке, по возрастанию; точную проверку делает
+    /// вызывающий.
+    pub(super) fn around(&self, low: [f64; 3], high: [f64; 3]) -> Vec<i32> {
+        let (from, to) = (bucket(low), bucket(high));
+        let cells: i64 = (0..3).map(|i| i64::from(to[i] - from[i] + 1)).product();
+        // на большую коробку и мало предметов дешевле назвать все
+        if cells > self.items.len() as i64 {
+            return self.items.keys().copied().collect();
+        }
+        let mut found = Vec::new();
+        for x in from[0]..=to[0] {
+            for y in from[1]..=to[1] {
+                for z in from[2]..=to[2] {
+                    if let Some(ids) = self.buckets.get(&[x, y, z]) {
+                        found.extend(ids);
+                    }
+                }
+            }
+        }
+        found.sort_unstable();
+        found
     }
 }
 
@@ -344,9 +425,20 @@ impl Game<'_> {
             if matches!(storage, Some(Storage::ShulkerBox | Storage::EnderChest)) {
                 continue;
             }
-            let size = storage.map_or(27, Storage::size);
+            if kind == "jukebox" {
+                // музыка у клиента играет, пока ему не скажут
+                let event = play::level_event(SONG_STOPPED, gone.pos, 0);
+                self.send_to_viewers(chunk_of_block(gone.pos), &event, None);
+            }
             let table = &self.shared.item_table;
-            let mut items = read_items(table, gone.nbt.as_deref(), size);
+            let mut items = match Holder::of(kind) {
+                Some(holder) => holder.read(table, gone.nbt.as_deref()),
+                None => read_items(
+                    table,
+                    gone.nbt.as_deref(),
+                    storage.map_or(27, Storage::size),
+                ),
+            };
             if let Some((loot, seed)) = gone.loot {
                 let seed = if seed == 0 {
                     self.random.next_long()
@@ -787,16 +879,19 @@ impl Game<'_> {
         if item.stack.count >= max || item.age >= LIFETIME {
             return false;
         }
-        let found = self.drops.iter().find(|&(&other, o)| {
-            let near = (o.position[0] - item.position[0]).abs() < 0.5 + HALF * 2.0
-                && (o.position[2] - item.position[2]).abs() < 0.5 + HALF * 2.0
-                && (o.position[1] - item.position[1]).abs() < HEIGHT;
-            other != id
+        let reach = [0.5 + HALF * 2.0, HEIGHT, 0.5 + HALF * 2.0];
+        let low = std::array::from_fn(|i| item.position[i] - reach[i]);
+        let high = std::array::from_fn(|i| item.position[i] + reach[i]);
+        let found = self.drops.around(low, high).into_iter().find_map(|other| {
+            let o = self.drops.get(&other)?;
+            let near = (0..3).all(|i| (o.position[i] - item.position[i]).abs() < reach[i]);
+            (other != id
                 && near
                 && o.stack.same(&item.stack)
-                && o.stack.count + item.stack.count <= max
+                && o.stack.count + item.stack.count <= max)
+                .then_some((other, o))
         });
-        let Some((&other, o)) = found else {
+        let Some((other, o)) = found else {
             return false;
         };
         let (into, from) = if o.stack.count < item.stack.count {
@@ -819,7 +914,7 @@ impl Game<'_> {
     /// `Player.aiStep`: игрок подбирает все, что касается его расширенной коробки.
     fn pick_up(&mut self) {
         let mut taken = Vec::new();
-        for (&id, item) in &self.drops {
+        for (&id, item) in self.drops.iter() {
             if item.pickup_delay > 0 {
                 continue;
             }
@@ -879,7 +974,7 @@ impl Game<'_> {
     fn sync_drops(&mut self) {
         let kind = self.shared.item_type;
         let limit = self.shared.config.view_distance.max(2);
-        for (&id, item) in &mut self.drops {
+        for (&id, item) in self.drops.iter_mut() {
             let chunk = chunk_of_block(cell_of(item.position));
             let now: BTreeSet<u64> = self
                 .players

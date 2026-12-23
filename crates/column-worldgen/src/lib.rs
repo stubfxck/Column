@@ -24,6 +24,7 @@ pub mod dimension;
 pub mod noise;
 pub mod noise_chunk;
 pub mod overworld_biomes;
+pub mod paged;
 pub mod pipeline;
 pub mod random;
 pub mod service;

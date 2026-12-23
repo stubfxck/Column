@@ -25,6 +25,12 @@ pub enum Container {
     Biomes { global: usize },
 }
 
+/// Контейнер из одного значения: то же, что [`paletted`] пишет для одинаковых, без их перебора.
+pub fn paletted_single(value: u32, w: &mut Writer) {
+    w.u8(0);
+    w.varint(value as i32);
+}
+
 /// Палитровый контейнер (`PalettedContainer.write`). Если вариант один, пишется только он.
 /// Когда вариантов мало, идут палитра и номера в ней, когда много, номера из реестра напрямую.
 pub fn paletted(values: &[u32], kind: Container, w: &mut Writer) {
@@ -96,20 +102,23 @@ fn set_bit(mask: &mut Vec<i64>, bit: usize) {
 }
 
 impl Light {
-    /// В `sky` и `block` по 4096 значений на секцию. Секция из одних нулей передается только
-    /// битом в маске пустых.
-    pub fn from_values(sky: &[u8], block: &[u8]) -> Self {
+    /// В `sky` и `block` секции по 4096 значений снизу вверх. Секция из одних нулей передается
+    /// только битом в маске пустых.
+    pub fn from_values<'a>(
+        sky: impl IntoIterator<Item = &'a [u8; 4096]>,
+        block: impl IntoIterator<Item = &'a [u8; 4096]>,
+    ) -> Self {
         let mut light = Self::default();
-        for (i, section) in sky.chunks_exact(4096).enumerate() {
-            if section.iter().all(|&v| v == 0) {
+        for (i, section) in sky.into_iter().enumerate() {
+            if *section == [0; 4096] {
                 set_bit(&mut light.empty_sky_mask, i);
             } else {
                 set_bit(&mut light.sky_mask, i);
                 light.sky.push(light_layer(section));
             }
         }
-        for (i, section) in block.chunks_exact(4096).enumerate() {
-            if section.iter().all(|&v| v == 0) {
+        for (i, section) in block.into_iter().enumerate() {
+            if *section == [0; 4096] {
                 set_bit(&mut light.empty_block_mask, i);
             } else {
                 set_bit(&mut light.block_mask, i);
@@ -121,24 +130,29 @@ impl Light {
 
     /// Только секции из масок `sky_sections` и `block_sections` (бит i: секция i) для пакета
     /// обновления света.
-    pub fn from_sections(sky: &[u8], block: &[u8], sky_sections: u64, block_sections: u64) -> Self {
+    pub fn from_sections<'a>(
+        sky: impl IntoIterator<Item = &'a [u8; 4096]>,
+        block: impl IntoIterator<Item = &'a [u8; 4096]>,
+        sky_sections: u64,
+        block_sections: u64,
+    ) -> Self {
         let mut light = Self::default();
-        for (i, section) in sky.as_chunks::<4096>().0.iter().enumerate() {
+        for (i, section) in sky.into_iter().enumerate() {
             if sky_sections >> i & 1 == 0 {
                 continue;
             }
-            if section.iter().all(|&v| v == 0) {
+            if *section == [0; 4096] {
                 set_bit(&mut light.empty_sky_mask, i);
             } else {
                 set_bit(&mut light.sky_mask, i);
                 light.sky.push(light_layer(section));
             }
         }
-        for (i, section) in block.as_chunks::<4096>().0.iter().enumerate() {
+        for (i, section) in block.into_iter().enumerate() {
             if block_sections >> i & 1 == 0 {
                 continue;
             }
-            if section.iter().all(|&v| v == 0) {
+            if *section == [0; 4096] {
                 set_bit(&mut light.empty_block_mask, i);
             } else {
                 set_bit(&mut light.block_mask, i);

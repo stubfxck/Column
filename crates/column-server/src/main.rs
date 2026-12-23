@@ -10,6 +10,7 @@ const USAGE: &str = "column [параметры]
   --world КАТАЛОГ       папка мира (world)
   --seed ЗЕРНО          зерно нового мира, число или строка (случайное)
   --view-distance N     дальность видимости в чанках, 2..32 (10)
+  --lookahead N         сколько чанков по курсу полета грузить заранее, 0..32 (8)
   --simulation-distance N  дальность симуляции в чанках, 2..32 (10)
   --random-tick-speed N случайных тиков на секцию чанка за тик, 0..4096 (3)
   --max-players N       сколько игроков пускать (20)
@@ -64,6 +65,7 @@ fn parse(args: Vec<String>) -> Result<Config, String> {
             "--world" => config.world_dir = Some(value()?.into()),
             "--seed" => config.seed = Some(parse_seed(&value()?)),
             "--view-distance" => config.view_distance = number(value()?, 2, 32)? as i32,
+            "--lookahead" => config.lookahead = number(value()?, 0, 32)? as u32,
             "--simulation-distance" => {
                 config.simulation_distance = number(value()?, 2, 32)? as i32;
             }

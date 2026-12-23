@@ -60,7 +60,7 @@ pub(crate) fn replace(
 }
 
 /// `Level.setBlock` с флагом 2: соседи перестраиваются, но `neighborChanged` не получают.
-pub(super) fn replace_quietly(
+pub(crate) fn replace_quietly(
     data: &BlockData,
     view: &mut impl BlockView,
     pos: Pos,
@@ -315,7 +315,7 @@ pub(super) fn crumble(data: &BlockData, view: &mut impl BlockView, pos: Pos, sta
 }
 
 /// `Level.updateNeighborsAt`: `neighborChanged` всех соседей; `source` блок, от которого весть.
-pub(super) fn notify(
+pub(crate) fn notify(
     data: &BlockData,
     view: &mut impl BlockView,
     pos: Pos,

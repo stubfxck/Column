@@ -2,12 +2,12 @@
 
 use std::sync::OnceLock;
 
-use column_protocol::chunk::{Container, Light, pack, paletted};
+use column_protocol::chunk::{Container, Light, pack, paletted, paletted_single};
 use column_protocol::clientbound::play::{BlockEntity, level_chunk_with_light};
 use column_protocol::frame;
 use column_protocol::wire::Writer;
 use column_worldgen::dimension::Dimension;
-use column_worldgen::features::level::{BlockData, Heightmap, flag};
+use column_worldgen::features::level::{BlockData, Heightmap};
 use column_worldgen::fxhash::FxHashMap;
 use column_worldgen::service::FullChunk;
 
@@ -86,42 +86,44 @@ impl ChunkEncoder {
         let biome_count = self.biomes.len();
         let mut sections = Writer::new();
         let mut block_entities = Vec::new();
+        for cell in chunk.entity_cells() {
+            let block = blocks.reg.block_index_of(chunk.blocks[cell]);
+            let Some(&kind) = self.block_entities.get(&block) else {
+                continue;
+            };
+            let (x, z) = ((cell & 15) as u8, ((cell >> 4) & 15) as u8);
+            let y = dimension.vert.min_y + (cell >> 8) as i32;
+            let data = self.campfires.contains(&block).then(|| {
+                let pos = (
+                    full.pos.0 * 16 + i32::from(x),
+                    y,
+                    full.pos.1 * 16 + i32::from(z),
+                );
+                campfire::shown(chunk.block_entity_nbt.get(&pos).map(|n| &**n))
+            });
+            block_entities.push(BlockEntity {
+                x,
+                z,
+                y: y as i16,
+                kind,
+                data,
+            });
+        }
         let mut states = [0u32; 4096];
-        for (s, section) in chunk.blocks.as_chunks::<4096>().0.iter().enumerate() {
-            let (mut non_air, mut fluid) = (0i16, 0i16);
-            for (i, (&state, out)) in section.iter().zip(&mut states).enumerate() {
-                *out = u32::from(state);
-                let flags = blocks.flags(state);
-                non_air += i16::from(flags & flag::AIR == 0);
-                fluid += i16::from(flags & flag::FLUID != 0);
-                if flags & flag::BLOCK_ENTITY != 0 {
-                    let block = blocks.reg.block_index_of(state);
-                    let Some(&kind) = self.block_entities.get(&block) else {
-                        continue;
-                    };
-                    let (x, z) = ((i & 15) as u8, ((i >> 4) & 15) as u8);
-                    let y = dimension.vert.min_y + (s * 16 + (i >> 8)) as i32;
-                    let data = self.campfires.contains(&block).then(|| {
-                        let pos = (
-                            full.pos.0 * 16 + i32::from(x),
-                            y,
-                            full.pos.1 * 16 + i32::from(z),
-                        );
-                        campfire::shown(chunk.block_entity_nbt.get(&pos).map(|n| &**n))
-                    });
-                    block_entities.push(BlockEntity {
-                        x,
-                        z,
-                        y: y as i16,
-                        kind,
-                        data,
-                    });
+        for s in 0..chunk.blocks.len() / 4096 {
+            let (non_air, fluid) = chunk.section_counts(s);
+            sections.i16(non_air as i16);
+            sections.i16(fluid as i16);
+            let global = self.state_count;
+            match chunk.blocks.uniform(s) {
+                Some(state) => paletted_single(u32::from(state), &mut sections),
+                None => {
+                    for (out, &state) in states.iter_mut().zip(chunk.blocks.page(s)) {
+                        *out = u32::from(state);
+                    }
+                    paletted(&states, Container::Blocks { global }, &mut sections);
                 }
             }
-            sections.i16(non_air);
-            sections.i16(fluid);
-            let global = self.state_count;
-            paletted(&states, Container::Blocks { global }, &mut sections);
             let biomes: Vec<u32> = chunk.biomes[s * 64..(s + 1) * 64]
                 .iter()
                 .map(|&b| self.biomes[b])
@@ -135,12 +137,8 @@ impl ChunkEncoder {
             let heights = chunk.surface_heights(map, blocks);
             (id, pack(heights.iter().map(|&h| u64::from(h)), height_bits))
         });
-        let sky: &[u8] = if dimension.sky_light {
-            &full.light.sky
-        } else {
-            &[]
-        };
-        let light = Light::from_values(sky, &full.light.block);
+        let sky = dimension.sky_light.then(|| full.light.sky.pages());
+        let light = Light::from_values(sky.into_iter().flatten(), full.light.block.pages());
         level_chunk_with_light(
             full.pos.0,
             full.pos.1,
@@ -157,24 +155,28 @@ pub struct CachedChunk {
     pub full: FullChunk,
     dimension: &'static Dimension,
     frame: OnceLock<Vec<u8>>,
+    /// Ответ [`Self::marked`], посчитанный при снимке: его спрашивают на каждый тик блока.
+    marked: bool,
 }
 
 impl CachedChunk {
     pub fn new(full: FullChunk, dimension: &'static Dimension) -> Self {
+        let marked = full
+            .chunk
+            .post_process
+            .iter()
+            .any(|list| !list.is_empty());
         Self {
             full,
             dimension,
             frame: OnceLock::new(),
+            marked,
         }
     }
 
     /// Ждет ли чанк постобработки генерации.
     pub fn marked(&self) -> bool {
-        self.full
-            .chunk
-            .post_process
-            .iter()
-            .any(|list| !list.is_empty())
+        self.marked
     }
 
     /// Кадр пакета чанка; `threshold` одинаков для всех соединений.

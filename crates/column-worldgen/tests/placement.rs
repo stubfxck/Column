@@ -211,7 +211,7 @@ fn check_placement(
             let pre: Vec<i64> = chunks
                 .iter()
                 .map(|c| {
-                    hashes(&blocks, &c.blocks, &mut names)
+                    hashes(&blocks, &c.blocks.to_vec(), &mut names)
                         .iter()
                         .fold(0i64, |a, h| a.wrapping_add(*h))
                 })
@@ -219,7 +219,7 @@ fn check_placement(
             let before = chunks[4].blocks.clone();
             let chunks = pipeline.decorate(generator.as_ref(), (cx, cz), chunks);
             if std::env::var("RCHG").is_ok() {
-                for (i, (b, a)) in before.iter().zip(&chunks[4].blocks).enumerate() {
+                for (i, (b, a)) in before.iter().zip(chunks[4].blocks.iter()).enumerate() {
                     if b != a {
                         eprintln!(
                             "rchg {cx} {cz} {} {} {} {}",
@@ -234,12 +234,12 @@ fn check_placement(
             let mut got = Vec::new();
             for c in &chunks {
                 got.push(
-                    hashes(&blocks, &c.blocks, &mut names)
+                    hashes(&blocks, &c.blocks.to_vec(), &mut names)
                         .iter()
                         .fold(0i64, |a, h| a.wrapping_add(*h)),
                 );
             }
-            got.extend(hashes(&blocks, &chunks[4].blocks, &mut names));
+            got.extend(hashes(&blocks, &chunks[4].blocks.to_vec(), &mut names));
             got.push(
                 chunks
                     .iter()

@@ -4,6 +4,7 @@
 //! смотрящему уходят отличия от того, что он уже знает.
 
 use super::actions::{HOTBAR, OFFHAND, chunk_of_block};
+use super::holders::{Holder, write_single};
 use super::{Game, Outbox, Player};
 use crate::furnace::{self, Cooker};
 use crate::items::{Items, Stack};
@@ -553,12 +554,23 @@ impl Game<'_> {
             let seed = if seed == 0 { fresh } else { seed };
             let nbt = view.block_entity(pos);
             let mut slots = read_items(&shared.item_table, nbt.as_deref(), size);
+            // у вазы вещь лежит не в списке
+            let state = view.get(pos.0, pos.1, pos.2);
+            if let Some(holder) = Holder::of(placement::kind(&shared.world.blocks, state)) {
+                slots = holder.read(&shared.item_table, nbt.as_deref());
+            }
             let biome = view.block_biome(pos.0, pos.1, pos.2).to_string();
             let items = &shared.item_table;
             shared
                 .loot
                 .fill(items, &table, seed, Some(&biome), &mut slots);
-            write_items(items, view, pos, &slots);
+            let state = view.get(pos.0, pos.1, pos.2);
+            match Holder::of(placement::kind(&shared.world.blocks, state))
+                .and_then(Holder::single_field)
+            {
+                Some(field) => write_single(items, view, pos, field, slots[0].as_ref()),
+                None => write_items(items, view, pos, &slots),
+            }
             placement::contents_changed(&shared.world.blocks, view, pos, random);
         });
         if let Some(((), edited)) = result {

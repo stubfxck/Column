@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
 use crate::biome_source::MultiNoiseBiomes;
@@ -22,6 +22,7 @@ use crate::features::level::{BlockData, ChunkData, FeatureLevel};
 use crate::features::providers::Vertical;
 use crate::light::{ChunkLight, Region, light_region};
 use crate::noise_chunk::{NoiseChunk, WorldNoise};
+use crate::paged::Paged;
 use crate::structure::generate::Generator;
 use crate::structure::place::PlaceEnv;
 use crate::structure::world::StructureWorld;
@@ -109,7 +110,7 @@ impl<'a> Pipeline<'a> {
         ));
         let mut chunk = ChunkData::new(x, z, blocks, self.blocks, self.vert.min_y);
         chunk.mark_cells(&marks);
-        chunk.biomes = self.chunk_biomes(x, z);
+        chunk.biomes = Arc::new(self.chunk_biomes(x, z));
         self.timing
             .pre_features
             .fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
@@ -197,7 +198,7 @@ impl<'a> Pipeline<'a> {
     }
 
     pub(crate) fn gather_light<'c>(&self, chunks: impl Iterator<Item = &'c ChunkData>) -> Region {
-        let blocks: Vec<&[u16]> = chunks.map(|c| c.blocks.as_slice()).collect();
+        let blocks: Vec<&Paged<u16>> = chunks.map(|c| &c.blocks).collect();
         let mut region = Region::gather(self.blocks, &blocks, self.vert.height);
         region.sky = self.dimension.sky_light;
         region
@@ -325,10 +326,10 @@ impl<'a> Pipeline<'a> {
 }
 
 /// 3x3 вокруг центра в порядке `FeatureLevel` (z снаружи, x внутри).
-pub(crate) fn footprint(cx: i32, cz: i32) -> Vec<(i32, i32)> {
-    (-1..=1)
-        .flat_map(|dz| (-1..=1).map(move |dx| (cx + dx, cz + dz)))
-        .collect()
+pub(crate) fn footprint(cx: i32, cz: i32) -> [(i32, i32); 9] {
+    // по строкам с запада на восток, сначала северная; без выделения памяти: зовется на каждом
+    // чанке с тиками и по девять раз на правку
+    std::array::from_fn(|i| (cx + i as i32 % 3 - 1, cz + i as i32 / 3 - 1))
 }
 
 /// Первая по порядку задача FEATURES, которую можно начинать.

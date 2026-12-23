@@ -147,6 +147,10 @@ impl BlockRegistry {
     }
 
     pub fn block_index(&self, name: &str) -> Option<u32> {
+        // имя чаще всего уже полное, тогда строку собирать незачем
+        if let Some(&index) = self.by_name.get(name) {
+            return Some(index);
+        }
         self.by_name.get(&full_id(name)).copied()
     }
 

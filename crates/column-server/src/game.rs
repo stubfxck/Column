@@ -12,6 +12,7 @@ mod entities;
 mod falling;
 mod furnaces;
 pub(crate) mod health;
+mod holders;
 mod hoppers;
 mod playerdata;
 mod sleeping;
@@ -25,7 +26,7 @@ pub use clock::Timelines;
 pub use dimensions::run;
 pub(crate) use tnt::Blast;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -35,7 +36,7 @@ use column_protocol::text::Text;
 use column_storage::{ClockData, LevelInfo, load_portals};
 use column_worldgen::biome_source::obfuscate_seed;
 use column_worldgen::dimension::Dimension;
-use column_worldgen::fxhash::{FxBuild, FxHashMap};
+use column_worldgen::fxhash::{FxBuild, FxHashMap, FxHashSet};
 use column_worldgen::nbt::Tag;
 use column_worldgen::random::LegacyRandom;
 use column_worldgen::service::{ChunkPos, ChunkService, FullChunk};
@@ -44,7 +45,7 @@ use crate::chunk::CachedChunk;
 use crate::connection::{Joined, Outbox};
 use crate::items::Stack;
 use crate::placement::{self, Pos};
-use crate::profile::{Lap, Meter};
+use crate::profile::{self, Lap, Meter};
 use crate::tracking::Tracker;
 use crate::{Saved, Shared};
 
@@ -68,6 +69,9 @@ struct Slot {
 }
 
 /// Чанки 3x3 вокруг `(x, z)`.
+/// Сколько тик тратит на постобработку чанков, остальное ждет следующего.
+const POST_BUDGET: Duration = Duration::from_millis(15);
+
 fn around((x, z): ChunkPos) -> impl Iterator<Item = ChunkPos> {
     (-1..=1).flat_map(move |dz| (-1..=1).map(move |dx| (x + dx, z + dz)))
 }
@@ -83,6 +87,29 @@ fn finished(slots: &FxHashMap<ChunkPos, Slot>, pos: ChunkPos) -> bool {
 /// Можно ли тикать чанк: он достроен, и все соседи на месте.
 fn ticking(slots: &FxHashMap<ChunkPos, Slot>, pos: ChunkPos) -> bool {
     finished(slots, pos) && around(pos).all(|p| slots.get(&p).is_some_and(|s| s.chunk.is_some()))
+}
+
+/// Чанки, ждущие постобработки.
+#[derive(Default)]
+struct Unfinished {
+    queue: VecDeque<ChunkPos>,
+    waiting: FxHashSet<ChunkPos>,
+}
+
+impl Unfinished {
+    /// Чанк, уже стоящий в очереди, второй раз не встает: соседи приходят по очереди, и без
+    /// этого каждый напоминал бы о себе до девяти раз.
+    fn push(&mut self, pos: ChunkPos) {
+        if self.waiting.insert(pos) {
+            self.queue.push_back(pos);
+        }
+    }
+
+    fn pop(&mut self) -> Option<ChunkPos> {
+        let pos = self.queue.pop_front()?;
+        self.waiting.remove(&pos);
+        Some(pos)
+    }
 }
 
 /// Лежит ли чанк не дальше `range` чанков хотя бы от одного из `centers`.
@@ -122,6 +149,7 @@ struct Player {
     position: [f64; 3],
     rotation: (f32, f32),
     tracker: Tracker,
+    pace: Pace,
     view_distance: i32,
     /// Номер перемещения, которое клиент еще не подтвердил: до того его движения не принимаются.
     teleport: Option<i32>,
@@ -165,6 +193,61 @@ struct Player {
     saved: Option<Arc<Tag>>,
 }
 
+/// На сколько тиков полета вперед берутся чанки.
+const LOOKAHEAD_TICKS: f64 = 80.0;
+/// Быстрее этого, в блоках за тик, игрок летит: пешком запас не нужен.
+const FLYING: f64 = 0.4;
+/// Больше этого за тик не пролетают: это перенос, а не скорость.
+const JUMPED: f64 = 10.0;
+
+/// Куда и как быстро движется игрок по горизонтали, сглаженно: пакеты движения приходят неровно.
+#[derive(Default)]
+struct Pace {
+    from: [f64; 2],
+    speed: [f64; 2],
+}
+
+impl Pace {
+    /// Раз в тик: чанк, где игрок окажется через [`LOOKAHEAD_TICKS`], не дальше `limit` чанков.
+    fn lead(&mut self, position: [f64; 3], limit: u32) -> ChunkPos {
+        let now = [position[0], position[2]];
+        let step = [now[0] - self.from[0], now[1] - self.from[1]];
+        self.from = now;
+        if step[0].hypot(step[1]) > JUMPED {
+            self.speed = [0.0; 2];
+        } else {
+            self.speed = std::array::from_fn(|i| self.speed[i] * 0.8 + step[i] * 0.2);
+        }
+        let speed = self.speed[0].hypot(self.speed[1]);
+        if speed < FLYING {
+            return chunk_of(position);
+        }
+        let scale = (f64::from(limit) * 16.0 / speed).min(LOOKAHEAD_TICKS);
+        chunk_of([
+            position[0] + self.speed[0] * scale,
+            position[1],
+            position[2] + self.speed[1] * scale,
+        ])
+    }
+}
+
+/// Отдает клиенту пакет чанков из `batch`; пустой не шлется.
+fn send_batch(player: &Player, slots: &FxHashMap<ChunkPos, Slot>, batch: &[ChunkPos]) {
+    if batch.is_empty() {
+        return;
+    }
+    player.out.packet(play::chunk_batch_start());
+    for pos in batch {
+        let chunk = slots.get(pos).and_then(|s| s.chunk.clone());
+        player
+            .out
+            .chunk(chunk.expect("в очереди только готовые чанки"));
+    }
+    player
+        .out
+        .packet(play::chunk_batch_finished(batch.len() as i32));
+}
+
 /// Зерно случайных чисел мира: ваниль берет его из часов.
 fn seed_now() -> i64 {
     SystemTime::now()
@@ -190,7 +273,7 @@ pub struct Game<'a> {
     /// Чанки, у которых за тик изменилось число пользователей.
     dirty: Vec<ChunkPos>,
     /// Чанки, которым, возможно, пора пройти постобработку.
-    unfinished: Vec<ChunkPos>,
+    unfinished: Unfinished,
     /// Печи под присмотром тика.
     furnaces: FxHashMap<Pos, furnaces::Live>,
     campfires: FxHashMap<Pos, campfires::Live>,
@@ -205,8 +288,9 @@ pub struct Game<'a> {
     /// Взведенный динамит по номерам сущностей.
     tnt: BTreeMap<i32, tnt::Lit>,
     /// Предметы на земле по номерам сущностей.
-    drops: BTreeMap<i32, drops::Dropped>,
+    drops: drops::Drops,
     hoppers: hoppers::Hoppers,
+    songs: holders::Songs,
     meter: Meter,
     focus_changed: bool,
     saved: Option<&'a Saved>,
@@ -248,7 +332,7 @@ impl<'a> Game<'a> {
             dimension,
             players: BTreeMap::new(),
             slots: HashMap::default(),
-            unfinished: Vec::new(),
+            unfinished: Unfinished::default(),
             furnaces: FxHashMap::default(),
             campfires: FxHashMap::default(),
             requested: HashSet::default(),
@@ -260,8 +344,9 @@ impl<'a> Game<'a> {
             weather: weather::Weather::new(level.weather),
             falling: Vec::new(),
             tnt: BTreeMap::new(),
-            drops: BTreeMap::new(),
+            drops: drops::Drops::default(),
             hoppers: Default::default(),
+            songs: Default::default(),
             meter: Meter::default(),
             focus_changed: false,
             saved,
@@ -404,6 +489,7 @@ impl<'a> Game<'a> {
         lap.mark("предметы");
         self.run_moving_blocks(service);
         lap.mark("поршни");
+        self.tick_songs(service);
         self.tick_hoppers(service);
         lap.mark("воронки");
         self.tick_furnaces(service);
@@ -445,18 +531,7 @@ impl<'a> Game<'a> {
                 player.out.packet(packet.clone());
             }
             let batch = player.tracker.next_batch();
-            if !batch.is_empty() {
-                player.out.packet(play::chunk_batch_start());
-                for pos in &batch {
-                    let chunk = self.slots.get(pos).and_then(|s| s.chunk.clone());
-                    player
-                        .out
-                        .chunk(chunk.expect("в очереди только готовые чанки"));
-                }
-                player
-                    .out
-                    .packet(play::chunk_batch_finished(batch.len() as i32));
-            }
+            send_batch(player, &self.slots, &batch);
         }
         for id in silent {
             self.kick(id, "Истекло время ожидания ответа", service);
@@ -471,6 +546,7 @@ impl<'a> Game<'a> {
 
     /// Сообщает службе генерации, какие чанки стали нужны и ненужны, и где стоят игроки.
     fn sync_requests(&mut self, service: &ChunkService) {
+        self.look_ahead();
         if std::mem::take(&mut self.focus_changed) {
             let present = self.players.values().filter(|p| !p.won);
             let focus: Vec<ChunkPos> = present.map(|p| p.tracker.center()).collect();
@@ -493,9 +569,12 @@ impl<'a> Game<'a> {
             }
         }
         if !release.is_empty() {
-            self.flush_furnaces(Some(&release), service);
-            self.forget_hoppers(&release);
-            self.flush_campfires(Some(&release), service);
+            // множество: чанки уходят сотнями, и каждую печь или воронку ищут среди них
+            let gone: FxHashSet<ChunkPos> = release.iter().copied().collect();
+            self.flush_furnaces(Some(&gone), service);
+            self.forget_hoppers(&gone);
+            self.forget_songs(&gone);
+            self.flush_campfires(Some(&gone), service);
             service.release(&release);
         }
         if !request.is_empty() {
@@ -514,42 +593,99 @@ impl<'a> Game<'a> {
         }
         self.wake_furnaces(pos);
         self.wake_hoppers(pos);
+        self.wake_songs(pos);
         self.wake_campfires(pos);
         // этот чанк мог замкнуть окно соседа
-        self.unfinished.extend(around(pos));
+        for near in around(pos) {
+            self.unfinished.push(near);
+        }
         if finished(&self.slots, pos) {
+            if self.players.values().any(|p| p.tracker.holds(pos)) {
+                self.encode_ahead(pos);
+            }
             for player in self.players.values_mut() {
                 player.tracker.chunk_ready(pos);
             }
         }
     }
 
+    /// Отдает достроенный чанк потокам, что соберут его кадр до отправки.
+    fn encode_ahead(&self, pos: ChunkPos) {
+        if let Some(chunk) = self.slots.get(&pos).and_then(|s| s.chunk.clone()) {
+            // потоки живут до остановки сервера
+            let _ = self.shared.prepare.send(Some(chunk));
+        }
+    }
+
     /// Постобработка видимых чанков, чьи соседи уже построены (`ChunkMap.prepareTickingChunk`).
     fn post_process(&mut self, service: &ChunkService) {
-        for pos in std::mem::take(&mut self.unfinished) {
+        let started = Instant::now();
+        let (mut chunks, mut marked_blocks, mut changes) = (0, 0, 0);
+        // недоделанное остается в очереди и идет первым в следующем тике
+        while let Some(pos) = self.unfinished.pop() {
             let marked = self
                 .slots
                 .get(&pos)
                 .and_then(|s| s.chunk.as_ref())
                 .is_some_and(|c| c.marked());
-            if !marked || !self.players.values().any(|p| p.tracker.is_tracked(pos)) {
+            if !marked || !self.players.values().any(|p| p.tracker.holds(pos)) {
                 continue;
             }
             let data = &self.shared.world.blocks;
             let random = &mut self.random;
             // Окна еще нет: чанк вернется в список вместе с недостающим соседом.
-            let Some(((), edited)) = service.post_process(pos, |view, marks| {
+            let Some((found, edited)) = service.post_process(pos, |view, marks| {
                 for &mark in marks {
                     placement::post_process(data, view, mark, random);
                 }
+                marks.len()
             }) else {
                 continue;
             };
+            chunks += 1;
+            marked_blocks += found;
+            changes += edited.blocks.len();
             self.publish(edited);
             if finished(&self.slots, pos) {
+                self.encode_ahead(pos);
                 for player in self.players.values_mut() {
                     player.tracker.chunk_ready(pos);
                 }
+            }
+            // пачка только что пришедших чанков не должна растягивать тик
+            if started.elapsed() > POST_BUDGET {
+                break;
+            }
+        }
+        let took = started.elapsed();
+        if self.shared.pulse.is_some() && took > profile::SLOW {
+            eprintln!(
+                "[профиль] доводка: чанков {chunks}, пометок {marked_blocks}, изменено {changes}, {:.1} мс",
+                took.as_secs_f64() * 1000.0
+            );
+        }
+    }
+
+    /// Берет заранее чанки по курсу летящих: к тому времени, как они станут видны, они уже готовы.
+    fn look_ahead(&mut self) {
+        let limit = self.shared.config.view_distance;
+        let lookahead = self.shared.config.lookahead;
+        for player in self.players.values_mut().filter(|p| !p.won) {
+            let view = player.view_distance.clamp(2, limit.max(2));
+            let lead = player.pace.lead(player.position, lookahead);
+            let (added, removed) = player.tracker.set_ahead(lead, view);
+            for pos in added {
+                hold(&mut self.slots, &mut self.dirty, pos);
+                // чанк мог уже лежать в памяти соседом видимого, тогда его никто не напомнит
+                self.unfinished.push(pos);
+                if finished(&self.slots, pos)
+                    && let Some(chunk) = self.slots.get(&pos).and_then(|s| s.chunk.clone())
+                {
+                    let _ = self.shared.prepare.send(Some(chunk));
+                }
+            }
+            for pos in removed {
+                unhold(&mut self.slots, &mut self.dirty, pos);
             }
         }
     }
@@ -698,6 +834,7 @@ impl<'a> Game<'a> {
             position: self.spawn,
             rotation: self.spawn_angle,
             tracker: Tracker::default(),
+            pace: Pace::default(),
             view_distance: joined.settings.view_distance,
             teleport: Some(teleport),
             keep_alive_at: Instant::now(),
@@ -830,7 +967,7 @@ impl<'a> Game<'a> {
         let Some(player) = self.players.remove(&id) else {
             return;
         };
-        for pos in player.tracker.tracked() {
+        for pos in player.tracker.held() {
             unhold(&mut self.slots, &mut self.dirty, pos);
         }
         self.focus_changed = true;
@@ -929,6 +1066,10 @@ impl<'a> Game<'a> {
                     player.position = position;
                     if moved {
                         self.update_view(id);
+                        if let Some(player) = self.players.get_mut(&id) {
+                            let batch = player.tracker.next_batch_now();
+                            send_batch(player, &self.slots, &batch);
+                        }
                     }
                 }
                 self.moved(id, from, was_on_ground, service);

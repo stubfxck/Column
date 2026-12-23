@@ -45,6 +45,32 @@ impl Pulse {
     }
 }
 
+/// Долгая порция отложенных тиков: сколько их, за сколько правок и каких блоков больше всего.
+pub(crate) fn ticked<'a>(
+    kind: &str,
+    took: Duration,
+    ticks: usize,
+    edits: usize,
+    names: impl Iterator<Item = &'a str>,
+) {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for name in names {
+        *counts.entry(name).or_default() += 1;
+    }
+    let mut counts: Vec<_> = counts.into_iter().collect();
+    counts.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let top: Vec<String> = counts
+        .iter()
+        .take(4)
+        .map(|(name, count)| format!("{} {count}", name.trim_start_matches("minecraft:")))
+        .collect();
+    eprintln!(
+        "[профиль] тики {kind}: {ticks} за {edits} правок, {:.1} мс: {}",
+        ms(took),
+        top.join(", ")
+    );
+}
+
 /// Отметки частей одного тика. Без пульса ничего не меряет.
 pub(crate) struct Lap<'a> {
     pulse: Option<&'a Pulse>,

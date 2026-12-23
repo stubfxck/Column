@@ -45,6 +45,10 @@ final class HopperOracle {
       return new Item[] {
       Items.STONE, Items.STONE, Items.COBBLESTONE, Items.ENDER_PEARL, Items.IRON_SWORD, Items.COAL,
       Items.BUCKET, Items.WATER_BUCKET, Items.OAK_LOG, Items.SHULKER_BOX,
+      // особым ящикам: зелья, топливо и ингредиенты варки, книги, пластинки, компост
+      Items.POTION, Items.SPLASH_POTION, Items.GLASS_BOTTLE, Items.BLAZE_POWDER, Items.NETHER_WART,
+      Items.BOOK, Items.ENCHANTED_BOOK, Items.MUSIC_DISC_13, Items.MUSIC_DISC_CAT, Items.WHEAT_SEEDS,
+      Items.APPLE, Items.PUMPKIN_PIE, Items.BONE_MEAL,
       };
    }
 
@@ -123,7 +127,10 @@ final class HopperOracle {
    private static void put(ClickOracle.MockLevel level, BlockPos pos, ClickOracle.SplitMix random) {
       if (level.blocks.containsKey(pos)) return;
       Block[] kinds = {Blocks.AIR, Blocks.CHEST, Blocks.CHEST, Blocks.BARREL, Blocks.SHULKER_BOX,
-         Blocks.DISPENSER, Blocks.DROPPER, Blocks.HOPPER, Blocks.HOPPER, Blocks.FURNACE, Blocks.SMOKER};
+         Blocks.DISPENSER, Blocks.DROPPER, Blocks.HOPPER, Blocks.HOPPER, Blocks.FURNACE, Blocks.SMOKER,
+         Blocks.DECORATED_POT, Blocks.OAK_SHELF, Blocks.CHISELED_BOOKSHELF, Blocks.BREWING_STAND,
+         Blocks.BREWING_STAND, Blocks.CRAFTER, Blocks.CRAFTER, Blocks.JUKEBOX, Blocks.COMPOSTER,
+         Blocks.COMPOSTER};
       Block block = kinds[random.below(kinds.length)];
       if (block == Blocks.AIR) return;
       BlockState state = block == Blocks.HOPPER ? hopper(facing(random), random) : block.defaultBlockState();
@@ -138,8 +145,19 @@ final class HopperOracle {
             fill(level, other, random);
          }
       }
+      if (block == Blocks.COMPOSTER) {
+         state = state.setValue(net.minecraft.world.level.block.ComposterBlock.LEVEL, random.below(9));
+         level.blocks.put(pos, state);
+         return;
+      }
       level.blocks.put(pos, state);
       fill(level, pos, random);
+      if (level.getBlockEntity(pos) instanceof net.minecraft.world.level.block.entity.CrafterBlockEntity crafter) {
+         // выключаются только пустые ячейки
+         for (int slot = 0; slot < 9; slot++) {
+            if (random.below(4) == 0) crafter.setSlotState(slot, false);
+         }
+      }
    }
 
    /** Слоты: часто пусто, бывает почти полный ящик. */
@@ -153,7 +171,9 @@ final class HopperOracle {
          Item item = stuff[random.below(stuff.length)];
          int max = new ItemStack(item).getMaxStackSize();
          int count = mood == 3 && random.below(3) != 0 ? max : 1 + random.below(max);
-         box.setItem(slot, new ItemStack(item, count));
+         ItemStack stack = new ItemStack(item, count);
+         // в ящик кладется только то, что он держит
+         if (box.canPlaceItem(slot, stack)) box.setItem(slot, stack);
       }
    }
 
@@ -165,11 +185,18 @@ final class HopperOracle {
       Map<BlockPos, String> seen = new HashMap<>();
       for (BlockPos pos : places) {
          Object entity = level.getBlockEntity(pos);
+         // в этом поле у крафтера выключенные ячейки
          int cooldown = -1;
          if (entity instanceof HopperBlockEntity hopper) {
             hoppers.add(hopper);
          }
-         String slots = slots((Container) entity);
+         if (entity instanceof net.minecraft.world.level.block.entity.CrafterBlockEntity crafter) {
+            cooldown = 0;
+            for (int slot = 0; slot < 9; slot++) {
+               if (crafter.isSlotDisabled(slot)) cooldown |= 1 << slot;
+            }
+         }
+         String slots = slots(level, pos);
          seen.put(pos, slots);
          out.append(' ').append(pos.getX()).append(',').append(pos.getY()).append(',').append(pos.getZ())
             .append(',').append(Block.BLOCK_STATE_REGISTRY.getId(level.getBlockState(pos)))
@@ -183,7 +210,7 @@ final class HopperOracle {
             HopperBlockEntity.pushItemsTick(level, pos, level.getBlockState(pos), hopper);
          }
          for (BlockPos pos : places) {
-            String slots = slots((Container) level.getBlockEntity(pos));
+            String slots = slots(level, pos);
             if (slots.equals(seen.get(pos))) continue;
             seen.put(pos, slots);
             out.append(' ').append(tick).append(':').append(pos.getX()).append(',').append(pos.getY())
@@ -192,7 +219,13 @@ final class HopperOracle {
       }
    }
 
-   private static String slots(Container box) {
+   /** Слоты ящика; у компостера вместо них его уровень. */
+   private static String slots(ClickOracle.MockLevel level, BlockPos pos) {
+      BlockState state = level.getBlockState(pos);
+      if (state.is(Blocks.COMPOSTER)) {
+         return "level*" + state.getValue(net.minecraft.world.level.block.ComposterBlock.LEVEL);
+      }
+      Container box = (Container) level.getBlockEntity(pos);
       StringBuilder out = new StringBuilder();
       for (int slot = 0; slot < box.getContainerSize(); slot++) {
          ItemStack stack = box.getItem(slot);

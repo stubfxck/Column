@@ -8,6 +8,7 @@ use super::survival::SPECTATOR;
 use crate::campfire::{self, Campfire};
 use crate::placement::{self, Pos};
 use column_protocol::clientbound::play;
+use column_worldgen::fxhash::FxHashSet;
 use column_worldgen::nbt::Tag;
 use column_worldgen::service::{ChunkPos, ChunkService, Spilled};
 use std::sync::Arc;
@@ -150,7 +151,11 @@ impl Game<'_> {
     }
 
     /// Дописывает ушедшие вперед счетчики костров: всех или только из этих чанков.
-    pub(super) fn flush_campfires(&mut self, chunks: Option<&[ChunkPos]>, service: &ChunkService) {
+    pub(super) fn flush_campfires(
+        &mut self,
+        chunks: Option<&FxHashSet<ChunkPos>>,
+        service: &ChunkService,
+    ) {
         let stale: Vec<Pos> = self
             .campfires
             .iter()

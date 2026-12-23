@@ -26,7 +26,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use column_storage::{ClockData, LevelInfo, WorldDir, WorldStore};
@@ -69,6 +69,8 @@ pub struct Config {
     pub seed: Option<i64>,
     /// Наибольшая дальность видимости в чанках.
     pub view_distance: i32,
+    /// На сколько чанков вперед по курсу полета грузить заранее; 0 выключает.
+    pub lookahead: u32,
     /// Дальность симуляции: случайные тики идут в чанках не дальше нее от игрока, запланированные
     /// еще на чанк дальше.
     pub simulation_distance: i32,
@@ -98,6 +100,7 @@ impl Default for Config {
             world_dir: None,
             seed: None,
             view_distance: 10,
+            lookahead: 8,
             simulation_distance: 10,
             random_tick_speed: 3,
             max_players: 20,
@@ -139,10 +142,13 @@ struct Shared {
     loot: Loot,
     mining: Mining,
     recipes: Recipes,
+    goods: hopper::Goods,
     online: AtomicUsize,
     /// Отметки тика для замеров, если они включены.
     pulse: Option<Arc<profile::Pulse>>,
     connections: AtomicUsize,
+    /// Готовые чанки для потоков, что собирают их кадры заранее; `None` останавливает поток.
+    prepare: mpsc::Sender<Option<Arc<chunk::CachedChunk>>>,
     /// Номера сущностей и перемещений общие на все измерения.
     entities: AtomicI32,
     teleports: AtomicI32,
@@ -174,6 +180,7 @@ pub struct Server {
     shared: Arc<Shared>,
     events: SyncSender<Event>,
     queue: Receiver<Event>,
+    to_prepare: Receiver<Option<Arc<chunk::CachedChunk>>>,
     stopping: Arc<AtomicBool>,
 }
 
@@ -276,11 +283,17 @@ impl Server {
         let loot = Loot::load(&world.data, &registries, &item_table)?;
         let mining = Mining::load(&world.data, &item_table)?;
         let recipes = Recipes::load(&world.data, &item_table, &registries)?;
+        let goods = hopper::Goods::load(&world.data, &registries, &item_table)?;
+        world
+            .blocks
+            .record_signals
+            .get_or_init(|| goods.record_signals.clone());
         let pulse = config.profile.then(profile::Pulse::watched);
         let fail = |e: std::io::Error| format!("{}: {e}", config.address);
         let listener = TcpListener::bind(&config.address).map_err(fail)?;
         let address = listener.local_addr().map_err(fail)?;
         let (events, queue) = mpsc::sync_channel(EVENT_QUEUE);
+        let (prepare, to_prepare) = mpsc::channel();
         Ok(Self {
             saved,
             level,
@@ -307,14 +320,17 @@ impl Server {
                 loot,
                 mining,
                 recipes,
+                goods,
                 online: AtomicUsize::new(0),
                 pulse,
                 connections: AtomicUsize::new(0),
+                prepare,
                 entities: AtomicI32::new(1),
                 teleports: AtomicI32::new(1),
             }),
             events,
             queue,
+            to_prepare,
             stopping: Arc::default(),
         })
     }
@@ -353,9 +369,13 @@ impl Server {
             .name("net-accept".into())
             .spawn(move || accept_loop(&listener, &shared, &events, &stopping))
             .map_err(|e| format!("поток приема соединений: {e}"))?;
+        spawn_encoders(&self.shared, self.to_prepare)?;
         let level = game::run(&self.shared, &self.queue, self.saved.as_ref(), self.level);
         // Очередь закрывается, чтобы потоки соединений не ждали тика, которого не будет.
         drop(self.queue);
+        for _ in 0..ENCODERS {
+            let _ = self.shared.prepare.send(None);
+        }
         stopper.stop();
         let _ = accept.join();
         if let Some(saved) = &self.saved {
@@ -367,6 +387,35 @@ impl Server {
         }
         Ok(())
     }
+}
+
+/// Сколько потоков собирают кадры чанков до того, как их пора отправить.
+const ENCODERS: usize = 2;
+
+/// Сжатие чанка дольше всей остальной отдачи, поэтому кадр готовится, как только чанк достроен:
+/// потоку записи остается его переслать. Не успел, так поток записи соберет кадр сам.
+fn spawn_encoders(
+    shared: &Arc<Shared>,
+    queue: Receiver<Option<Arc<chunk::CachedChunk>>>,
+) -> Result<()> {
+    let queue = Arc::new(Mutex::new(queue));
+    for i in 0..ENCODERS {
+        let (queue, shared) = (Arc::clone(&queue), Arc::clone(shared));
+        std::thread::Builder::new()
+            .name(format!("encode-{i}"))
+            .spawn(move || {
+                loop {
+                    let next = queue.lock().unwrap_or_else(PoisonError::into_inner).recv();
+                    let Ok(Some(chunk)) = next else {
+                        break;
+                    };
+                    let threshold = shared.config.compression;
+                    chunk.frame(&shared.encoder, &shared.world.blocks, threshold);
+                }
+            })
+            .map_err(|e| format!("поток сборки чанков: {e}"))?;
+    }
+    Ok(())
 }
 
 fn random_seed() -> i64 {

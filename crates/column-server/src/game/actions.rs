@@ -2,6 +2,7 @@
 //! света тем, кто видит чанк.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use column_protocol::chunk::Light;
 use column_protocol::clientbound::play;
@@ -20,6 +21,7 @@ use super::{Game, Player, near, ticking};
 use crate::chunk::CachedChunk;
 use crate::items::{Items, Stack};
 use crate::placement::{self, Bucket, Effect, Eyes, Pos, Poured, Ticked, Tool, Tooled};
+use crate::profile;
 
 /// Дальность действия в творческом режиме с запасом, как проверяет ваниль.
 const REACH: f64 = 4.5 + 1.0;
@@ -669,8 +671,11 @@ impl Game<'_> {
             near(&centers, chunk, range) && ticking(&self.slots, chunk)
         });
         let players = self.player_positions();
+        let started = self.shared.pulse.is_some().then(Instant::now);
         // подряд идущие тики одного чанка выполняются одной правкой
+        let mut edits = 0;
         for batch in due.chunk_by(|a, b| chunk_of_block(a.0) == chunk_of_block(b.0)) {
+            edits += 1;
             let data = &self.shared.world.blocks;
             let random = &mut self.random;
             let result = service.edit(chunk_of_block(batch[0].0), |view| {
@@ -699,6 +704,12 @@ impl Game<'_> {
             for (pos, state) in fallen {
                 self.drop_block(pos, state);
             }
+        }
+        if let Some(took) = started.map(|s| s.elapsed()).filter(|&t| t > profile::SLOW) {
+            let names = due
+                .iter()
+                .map(|&(_, block)| self.shared.world.blocks.reg.block(block).name.as_str());
+            profile::ticked("блоков", took, due.len(), edits, names);
         }
     }
 
@@ -783,7 +794,10 @@ impl Game<'_> {
         let due = service.due_fluid_ticks(MAX_BLOCK_TICKS, |chunk| {
             near(&centers, chunk, range) && ticking(&self.slots, chunk)
         });
+        let started = self.shared.pulse.is_some().then(Instant::now);
+        let mut edits = 0;
         for batch in due.chunk_by(|a, b| chunk_of_block(a.0) == chunk_of_block(b.0)) {
+            edits += 1;
             let data = &self.shared.world.blocks;
             let random = &mut self.random;
             let result = service.edit(chunk_of_block(batch[0].0), |view| {
@@ -794,6 +808,10 @@ impl Game<'_> {
             if let Some(((), edited)) = result {
                 self.publish(edited);
             }
+        }
+        if let Some(took) = started.map(|s| s.elapsed()).filter(|&t| t > profile::SLOW) {
+            let names = due.iter().map(|&(_, id)| column_worldgen::fluid::name(id));
+            profile::ticked("жидкостей", took, due.len(), edits, names);
         }
     }
 
@@ -828,12 +846,15 @@ impl Game<'_> {
             },
         );
         let players = self.player_positions();
+        let started = self.shared.pulse.is_some().then(Instant::now);
+        let (mut count, mut edits, mut changed) = (0, 0, Vec::new());
         for RandomCells {
             chunk,
             columns,
             cells,
         } in picked
         {
+            count += cells.len();
             let data = &self.shared.world.blocks;
             let random = &mut self.random;
             let result = service.edit(chunk, |view| {
@@ -860,10 +881,19 @@ impl Game<'_> {
                 }
             }
             self.broke(&broken);
+            if started.is_some() && !edited.blocks.is_empty() {
+                edits += 1;
+                changed.extend(edited.blocks.iter().map(|&(_, state)| state));
+            }
             self.publish(edited);
             for pos in saplings {
                 self.grow(service, pos);
             }
+        }
+        if let Some(took) = started.map(|s| s.elapsed()).filter(|&t| t > profile::SLOW) {
+            let reg = &self.shared.world.blocks.reg;
+            let names = changed.iter().map(|&state| reg.name(state));
+            profile::ticked("случайные", took, count, edits, names);
         }
     }
 
@@ -929,7 +959,12 @@ impl Game<'_> {
                 continue;
             };
             let light = &chunk.full.light;
-            let part = Light::from_sections(&light.sky, &light.block, sections.sky, sections.block);
+            let part = Light::from_sections(
+                light.sky.pages(),
+                light.block.pages(),
+                sections.sky,
+                sections.block,
+            );
             let packet = play::light_update(pos.0, pos.1, &part);
             self.send_to_viewers(pos, &packet, None);
         }

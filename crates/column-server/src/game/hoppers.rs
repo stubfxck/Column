@@ -5,14 +5,16 @@ use super::Game;
 use super::actions::chunk_of_block;
 use super::containers::{Storage, read_items, write_items};
 use super::furnaces::same;
+use super::holders::Holder;
 use crate::furnace::Cooker;
-use crate::hopper::{self, Bin, Kind, Rules, Yard};
+use crate::hopper::{self, Bin, Goods, Kind, Rules, Yard};
 use crate::items::{Items, Stack};
 use crate::placement::{self, DOWN, Pos, UP};
 use column_worldgen::features::level::flag;
 use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::nbt::Tag;
 use column_worldgen::service::{ChunkPos, ChunkService};
+use column_worldgen::fxhash::FxHashSet;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -74,6 +76,10 @@ impl Rules for World<'_, '_, '_, '_> {
     fn is_shulker_box(&self, item: i32) -> bool {
         self.items().name(item).ends_with("shulker_box")
     }
+
+    fn goods(&self) -> &Goods {
+        &self.game.shared.goods
+    }
 }
 
 impl Yard for World<'_, '_, '_, '_> {
@@ -82,6 +88,9 @@ impl Yard for World<'_, '_, '_, '_> {
             let furnace = self.game.furnace_state(pos)?;
             debug_assert_eq!(furnace.cooker, cooker);
             return Some(Bin::new(Kind::Furnace, furnace.items.to_vec()));
+        }
+        if let Some(holder) = Holder::of(self.game.kind_at(pos)) {
+            return self.game.holder_bin(holder, pos, self.service);
         }
         let storage = Storage::of(self.game.kind_at(pos))?;
         match storage {
@@ -103,6 +112,10 @@ impl Yard for World<'_, '_, '_, '_> {
     fn store(&mut self, pos: Pos, bin: Bin) {
         if bin.kind == Kind::Furnace {
             self.game.fill_furnace(pos, &bin.slots, self.service);
+            return;
+        }
+        if let Some(holder) = Holder::of(self.game.kind_at(pos)) {
+            self.game.store_holder(holder, pos, bin, self.service);
             return;
         }
         match Storage::of(self.game.kind_at(pos)) {
@@ -129,12 +142,15 @@ impl Yard for World<'_, '_, '_, '_> {
         let (low, high) = ([x, y + 11.0 / 16.0, z], [x + 1.0, y + 2.0, z + 1.0]);
         let inside =
             |(min, max): ([f64; 3], [f64; 3])| (0..3).all(|a| min[a] < high[a] && max[a] > low[a]);
-        let near: Vec<i32> = self
-            .game
-            .drops
-            .iter()
-            .filter(|(_, drop)| inside(drop.bounds()))
-            .map(|(&id, _)| id)
+        // предмет лежит не дальше своего размера от чаши
+        let around = self.game.drops.around(
+            [low[0] - 1.0, low[1] - 1.0, low[2] - 1.0],
+            [high[0] + 1.0, high[1], high[2] + 1.0],
+        );
+        let drops = &self.game.drops;
+        let near: Vec<i32> = around
+            .into_iter()
+            .filter(|id| drops.get(id).is_some_and(|d| inside(d.bounds())))
             .collect();
         for id in near {
             let Some(stack) = self.game.drops.get(&id).map(|d| d.stack().clone()) else {
@@ -328,8 +344,10 @@ impl Game<'_> {
         let first = info.first_state;
         let states = first..first + info.state_count as u16;
         let min_y = self.dimension.vert.min_y;
-        for (cell, state) in cached.full.chunk.blocks.iter().enumerate() {
-            if states.contains(state) {
+        // воронки ищутся только среди блок-сущностей: чанки приходят сотнями за тик
+        let data = &cached.full.chunk;
+        for cell in data.entity_cells() {
+            if states.contains(&data.blocks[cell]) {
                 let x = chunk.0 * 16 + (cell & 15) as i32;
                 let z = chunk.1 * 16 + ((cell >> 4) & 15) as i32;
                 self.hoppers.add((x, min_y + (cell >> 8) as i32, z));
@@ -338,7 +356,7 @@ impl Game<'_> {
     }
 
     /// Воронки выгруженных чанков забываются.
-    pub(super) fn forget_hoppers(&mut self, chunks: &[ChunkPos]) {
+    pub(super) fn forget_hoppers(&mut self, chunks: &FxHashSet<ChunkPos>) {
         let gone: Vec<Pos> = self
             .hoppers
             .order

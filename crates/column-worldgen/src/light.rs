@@ -14,8 +14,11 @@
 
 use std::sync::Arc;
 
+use crate::paged::Paged;
+
 use crate::blocks::StateId;
 use crate::features::level::BlockData;
+use crate::fxhash::FxHashMap;
 
 /// Таблицы света по состояниям блоков (из `derived/light_data.txt` и `derived/light_shapes.txt`).
 pub struct LightTables {
@@ -85,6 +88,15 @@ impl LightTables {
         })
     }
 
+    /// Свет читает только эти свойства: при равных замена одного состояния другим ничего не
+    /// меняет (`LightEngine.hasDifferentLightProperties`).
+    fn alike(&self, a: StateId, b: StateId) -> bool {
+        let (a, b) = (a as usize, b as usize);
+        self.damp[a] == self.damp[b]
+            && self.emit[a] == self.emit[b]
+            && self.shapes[a] == self.shapes[b]
+    }
+
     #[inline]
     fn opacity(&self, s: StateId) -> i32 {
         i32::from(self.damp[s as usize]).max(1)
@@ -146,9 +158,9 @@ const STEPS: [(i32, i32, i32); 6] = [
 #[derive(Clone)]
 pub struct ChunkLight {
     /// Небесный свет: `[секция * 4096 + y * 256 + z * 16 + x]`, секция 0 лежит под миром.
-    pub sky: Vec<u8>,
+    pub sky: Paged<u8>,
     /// Блочный свет в том же порядке.
-    pub block: Vec<u8>,
+    pub block: Paged<u8>,
 }
 
 impl ChunkLight {
@@ -175,32 +187,28 @@ pub struct Region {
 
 impl Region {
     /// `blocks[dz * 3 + dx]`: блоки чанков, порядок `y, z, x`.
-    pub fn gather(data: &BlockData, blocks: &[&[u16]], height: i32) -> Self {
+    pub fn gather(data: &BlockData, blocks: &[&Paged<StateId>], height: i32) -> Self {
         assert_eq!(blocks.len(), 9);
         let h = height as usize;
         let ry = h + 32;
         let idx = |x: usize, y: usize, z: usize| (y * W + z) * W + x;
         let mut state = vec![data.air; W * W * ry];
+        // Верхние секции чаще всего пусты: их не нужно ни переносить, ни просматривать в поисках
+        // излучателей и при спуске по колонкам.
+        let mut top = 0;
         for (c, chunk) in blocks.iter().enumerate() {
             let (cx, cz) = (c % 3, c / 3);
-            for y in 0..h {
-                for z in 0..16 {
-                    let src = (y << 8) | (z << 4);
-                    let dst = idx(cx * 16, y + 16, cz * 16 + z);
-                    state[dst..dst + 16].copy_from_slice(&chunk[src..src + 16]);
+            for section in 0..h / 16 {
+                if chunk.uniform(section) == Some(data.air) {
+                    continue;
                 }
-            }
-        }
-        // Верхние секции чаще всего пусты: до них не нужно ни искать излучатели, ни спускаться по колонкам.
-        let mut top = 0;
-        for chunk in blocks {
-            for section in (0..h / 16).rev() {
-                if chunk[section * 4096..(section + 1) * 4096]
-                    .iter()
-                    .any(|&s| s != data.air)
-                {
+                let page = chunk.page(section);
+                for (row, cells) in page.as_chunks::<16>().0.iter().enumerate() {
+                    let dst = idx(cx * 16, 16 + section * 16 + row / 16, cz * 16 + row % 16);
+                    state[dst..dst + 16].copy_from_slice(cells);
+                }
+                if page.iter().any(|&s| s != data.air) {
                     top = top.max(16 + (section + 1) * 16);
-                    break;
                 }
             }
         }
@@ -214,7 +222,12 @@ impl Region {
 }
 
 /// Считает свет центрального чанка по блокам области 3x3 (`blocks[dz * 3 + dx]`, порядок `y, z, x`).
-pub fn light_chunk(data: &BlockData, blocks: &[&[u16]], _min_y: i32, height: i32) -> ChunkLight {
+pub fn light_chunk(
+    data: &BlockData,
+    blocks: &[&Paged<StateId>],
+    _min_y: i32,
+    height: i32,
+) -> ChunkLight {
     light_region(data, &Region::gather(data, blocks, height))
 }
 
@@ -319,7 +332,10 @@ pub fn light_region(data: &BlockData, region: &Region) -> ChunkLight {
             }
         }
     }
-    ChunkLight { sky, block }
+    ChunkLight {
+        sky: Paged::from_slice(&sky),
+        block: Paged::from_slice(&block),
+    }
 }
 
 /// Волна света по корзинам уровней от 15 к 1: клетка закрепляется при первом (наибольшем) подходе.
@@ -369,7 +385,7 @@ fn propagate(
 
 /// Свет и блоки области 3x3 готовых чанков (`[dz * 3 + dx]`).
 pub struct Window<'a> {
-    pub blocks: [&'a [StateId]; 9],
+    pub blocks: [&'a Paged<StateId>; 9],
     pub light: [Arc<ChunkLight>; 9],
     /// Есть ли в измерении небесный свет.
     pub sky: bool,
@@ -404,6 +420,11 @@ pub struct Change {
 /// Как и в ванили, сначала гаснет все, что могло получать свет через измененные клетки, затем свет
 /// заново расходится от уцелевших соседей и источников.
 pub fn update(data: &BlockData, window: &mut Window, changes: &[Change]) -> [Sections; 9] {
+    let changes = seen_by_light(data.light(), window, changes);
+    if changes.is_empty() {
+        return [Sections::default(); 9];
+    }
+    let changes = &changes[..];
     let before = window.light.clone();
     let height = window.blocks[0].len() / 256;
     let has_sky = window.sky;
@@ -425,10 +446,10 @@ pub fn update(data: &BlockData, window: &mut Window, changes: &[Change]) -> [Sec
     let touched = relight.touched;
     std::array::from_fn(|c| {
         let (old, new) = (&before[c], &window.light[c]);
-        let differing = |mask: u64, old: &[u8], new: &[u8]| {
+        let differing = |mask: u64, old: &Paged<u8>, new: &Paged<u8>| {
             (0..64)
                 .filter(|s| mask >> s & 1 == 1)
-                .filter(|&s| old[s * 4096..(s + 1) * 4096] != new[s * 4096..(s + 1) * 4096])
+                .filter(|&s| !old.same_page(new, s))
                 .fold(0u64, |m, s| m | 1 << s)
         };
         Sections {
@@ -436,6 +457,23 @@ pub fn update(data: &BlockData, window: &mut Window, changes: &[Change]) -> [Sec
             block: differing(touched[c].block, &old.block, &new.block),
         }
     })
+}
+
+/// Изменения, которые видит свет: все правки клеток, где новое состояние отличается для света от
+/// исходного (`old` первой правки клетки). Листва, сменившая только расстояние, сюда не попадает.
+fn seen_by_light(tables: &LightTables, window: &Window, changes: &[Change]) -> Vec<Change> {
+    let mut cells: FxHashMap<usize, bool> = FxHashMap::default();
+    changes
+        .iter()
+        .filter(|c| {
+            let cell = index(c.x, c.y + 16, c.z);
+            *cells.entry(cell).or_insert_with(|| {
+                let (chunk, local) = locate(cell);
+                !tables.alike(c.old, window.blocks[chunk][local - 16 * 256])
+            })
+        })
+        .copied()
+        .collect()
 }
 
 const UNKNOWN: u16 = u16::MAX;
@@ -517,14 +555,26 @@ impl Relight<'_, '_> {
             })
     }
 
-    /// Нижняя клетка неба колонки; `old` подменяет состояния прежними.
-    fn scan_lowest(&self, x: usize, z: usize, old: &[Change]) -> u16 {
+    /// Нижняя клетка неба колонки; `old` подменяет состояния прежними (высота в окне -> состояние).
+    fn scan_lowest(&self, x: usize, z: usize, old: &[(usize, StateId)]) -> u16 {
+        let chunk = &self.window.blocks[(z / 16) * 3 + x / 16];
         let mut above = self.air;
-        for y in (0..16 + self.height).rev() {
+        let mut y = 16 + self.height;
+        while y > 0 {
+            // секция из воздуха без прежних блоков проходится за один шаг
+            if above == self.air
+                && y.is_multiple_of(16)
+                && y >= 32
+                && chunk.uniform(y / 16 - 2) == Some(self.air)
+                && !old.iter().any(|&(at, _)| (y - 16..y).contains(&at))
+            {
+                y -= 16;
+                continue;
+            }
+            y -= 1;
             let bottom = old
-                .iter()
-                .find(|c| c.x == x && c.z == z && c.y + 16 == y)
-                .map_or_else(|| self.state(index(x, y, z)), |c| c.old);
+                .binary_search_by_key(&y, |&(at, _)| at)
+                .map_or_else(|_| self.state(index(x, y, z)), |i| old[i].1);
             if self.tables.edge_occluded(above, bottom) {
                 return y as u16 + 1;
             }
@@ -563,15 +613,24 @@ impl Relight<'_, '_> {
         let changed: Vec<usize> = changes.iter().map(|c| index(c.x, c.y + 16, c.z)).collect();
         let mut dark = changed.clone();
         let mut lit = Vec::new();
-        for (i, c) in changes.iter().enumerate() {
-            if changes[..i].iter().any(|p| (p.x, p.z) == (c.x, c.z)) {
-                continue;
-            }
-            let was = usize::from(self.scan_lowest(c.x, c.z, changes));
-            let now = usize::from(self.lowest(c.x, c.z));
+        // Прежние состояния по колонкам: у клетки действует первая правка.
+        let mut columns: Vec<(usize, usize, usize, usize, StateId)> = changes
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.x, c.z, c.y + 16, i, c.old))
+            .collect();
+        columns.sort_unstable_by_key(|&(x, z, y, i, _)| (x, z, y, i));
+        columns.dedup_by_key(|&mut (x, z, y, ..)| (x, z, y));
+        let mut old = Vec::new();
+        for column in columns.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
+            let (x, z) = (column[0].0, column[0].1);
+            old.clear();
+            old.extend(column.iter().map(|&(.., y, _, state)| (y, state)));
+            let was = usize::from(self.scan_lowest(x, z, &old));
+            let now = usize::from(self.lowest(x, z));
             // Клетки, переставшие быть небом, гаснут; новые клетки неба загораются.
-            dark.extend((was..now).map(|y| index(c.x, y, c.z)));
-            lit.extend((now..was).map(|y| index(c.x, y, c.z)));
+            dark.extend((was..now).map(|y| index(x, y, z)));
+            lit.extend((now..was).map(|y| index(x, y, z)));
         }
         self.settle(&changed, &dark, &lit);
     }

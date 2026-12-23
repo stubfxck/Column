@@ -63,7 +63,7 @@ use update::{
     CLIENTS, IMMEDIATE, KNOWN_SHAPE, NEIGHBORS, announce, notify, notify_attached, set_flags,
     survives, write,
 };
-pub(crate) use update::{chest_partner, replace};
+pub(crate) use update::{chest_partner, replace, replace_quietly};
 
 /// Событие блока дождалось очереди. Ложь, если на месте уже другой блок или он ничего не сделал;
 /// истину клиенты должны получить пакетом.
@@ -97,6 +97,18 @@ pub(crate) fn step_moving(
 }
 
 /// Содержимое контейнера в `pos` изменилось.
+/// Сигнал блока изменился без смены состояния: соседи узнают об этом
+/// (`Level.updateNeighborsAt`).
+pub(crate) fn signal_changed(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    random: &mut impl Random,
+) {
+    let state = view.get(pos.0, pos.1, pos.2);
+    update::notify(data, view, pos, state, random);
+}
+
 pub(crate) fn contents_changed(
     data: &BlockData,
     view: &mut impl BlockView,

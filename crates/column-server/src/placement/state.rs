@@ -8,7 +8,10 @@ use column_worldgen::features::survival::{DIRECTIONS, face_name};
 use column_worldgen::features::tree::shape::{self as tree_shape, new_shape};
 use column_worldgen::random::Random;
 
+use super::redstone;
+use super::signal;
 use super::update::{self, family, growth, survives, touches_water, tuned};
+use super::wire;
 use super::{
     Context, DOWN, EAST, HORIZONTAL, NORTH, Pos, SOUTH, UP, WEST, at, bool_text, carry, clockwise,
     counter_clockwise, facing, flagged, get, kind, multiface_holds, offset, opposite, replaceable,
@@ -573,10 +576,10 @@ pub(super) fn state_for(
             };
             state = set(data, state, "shape", shape);
         }
-        "redstone_wire" => {
-            for d in [NORTH, EAST, SOUTH, WEST] {
-                state = set(data, state, face_name(d), "side");
-            }
+        "redstone_wire" => state = wire::placement_state(data, view, state, pos),
+        "redstone_lamp" => {
+            let lit = signal::has_neighbor_signal(data, view, pos);
+            state = set(data, state, "lit", bool_text(lit));
         }
         "tripwire" => {
             for d in [NORTH, EAST, SOUTH, WEST] {
@@ -679,8 +682,45 @@ pub(super) fn state_for(
             };
             let orientation = format!("{}_{}", face_name(front), face_name(top));
             state = set(data, state, "orientation", &orientation);
+            let powered = signal::has_neighbor_signal(data, view, pos);
+            state = set(data, state, "triggered", bool_text(powered));
         }
         _ => {}
+    }
+    if matches!(
+        kind,
+        "skull"
+            | "wall_skull"
+            | "player_head"
+            | "player_wall_head"
+            | "wither_skull"
+            | "wither_wall_skull"
+            | "piglinwallskull"
+            | "shelf"
+    ) {
+        let powered = signal::has_neighbor_signal(data, view, pos);
+        state = set(data, state, "powered", bool_text(powered));
+    }
+    if kind == "repeater" {
+        let locked = redstone::repeater_locked(data, view, pos, state);
+        state = set(data, state, "locked", bool_text(locked));
+    }
+    if matches!(
+        kind,
+        "trapdoor"
+            | "weathering_copper_trapdoor"
+            | "door"
+            | "weathering_copper_door"
+            | "fence_gate"
+    ) {
+        // запитанные дверь, люк и калитка ставятся открытыми
+        let other = matches!(kind, "door" | "weathering_copper_door").then(|| offset(pos, UP));
+        if signal::has_neighbor_signal(data, view, pos)
+            || other.is_some_and(|p| signal::has_neighbor_signal(data, view, p))
+        {
+            state = set(data, state, "open", "true");
+            state = set(data, state, "powered", "true");
+        }
     }
     Some(state)
 }

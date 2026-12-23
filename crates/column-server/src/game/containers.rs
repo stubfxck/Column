@@ -520,9 +520,12 @@ impl Game<'_> {
         service: &ChunkService,
     ) {
         let table = &self.shared.item_table;
+        let data = &self.shared.world.blocks;
+        let random = &mut self.random;
         let result = service.edit(chunk_of_block(blocks[0]), |view| {
             for (&pos, part) in blocks.iter().zip(items.chunks(storage.size())) {
                 write_items(table, view, pos, part);
+                placement::contents_changed(data, view, pos, random);
             }
         });
         if let Some(((), edited)) = result {
@@ -542,6 +545,7 @@ impl Game<'_> {
             return;
         }
         let fresh = self.random.next_long();
+        let random = &mut self.random;
         let result = service.edit(chunk_of_block(pos), |view| {
             let Some((table, seed)) = view.take_loot(pos) else {
                 return;
@@ -555,6 +559,7 @@ impl Game<'_> {
                 .loot
                 .fill(items, &table, seed, Some(&biome), &mut slots);
             write_items(items, view, pos, &slots);
+            placement::contents_changed(&shared.world.blocks, view, pos, random);
         });
         if let Some(((), edited)) = result {
             self.publish(edited);

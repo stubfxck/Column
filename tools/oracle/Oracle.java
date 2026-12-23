@@ -609,6 +609,16 @@ public class Oracle {
          GrowOracle.run(clicks.resolveSibling("grow_trees.txt"), trees);
          return;
       }
+      if ("redstone".equals(System.getenv("ORACLE_ONLY"))) {
+         Path golden = dir.resolve("../../../column-server/tests/golden/redstone.txt").normalize();
+         Path out = System.getenv("OUT") == null ? golden : Path.of(System.getenv("OUT"));
+         try {
+            RedstoneOracle.run(out, Integer.parseInt(System.getenv().getOrDefault("CASES", "600")));
+         } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+         }
+         return;
+      }
       if ("portal".equals(System.getenv("ORACLE_ONLY"))) {
          Path golden = dir.resolve("../../../column-server/tests/golden/portal.txt").normalize();
          Path out = System.getenv("OUT") == null ? golden : Path.of(System.getenv("OUT"));

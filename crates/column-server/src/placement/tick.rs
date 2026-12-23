@@ -12,6 +12,7 @@ use super::falling;
 use super::fire;
 use super::fluid::fluid_tick;
 use super::random_tick::{change_eyeblossom, fill_cauldron};
+use super::redstone;
 use super::state::creaking_state;
 use super::state::leaf_distance;
 use super::update::{
@@ -163,7 +164,7 @@ fn run(
             let off = set(data, state, "powered", "false");
             replace(data, view, pos, off, random);
             let behind = offset(pos, opposite(facing(data, state)));
-            notify(data, view, behind, random);
+            notify(data, view, behind, state, random);
         }
         "dried_ghast" => {
             let hydration: u8 = get(data, state, "hydration")
@@ -202,13 +203,19 @@ fn run(
             if !powered {
                 schedule(data, view, new, pos, 2);
             }
-            notify_behind(data, view, pos, facing(data, state), random);
+            notify_behind(data, view, pos, facing(data, state), new, random);
         }
         "farmland" => {
             if !survives(data, view, state, pos) {
                 replace(data, view, pos, dirt(data), random);
             }
         }
+        "composter" => {
+            if get(data, state, "level") == Some("7") {
+                replace(data, view, pos, set(data, state, "level", "8"), random);
+            }
+        }
+        _ if redstone::tick(data, view, pos, state, random) => {}
         _ if data.is_leaves(state) => {
             let mut distance = 7;
             for d in DIRECTIONS {

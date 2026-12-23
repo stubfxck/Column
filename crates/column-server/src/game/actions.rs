@@ -595,6 +595,7 @@ impl Game<'_> {
                 batch
                     .iter()
                     .filter_map(|&(pos, block)| {
+                        view.ran_tick(pos, block);
                         placement::tick(data, view, pos, block, random).map(|done| (pos, done))
                     })
                     .collect::<Vec<_>>()

@@ -3,6 +3,8 @@
 //! `BucketItem.use` (`ORACLE_ONLY=clicks`): та же случайная окрестность и то же действие дают те же
 //! изменения блоков и те же поставленные тики. Рост деревьев сверяется с `SaplingBlock.advanceTree`.
 
+mod circuits;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 

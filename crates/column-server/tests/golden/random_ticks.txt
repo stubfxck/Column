@@ -16,7 +16,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 14 0 66 2 21862 94000296 | | |
 15 1 63 0 20514 15 | 1 62 0 9 1 63 0 20943 1 64 0 0 | |
 16 0 63 -2 16521 16 | 0 62 -2 118 -1 63 -2 0 1 63 -2 0 0 63 -1 0 -1 64 -2 0 0 64 -2 0 0 64 -1 0 | 0 63 -2 6931 | 0 62 -2 minecraft:sand 2
-17 2 66 0 15661 17 | | 1 66 0 0 2 66 0 32363 |
+17 2 66 0 15661 17 | | 1 66 0 0 2 66 0 32363 2 66 1 28543 |
 18 1 65 2 11657 18 | | 0 65 2 0 1 65 2 32364 |
 19 -1 66 -1 16744 19 | | |
 20 0 63 0 5929 20 | | |
@@ -26,7 +26,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 24 -1 64 1 22700 24 | | |
 25 -2 62 -1 15707 15000070 | | |
 26 0 66 2 11772 26 | 0 65 2 5322 1 65 2 10 -1 65 3 10 1 65 3 5325 | 0 66 2 8348 | 1 66 2 minecraft:chorus_plant 1
-27 0 64 2 14310 27 | 0 63 2 23424 0 64 1 0 -1 64 2 23432 1 64 2 23419 0 64 3 23432 0 65 2 23424 | -1 62 1 0 -1 63 1 0 0 63 1 0 -1 64 1 0 0 64 1 23441 -2 64 2 0 -1 64 2 86 | -1 63 2 minecraft:cherry_leaves 1 1 63 1 minecraft:chorus_plant 1 -1 64 2 ~minecraft:water 5 -1 63 2 ~minecraft:water 5 -2 63 1 ~minecraft:water 5 0 64 0 ~minecraft:water 5 0 63 2 ~minecraft:water 5
+27 0 64 2 14310 27 | 0 63 2 23424 0 64 1 0 -1 64 2 23432 1 64 2 23419 0 64 3 23432 0 65 2 23424 | -1 62 1 0 -1 63 1 0 0 63 1 0 -1 64 1 0 0 64 1 23441 -2 64 2 0 -1 64 2 86 -1 65 2 29079 | -1 63 2 minecraft:cherry_leaves 1 1 63 1 minecraft:chorus_plant 1 -1 64 2 ~minecraft:water 5 0 65 2 ~minecraft:water 5 -1 63 2 ~minecraft:water 5 -2 63 1 ~minecraft:water 5 0 64 0 ~minecraft:water 5 0 63 2 ~minecraft:water 5
 28 1 65 0 21618 28 | 1 64 0 118 1 65 0 6937 2 65 0 0 1 65 1 0 1 66 1 0 | 1 65 0 6938 | 1 64 0 minecraft:sand 2
 29 0 63 2 10131 29 | -1 62 1 5320 0 62 2 5321 -1 62 3 10 0 63 1 0 1 63 2 0 | |
 30 0 63 -2 9494 15000075 | 1 62 0 0 2 62 0 0 0 62 1 0 0 63 1 0 2 63 2 0 1 64 0 0 -2 64 2 0 -1 65 -2 0 2 65 -1 0 -1 65 2 0 2 66 -1 0 -1 66 0 0 | |
@@ -63,7 +63,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 61 0 63 -1 5134 61 | 0 62 -1 6998 | 0 63 -1 9449 1 63 -1 0 | 0 63 0 ~minecraft:water 5
 62 2 64 2 20323 62 | | |
 63 -1 63 2 2336 63 | -1 62 2 9477 -1 63 2 14709 -1 64 1 0 | -1 63 2 14671 -1 64 2 14709 |
-64 -1 64 -2 9217 64 | | -1 64 -2 32364 | -1 63 -2 ~minecraft:water 5
+64 -1 64 -2 9217 64 | | -2 64 -2 29119 -1 64 -2 32364 | -1 63 -2 ~minecraft:water 5
 65 -1 63 -2 19840 65 | | |
 66 1 66 -2 17839 8000090 | | 1 65 -2 8368 | 1 65 -1 minecraft:bamboo 1
 67 1 64 -1 12283 26000145 | 1 63 -1 9 1 65 -1 0 | 1 64 -1 30 | 2 64 -1 ~minecraft:water 5 1 64 -2 ~minecraft:water 5
@@ -128,7 +128,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 126 2 62 0 17714 126 | | |
 127 -2 62 2 11425 127 | | |
 128 2 63 -1 16357 128 | 2 63 -1 6883 | 2 63 -1 6884 |
-129 -1 63 1 2600 7000150 | -1 62 1 9 | -2 63 1 0 -1 63 1 30 0 63 1 0 | -2 63 0 minecraft:sand 2 0 63 0 minecraft:chorus_flower 1 0 63 2 minecraft:bamboo 1 1 63 1 ~minecraft:water 5
+129 -1 63 1 2600 7000150 | -1 62 1 9 | -2 63 1 0 -1 63 1 30 0 63 1 0 1 63 1 29126 1 63 2 0 | -2 63 0 minecraft:sand 2 0 63 2 minecraft:bamboo 1 0 63 0 minecraft:chorus_flower 1 1 63 1 ~minecraft:water 5 2 63 2 ~minecraft:water 5 1 62 1 ~minecraft:water 5
 130 1 64 0 3619 130 | | |
 131 0 66 -2 2109 131 | -1 65 -2 10 0 65 -2 5321 1 65 -2 10 -1 66 -2 0 0 66 -1 0 | 0 66 -2 8348 |
 132 0 65 1 23234 132 | 0 64 1 5319 1 64 1 10 0 64 2 10 -1 65 1 0 0 65 1 14812 1 65 1 0 0 66 1 0 | |
@@ -166,7 +166,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 164 0 63 2 16136 164 | | 0 62 1 0 0 63 1 0 -1 63 2 0 0 63 2 32363 | -2 63 2 ~minecraft:water 5 -1 62 1 ~minecraft:water 5
 165 1 64 -2 1209 165 | 0 63 -2 5324 1 63 -2 5325 2 63 -2 5320 2 63 -1 10 | |
 166 1 65 1 3800 166 | | |
-167 1 62 1 9991 167 | | 1 62 1 32364 1 62 2 0 2 62 2 0 | 2 63 2 ~minecraft:water 5
+167 1 62 1 9991 167 | | 1 62 1 32364 1 62 2 0 2 62 2 0 2 63 2 29134 | 2 64 2 minecraft:chorus_plant 1 2 63 2 ~minecraft:water 5 2 63 1 ~minecraft:water 5
 168 2 62 -2 20027 168 | 2 59 -2 9477 2 60 -2 14705 2 61 -2 14705 1 63 -2 0 2 63 -2 0 2 63 -1 0 2 64 -2 0 | 2 60 -2 14703 2 61 -2 14671 2 62 -2 14657 3 62 -2 14709 | 1 62 -2 ~minecraft:water 5
 169 -1 62 0 2096 9000196 | -2 62 1 0 -1 63 -1 0 -1 63 0 0 0 63 1 0 1 65 0 0 1 65 2 0 -2 66 -1 0 | |
 170 2 66 -2 3862 170 | | 1 65 -1 0 2 66 -2 6955 1 66 -1 0 2 66 -1 0 1 66 0 0 1 66 1 0 | 2 66 -2 minecraft:sugar_cane 1
@@ -289,7 +289,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 289 1 66 -2 497 289 | 1 65 -3 10 2 65 -3 10 1 65 -2 5321 1 65 -1 5320 | 1 66 -2 10663 1 66 -1 27909 1 66 0 0 1 66 1 0 | 1 65 0 minecraft:sand 2 1 65 -1 minecraft:farmland 1
 290 0 64 -2 14814 290 | 0 63 -2 6997 0 65 -2 0 | |
 291 -1 62 2 2718 291 | -2 61 3 1 -2 63 3 1 | |
-292 1 63 -1 13619 292 | 1 63 -1 6881 | 0 63 -2 0 1 63 -2 0 1 63 -1 6882 0 64 -2 0 1 64 -2 0 |
+292 1 63 -1 13619 292 | 1 63 -1 6881 | 0 63 -2 0 1 63 -2 0 1 63 -1 6882 0 64 -2 0 1 64 -2 0 1 64 -1 29111 1 64 0 0 |
 293 0 62 1 21111 1000296 | 0 61 1 9 0 63 1 0 | |
 294 -1 65 2 6009 1000297 | -1 64 2 9 | |
 295 -1 64 -1 10114 295 | -1 63 -1 9 -1 65 -1 0 | |
@@ -416,7 +416,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 416 -1 66 2 16787 9000443 | 1 62 2 0 -1 63 1 0 -1 64 0 0 -1 65 -2 0 1 65 2 0 -1 66 0 0 | -1 66 2 29170 |
 417 -2 66 -1 995 417 | | |
 418 2 65 0 12440 418 | | |
-419 -2 64 -2 19061 419 | -2 64 -2 6881 | -2 63 -2 0 -2 64 -2 6882 -1 64 -2 86 | -1 64 -2 ~minecraft:water 5 0 64 -2 ~minecraft:water 5
+419 -2 64 -2 19061 419 | -2 64 -2 6881 | -2 63 -2 0 -2 64 -2 6882 -1 64 -2 86 -1 65 -2 29547 | -1 64 -2 ~minecraft:water 5 0 64 -2 ~minecraft:water 5
 420 0 66 -1 20117 420 | | |
 421 2 62 -2 4218 421 | 1 59 -3 10 2 60 -3 10 1 60 -1 10 2 61 -1 10 3 62 -3 10 1 62 -2 10 1 62 -1 10 1 63 -2 0 2 63 -2 0 1 63 -1 0 | |
 422 0 66 2 3315 422 | 0 62 2 15284 0 63 2 15280 0 64 2 15282 0 65 2 15282 0 66 2 15285 | |
@@ -491,13 +491,13 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 491 1 62 2 15568 491 | 1 62 2 502 | 1 62 1 0 1 62 2 86 | 1 62 2 ~minecraft:water 5
 492 0 62 -2 13164 10000522 | 0 61 -2 6998 | 0 62 -2 9450 1 62 -2 0 2 62 -2 0 1 63 -2 0 | -1 62 -2 ~minecraft:water 5 1 64 -2 ~minecraft:water 5
 493 -2 63 -2 20810 493 | | -2 62 -2 0 -2 63 -2 6961 | -2 63 -2 minecraft:sugar_cane 1 -1 63 -2 ~minecraft:water 5 -2 62 -1 ~minecraft:water 5
-494 -2 63 -2 21168 494 | -2 63 -2 279 | -2 63 -2 0 |
+494 -2 63 -2 21168 494 | -2 63 -2 279 | -2 63 -2 0 -1 63 -2 28535 | -1 64 -2 minecraft:mangrove_leaves 1 0 63 -2 ~minecraft:water 5 -1 64 -2 ~minecraft:water 5
 495 2 62 2 19985 495 | 2 61 2 118 3 61 2 86 2 63 2 0 | 2 62 2 6959 | 2 61 2 minecraft:sand 2
 496 0 64 1 11212 496 | | |
 497 1 62 -2 10722 497 | 2 61 -3 5321 1 61 -2 5320 2 61 -2 10 1 61 -1 5324 0 62 -2 0 1 63 -2 0 | |
 498 -1 64 2 21048 498 | | |
 499 2 63 2 6601 15000544 | | |
-500 0 63 0 4661 500 | | 2 63 -1 0 -1 63 0 0 0 63 0 32364 1 63 0 0 2 63 0 0 0 63 1 0 2 63 1 0 2 63 2 0 | -2 63 0 minecraft:oak_leaves 1 1 63 1 minecraft:mangrove_leaves 1 0 63 -1 minecraft:chorus_flower 1 -2 63 0 ~minecraft:water 5 -1 63 1 ~minecraft:water 5 1 63 1 ~minecraft:water 5 0 63 2 ~minecraft:water 5 0 62 1 ~minecraft:water 5 0 62 0 ~minecraft:water 5
+500 0 63 0 4661 500 | | 0 62 0 29118 2 63 -1 0 -1 63 0 0 0 63 0 32364 1 63 0 0 2 63 0 0 0 63 1 0 2 63 1 0 2 63 2 0 | -2 63 0 minecraft:oak_leaves 1 1 63 1 minecraft:mangrove_leaves 1 0 63 -1 minecraft:chorus_flower 1 0 62 0 ~minecraft:water 5 0 62 1 ~minecraft:water 5 -2 63 0 ~minecraft:water 5 -1 63 1 ~minecraft:water 5 1 63 1 ~minecraft:water 5 0 63 2 ~minecraft:water 5
 501 -1 65 1 23959 501 | | |
 502 0 65 0 11222 502 | | 0 65 -1 0 0 65 0 6997 | -1 65 0 minecraft:chorus_flower 1 1 65 -1 minecraft:bamboo 1
 503 -2 66 1 22790 503 | | -2 66 1 6882 | -2 66 2 minecraft:chorus_plant 1
@@ -637,7 +637,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 638 0 62 -1 13375 638 | 2 62 0 0 2 63 -2 0 -2 63 -1 0 0 63 1 0 -2 63 2 0 -1 63 2 0 1 64 1 0 -1 66 -2 0 -1 66 -1 0 -1 66 0 0 -2 66 1 0 -2 66 2 0 | |
 639 1 63 -2 22540 639 | 2 62 -3 10 1 62 -2 5321 2 62 -1 5319 0 63 -2 0 1 63 -1 0 | |
 640 1 63 0 8081 640 | | |
-641 0 65 -2 2424 641 | 0 65 -2 279 | 0 65 -2 0 1 65 -2 0 |
+641 0 65 -2 2424 641 | 0 65 -2 279 | -1 65 -2 29135 0 65 -2 0 1 65 -2 0 | -1 64 -2 minecraft:mangrove_leaves 1 -1 64 -2 ~minecraft:water 5
 642 1 63 -2 10208 642 | 1 59 -2 9462 1 62 -2 30236 1 63 -2 30240 1 64 -2 24687 1 65 -2 30415 | |
 643 2 63 -2 11381 643 | | 2 62 -2 86 2 63 -2 0 | 2 63 -1 minecraft:sand 2 1 63 -2 ~minecraft:water 5 2 62 -2 ~minecraft:water 5 2 62 -1 ~minecraft:water 5
 644 0 62 -2 1032 644 | 0 61 -2 9 0 62 -2 15287 0 63 -2 0 | 0 63 -2 15287 | 0 63 -1 ~minecraft:water 5
@@ -669,7 +669,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 670 1 65 1 19177 670 | 1 64 0 10 2 64 0 10 0 64 1 5322 1 64 1 5322 0 65 1 0 1 65 2 0 1 66 1 0 | |
 671 -2 62 2 6690 671 | -3 61 1 5323 -2 61 1 10 -2 61 2 5319 -2 61 3 5322 | |
 672 -1 65 1 20372 672 | -1 61 1 1 -1 62 1 0 -1 63 1 8319 -1 64 1 30236 -1 65 1 30240 -1 66 1 24687 -1 67 1 102 | |
-673 1 65 2 7105 673 | 1 65 2 278 | 1 65 1 0 2 65 1 0 1 65 2 86 | 1 65 2 ~minecraft:water 5
+673 1 65 2 7105 673 | 1 65 2 278 | 1 62 1 0 0 62 2 0 1 62 2 0 2 62 2 0 0 63 2 0 1 63 2 0 1 64 2 29547 1 65 1 0 2 65 1 0 1 65 2 86 | 2 62 1 minecraft:cactus 1 1 65 2 ~minecraft:water 5 2 63 2 ~minecraft:flowing_lava 30
 674 -2 64 0 10396 674 | -1 63 -1 5325 -3 63 0 5319 -2 63 0 5321 -3 63 1 10 -2 64 -1 0 | |
 675 1 62 -1 808 675 | | |
 676 0 66 2 16718 676 | | |
@@ -837,7 +837,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 838 0 62 2 9018 838 | | |
 839 2 63 2 1088 839 | 2 62 2 5321 2 62 3 5322 3 62 3 5324 1 63 2 0 | |
 840 0 64 1 17892 840 | | |
-841 -2 62 -1 7985 841 | -2 62 -1 503 | -2 62 -1 0 | -2 63 -1 minecraft:oak_leaves 1
+841 -2 62 -1 7985 841 | -2 62 -1 503 | -2 62 -1 0 -2 62 0 29545 -1 62 0 0 -1 62 1 0 -1 63 -2 0 -1 63 -1 29545 -1 63 0 0 -1 64 -2 30235 | -2 63 -1 minecraft:oak_leaves 1 -1 64 -2 ~minecraft:water 5
 842 2 64 -2 11057 842 | 2 63 -2 6997 2 65 -2 0 | |
 843 -1 64 1 1543 1000846 | | |
 844 1 66 2 7218 844 | | |
@@ -850,7 +850,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 851 1 63 0 4390 57001022 | 2 62 -1 8919 -1 62 1 8919 1 62 1 8919 1 63 -2 0 2 63 -2 0 2 63 -1 0 -1 63 1 0 1 63 1 0 -1 63 2 0 | |
 852 1 66 2 12099 852 | | |
 853 -2 66 1 20096 853 | -2 66 1 418 | -2 66 1 86 | -2 66 1 ~minecraft:water 5
-854 0 63 -1 15478 854 | 0 63 -2 32362 0 64 -2 32362 1 64 1 32362 2 64 1 32362 | 0 63 -2 0 1 63 -2 0 -1 63 -1 0 0 63 -1 0 0 64 -2 0 -1 64 -1 0 -1 64 0 0 -1 65 -2 0 0 65 -2 0 0 65 -1 0 | -1 63 0 minecraft:oak_leaves 1 1 64 1 minecraft:closed_eyeblossom 20 2 64 1 minecraft:closed_eyeblossom 16
+854 0 63 -1 15478 854 | 0 63 -2 32362 0 64 -2 32362 1 64 1 32362 2 64 1 32362 | 0 62 -1 29547 0 63 -2 0 1 63 -2 0 -1 63 -1 0 0 63 -1 0 0 64 -2 0 -1 64 -1 0 -1 64 0 0 -1 65 -2 0 0 65 -2 0 0 65 -1 0 | -1 63 0 minecraft:oak_leaves 1 1 64 1 minecraft:closed_eyeblossom 20 2 64 1 minecraft:closed_eyeblossom 16
 855 -2 63 1 1717 855 | | | -2 63 1 minecraft:dried_ghast 5000
 856 -1 66 1 9650 856 | 1 62 -1 0 -2 63 -2 0 0 63 -1 0 0 64 1 0 2 65 0 0 1 65 1 0 -2 66 -2 0 | |
 857 -2 66 2 5405 857 | | | -2 66 2 minecraft:dried_ghast 5000
@@ -906,7 +906,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 907 0 64 2 14778 907 | -1 63 1 5324 0 63 2 5321 1 63 2 10 1 63 3 5324 1 64 2 0 | |
 908 -1 63 -1 8178 908 | -1 64 -1 86 | |
 909 1 63 2 14766 3000918 | 0 62 1 0 -2 63 -2 0 1 64 1 0 -1 66 -2 0 1 66 2 0 | 1 63 1 0 0 63 2 0 1 63 2 29150 | 1 63 2 ~minecraft:water 5
-910 0 62 -1 467 910 | | 0 62 -2 8019 0 62 -1 5326 0 62 0 0 0 63 -2 0 | 0 62 -2 ~minecraft:water 5 -1 63 -2 ~minecraft:flowing_lava 30 1 63 -2 ~minecraft:water 5 0 63 -1 ~minecraft:water 5
+910 0 62 -1 467 910 | | 0 62 -2 8019 0 62 -1 5326 0 62 0 0 0 63 -2 0 0 63 -1 29078 | 1 63 -1 minecraft:sugar_cane 1 0 62 -1 minecraft:farmland 1 0 62 -2 ~minecraft:water 5 -1 63 -2 ~minecraft:flowing_lava 30 0 63 -1 ~minecraft:water 5 1 63 -2 ~minecraft:water 5
 911 -1 66 -2 2653 911 | | |
 912 0 65 2 13163 912 | | 0 64 2 0 0 65 2 6884 | 1 65 2 minecraft:oak_leaves 1 1 64 2 minecraft:sand 2 0 63 2 minecraft:bamboo 1 1 65 2 ~minecraft:water 5
 913 0 63 -1 18912 913 | 0 63 -1 9448 | |
@@ -924,7 +924,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 925 -2 64 1 10148 21000988 | -2 63 1 9 -2 65 1 0 | -2 64 1 56 |
 926 0 65 1 7353 926 | | |
 927 -1 65 2 2505 927 | -1 61 2 9477 -1 62 2 14705 -1 63 2 14705 -1 64 2 14705 -1 65 2 14710 -2 66 2 0 -1 66 2 0 0 66 2 0 | -1 62 2 14703 0 62 2 0 -1 63 2 14671 -1 64 2 14671 -1 65 2 14711 | -2 63 2 minecraft:oak_leaves 1 -2 63 2 ~minecraft:water 5 -2 62 2 ~minecraft:water 5
-928 1 65 -2 7325 928 | | 1 64 -2 0 1 65 -2 86 | 1 65 -2 ~minecraft:water 5 0 65 -2 ~minecraft:water 5 1 63 -2 ~minecraft:water 5
+928 1 65 -2 7325 928 | | 1 64 -2 0 1 65 -2 86 2 65 -2 29547 | 2 65 -1 minecraft:cactus 1 1 65 -2 ~minecraft:water 5 0 65 -2 ~minecraft:water 5 1 63 -2 ~minecraft:water 5
 929 -1 63 -2 8850 929 | | |
 930 1 62 0 7847 930 | 1 61 0 118 1 62 -1 0 0 62 0 0 1 62 0 6937 2 62 0 0 1 62 1 0 1 63 -1 0 0 63 0 0 1 63 0 0 2 63 0 0 1 63 1 0 | 1 62 0 6938 | 1 61 0 minecraft:sand 2
 931 0 63 0 4966 931 | 1 62 0 0 -2 62 1 0 0 62 2 0 0 63 -1 0 -1 65 2 0 0 66 -2 0 1 66 -1 0 | |
@@ -1006,7 +1006,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 1010 -1 65 -1 15505 1010 | | |
 1011 2 66 2 16975 3001020 | 0 62 0 0 -1 63 -2 0 -1 63 -1 0 1 63 0 0 -1 63 1 0 0 64 -2 0 1 64 1 0 | |
 1012 0 63 0 19378 1012 | 1 62 -1 5325 0 62 0 5326 0 62 1 5319 1 62 1 10 1 63 0 0 0 63 1 0 | |
-1013 2 65 1 1167 1013 | | 2 64 1 0 2 64 2 0 2 65 1 32364 | 2 65 2 minecraft:cactus 1 2 64 0 minecraft:chorus_plant 1 1 64 2 ~minecraft:water 5
+1013 2 65 1 1167 1013 | | 2 64 1 0 1 64 2 29126 2 64 2 0 2 65 1 32364 | 2 65 2 minecraft:cactus 1 2 64 0 minecraft:chorus_plant 1 1 64 2 ~minecraft:water 5
 1014 -1 64 -1 11562 1014 | | |
 1015 2 63 -1 13229 1015 | 2 62 -1 0 2 64 -1 1 | |
 1016 -1 63 2 21964 1016 | 0 60 3 10 -1 61 1 10 -1 61 2 10 -1 62 1 6925 0 62 1 10 -1 63 1 10 0 63 1 6922 -2 63 3 10 -1 64 1 6926 0 64 1 0 | |
@@ -1035,7 +1035,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 1039 2 62 2 8561 1039 | | 2 62 2 6997 |
 1040 -2 66 -1 10648 1040 | | |
 1041 0 65 0 19205 20001101 | 0 64 0 9 | 0 65 0 61 |
-1042 1 63 -2 16407 1042 | | 1 63 -2 32363 |
+1042 1 63 -2 16407 1042 | | 2 62 -2 0 2 62 -1 0 1 63 -2 32363 2 63 -2 29135 | 2 63 -1 ~minecraft:water 5
 1043 -1 62 -1 23513 1043 | -1 62 -1 278 | -2 62 -1 14 -1 62 -1 86 | -1 62 -1 ~minecraft:water 5 -2 62 -2 ~minecraft:water 5 -1 63 -1 ~minecraft:water 5
 1044 -1 65 -1 14436 1044 | 0 64 -2 10 -2 64 -1 10 -1 64 -1 5326 -1 65 -2 0 | |
 1045 2 64 0 11675 1045 | | 2 63 0 0 2 64 0 86 | 2 64 0 ~minecraft:water 5
@@ -1170,8 +1170,8 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 1174 0 63 -1 14625 1174 | | |
 1175 2 62 0 18928 1175 | | |
 1176 1 62 -2 1739 1176 | 1 61 -3 10 1 61 -2 5321 2 61 -2 5324 1 62 -2 14802 2 62 -2 0 1 62 -1 0 | |
-1177 -1 64 0 22758 1177 | -3 64 -2 32362 -2 64 1 32362 -2 64 2 32362 -3 65 0 32362 | -2 63 1 0 -1 64 0 0 -2 64 1 0 -1 64 1 0 -2 64 2 0 | -2 63 2 minecraft:chorus_flower 1 -3 64 -2 minecraft:closed_eyeblossom 22 2 63 -1 minecraft:closed_eyeblossom 30 -3 65 0 minecraft:closed_eyeblossom 16
-1178 -1 64 -1 21610 1178 | | -1 64 -1 32363 | -1 65 -1 minecraft:chorus_flower 1
+1177 -1 64 0 22758 1177 | -3 64 -2 32362 -2 64 1 32362 -2 64 2 32362 -3 65 0 32362 | -2 63 1 0 -1 64 0 0 -2 64 1 0 -1 64 1 0 -2 64 2 0 -1 65 1 29547 | -2 63 2 minecraft:chorus_flower 1 -3 64 -2 minecraft:closed_eyeblossom 22 2 63 -1 minecraft:closed_eyeblossom 30 -3 65 0 minecraft:closed_eyeblossom 16
+1178 -1 64 -1 21610 1178 | | -1 63 -1 29547 -1 64 -1 32363 | 0 63 -1 minecraft:sugar_cane 1 -1 65 -1 minecraft:chorus_flower 1
 1179 1 64 -1 19031 13001218 | 2 63 -3 1 0 63 -2 8919 3 63 -1 1 2 63 0 8919 0 64 -2 0 2 64 0 0 | 2 64 0 2337 |
 1180 1 66 -1 14189 1180 | | |
 1181 -2 65 0 5314 3001190 | -1 62 2 0 0 63 -1 0 -1 64 1 0 -2 66 2 0 | |
@@ -1276,7 +1276,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 1282 0 64 2 15906 1282 | | 0 64 2 5326 0 65 2 0 |
 1283 1 66 -1 18459 1283 | 2 65 -2 5323 0 65 -1 5319 1 65 -1 5324 1 66 -2 0 | |
 1284 2 66 -2 4717 1284 | | |
-1285 -2 63 0 542 1285 | -2 63 0 279 | -2 63 0 0 | -1 63 0 ~minecraft:water 5 -2 64 0 ~minecraft:water 5
+1285 -2 63 0 542 1285 | -2 63 0 279 | -2 62 0 29545 -2 63 0 0 | -1 63 0 ~minecraft:water 5 -2 64 0 ~minecraft:water 5
 1286 1 65 1 23298 1286 | 1 65 1 419 | -1 65 1 27918 0 65 1 14697 1 65 1 0 -1 66 1 0 | -1 65 1 ~minecraft:water 5 -1 66 0 ~minecraft:water 5
 1287 2 62 1 17526 1287 | 2 62 2 0 -1 63 1 0 -2 64 2 0 -1 65 2 0 0 66 -1 0 | |
 1288 -2 65 -1 19257 1288 | | -1 64 -2 0 -1 64 -1 0 -2 65 -1 86 -1 65 -1 0 | -2 65 -1 ~minecraft:water 5
@@ -1374,7 +1374,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 1380 1 64 -1 5410 21001443 | | |
 1381 -2 64 0 23057 21001444 | | |
 1382 -1 62 -1 11305 1382 | | |
-1383 -2 66 -1 14704 1383 | -2 66 -1 503 | -2 66 -1 0 | -2 66 -2 minecraft:mangrove_leaves 1 -2 66 -2 ~minecraft:water 5 -2 66 0 ~minecraft:water 5 -2 65 -1 ~minecraft:water 5
+1383 -2 66 -1 14704 1383 | -2 66 -1 503 | -2 66 -1 0 -2 66 0 29126 -2 66 1 0 | -2 66 -2 minecraft:mangrove_leaves 1 -2 66 0 ~minecraft:water 5 -2 66 -2 ~minecraft:water 5 -2 65 -1 ~minecraft:water 5
 1384 2 65 1 15094 1384 | | |
 1385 0 63 -1 947 1385 | | |
 1386 0 65 2 10714 1386 | 0 64 2 9 0 65 2 20943 | |
@@ -1437,7 +1437,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 1443 -2 62 -1 8481 1443 | -2 61 -2 8919 0 61 -2 8919 -4 61 1 8919 -2 61 1 8919 -1 61 1 8919 -2 62 -2 0 0 62 -2 0 -2 62 1 0 -1 62 1 0 | |
 1444 -1 63 -1 18198 21001507 | | |
 1445 -1 63 1 10422 1445 | | | -1 63 1 minecraft:dried_ghast 5000
-1446 0 63 -1 15789 1446 | 0 62 -1 9477 0 64 -1 0 0 65 -1 0 | -1 62 -1 0 -1 62 0 0 -1 62 1 0 0 62 1 0 -1 63 -1 0 0 63 -1 14671 0 63 1 0 0 64 -1 14710 |
+1446 0 63 -1 15789 1446 | 0 62 -1 9477 0 64 -1 0 0 65 -1 0 | -1 62 -1 0 -1 62 0 0 -1 62 1 0 0 62 1 0 1 62 1 29119 -1 63 -1 0 0 63 -1 14671 0 63 1 0 0 64 -1 14710 |
 1447 -2 63 -2 11057 1447 | -2 63 -2 503 | -2 63 -2 0 | -2 64 -2 minecraft:cherry_leaves 1
 1448 0 64 -2 18181 28001532 | 0 63 -2 9 0 65 -2 0 | |
 1449 -2 62 -2 14838 1449 | | |
@@ -1502,7 +1502,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 1508 1 62 -2 15200 1508 | 0 61 -3 5323 1 61 -3 10 1 61 -2 5322 2 61 -2 5321 0 62 -2 0 2 62 -2 0 1 63 -2 0 | |
 1509 0 65 1 15274 1509 | 0 60 1 9460 0 62 1 0 0 63 1 0 0 64 1 30216 0 65 1 30220 0 66 1 30208 0 67 1 86 | |
 1510 2 64 2 17529 1510 | | |
-1511 -2 63 -2 11217 1511 | | -2 62 -2 0 -2 63 -2 6997 |
+1511 -2 63 -2 11217 1511 | | -2 62 -2 0 -2 63 -2 6997 -1 63 -2 28503 |
 1512 -1 62 -1 6083 1512 | -1 62 -1 503 | -1 62 -2 0 -2 62 -1 29568 -1 62 -1 0 | -2 62 -1 ~minecraft:water 5
 1513 -2 63 -2 17325 1513 | | |
 1514 1 65 -1 20398 1514 | | |
@@ -1525,7 +1525,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 1531 -2 65 0 6256 1531 | | |
 1532 1 62 1 5263 1532 | | |
 1533 2 65 0 10419 21001596 | | |
-1534 0 63 0 11839 1534 | 0 63 0 418 | -1 63 0 0 0 63 0 86 1 63 0 0 | 0 63 0 ~minecraft:water 5
+1534 0 63 0 11839 1534 | 0 63 0 418 | -1 63 -1 29547 -1 63 0 0 0 63 0 86 1 63 0 0 | 0 63 0 ~minecraft:water 5
 1535 1 65 -2 12567 1535 | | |
 1536 2 63 -1 18754 1001539 | 2 61 -1 15290 2 62 -1 15289 2 63 -1 15285 | 2 61 -1 15286 2 62 -1 15287 2 64 -1 15289 | 2 62 0 minecraft:oak_leaves 1 2 61 -1 minecraft:bamboo 1
 1537 -2 66 -1 15587 2001543 | | |
@@ -1607,7 +1607,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 1614 0 63 1 15568 1614 | | |
 1615 2 66 2 22410 1615 | 2 65 2 9 | 2 66 2 20943 | 1 66 2 minecraft:cactus 1
 1616 -1 65 0 14541 1616 | 0 64 -1 5326 -1 64 0 5319 -1 64 1 5322 -1 65 1 0 -1 66 0 0 | |
-1617 2 63 0 6692 1617 | 2 63 0 502 | 2 62 0 0 2 63 -1 0 1 63 0 0 2 63 0 86 | 2 63 0 ~minecraft:water 5 1 63 -1 ~minecraft:water 5
+1617 2 63 0 6692 1617 | 2 63 0 502 | 2 62 0 0 2 62 1 28507 2 63 -1 0 1 63 0 0 2 63 0 86 | 2 63 0 ~minecraft:water 5 1 63 -1 ~minecraft:water 5
 1618 2 65 -2 5309 21001681 | | |
 1619 -1 64 1 7622 1619 | | |
 1620 1 65 2 10349 1620 | | -1 65 2 8381 0 65 2 0 1 65 2 32364 2 65 2 0 | 0 64 2 minecraft:bamboo 1 2 66 2 ~minecraft:water 5 2 64 2 ~minecraft:water 5
@@ -1617,7 +1617,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 1624 -2 65 -1 5901 1624 | -3 63 -2 10 -1 64 -2 10 -3 64 0 10 -2 65 -2 10 -1 65 -2 6920 -1 65 0 10 -2 66 -2 0 -2 66 -1 0 -1 66 -1 10 | |
 1625 1 62 0 16274 1625 | | |
 1626 -2 63 -1 780 13001665 | -4 62 -3 8919 -1 62 -2 8919 0 62 -2 8919 -3 62 1 1 0 62 1 1 -1 63 -2 0 0 63 -2 0 0 63 1 0 | |
-1627 2 63 1 21465 1627 | 2 63 1 6883 | 2 63 1 6884 | 1 63 1 ~minecraft:water 5
+1627 2 63 1 21465 1627 | 2 63 1 6883 | 2 62 1 28515 2 62 2 0 2 63 1 6884 | 1 62 1 ~minecraft:water 5 1 63 1 ~minecraft:water 5
 1628 1 63 2 2679 1628 | | |
 1629 -2 65 1 1199 1629 | -2 62 1 30221 -2 63 1 0 -2 64 1 30216 -2 65 1 30220 -2 66 1 30208 | |
 1630 0 62 1 8656 1630 | -1 62 1 23416 0 62 2 0 0 63 1 23437 | |
@@ -1630,7 +1630,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 1637 -2 64 -2 18041 14001679 | | |
 1638 0 66 -2 13219 1638 | 0 65 -3 5319 0 65 -2 5321 0 65 -1 5326 | |
 1639 1 64 -2 23087 1639 | | |
-1640 2 65 0 19872 1640 | | 2 65 0 32363 | 2 64 0 ~minecraft:water 5
+1640 2 65 0 19872 1640 | | 2 65 0 32363 2 65 1 29547 | 2 64 0 ~minecraft:water 5
 1641 -2 64 -2 2923 1641 | -1 63 -3 5325 -2 63 -2 5323 -3 63 -1 5320 -2 63 -1 10 -2 64 -1 0 | |
 1642 2 64 0 14492 1642 | 3 63 2 32361 1 64 -1 32361 3 65 0 32361 1 65 1 32361 | |
 1643 -1 64 0 16363 39001760 | -3 63 -2 1 1 63 0 8919 0 63 1 8919 -1 64 -1 0 | 1 64 0 2336 |
@@ -1644,7 +1644,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 1651 0 62 1 13438 1651 | 0 62 1 502 | 0 62 1 86 | 0 62 1 ~minecraft:water 5
 1652 -2 62 -2 9524 14001694 | | |
 1653 -1 65 0 9995 14001695 | -1 62 0 0 1 62 0 0 -1 62 1 0 0 63 -2 0 -1 63 1 0 0 64 -2 0 -1 65 1 0 0 65 1 0 0 66 -2 0 | |
-1654 -2 62 -2 11490 1654 | -2 62 -2 278 | -2 62 -2 86 -1 62 -2 0 | -1 63 -2 minecraft:bamboo 1 -2 62 -2 ~minecraft:water 5
+1654 -2 62 -2 11490 1654 | -2 62 -2 278 | -2 62 -2 86 -1 62 -2 0 -1 62 -1 29079 -2 63 -1 0 -1 63 -1 0 -2 63 0 0 | -2 64 -1 minecraft:sand 2 -1 63 -2 minecraft:bamboo 1 -2 62 -2 ~minecraft:water 5 -2 64 0 ~minecraft:water 5
 1655 0 66 -1 10093 1655 | -1 62 -2 0 2 62 -1 0 -1 62 0 0 0 62 0 0 -2 62 2 0 -2 63 -2 0 -2 63 -1 0 2 63 0 0 -2 63 1 0 -1 63 2 0 -1 64 -1 0 0 65 0 0 -2 65 1 0 -2 66 0 0 | |
 1656 2 63 1 6306 1656 | -2 63 0 0 1 64 -2 0 1 64 -1 0 -2 66 2 0 | |
 1657 2 63 2 5058 1657 | | 2 63 2 5326 | 2 62 2 minecraft:bamboo 1
@@ -1669,7 +1669,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 1676 1 65 -1 11411 2001682 | 0 65 -2 1 1 65 -2 0 0 65 -1 1 2 65 -1 1 | 1 64 -1 8372 |
 1677 -2 62 -1 823 1677 | -1 62 -2 0 2 62 -2 0 0 63 -2 0 2 63 1 0 0 64 0 0 -1 64 1 0 1 65 -2 0 -2 65 -1 0 0 66 2 0 | |
 1678 0 66 -1 5975 1678 | | |
-1679 1 64 2 22655 1679 | 1 63 2 9 | 2 62 0 8013 1 62 1 0 2 62 1 0 1 63 1 0 2 63 1 0 1 64 1 0 0 64 2 86 1 64 2 15279 1 65 2 15281 | 0 64 2 ~minecraft:water 5 0 64 1 ~minecraft:water 5 1 62 0 ~minecraft:flowing_lava 30
+1679 1 64 2 22655 1679 | 1 63 2 9 | 2 62 0 8013 1 62 1 0 2 62 1 0 1 63 1 0 2 63 1 0 1 64 1 0 -1 64 2 28539 0 64 2 86 1 64 2 15279 1 65 2 15281 | 0 64 2 ~minecraft:water 5 0 64 1 ~minecraft:water 5 1 62 0 ~minecraft:flowing_lava 30
 1680 2 65 0 14436 9001707 | 2 64 0 9 2 66 0 0 | |
 1681 -2 66 -1 6204 2001687 | -2 66 0 146 | -2 66 -1 9486 |
 1682 0 66 -1 22468 1682 | | 0 66 -1 14705 0 67 -1 14706 | 0 66 -1 minecraft:chorus_plant 1
@@ -1754,7 +1754,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 1761 -2 63 0 2653 1761 | -2 62 0 9 -2 64 0 0 | |
 1762 1 65 -2 19787 1762 | | |
 1763 -2 63 -2 529 1763 | | |
-1764 0 62 2 3288 1764 | 0 62 2 418 | 0 62 2 86 1 62 2 0 0 63 1 0 1 63 1 0 0 63 2 86 0 64 2 0 | -1 62 2 minecraft:mangrove_leaves 1 0 62 1 minecraft:mangrove_leaves 1 -1 63 1 minecraft:sand 2 0 62 2 ~minecraft:water 5 0 62 1 ~minecraft:water 5 0 63 2 ~minecraft:water 5 0 63 0 ~minecraft:water 5 0 64 1 ~minecraft:water 5 1 64 2 ~minecraft:water 5 0 65 2 ~minecraft:water 5
+1764 0 62 2 3288 1764 | 0 62 2 418 | 0 62 2 86 1 62 2 0 0 63 1 0 1 63 1 0 0 63 2 86 0 64 2 0 0 65 2 29078 1 65 2 86 | -1 62 2 minecraft:mangrove_leaves 1 0 62 1 minecraft:mangrove_leaves 1 -1 63 1 minecraft:sand 2 0 62 2 ~minecraft:water 5 0 62 1 ~minecraft:water 5 0 63 2 ~minecraft:water 5 0 63 0 ~minecraft:water 5 0 64 1 ~minecraft:water 5 0 65 2 ~minecraft:water 5 1 65 2 ~minecraft:water 5 1 64 2 ~minecraft:water 5
 1765 -2 62 0 17532 1765 | -2 61 0 118 -2 62 -1 0 -1 62 0 0 -2 62 1 0 -2 63 -1 0 -2 63 0 0 -1 63 0 0 -2 63 1 0 | -2 62 0 6929 -2 63 0 6929 | -2 61 0 minecraft:sand 2
 1766 2 63 2 1828 1766 | | |
 1767 0 65 0 19234 27001848 | | |
@@ -1887,7 +1887,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 1895 -2 66 2 11948 1895 | 0 65 1 1 -1 65 2 1 0 65 2 8919 -2 65 3 8919 -4 65 4 1 -2 65 4 8919 0 66 1 0 0 66 2 0 | |
 1896 -1 66 1 20404 18001950 | | |
 1897 0 66 1 23695 1897 | | |
-1898 -1 62 2 10197 18001952 | | -1 62 1 0 -1 62 2 28604 |
+1898 -1 62 2 10197 18001952 | | -1 62 1 0 -1 62 2 28607 |
 1899 1 64 -1 17301 1899 | 0 63 -1 10 1 63 -1 5324 2 63 0 5319 1 64 -1 5316 | |
 1900 1 62 2 21306 1900 | | |
 1901 -2 62 -1 14605 1901 | | |
@@ -1911,7 +1911,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 1919 -1 63 -1 14038 1919 | -2 62 -2 5325 -1 62 -2 5321 -1 62 -1 5324 0 62 0 10 -1 63 -2 0 -1 63 0 0 -1 64 -1 0 | |
 1920 -1 66 2 21244 1920 | -1 62 2 15287 -1 63 2 15282 -1 64 2 15281 -1 65 2 15281 | |
 1921 -2 63 1 8479 1921 | -2 63 1 6883 | -2 63 1 6884 |
-1922 -1 63 -2 9035 1922 | -1 63 -4 32361 -2 63 -3 32361 0 63 -3 32361 0 64 -2 32361 | 0 63 -3 0 -1 63 -2 0 0 63 -2 0 0 63 -1 0 0 64 -2 0 | -1 63 -4 minecraft:open_eyeblossom 17 -2 63 -3 minecraft:open_eyeblossom 9 0 62 -1 ~minecraft:flowing_lava 30 0 63 0 ~minecraft:water 5
+1922 -1 63 -2 9035 1922 | -1 63 -4 32361 -2 63 -3 32361 0 63 -3 32361 0 64 -2 32361 | 0 63 -3 0 -1 63 -2 0 0 63 -2 0 -1 63 -1 29545 0 63 -1 0 0 64 -2 0 | -1 64 -1 minecraft:bamboo 1 -1 63 -4 minecraft:open_eyeblossom 17 -2 63 -3 minecraft:open_eyeblossom 9 0 62 -1 ~minecraft:flowing_lava 30 0 63 0 ~minecraft:water 5
 1923 2 64 -1 2906 1923 | | 1 64 -2 0 1 64 -1 0 2 64 -1 6954 1 65 -2 0 2 65 -2 0 1 65 -1 0 | 2 64 -1 minecraft:sugar_cane 1 1 66 -1 minecraft:kelp 1 2 64 -2 ~minecraft:water 5 1 66 -1 ~minecraft:water 5
 1924 -2 63 -2 7778 1924 | | |
 1925 -1 62 -1 12635 1925 | | |
@@ -1971,7 +1971,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 1981 -1 66 0 20995 1981 | -1 65 0 118 | |
 1982 2 63 -1 7174 1982 | | |
 1983 1 64 2 8742 18002037 | | |
-1984 1 62 1 10272 2001990 | | 1 62 1 0 1 63 1 0 | 2 63 1 ~minecraft:water 5
+1984 1 62 1 10272 2001990 | | 1 62 1 0 1 62 2 28515 2 62 2 0 1 63 1 0 | 2 63 1 ~minecraft:water 5
 1985 1 64 -1 16429 2001991 | 1 63 -2 0 0 63 0 0 1 64 -2 1 2 64 -1 1 | 1 64 -1 8380 |
 1986 0 64 -2 5316 5002001 | | 0 64 -1 23445 |
 1987 0 62 0 21941 1987 | 0 62 0 279 | 0 62 0 0 | 1 62 0 minecraft:mangrove_leaves 1 1 62 0 ~minecraft:water 5
@@ -2183,7 +2183,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 2194 -2 62 2 8345 2194 | -2 62 2 14812 | |
 2195 -2 64 -2 589 2195 | -2 63 -2 0 -2 65 -2 1 | |
 2196 0 62 -1 22262 5002211 | 1 62 -1 146 | -1 62 -1 0 0 62 -1 9488 |
-2197 0 63 1 5860 2197 | 0 63 1 278 | 1 62 1 30213 1 63 -1 0 1 63 0 0 -1 63 1 0 0 63 1 86 1 63 1 0 -1 63 2 0 1 63 2 0 | 1 64 1 minecraft:sulfur_spike 1 0 63 1 ~minecraft:water 5 -1 62 1 ~minecraft:water 5 2 63 0 ~minecraft:water 5 1 62 -1 ~minecraft:water 5 1 62 1 ~minecraft:water 5
+2197 0 63 1 5860 2197 | 0 63 1 278 | 1 62 0 29545 1 62 1 30213 0 63 -1 28552 1 63 -1 0 1 63 0 0 -1 63 1 0 0 63 1 86 1 63 1 0 -1 63 2 0 1 63 2 0 | 1 64 1 minecraft:sulfur_spike 1 0 63 1 ~minecraft:water 5 -1 62 1 ~minecraft:water 5 1 62 -1 ~minecraft:water 5 1 62 1 ~minecraft:water 5 2 63 0 ~minecraft:water 5
 2198 -2 62 0 6634 2198 | | |
 2199 0 63 -1 6498 2199 | 0 62 -1 5322 0 62 0 10 1 63 -1 0 0 63 0 0 | |
 2200 0 62 1 10003 2200 | -1 59 0 10 1 59 1 10 1 60 1 10 -1 61 0 10 1 61 0 10 -1 61 2 10 -1 62 2 10 | 0 62 1 10 | -1 62 1 minecraft:sugar_cane 1 1 62 1 ~minecraft:water 5 0 63 1 ~minecraft:water 5
@@ -2195,7 +2195,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 2206 0 62 2 14524 52002362 | -1 61 0 1 1 61 1 1 -2 61 2 8919 1 61 2 8919 2 61 2 1 -2 61 3 8919 -1 62 0 0 1 62 1 0 -2 62 2 0 1 62 2 0 2 62 2 0 | |
 2207 -2 64 2 8997 2207 | -3 63 1 5322 -2 63 2 5325 -3 63 3 5323 -2 63 3 10 -1 64 2 0 | |
 2208 -1 66 1 9544 2208 | -1 66 1 502 | -1 66 1 86 | 0 66 1 minecraft:chorus_flower 1 -1 66 1 ~minecraft:water 5
-2209 1 62 0 2531 2209 | 1 62 0 6883 | 1 62 0 6884 | 2 62 0 minecraft:oak_leaves 1
+2209 1 62 0 2531 2209 | 1 62 0 6883 | 1 62 0 6884 1 62 1 29545 1 63 1 0 | 2 62 0 minecraft:oak_leaves 1
 2210 -2 64 -2 14217 2210 | | |
 2211 2 66 -1 17030 7002232 | -2 63 1 0 1 64 0 0 0 64 1 0 1 66 1 0 | 1 66 -1 0 2 66 -1 20853 | 2 66 -1 ~minecraft:water 5
 2212 1 66 1 9894 2212 | 1 66 1 419 | 1 66 1 0 |
@@ -2266,7 +2266,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 2277 -1 62 1 15807 24002349 | | |
 2278 1 62 -2 21902 2278 | 1 58 -2 9461 1 62 -2 30236 1 63 -2 24687 1 64 -2 102 | |
 2279 1 64 0 506 2279 | 0 63 0 5325 1 63 0 5319 1 63 1 5326 2 63 1 10 | |
-2280 0 63 -1 8509 2280 | 0 63 -1 279 | 0 63 -1 0 | 0 63 0 ~minecraft:water 5
+2280 0 63 -1 8509 2280 | 0 63 -1 279 | 0 62 -1 28515 0 63 -1 0 | 0 62 -2 minecraft:chorus_plant 1 0 62 0 ~minecraft:water 5 0 63 0 ~minecraft:water 5
 2281 2 66 0 23253 2281 | | | 2 66 0 minecraft:dried_ghast 5000
 2282 -2 64 1 21206 24002354 | | |
 2283 2 64 -1 4957 2283 | | |
@@ -2279,7 +2279,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 2290 -1 62 -2 15605 2290 | | |
 2291 0 63 -2 759 159002768 | 0 59 -2 9460 0 62 -2 30236 0 63 -2 30240 0 64 -2 24687 0 65 -2 102 | 0 61 -2 30236 0 62 -2 30240 -1 63 -2 0 0 63 -2 30248 1 63 -2 7993 -1 63 -1 0 0 63 -1 0 1 64 -2 0 | 0 63 0 minecraft:chorus_plant 1 -1 62 -1 ~minecraft:water 5
 2292 1 66 -1 5213 2292 | | 1 66 -1 6882 |
-2293 -2 62 1 17290 2293 | -2 62 1 418 | -2 62 1 86 -2 62 2 0 | -1 62 1 minecraft:cactus 1 -1 62 2 minecraft:chorus_plant 1 -2 63 1 minecraft:sulfur_spike 1 -2 62 1 ~minecraft:water 5 -2 63 2 ~minecraft:water 5 -2 63 1 ~minecraft:water 5
+2293 -2 62 1 17290 2293 | -2 62 1 418 | -2 62 1 86 -2 62 2 0 -2 63 2 29086 | -1 62 1 minecraft:cactus 1 -1 62 2 minecraft:chorus_plant 1 -2 63 1 minecraft:sulfur_spike 1 -2 62 1 ~minecraft:water 5 -2 63 2 ~minecraft:water 5 -2 63 1 ~minecraft:water 5
 2294 0 64 2 22548 24002366 | -2 62 -2 0 -2 63 -2 0 -2 64 -2 0 -2 65 -2 0 | |
 2295 0 65 2 1505 2295 | -1 64 2 5322 0 64 2 5325 1 64 2 10 -1 64 3 10 0 65 2 14802 | |
 2296 -1 65 0 6472 2296 | -2 62 -1 10 -1 62 0 10 -2 63 -1 0 -1 63 -1 10 0 64 0 10 -1 64 1 10 -1 66 -1 10 -2 66 0 10 -1 66 0 0 -2 66 1 10 -1 67 -1 6921 | |
@@ -2296,7 +2296,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 2308 -2 64 -1 6375 2308 | -1 63 -2 10 -2 63 -1 5323 -2 63 0 10 | |
 2309 1 64 -2 8678 2309 | | |
 2310 -1 66 2 13972 2310 | | |
-2311 -2 66 0 1943 24002383 | | 0 65 -1 0 -2 65 0 0 -1 65 0 0 0 65 0 0 -2 66 0 8051 | -2 66 0 ~minecraft:water 5
+2311 -2 66 0 1943 24002383 | | -1 65 -2 0 -1 65 -1 28543 0 65 -1 0 -2 65 0 0 -1 65 0 0 0 65 0 0 -2 66 0 8051 | -1 66 -1 minecraft:oak_leaves 1 -1 66 -1 ~minecraft:water 5 -2 66 0 ~minecraft:water 5
 2312 -2 62 0 13183 2312 | -2 62 0 14811 | |
 2313 -2 62 0 12403 2313 | -2 61 0 5324 -2 61 1 10 -1 61 1 10 -2 62 1 0 | |
 2314 -1 63 0 10839 24002386 | | -1 63 0 8030 -1 64 0 0 | -1 65 0 minecraft:pointed_dripstone 1 -1 63 0 ~minecraft:water 5
@@ -2530,7 +2530,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 2542 0 62 0 2949 2542 | 0 61 0 1 0 63 0 86 | |
 2543 0 65 0 5880 2543 | | |
 2544 2 65 1 4506 2544 | | |
-2545 -1 63 2 13540 2545 | -2 62 1 10 -1 62 1 10 -1 62 2 5320 -2 62 3 5321 -1 63 1 0 -1 64 2 0 | 0 62 2 0 -1 63 2 8351 0 63 2 0 1 63 2 0 | 0 62 1 ~minecraft:water 5
+2545 -1 63 2 13540 2545 | -2 62 1 10 -1 62 1 10 -1 62 2 5320 -2 62 3 5321 -1 63 1 0 -1 64 2 0 | 0 62 2 0 1 63 1 29547 -1 63 2 8351 0 63 2 0 1 63 2 0 | 1 62 1 ~minecraft:water 5 0 62 1 ~minecraft:water 5
 2546 -2 66 -2 22446 2546 | -2 65 -2 0 -2 67 -2 1 | |
 2547 -1 64 1 22815 2547 | -1 64 1 9486 -1 64 2 146 | -1 64 1 9490 | -1 63 1 minecraft:chorus_plant 1
 2548 -2 63 2 2415 2548 | -1 62 1 10 -2 62 2 5319 -3 62 3 10 -2 63 1 0 -1 63 2 0 | |
@@ -2578,7 +2578,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 2590 1 64 -1 3732 2590 | 2 63 -2 10 0 63 -1 10 1 63 -1 5323 2 63 0 5326 | |
 2591 -2 63 -1 13857 33002690 | | |
 2592 -2 66 2 21786 2592 | -2 65 2 1 -2 66 2 15073 -2 67 2 86 | |
-2593 -1 65 1 14326 2593 | -1 65 1 6881 | -1 65 0 0 -2 65 1 0 -1 65 1 6882 -2 66 -2 0 -2 66 -1 0 -1 66 -1 0 -2 66 0 29575 -1 66 0 86 | -2 65 2 minecraft:cherry_leaves 1 -1 66 0 ~minecraft:water 5
+2593 -1 65 1 14326 2593 | -1 65 1 6881 | -2 64 -1 0 -2 65 -1 29087 -1 65 0 0 -2 65 1 0 -1 65 1 6882 -2 66 -2 0 -2 66 -1 0 -1 66 -1 0 -2 66 0 29575 -1 66 0 86 | -2 65 2 minecraft:cherry_leaves 1 -1 66 0 ~minecraft:water 5 -2 63 -1 ~minecraft:lava 30
 2594 -1 66 0 8491 2594 | | |
 2595 2 63 -1 15987 2595 | 2 62 -1 118 2 63 -2 0 1 63 -1 0 2 63 -1 6937 2 63 0 0 2 64 -2 0 | 2 63 -1 6938 | 2 62 -1 minecraft:sand 2
 2596 2 62 -1 9507 33002695 | | |
@@ -2617,7 +2617,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 2630 -2 66 0 7314 2630 | -2 66 0 419 | -2 66 0 0 | -2 66 1 ~minecraft:water 5
 2631 1 63 2 686 2631 | | |
 2632 -1 63 1 16940 2632 | | |
-2633 -2 64 -2 19540 2633 | -2 64 -2 278 | -2 64 -2 86 | -2 64 -2 ~minecraft:water 5
+2633 -2 64 -2 19540 2633 | -2 64 -2 278 | -2 63 -1 0 -2 64 -2 86 -2 64 -1 0 | -1 64 -1 minecraft:bamboo 1 -2 64 -2 ~minecraft:water 5 -2 62 -1 ~minecraft:water 5
 2634 1 63 2 9274 2634 | | | 1 63 2 minecraft:dried_ghast 5000
 2635 -1 63 -2 21465 2635 | -2 62 -2 10 -1 62 -2 5322 0 62 -2 5321 -1 62 -1 10 -1 63 -1 0 | |
 2636 -2 62 1 11211 2636 | -1 61 0 5325 -3 61 1 10 -2 61 1 5320 -2 62 0 0 -1 62 1 0 -2 63 1 0 | |
@@ -2629,7 +2629,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 2642 2 66 2 19722 7002663 | | |
 2643 -2 65 -1 4627 2643 | -1 64 -2 5323 -2 64 -1 5326 -3 64 0 10 -2 64 0 5323 | |
 2644 2 65 0 20803 2644 | 2 64 0 0 2 66 0 1 | |
-2645 0 62 -2 19596 8002669 | 0 61 -2 6998 | 0 62 -2 9449 0 62 -1 0 0 63 -1 0 0 64 -2 0 0 64 -1 0 0 64 0 0 0 64 1 0 0 65 -2 0 0 65 0 0 1 65 0 0 | 0 63 0 minecraft:pointed_dripstone 2 0 62 0 ~minecraft:water 5 0 63 0 ~minecraft:water 5 1 65 -2 ~minecraft:water 5 0 63 1 ~minecraft:water 5
+2645 0 62 -2 19596 8002669 | 0 61 -2 6998 | 0 62 -2 9449 0 62 -1 0 0 63 -1 0 0 64 -2 0 0 64 -1 0 0 64 0 0 0 64 1 0 1 64 1 29079 0 65 -2 0 0 65 0 0 1 65 0 0 | 0 63 0 minecraft:pointed_dripstone 2 0 62 0 ~minecraft:water 5 0 63 0 ~minecraft:water 5 1 65 -2 ~minecraft:water 5 0 63 1 ~minecraft:water 5
 2646 2 63 -1 18274 2646 | | |
 2647 2 64 -2 8383 2647 | | |
 2648 2 62 1 3076 7002669 | 1 62 0 0 -2 62 2 0 0 64 0 0 -2 65 -1 0 1 65 1 0 2 65 1 0 2 65 2 0 0 66 1 0 | 2 62 1 20853 |
@@ -2638,7 +2638,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 2651 -1 63 2 944 2651 | | |
 2652 2 63 0 22788 2652 | | |
 2653 2 65 -1 13264 2653 | 3 63 -2 10 3 63 -1 10 2 64 0 10 1 65 -2 10 2 65 0 0 1 66 -2 10 2 66 -2 10 3 66 -2 10 1 66 -1 10 1 67 -2 6920 | 2 65 -1 10 |
-2654 2 66 2 21168 7002675 | | 2 66 2 30042 | 1 66 2 ~minecraft:water 5
+2654 2 66 2 21168 7002675 | | 1 66 2 29134 2 66 2 30042 | 1 66 2 ~minecraft:water 5 2 66 2 ~minecraft:water 5
 2655 1 65 1 7955 7002676 | | |
 2656 1 63 0 12428 2656 | | |
 2657 -1 66 -1 1108 2657 | -1 65 -1 0 -1 67 -1 1 | |
@@ -2662,7 +2662,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 2675 -2 62 -2 17847 7002696 | -2 61 -2 9 -2 63 -2 0 | |
 2676 -2 63 0 9852 2676 | -2 61 0 14705 -2 62 0 14705 -2 63 0 14707 | -2 62 0 14703 -2 63 0 14671 -1 63 0 0 -2 63 1 0 -2 63 2 0 -2 64 0 14707 | 0 63 0 minecraft:cherry_leaves 1 -2 61 0 minecraft:chorus_plant 1
 2677 0 65 -1 21953 7002698 | | |
-2678 1 64 2 5093 2678 | 1 64 2 419 | 1 64 1 0 1 64 2 0 | 2 64 1 ~minecraft:water 5
+2678 1 64 2 5093 2678 | 1 64 2 419 | 2 64 0 0 1 64 1 0 2 64 1 29134 1 64 2 0 | 2 64 1 ~minecraft:water 5
 2679 0 63 0 6040 7002700 | | |
 2680 2 64 2 10609 2680 | | |
 2681 2 66 0 12679 2681 | | |
@@ -2716,7 +2716,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 2729 2 66 -2 18894 2729 | 2 63 1 0 2 64 2 0 -2 65 0 0 -2 65 2 0 -2 66 0 0 | |
 2730 -2 63 -1 8098 2730 | | -2 62 0 86 -2 63 -1 32364 -2 63 0 8017 | -2 62 1 minecraft:mangrove_leaves 1 -2 63 1 ~minecraft:water 5 -2 62 0 ~minecraft:water 5 -2 62 1 ~minecraft:water 5
 2731 -2 64 0 7142 2731 | -1 64 0 146 | |
-2732 0 62 1 9484 2732 | | -1 62 1 0 0 62 1 32364 0 63 1 0 | 0 64 1 minecraft:sugar_cane 1
+2732 0 62 1 9484 2732 | | -2 62 1 28523 -1 62 1 0 0 62 1 32364 0 63 1 0 | 0 64 1 minecraft:sugar_cane 1
 2733 0 65 1 4510 2733 | | 1 64 1 0 0 65 1 0 1 65 1 0 | 1 65 0 minecraft:sugar_cane 1 2 66 -2 minecraft:open_eyeblossom 35 1 64 2 ~minecraft:water 5
 2734 1 62 -1 9844 2734 | | 1 62 -1 32362 |
 2735 1 66 2 10931 2735 | | |
@@ -2794,7 +2794,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 2807 2 62 1 11921 2807 | | |
 2808 -1 65 0 20467 7002829 | | |
 2809 2 62 2 1148 7002830 | 1 63 -1 0 -1 64 1 0 -1 65 2 0 -1 66 -1 0 1 66 2 0 2 66 2 0 | 2 62 2 27785 | 2 62 1 minecraft:sand 2
-2810 0 63 0 17889 2810 | 0 62 -2 32362 -2 62 2 32362 2 64 -1 32362 0 64 2 32362 | 0 63 0 0 -1 64 0 0 0 64 0 0 | 0 62 -2 minecraft:closed_eyeblossom 11 2 64 -1 minecraft:closed_eyeblossom 16 2 64 1 minecraft:closed_eyeblossom 15 -2 65 1 minecraft:closed_eyeblossom 16 -2 62 2 minecraft:closed_eyeblossom 22 0 64 2 minecraft:closed_eyeblossom 21 -1 63 0 ~minecraft:water 5
+2810 0 63 0 17889 2810 | 0 62 -2 32362 -2 62 2 32362 2 64 -1 32362 0 64 2 32362 | 0 63 0 0 -2 64 0 29545 -1 64 0 0 0 64 0 0 | 0 62 -2 minecraft:closed_eyeblossom 11 2 64 -1 minecraft:closed_eyeblossom 16 2 64 1 minecraft:closed_eyeblossom 15 -2 65 1 minecraft:closed_eyeblossom 16 -2 62 2 minecraft:closed_eyeblossom 22 0 64 2 minecraft:closed_eyeblossom 21 -1 63 0 ~minecraft:water 5
 2811 -1 63 2 9174 2811 | -1 64 2 86 | |
 2812 1 62 -1 9001 2812 | 1 62 -2 0 0 62 -1 23430 1 62 0 23440 | 1 61 -1 23451 |
 2813 -1 62 -1 8767 2813 | | |
@@ -2858,7 +2858,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 2871 2 63 0 4471 2871 | | |
 2872 0 62 0 8417 2872 | | |
 2873 0 66 2 9157 19002930 | 0 65 2 6998 | 0 66 2 9448 |
-2874 2 64 -1 3346 2874 | 2 63 -3 32361 3 65 -3 32361 4 65 -3 32361 0 65 -2 32361 | 1 64 -2 0 1 64 -1 8020 2 64 -1 0 1 64 0 0 1 64 1 0 2 65 -1 0 2 66 -1 0 | 2 63 -3 minecraft:open_eyeblossom 18 3 65 -3 minecraft:open_eyeblossom 19 4 65 -3 minecraft:open_eyeblossom 19 0 65 -2 minecraft:open_eyeblossom 17 0 64 -1 ~minecraft:water 5 2 65 -2 ~minecraft:water 5 2 64 1 ~minecraft:water 5 1 64 2 ~minecraft:water 5 1 63 1 ~minecraft:water 5
+2874 2 64 -1 3346 2874 | 2 63 -3 32361 3 65 -3 32361 4 65 -3 32361 0 65 -2 32361 | 1 63 1 29094 1 64 -2 0 1 64 -1 8020 2 64 -1 0 1 64 0 0 1 64 1 0 2 65 -1 0 2 65 0 29103 2 66 -1 0 | 2 63 -3 minecraft:open_eyeblossom 11 3 65 -3 minecraft:open_eyeblossom 24 4 65 -3 minecraft:open_eyeblossom 20 0 65 -2 minecraft:open_eyeblossom 22 0 64 -1 ~minecraft:water 5 2 65 -2 ~minecraft:water 5 1 63 1 ~minecraft:water 5 1 62 1 ~minecraft:water 5 2 64 1 ~minecraft:water 5 1 64 2 ~minecraft:water 5
 2875 -2 65 1 14040 2875 | -2 62 1 9460 -2 63 1 0 -2 64 1 5725 -2 65 1 30235 -2 66 1 24687 -2 67 1 102 | |
 2876 -2 62 0 8949 2876 | | |
 2877 -1 66 -2 15524 2877 | 0 64 -3 10 -2 64 -2 10 0 64 -2 10 0 65 -2 6922 -1 65 -1 10 0 66 -2 10 -1 66 -1 6925 0 67 -2 6922 -1 67 -1 6924 | 0 64 -3 8919 |
@@ -2879,7 +2879,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 2892 -2 66 -2 19968 2892 | -2 65 -2 1 -2 66 -2 15076 -2 67 -2 86 | |
 2893 -1 65 1 21394 2893 | | |
 2894 1 64 1 14810 2002900 | | |
-2895 1 66 1 10997 2002901 | 0 66 0 1 2 66 1 1 1 66 2 0 1 67 1 1 | 0 66 -1 0 1 66 -1 0 2 66 -1 0 2 66 0 8385 |
+2895 1 66 1 10997 2002901 | 0 66 0 1 2 66 1 1 1 66 2 0 1 67 1 1 | 1 65 -1 29545 0 66 -1 0 1 66 -1 0 2 66 -1 0 2 66 0 8385 |
 2896 -2 64 0 1696 2896 | -2 64 -1 23428 -2 64 1 23418 -2 65 0 23422 | |
 2897 1 62 -1 17297 2897 | 0 63 -2 0 1 66 1 0 | |
 2898 0 63 1 3239 2898 | | |
@@ -2910,7 +2910,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 2923 2 65 2 2200 2923 | | |
 2924 -2 66 1 17896 2924 | -2 66 1 419 | -2 66 1 0 |
 2925 0 63 1 4943 7002946 | | 0 63 1 29821 1 63 1 0 | 0 62 1 minecraft:cherry_leaves 1 2 63 1 ~minecraft:water 5
-2926 0 64 1 6738 2926 | | -1 62 1 0 0 62 1 0 1 62 1 0 0 63 1 0 0 64 1 0 0 65 1 0 0 65 2 0 | 0 62 0 minecraft:cactus 1 1 65 2 minecraft:sand 2
+2926 0 64 1 6738 2926 | | -1 62 1 0 0 62 1 0 1 62 1 0 0 63 1 0 0 64 1 0 0 65 1 0 1 65 1 28527 0 65 2 0 | 0 62 0 minecraft:cactus 1 1 65 2 minecraft:sand 2 1 65 0 ~minecraft:water 5
 2927 -2 63 0 6268 2927 | -3 62 0 32362 -3 64 -2 32362 -1 64 -1 32362 0 64 0 32362 | |
 2928 1 63 0 10454 2928 | | |
 2929 1 62 1 15645 2929 | | |
@@ -2944,7 +2944,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 2958 0 63 2 9408 2958 | | |
 2959 -1 65 0 18099 7002980 | 1 62 -2 0 0 62 0 0 -2 62 2 0 2 62 2 0 -1 63 -2 0 1 63 2 0 -1 64 -2 0 0 65 1 0 | |
 2960 0 64 2 4680 2960 | 2 63 0 0 -1 63 1 0 1 63 2 0 1 64 -2 0 1 64 0 0 -1 64 1 0 2 64 1 0 2 66 1 0 | |
-2961 -1 66 1 13487 2961 | -1 66 1 278 | -1 66 1 86 -1 66 2 0 | -1 66 1 ~minecraft:water 5 -2 66 1 ~minecraft:water 5
+2961 -1 66 1 13487 2961 | -1 66 1 278 | -1 66 1 86 -1 66 2 0 0 66 2 29545 | -1 66 1 ~minecraft:water 5 -2 66 1 ~minecraft:water 5
 2962 0 64 2 10767 2962 | | 0 64 2 6997 |
 2963 1 63 -1 338 2963 | | |
 2964 1 64 1 16340 2964 | | |
@@ -2975,7 +2975,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 2989 2 62 0 20370 3002998 | 3 61 0 1 2 62 -1 1 1 63 0 1 | 2 61 0 8373 |
 2990 0 65 2 4247 2990 | | |
 2991 0 63 1 20723 2991 | | |
-2992 0 63 0 6401 2992 | 0 62 0 118 0 63 -1 0 -1 63 0 0 1 63 0 0 0 63 1 0 0 64 0 0 | 0 63 0 6929 0 64 0 6929 0 65 0 0 | 0 66 0 minecraft:sand 2 0 62 0 minecraft:sand 2
+2992 0 63 0 6401 2992 | 0 62 0 118 0 63 -1 0 -1 63 0 0 1 63 0 0 0 63 1 0 0 64 0 0 | 0 63 0 6929 0 64 0 6929 0 65 -1 29547 -1 65 0 28551 0 65 0 0 | 0 66 0 minecraft:sand 2 0 62 0 minecraft:sand 2 -1 65 -1 ~minecraft:water 5
 2993 2 66 2 3966 7003014 | | 2 66 2 30045 | 2 66 2 minecraft:exposed_lightning_rod 8
 2994 0 66 -2 18065 2994 | -1 65 -3 5319 0 65 -3 10 0 65 -2 5325 -1 65 -1 10 | |
 2995 -1 62 0 19169 2995 | -1 61 -1 5323 -1 61 0 5319 -2 61 1 5324 0 61 1 5320 -1 62 -1 0 -1 62 1 0 -1 63 0 0 | |
@@ -3060,7 +3060,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 3076 -1 62 -1 18517 3076 | | | -1 62 -1 minecraft:dried_ghast 5000
 3077 2 66 -1 1077 5003092 | 2 65 -1 6998 | 1 65 -2 27898 1 65 -1 0 1 66 -1 0 2 66 -1 9450 | 1 66 -2 minecraft:chorus_plant 1 1 65 -2 ~minecraft:water 5
 3078 -2 62 2 21221 5003093 | -2 62 1 146 | -2 62 2 9485 |
-3079 2 63 -1 2657 3079 | 2 63 -1 6883 | 2 63 -1 6884 | 2 64 -1 minecraft:bamboo 1 2 63 -2 ~minecraft:water 5 2 62 -1 ~minecraft:water 5
+3079 2 63 -1 2657 3079 | 2 63 -1 6883 | 2 63 -2 29134 2 63 -1 6884 2 64 -2 0 2 65 -2 0 | 2 64 -1 minecraft:bamboo 1 2 63 -2 ~minecraft:water 5 2 62 -1 ~minecraft:water 5
 3080 1 66 2 11644 7003101 | | 0 66 2 0 1 66 2 8053 | 0 66 1 ~minecraft:water 5
 3081 2 66 1 22570 7003102 | | |
 3082 -1 66 1 13484 3082 | | |
@@ -3097,7 +3097,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 3113 -2 62 1 23334 3113 | -2 59 1 9460 -2 61 1 30306 -2 62 1 30216 -2 63 1 30208 -2 64 1 86 | |
 3114 1 62 2 18490 7003135 | | |
 3115 -1 66 -2 21696 15003160 | -1 62 -2 9461 -1 63 -2 0 -1 64 -2 0 -1 65 -2 0 -1 66 -2 30215 -1 67 -2 30208 -1 68 -2 86 | | -1 62 -2 minecraft:water_cauldron 54
-3116 0 63 0 14871 3116 | 0 61 0 9477 0 62 0 14705 -1 64 0 0 0 64 0 0 1 64 0 0 | 0 62 -1 0 0 62 0 14703 1 63 -1 0 0 63 0 14671 1 63 0 0 0 64 0 14706 | 0 63 -1 minecraft:sugar_cane 1 1 62 0 minecraft:mangrove_leaves 1 -1 62 0 minecraft:chorus_flower 1 0 62 1 minecraft:cherry_leaves 1 1 62 0 ~minecraft:water 5
+3116 0 63 0 14871 3116 | 0 61 0 9477 0 62 0 14705 -1 64 0 0 0 64 0 0 1 64 0 0 | 0 62 -1 0 0 62 0 14703 0 63 -2 0 1 63 -2 28499 1 63 -1 0 0 63 0 14671 1 63 0 0 0 64 0 14706 | 0 63 -1 minecraft:sugar_cane 1 1 62 0 minecraft:mangrove_leaves 1 -1 62 0 minecraft:chorus_flower 1 0 62 1 minecraft:cherry_leaves 1 1 62 0 ~minecraft:water 5
 3117 -2 64 1 4811 3117 | | |
 3118 0 63 -2 7697 3118 | 0 64 -2 86 | |
 3119 0 65 2 18874 3119 | | |
@@ -3201,14 +3201,14 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 3219 -2 62 -1 17492 3219 | -3 62 -2 1 -2 62 -2 0 | |
 3220 2 63 1 398 23003289 | | |
 3221 2 65 -2 14159 3221 | | |
-3222 -2 66 0 7928 1003225 | | -2 66 -1 23441 | -2 66 -2 ~minecraft:water 5
+3222 -2 66 0 7928 1003225 | | -1 66 -2 0 -2 66 -1 23441 -1 66 -1 28503 | -2 66 -2 ~minecraft:water 5
 3223 -1 66 1 3536 3223 | -1 64 1 9463 -1 66 1 30216 -1 67 1 30208 -1 68 1 86 | |
 3224 1 62 2 2320 3224 | | |
 3225 1 63 -2 73 23003294 | | |
 3226 -1 65 0 2719 13003265 | -3 64 -1 1 -2 64 -1 1 1 64 -1 1 1 64 0 1 -3 64 1 8919 -1 64 1 1 -2 65 -1 0 1 65 0 0 -1 65 1 0 | |
 3227 1 66 2 1775 3227 | 1 64 1 10 1 64 3 10 2 64 3 10 0 65 1 10 1 65 1 6919 0 65 2 10 2 65 3 10 1 67 1 10 | |
 3228 1 64 -2 23560 3228 | | |
-3229 1 65 -2 10579 3229 | | 1 65 -2 6997 2 65 -2 0 |
+3229 1 65 -2 10579 3229 | | 1 65 -2 6997 2 65 -2 0 2 65 -1 29546 | 2 65 0 ~minecraft:water 5
 3230 2 63 2 12983 3230 | 2 59 2 30224 2 62 2 0 2 63 2 30216 2 64 2 30208 | |
 3231 -1 65 2 20710 3231 | -2 64 2 5320 -1 64 2 5324 -2 64 3 10 -1 64 3 5319 -1 65 2 14802 0 65 2 0 | |
 3232 0 62 0 23564 3232 | | |
@@ -3429,7 +3429,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 3449 -2 62 -2 14950 3449 | | |
 3450 -1 62 1 18339 3450 | | |
 3451 0 63 1 23655 11003484 | 0 62 1 9 0 64 1 0 | 0 63 1 20943 | 1 63 1 minecraft:oak_leaves 1 1 63 1 ~minecraft:water 5
-3452 2 66 -2 7001 3452 | 2 66 -2 418 | 2 65 -2 0 2 66 -2 86 | 2 66 -2 ~minecraft:water 5 2 64 -2 ~minecraft:water 5
+3452 2 66 -2 7001 3452 | 2 66 -2 418 | 1 64 -2 0 2 64 -2 29110 2 65 -2 0 2 66 -2 86 | 1 63 -2 minecraft:cave_vines 1 2 66 -2 ~minecraft:water 5 2 64 -2 ~minecraft:water 5
 3453 2 62 0 8310 3453 | 2 62 0 418 | 2 62 0 86 2 63 -1 0 1 63 0 0 2 63 0 0 1 63 1 86 | 2 62 1 minecraft:chorus_flower 1 0 63 1 minecraft:oak_leaves 1 2 62 0 ~minecraft:water 5 2 62 -1 ~minecraft:water 5 1 63 1 ~minecraft:water 5
 3454 -1 63 -1 956 3454 | | |
 3455 -2 64 0 12672 3455 | -2 64 0 502 | -2 64 0 86 -2 65 0 0 | -2 64 0 ~minecraft:water 5 -1 65 0 ~minecraft:water 5
@@ -3454,7 +3454,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 3474 2 62 -1 18838 3474 | | |
 3475 0 64 -2 12910 3475 | | |
 3476 1 66 -1 17746 3476 | | |
-3477 -1 62 1 8891 23003546 | | -1 62 1 28603 | -2 62 1 ~minecraft:water 5
+3477 -1 62 1 8891 23003546 | | -1 62 0 9 -1 62 1 0 -1 63 0 0 -1 63 1 29547 | 0 63 0 minecraft:cherry_leaves 1 -1 62 -1 minecraft:chorus_flower 1 -2 63 1 ~minecraft:water 5 -2 62 1 ~minecraft:water 5
 3478 2 63 -1 19721 23003547 | 2 62 2 0 -2 63 2 0 -1 64 -2 0 2 64 0 0 -2 64 1 0 2 64 1 0 -1 64 2 0 2 66 0 0 -2 66 2 0 2 66 2 0 | |
 3479 0 62 -1 11374 3479 | 0 62 -1 279 | 0 62 -1 0 | -1 62 -1 ~minecraft:water 5
 3480 2 62 0 10415 3480 | | |
@@ -3496,9 +3496,9 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 3516 1 66 2 4175 1003519 | 1 65 2 9 | 1 66 2 69 | 2 66 2 minecraft:mangrove_leaves 1
 3517 -2 62 -2 17340 3517 | | | -2 62 -2 minecraft:dried_ghast 5000
 3518 2 64 0 10280 3518 | | |
-3519 -1 63 2 5529 3519 | | -2 63 2 0 -1 63 2 6882 -2 64 2 30235 -2 65 2 0 | -1 65 2 minecraft:chorus_plant 1 -2 64 2 minecraft:sulfur_spike 2 -2 64 2 ~minecraft:water 5 -1 62 2 ~minecraft:water 5
+3519 -1 63 2 5529 3519 | | -1 62 2 29126 -2 63 2 0 -1 63 2 6882 -2 64 2 30235 -2 65 2 0 | -1 65 2 minecraft:chorus_plant 1 -2 64 2 minecraft:sulfur_spike 2 -1 62 2 ~minecraft:water 5 -2 64 2 ~minecraft:water 5
 3520 2 63 1 11629 3520 | | -2 62 -2 0 -2 62 -1 0 -1 62 -1 0 2 62 0 0 -1 63 -1 0 -1 63 0 0 0 63 0 0 1 63 0 0 2 63 0 0 2 63 1 6997 2 63 2 86 | 2 62 1 minecraft:cactus 1 1 62 0 ~minecraft:water 5 2 63 2 ~minecraft:water 5
-3521 -1 63 2 9329 3521 | | -2 63 2 0 -1 63 2 5326 |
+3521 -1 63 2 9329 3521 | | -2 63 1 29079 -2 63 2 0 -1 63 2 5326 -2 64 1 0 | -1 64 1 ~minecraft:water 5
 3522 -1 62 -2 19160 22003588 | -1 61 -2 6998 | -1 62 -2 9448 0 62 -2 0 |
 3523 2 65 2 20578 3523 | | |
 3524 -2 63 0 16869 3524 | | |
@@ -3705,7 +3705,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 3727 1 64 0 847 3727 | 1 63 -1 5322 1 63 0 5321 2 63 0 10 1 63 1 10 1 64 -1 0 2 64 0 0 | |
 3728 0 64 -2 14105 3728 | -1 61 -3 10 1 61 -3 10 0 61 -2 10 1 62 -3 10 0 63 -3 10 1 63 -3 6920 1 64 -3 10 1 65 -3 10 -1 65 -2 10 | 0 63 -3 9 |
 3729 -2 65 1 5203 3729 | -2 64 1 6997 | |
-3730 1 66 -2 15007 40003850 | | 1 66 -2 30057 | 1 66 -2 minecraft:exposed_lightning_rod 8
+3730 1 66 -2 15007 40003850 | | 2 65 -2 29110 1 66 -2 30057 | 1 66 -2 minecraft:exposed_lightning_rod 8 2 65 -2 ~minecraft:water 5
 3731 0 65 1 23570 3731 | -1 64 0 10 0 64 1 5319 0 64 2 10 1 64 2 10 | |
 3732 2 62 -2 21841 3732 | 2 61 -2 9 2 63 -2 0 | |
 3733 2 65 -2 15379 3733 | | | 2 65 -2 minecraft:dried_ghast 5000
@@ -3882,7 +3882,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 3904 2 63 0 6978 3904 | 2 62 0 9 2 64 0 0 | |
 3905 -2 66 1 18642 3003914 | -2 61 1 9460 -2 62 1 0 -2 63 1 0 -2 65 1 30216 -2 66 1 30220 -2 67 1 30208 -2 68 1 102 | |
 3906 -1 63 1 7264 19003963 | | |
-3907 1 65 0 5628 19003964 | | 2 63 1 0 2 64 1 0 1 65 -1 0 1 65 0 29812 2 65 0 0 2 65 1 0 | 1 66 -1 minecraft:bamboo 1 1 65 0 ~minecraft:water 5 2 62 1 ~minecraft:water 5 1 64 -1 ~minecraft:water 5 1 64 0 ~minecraft:water 5
+3907 1 65 0 5628 19003964 | | -1 62 1 0 0 62 1 0 1 62 1 0 0 63 1 0 1 63 1 0 2 63 1 0 2 64 1 0 1 65 -1 0 1 65 0 29812 2 65 0 0 2 65 1 0 | 1 62 0 minecraft:mangrove_leaves 1 1 62 2 minecraft:sand 2 1 66 -1 minecraft:bamboo 1 1 65 0 ~minecraft:water 5 -1 62 0 ~minecraft:water 5 -2 62 1 ~minecraft:water 5 2 62 1 ~minecraft:water 5 1 64 -1 ~minecraft:water 5 1 64 0 ~minecraft:water 5
 3908 0 64 2 10511 3908 | 0 64 2 419 | 0 64 2 0 | 0 64 1 minecraft:oak_leaves 1 0 64 1 ~minecraft:water 5 0 65 2 ~minecraft:water 5
 3909 -2 63 -2 10119 19003966 | | -2 62 -2 9 -2 63 -2 30058 | -2 63 -2 ~minecraft:water 5
 3910 1 65 2 14386 3003919 | 2 65 2 1 1 65 3 1 | |
@@ -4066,7 +4066,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 4088 -1 64 1 5408 19004145 | | |
 4089 -1 62 -1 14804 50004239 | -2 61 -3 1 1 61 -3 8919 -2 61 -2 1 0 61 -2 1 0 61 1 8919 -2 62 -2 0 0 62 -2 0 0 62 1 0 | |
 4090 0 64 0 8541 4090 | 0 63 0 118 0 64 1 0 1 65 0 0 0 65 1 0 | 0 64 0 6938 | 0 63 0 minecraft:sand 2
-4091 -2 62 0 22175 4091 | -2 62 -1 32362 -1 62 -1 32362 -3 62 2 32362 -2 63 1 32362 | -2 62 -2 27949 -1 62 -2 0 -2 62 -1 0 -1 62 -1 0 -2 62 0 0 -1 62 0 0 -2 63 -2 0 -2 63 0 0 -1 63 0 0 -2 63 1 0 | -2 63 2 minecraft:cherry_leaves 1 -3 62 2 minecraft:closed_eyeblossom 20 -1 62 1 ~minecraft:water 5 0 62 -1 ~minecraft:water 5 -1 63 -2 ~minecraft:water 5 -2 64 0 ~minecraft:water 5
+4091 -2 62 0 22175 4091 | -2 62 -1 32362 -1 62 -1 32362 -3 62 2 32362 -2 63 1 32362 | -2 62 -2 27949 -1 62 -2 0 -2 62 -1 0 -1 62 -1 0 -2 62 0 0 -1 62 0 0 -2 62 1 29547 -2 63 -2 0 -2 63 0 0 -1 63 0 0 -2 63 1 0 | -2 63 2 minecraft:cherry_leaves 1 -2 62 2 minecraft:cherry_leaves 1 -3 62 2 minecraft:closed_eyeblossom 20 -1 62 1 ~minecraft:water 5 -1 63 -2 ~minecraft:water 5 0 62 -1 ~minecraft:water 5 -2 64 0 ~minecraft:water 5 -2 62 2 ~minecraft:water 5
 4092 -1 65 1 19286 4092 | -1 65 1 503 | 0 64 1 0 -1 65 1 0 0 65 1 0 |
 4093 0 64 1 11403 4093 | 1 63 0 5324 0 63 1 5325 1 63 1 5320 -1 63 2 5325 | |
 4094 -1 63 1 17217 19004151 | -2 62 -1 0 -1 63 -1 0 2 63 1 0 0 64 -2 0 -1 64 -1 0 2 65 0 0 | |
@@ -4109,10 +4109,10 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 4131 0 62 -1 7883 19004188 | 1 62 -2 0 1 62 2 0 1 63 0 0 -2 65 0 0 -1 66 -2 0 | |
 4132 0 65 2 7980 4132 | | 0 65 2 32364 | -1 65 2 minecraft:bamboo 1
 4133 0 64 1 18810 4133 | 0 62 -1 0 0 63 -1 0 0 63 0 0 -2 64 -1 0 0 66 2 0 1 66 2 0 | |
-4134 -2 62 1 6336 4134 | -1 62 3 32361 0 63 -1 32361 -3 63 1 32361 -2 63 1 32361 | -2 62 0 0 -2 62 1 0 -3 63 1 0 -2 63 1 0 -2 63 2 29581 | 0 63 -1 minecraft:open_eyeblossom 27 -1 62 3 minecraft:open_eyeblossom 19 -1 62 1 ~minecraft:water 5 -1 63 2 ~minecraft:water 5
+4134 -2 62 1 6336 4134 | -1 62 3 32361 0 63 -1 32361 -3 63 1 32361 -2 63 1 32361 | -2 62 -1 29127 -2 62 0 0 -2 62 1 0 -3 63 1 0 -2 63 1 0 -2 63 2 29581 | 0 63 -1 minecraft:open_eyeblossom 27 -1 62 3 minecraft:open_eyeblossom 19 -1 62 1 ~minecraft:water 5 -1 62 -1 ~minecraft:water 5 -1 63 2 ~minecraft:water 5
 4135 0 65 -1 9422 4135 | 0 65 -1 279 | 0 65 -2 0 0 65 -1 0 0 66 -2 0 | 0 64 -1 ~minecraft:water 5 0 65 0 ~minecraft:water 5
 4136 0 63 2 1920 8004160 | | 0 63 2 29610 | -1 63 2 ~minecraft:water 5
-4137 -2 63 -2 11984 4137 | | -2 63 -2 32364 |
+4137 -2 63 -2 11984 4137 | | -2 63 -2 32364 -2 64 -2 29545 | -1 64 -2 minecraft:mangrove_leaves 1
 4138 2 66 -1 8705 4138 | | |
 4139 -1 63 -2 17779 4139 | -1 59 -2 9460 -1 61 -2 13335 -1 62 -2 30215 -1 63 -2 30219 -1 64 -2 30208 -1 65 -2 102 | |
 4140 0 66 -2 13462 4140 | | 0 66 -2 0 |
@@ -4146,7 +4146,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 4168 0 63 -1 267 4168 | | 0 62 -2 86 0 62 -1 0 0 63 -2 14 0 63 -1 86 | 0 63 -2 ~minecraft:flowing_lava 30 1 62 -1 ~minecraft:water 5 0 62 -2 ~minecraft:water 5 0 63 -1 ~minecraft:water 5
 4169 -2 65 1 537 4169 | -2 65 1 419 | -2 65 1 0 | -2 64 1 ~minecraft:water 5
 4170 2 63 -2 13101 4170 | 2 62 -2 9 | |
-4171 0 65 1 4445 8004195 | -1 62 -2 0 2 62 1 0 -1 63 0 0 -1 63 2 0 -2 64 -1 0 -2 64 0 0 0 64 0 0 | 0 65 0 0 0 65 1 29190 0 66 0 0 | 0 65 1 ~minecraft:water 5
+4171 0 65 1 4445 8004195 | -1 62 -2 0 2 62 1 0 -1 63 0 0 -1 63 2 0 -2 64 -1 0 -2 64 0 0 0 64 0 0 | 0 65 -1 29547 0 65 0 0 0 65 1 29190 0 66 0 0 | 0 65 1 ~minecraft:water 5
 4172 -2 63 0 10818 8004196 | | |
 4173 1 65 -1 1992 4173 | 1 64 -1 9 1 66 -1 0 | 1 65 -1 54 |
 4174 0 64 0 9784 4174 | | |
@@ -4158,7 +4158,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 4180 0 66 2 8864 4180 | 0 63 1 10 0 63 2 10 -1 63 3 10 0 64 1 0 0 64 2 10 1 64 2 10 0 66 3 10 1 66 3 10 0 67 1 10 0 68 1 6921 | |
 4181 -1 66 2 23984 4181 | | -1 66 2 32364 |
 4182 1 64 1 18077 4182 | | 1 64 1 32363 | 1 64 0 minecraft:bamboo 1 1 63 1 ~minecraft:water 5
-4183 1 62 -2 17845 4183 | | 1 62 -2 86 1 62 -1 0 0 62 0 0 1 62 0 0 | 0 63 0 minecraft:sand 2 1 62 -2 ~minecraft:water 5 0 62 -2 ~minecraft:water 5
+4183 1 62 -2 17845 4183 | | 1 62 -2 86 1 62 -1 0 0 62 0 0 1 62 0 0 2 62 0 28511 | 0 63 0 minecraft:sand 2 1 62 -2 ~minecraft:water 5 0 62 -2 ~minecraft:water 5 2 62 1 ~minecraft:water 5
 4184 -1 62 -1 5671 4184 | -1 61 -1 5320 -2 61 0 10 0 61 0 10 -1 62 -2 0 0 62 -1 0 -1 63 -1 0 | |
 4185 0 64 2 16939 4185 | | |
 4186 0 63 2 22468 4186 | 0 62 2 5321 1 62 2 10 0 62 3 10 0 63 1 0 | |
@@ -4170,7 +4170,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 4192 0 62 2 22999 4192 | 0 61 2 5325 -1 61 3 10 0 61 3 5324 1 62 2 0 | |
 4193 -1 62 1 12225 332005189 | | |
 4194 0 64 2 891 4194 | | |
-4195 1 63 2 15830 8004219 | | 1 63 1 86 1 63 2 8262 1 64 1 0 | 1 64 0 minecraft:mangrove_leaves 1 1 65 1 minecraft:sugar_cane 1 1 63 1 ~minecraft:water 5 0 63 1 ~minecraft:water 5 1 63 2 ~minecraft:water 5 1 64 0 ~minecraft:water 5
+4195 1 63 2 15830 8004219 | | 1 63 1 86 1 63 2 8262 2 63 2 29547 1 64 1 0 | 1 64 0 minecraft:mangrove_leaves 1 1 65 1 minecraft:sugar_cane 1 1 63 2 ~minecraft:water 5 2 62 2 ~minecraft:water 5 1 63 1 ~minecraft:water 5 0 63 1 ~minecraft:water 5 1 64 0 ~minecraft:water 5
 4196 -2 64 1 22823 4196 | -2 65 2 1 | |
 4197 0 64 2 17995 4197 | | |
 4198 1 64 0 23908 4198 | | |
@@ -4258,7 +4258,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 4280 1 66 -2 21103 4280 | 1 64 -2 9477 1 65 -2 14705 | 1 65 -2 14703 2 65 -2 0 1 66 -2 14671 1 67 -2 14706 | 2 66 -2 minecraft:bamboo 1 2 65 -1 minecraft:sand 2
 4281 1 65 -2 4337 6004299 | | |
 4282 0 63 0 9318 6004300 | | |
-4283 2 62 1 7522 4283 | 1 61 2 32361 2 63 -1 32361 4 63 -1 32361 3 63 2 32361 | 2 62 1 32362 | 2 63 -1 minecraft:open_eyeblossom 19 4 63 -1 minecraft:open_eyeblossom 18 0 63 1 minecraft:open_eyeblossom 15 1 61 2 minecraft:open_eyeblossom 17 3 63 2 minecraft:open_eyeblossom 9
+4283 2 62 1 7522 4283 | 1 61 2 32361 2 63 -1 32361 4 63 -1 32361 3 63 2 32361 | 2 62 1 0 2 62 2 29545 | 2 63 -1 minecraft:open_eyeblossom 19 4 63 -1 minecraft:open_eyeblossom 18 0 63 1 minecraft:open_eyeblossom 15 1 61 2 minecraft:open_eyeblossom 17 3 63 2 minecraft:open_eyeblossom 9
 4284 -2 66 -1 6411 4284 | -2 65 -1 23449 -3 66 -1 23422 -2 67 -1 23436 | |
 4285 0 65 -2 14325 4285 | -1 62 -3 10 0 63 -2 10 1 64 -2 10 -1 64 -1 10 0 64 -1 10 1 65 -3 10 -1 65 -1 10 | |
 4286 -1 62 2 15337 4286 | -1 61 2 118 -1 62 1 0 -2 62 2 0 0 62 2 0 -1 63 1 0 -2 63 2 0 -1 63 2 0 0 63 2 0 | -1 62 2 6932 | -1 61 2 minecraft:sand 2
@@ -4329,7 +4329,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 4351 2 65 -1 9852 4351 | 2 64 -2 10 2 64 -1 5323 2 64 0 5322 | |
 4352 -2 64 -1 21566 4352 | -2 63 -1 5326 -1 63 -1 5324 -3 63 0 10 -2 63 0 10 -2 64 0 0 -2 65 -1 0 | |
 4353 -2 62 0 15250 4353 | | |
-4354 2 63 -1 20623 4354 | 2 59 -1 9477 2 60 -1 14705 2 61 -1 14705 2 62 -1 14705 2 64 -2 0 2 64 -1 0 2 64 0 0 | 2 60 -1 14703 2 61 -1 14671 2 62 -2 0 2 62 -1 14671 2 63 -2 0 2 63 -1 14711 | 1 62 -2 minecraft:mangrove_leaves 1
+4354 2 63 -1 20623 4354 | 2 59 -1 9477 2 60 -1 14705 2 61 -1 14705 2 62 -1 14705 2 64 -2 0 2 64 -1 0 2 64 0 0 | 2 60 -1 14703 2 61 -1 14671 2 62 -2 0 2 62 -1 14671 0 63 -2 0 1 63 -2 28507 2 63 -2 0 2 63 -1 14711 0 64 -2 0 | -1 64 -2 minecraft:sand 2 1 64 -2 minecraft:chorus_plant 1 1 62 -2 minecraft:mangrove_leaves 1
 4355 -1 62 1 18143 19004412 | | -1 62 1 29522 |
 4356 -2 62 0 23544 4356 | | -2 62 0 6997 |
 4357 -1 65 1 9358 4357 | | -1 65 1 6884 |
@@ -4381,7 +4381,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 4403 -1 66 -1 14482 4403 | -1 65 -1 5319 -2 65 0 10 -1 65 0 10 -2 66 -1 0 -1 66 -1 14804 | |
 4404 -2 62 0 6267 4404 | -1 63 1 0 2 64 1 0 2 65 -2 0 -1 65 1 0 1 66 -2 0 | |
 4405 1 62 0 23764 4405 | 0 61 0 5322 1 61 0 5324 0 61 1 5326 2 61 1 10 1 62 -1 0 1 62 1 0 1 63 0 0 | |
-4406 2 62 0 23947 4406 | 2 62 0 418 | 1 62 -2 0 1 62 -1 0 1 62 0 0 2 62 0 86 1 63 -1 0 1 63 0 0 2 63 0 0 1 63 1 0 2 63 1 0 | 0 62 -1 minecraft:sand 2 2 62 0 ~minecraft:water 5 2 62 -2 ~minecraft:water 5
+4406 2 62 0 23947 4406 | 2 62 0 418 | 1 62 -2 0 1 62 -1 0 1 62 0 0 2 62 0 86 0 62 1 0 1 63 -1 0 1 63 0 0 2 63 0 0 0 63 1 29545 1 63 1 0 2 63 1 0 | 0 62 -1 minecraft:sand 2 2 62 0 ~minecraft:water 5 2 62 -2 ~minecraft:water 5
 4407 -2 62 0 42 4407 | | -2 62 0 32364 -1 62 0 0 | -2 62 1 minecraft:mangrove_leaves 1 -1 62 -1 ~minecraft:water 5 -2 62 1 ~minecraft:water 5
 4408 1 64 0 21610 4408 | 1 63 0 118 1 64 -1 0 0 64 0 0 1 64 1 0 1 65 0 0 1 65 1 0 | 1 64 0 6938 | 1 63 0 minecraft:sand 2
 4409 -1 63 1 12078 4409 | -1 62 1 0 -1 64 1 1 | |
@@ -4486,7 +4486,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 4508 1 62 -2 318 4508 | 1 61 -2 9 1 63 -2 0 | |
 4509 2 62 0 5312 21004572 | 0 62 -1 0 1 62 0 0 -2 62 2 0 1 62 2 0 -1 63 -1 0 0 63 0 0 1 63 2 0 -1 64 -1 0 -1 64 0 0 -2 64 1 0 0 64 1 0 0 65 -2 0 1 66 -2 0 -2 66 -1 0 | |
 4510 -1 63 1 17165 4510 | -1 63 1 502 | -1 62 1 0 -1 63 1 86 | -1 63 1 ~minecraft:water 5
-4511 0 63 2 7911 4511 | | 0 63 2 6882 | -1 63 2 ~minecraft:water 5
+4511 0 63 2 7911 4511 | | 0 63 2 6882 1 63 2 28535 | -1 63 2 ~minecraft:water 5
 4512 1 66 -2 5310 4512 | 1 67 -2 1 | |
 4513 1 62 0 17238 4513 | | 1 62 0 6997 | 1 62 -1 ~minecraft:water 5 1 62 1 ~minecraft:water 5
 4514 -2 63 -2 11459 4514 | -3 62 -2 10 -2 62 -2 5321 -2 62 -1 10 -1 63 -2 0 | |
@@ -4691,7 +4691,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 4713 -1 64 0 23366 4713 | 0 63 -1 5323 -2 63 0 10 -1 63 0 5326 0 63 1 10 -2 64 0 0 -1 65 0 0 | |
 4714 -2 66 0 7463 4714 | | |
 4715 -1 62 -2 1591 4715 | -1 61 -3 10 -1 61 -2 5320 0 61 -2 5325 0 61 -1 10 -1 62 -1 0 | -1 62 -2 8343 | 0 62 -2 ~minecraft:water 5
-4716 1 62 0 13602 4716 | 1 58 0 30211 1 61 0 30216 1 62 0 30220 1 63 0 30208 1 64 0 30415 | 1 64 0 6946 |
+4716 1 62 0 13602 4716 | 1 58 0 30211 1 61 0 30216 1 62 0 30220 1 63 0 30208 1 64 0 30415 | 1 64 0 6946 2 64 0 28523 | 2 63 0 minecraft:cactus 1
 4717 -1 62 -2 11245 4717 | | |
 4718 0 63 2 14082 4718 | | |
 4719 -2 64 1 2369 4719 | -3 64 0 1 -2 64 0 1 -3 64 1 1 -2 64 2 1 -1 65 1 0 -1 65 2 1 | |
@@ -4745,7 +4745,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 4767 2 63 2 20882 4767 | | |
 4768 -1 65 2 2105 4768 | | -1 65 2 10 | 0 65 2 minecraft:mangrove_leaves 1 -1 64 2 ~minecraft:water 5 -2 65 2 ~minecraft:water 5 0 65 2 ~minecraft:water 5
 4769 -1 66 1 19291 3004778 | 1 65 0 8919 -2 65 1 8919 -1 65 2 8919 0 65 3 1 1 65 3 1 -1 66 2 0 | |
-4770 -2 63 0 13588 54004932 | -2 60 0 1 -2 62 0 0 -2 63 0 30236 -2 64 0 24687 -2 65 0 102 | -2 62 0 30236 -1 62 0 0 -2 62 1 86 -1 62 1 0 -2 63 0 30240 | -1 63 1 minecraft:chorus_plant 1 -2 62 1 ~minecraft:water 5 -2 63 -1 ~minecraft:water 5
+4770 -2 63 0 13588 54004932 | -2 60 0 1 -2 62 0 0 -2 63 0 30236 -2 64 0 24687 -2 65 0 102 | -2 62 0 30236 -1 62 0 0 -2 62 1 86 -1 62 1 0 -2 62 2 28559 -2 63 0 30240 | -1 63 1 minecraft:chorus_plant 1 -2 62 1 ~minecraft:water 5 -2 63 -1 ~minecraft:water 5
 4771 -2 66 0 2294 4771 | | |
 4772 -2 65 2 2347 4772 | | -2 65 2 5326 |
 4773 2 64 1 6091 4773 | | |
@@ -4825,7 +4825,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 4847 -1 64 2 12188 4847 | | |
 4848 1 62 0 17545 4848 | | |
 4849 -2 62 1 6369 4849 | | |
-4850 1 64 0 4398 4850 | 1 64 0 279 | 1 64 0 0 2 64 0 0 | 1 63 0 ~minecraft:water 5
+4850 1 64 0 4398 4850 | 1 64 0 279 | 1 63 0 29078 1 64 0 0 2 64 0 0 | 0 63 0 minecraft:chorus_flower 1 1 62 0 minecraft:farmland 1 1 63 0 ~minecraft:water 5 1 63 -1 ~minecraft:water 5 1 63 1 ~minecraft:water 5
 4851 0 64 -2 20590 4851 | 0 63 -2 0 0 65 -2 1 | 0 62 -2 0 -1 63 -2 0 0 63 -2 30284 0 64 -2 30301 | 1 63 -2 minecraft:sugar_cane 1 -2 63 -2 ~minecraft:water 5
 4852 -1 63 1 6320 4852 | -1 59 1 9461 -1 62 1 30215 -1 64 1 30208 -1 65 1 86 | | -1 59 1 minecraft:water_cauldron 53
 4853 0 62 2 23506 4853 | | | 0 62 2 minecraft:dried_ghast 5000
@@ -4888,7 +4888,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 4910 1 64 2 16925 4910 | 0 63 2 32361 2 64 0 32361 3 65 2 32361 0 65 3 32361 | |
 4911 0 62 0 12359 4911 | 0 59 -1 10 1 59 1 10 1 60 1 6922 -1 61 -1 10 -1 62 -1 0 -1 62 1 10 1 63 -1 10 0 63 0 0 1 63 0 10 -1 63 1 6919 1 64 0 0 | |
 4912 -1 64 -1 22355 4912 | | |
-4913 -1 65 -2 2892 1004916 | -1 64 -2 9 | -1 65 -2 15279 -1 66 -2 15281 |
+4913 -1 65 -2 2892 1004916 | -1 64 -2 9 | -1 65 -2 15279 -2 66 -2 28527 -1 66 -2 15281 | -2 66 -1 ~minecraft:water 5
 4914 -1 63 2 9812 20004974 | -1 62 2 9 | -1 63 2 83 |
 4915 1 62 -2 10375 4915 | 2 61 -3 32362 0 63 -3 32362 2 63 -3 32362 3 63 0 32362 | |
 4916 -1 64 -1 22937 5004931 | 1 63 -3 8919 1 63 0 1 0 63 1 1 1 63 1 8919 1 64 0 0 1 64 1 0 | |
@@ -4902,7 +4902,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 4924 -1 63 0 21409 4924 | | |
 4925 0 66 2 2535 8004949 | | |
 4926 -1 65 1 7553 4926 | | | -1 65 1 minecraft:dried_ghast 5000
-4927 -2 62 -1 18925 4927 | -2 61 -1 1 -2 63 -1 86 | -2 62 -1 15088 -2 63 -1 15081 -2 64 -1 0 | -1 63 -1 minecraft:sand 2 -2 62 0 minecraft:sand 2 -2 63 -1 ~minecraft:water 5 -2 64 0 ~minecraft:water 5
+4927 -2 62 -1 18925 4927 | -2 61 -1 1 -2 63 -1 86 | -2 62 -1 15088 -2 63 -1 15081 -2 64 -1 0 -2 64 0 29110 | -1 63 -1 minecraft:sand 2 -2 62 0 minecraft:sand 2 -2 63 -1 ~minecraft:water 5 -2 64 0 ~minecraft:water 5
 4928 1 65 1 22960 4928 | | |
 4929 -1 64 -2 8981 4929 | -2 63 -3 10 -1 63 -3 10 -2 63 -2 10 -1 63 -2 5326 | -1 64 -2 14808 -1 65 -2 14807 | -2 65 -2 minecraft:bamboo 1
 4930 1 65 -2 8357 4930 | | |
@@ -4914,7 +4914,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 4936 -2 65 -1 5824 4936 | -2 62 -2 0 0 62 -1 0 1 62 -1 0 2 62 -1 0 1 62 0 0 1 62 1 0 0 64 0 0 0 65 -2 0 2 65 0 0 -2 65 2 0 0 66 -1 0 1 66 -1 0 | |
 4937 2 63 -1 13689 4937 | | | 2 63 -1 minecraft:dried_ghast 5000
 4938 -2 65 -1 12290 4938 | | -2 65 -1 8346 |
-4939 2 62 1 7021 4939 | 2 59 1 10 2 59 2 10 3 59 2 10 2 60 0 10 3 60 0 10 2 60 2 6921 3 60 2 6922 1 63 1 10 1 63 2 10 | 2 62 1 10 |
+4939 2 62 1 7021 4939 | 2 59 1 10 2 59 2 10 3 59 2 10 2 60 0 10 3 60 0 10 2 60 2 6921 3 60 2 6922 1 63 1 10 1 63 2 10 | 2 62 0 28519 2 62 1 10 |
 4940 -2 63 2 12466 4940 | -2 63 2 6883 | -2 63 2 6884 -2 64 2 0 |
 4941 -1 63 2 5530 8004965 | 2 62 -2 0 -2 62 2 0 2 63 -1 0 0 64 1 0 -2 65 -1 0 -2 65 1 0 0 65 2 0 -1 66 -2 0 0 66 1 0 | -1 63 2 29551 | -1 62 2 minecraft:farmland 1
 4942 0 63 0 18017 4942 | | |
@@ -4950,7 +4950,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 4972 2 62 0 8938 4972 | 2 61 0 6997 2 62 0 21013 2 63 0 0 | 2 62 0 21030 2 63 0 21014 |
 4973 -1 62 1 4141 4973 | -2 61 -1 8919 -1 61 -1 1 0 61 0 1 0 61 1 1 1 61 3 1 -2 62 -1 0 -1 62 -1 0 0 62 0 0 0 62 1 0 | |
 4974 0 63 2 19018 4974 | 0 62 2 5321 1 62 2 5320 0 62 3 5322 1 62 3 10 0 63 1 0 | |
-4975 1 62 1 4538 4975 | 0 61 0 5319 0 61 1 10 1 61 1 5324 1 61 2 5319 0 62 1 0 2 62 1 0 1 63 1 0 | 1 62 1 8343 0 62 2 0 1 62 2 0 |
+4975 1 62 1 4538 4975 | 0 61 0 5319 0 61 1 10 1 61 1 5324 1 61 2 5319 0 62 1 0 2 62 1 0 1 63 1 0 | 1 62 1 8343 0 62 2 0 1 62 2 0 0 63 2 29547 -1 64 2 0 0 64 2 0 |
 4976 -2 63 -1 2444 4976 | -2 62 -1 118 -1 62 -1 86 | -2 63 -1 6961 | -2 62 -1 minecraft:sand 2
 4977 -2 66 0 20617 4977 | -2 65 0 6997 | -2 66 0 21030 -1 66 0 8017 -2 67 0 21014 |
 4978 -1 65 -1 8014 4978 | -1 64 -1 1 -1 66 -1 86 | -1 65 -1 15088 -1 65 0 0 -1 66 -1 15069 | 0 65 0 minecraft:chorus_flower 1 -1 65 -1 ~minecraft:water 5 -1 66 -1 ~minecraft:water 5
@@ -5133,7 +5133,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 5155 1 63 0 12740 5155 | | |
 5156 -1 66 0 3773 5156 | -1 65 0 5325 -1 65 1 5323 0 65 1 10 -1 66 0 14800 | |
 5157 -1 65 0 8482 5157 | -1 64 0 9 -1 66 0 0 | |
-5158 -2 63 1 11968 5158 | -2 62 1 6997 -2 64 1 0 | -2 63 1 21030 -2 64 1 21026 | -2 65 1 minecraft:kelp 1 -2 65 1 ~minecraft:water 5
+5158 -2 63 1 11968 5158 | -2 62 1 6997 -2 64 1 0 | -2 63 1 21030 -2 64 1 21026 -1 64 1 29547 | -1 64 2 minecraft:bamboo 1 -2 65 1 minecraft:kelp 1 -2 65 1 ~minecraft:water 5
 5159 -2 63 2 19842 5159 | | |
 5160 1 64 0 9243 5160 | | 1 64 0 8260 |
 5161 1 65 2 7038 5161 | | 0 65 2 0 1 65 2 0 | -1 65 2 ~minecraft:water 5
@@ -5144,7 +5144,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 5166 0 64 1 18629 5166 | | |
 5167 0 62 2 471 5167 | | |
 5168 -2 62 -2 452 5168 | | |
-5169 0 66 -1 21055 5169 | -1 65 1 32362 -2 66 -3 32362 0 67 0 32362 -1 67 1 32362 | 0 66 -1 32361 | 1 66 -1 minecraft:cherry_leaves 1 -2 66 -3 minecraft:closed_eyeblossom 21 0 67 0 minecraft:closed_eyeblossom 7 -1 65 1 minecraft:closed_eyeblossom 24 -1 67 1 minecraft:closed_eyeblossom 15 0 65 -1 ~minecraft:water 5
+5169 0 66 -1 21055 5169 | -1 65 1 32362 -2 66 -3 32362 0 67 0 32362 -1 67 1 32362 | -1 66 -1 29545 0 66 -1 0 | 1 66 -1 minecraft:cherry_leaves 1 -2 66 -3 minecraft:closed_eyeblossom 21 0 67 0 minecraft:closed_eyeblossom 7 -1 65 1 minecraft:closed_eyeblossom 24 -1 67 1 minecraft:closed_eyeblossom 15 0 65 -1 ~minecraft:water 5
 5170 0 66 -2 16766 5170 | 0 65 -2 9 | |
 5171 -1 62 0 18504 5171 | -1 57 0 9462 -1 59 0 5720 -1 61 0 30236 -1 62 0 30240 -1 63 0 24687 -1 64 0 0 | |
 5172 -1 62 -2 18668 2005178 | -1 61 -2 9 -1 63 -2 0 | -2 62 -2 0 -1 62 -2 15279 -1 63 -2 15281 | -1 63 -1 minecraft:chorus_plant 1
@@ -5187,7 +5187,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 5209 0 65 2 3243 5209 | 0 64 2 9 0 66 2 0 | |
 5210 -1 65 2 1418 5210 | -2 63 -1 0 -1 63 1 0 0 64 -2 0 0 64 0 0 | |
 5211 1 63 1 2835 5211 | | 1 63 1 32364 | 1 62 1 ~minecraft:water 5
-5212 0 63 -2 20558 5212 | | 0 62 -2 86 0 63 -2 0 | 1 63 -2 minecraft:cherry_leaves 1 0 62 -2 ~minecraft:water 5
+5212 0 63 -2 20558 5212 | | -1 62 -2 28499 0 62 -2 86 0 63 -2 0 | 1 63 -2 minecraft:cherry_leaves 1 -2 62 -2 minecraft:sugar_cane 1 0 62 -2 ~minecraft:water 5
 5213 1 63 1 8219 5213 | | |
 5214 1 65 1 10010 1005217 | 1 64 1 9 | 1 66 1 15287 | 0 66 1 ~minecraft:water 5
 5215 1 65 1 21879 5215 | | 0 64 0 0 0 64 1 0 1 64 1 0 0 65 1 0 1 65 1 29801 1 65 2 0 | 0 63 0 minecraft:cave_vines 1 -1 65 1 ~minecraft:water 5 1 63 1 ~minecraft:water 5 0 63 1 ~minecraft:water 5
@@ -5202,7 +5202,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 5224 0 66 1 18739 24005296 | 1 62 -2 0 1 62 1 0 -2 63 1 0 -1 64 -2 0 -1 64 -1 0 1 65 0 0 | 0 66 1 29549 0 66 2 0 |
 5225 -1 64 -1 535 5225 | -1 64 -1 418 | -1 64 -1 86 | -1 64 -1 ~minecraft:water 5
 5226 2 65 -1 13274 24005298 | 0 62 -1 0 2 62 1 0 1 63 -1 0 1 63 1 0 1 66 2 0 | |
-5227 -2 63 -2 11517 5227 | | -2 63 -2 32364 |
+5227 -2 63 -2 11517 5227 | | -2 62 -2 29547 -2 62 -1 0 -2 63 -2 32364 |
 5228 -2 64 -2 2445 5228 | | |
 5229 2 65 1 14875 5229 | | 2 65 0 0 2 65 1 32363 |
 5230 -2 62 -1 14481 5230 | -2 61 -1 1 -2 63 -1 86 | |
@@ -5218,7 +5218,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 5240 -2 63 2 7979 5240 | | |
 5241 0 63 -1 15311 5241 | | |
 5242 1 63 -2 8478 5242 | 1 63 -2 6881 | 1 62 -2 0 1 63 -2 6882 | 2 62 -2 minecraft:sugar_cane 1
-5243 -2 63 0 5573 5243 | | -2 63 0 6882 | -2 63 1 ~minecraft:water 5
+5243 -2 63 0 5573 5243 | | -2 62 -1 0 -1 62 -1 0 -2 63 -1 0 -2 63 0 6882 | 0 62 -1 minecraft:bamboo 1 -2 62 -2 ~minecraft:water 5 -2 63 1 ~minecraft:water 5
 5244 -1 63 2 7296 5244 | -2 60 2 10 -2 60 3 10 0 60 3 10 -2 61 3 10 -2 62 1 10 -1 62 3 10 -1 63 1 10 -1 64 1 10 | |
 5245 -1 66 0 5894 5245 | | |
 5246 -2 62 -1 20780 5246 | -2 62 -1 418 | -2 62 -1 86 -1 62 -1 0 -2 62 0 0 -1 62 0 0 -2 63 -1 0 -2 63 0 86 | -1 62 -2 minecraft:cactus 1 -2 62 -1 ~minecraft:water 5 -2 63 0 ~minecraft:water 5
@@ -5329,7 +5329,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 5351 0 64 -1 22136 5351 | 0 60 -1 1 0 61 -1 30306 0 62 -1 0 0 63 -1 30236 0 64 -1 30240 0 65 -1 24687 0 66 -1 0 | 0 62 -2 8018 0 62 -1 30236 0 62 0 0 0 63 -1 30240 0 64 -1 30248 0 64 0 0 0 65 0 0 1 65 0 8005 | 1 62 -1 minecraft:chorus_flower 1 1 62 -2 minecraft:mangrove_leaves 1 0 62 -2 ~minecraft:water 5 1 62 -2 ~minecraft:water 5 1 65 1 ~minecraft:water 5
 5352 -1 66 2 21780 5352 | | -1 66 2 5326 |
 5353 0 66 2 7374 5353 | 0 66 2 278 | 0 66 2 86 | 0 66 2 ~minecraft:water 5
-5354 0 62 -1 18919 5354 | 0 61 -1 1 0 63 -1 86 | 0 62 -1 15088 -1 63 -1 0 0 63 -1 15067 | 0 63 -1 ~minecraft:water 5 -1 62 -1 ~minecraft:water 5
+5354 0 62 -1 18919 5354 | 0 61 -1 1 0 63 -1 86 | 0 62 -1 15088 -1 63 -1 0 0 63 -1 15067 1 63 -1 28559 | 1 64 -1 minecraft:chorus_flower 1 0 63 -1 ~minecraft:water 5 1 63 0 ~minecraft:water 5 -1 62 -1 ~minecraft:water 5
 5355 1 64 1 19293 5355 | | 1 64 1 32363 |
 5356 0 62 2 22543 5356 | | |
 5357 0 66 1 13362 5357 | 0 66 1 6881 | 0 64 1 0 0 65 1 0 0 66 1 6882 | 0 64 0 minecraft:mangrove_leaves 1 0 64 0 ~minecraft:water 5
@@ -5359,17 +5359,17 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 5381 1 66 -1 14337 5381 | | 1 66 -1 32363 |
 5382 -2 62 -2 10608 5382 | -2 61 -2 9 -2 63 -2 0 | -2 62 -2 71 |
 5383 -2 63 2 22444 138005797 | -2 59 2 9460 -2 61 2 8251 -2 62 2 30236 -2 64 2 24687 -2 65 2 30415 | |
-5384 -2 66 -1 21008 5384 | -2 65 -1 0 -2 67 -1 1 | -2 65 -1 20987 -2 66 -1 21003 | -2 65 0 ~minecraft:water 5 -2 66 -2 ~minecraft:water 5
+5384 -2 66 -1 21008 5384 | -2 65 -1 0 -2 67 -1 1 | -2 65 -1 20987 -2 65 0 29102 -2 66 -1 21003 | -2 65 0 ~minecraft:water 5 -2 65 1 ~minecraft:water 5 -2 66 -2 ~minecraft:water 5
 5385 -2 64 0 12249 5385 | | |
 5386 -1 64 0 7763 5386 | -1 63 0 6998 | |
-5387 -2 62 -2 7459 5387 | | -2 62 -2 6882 -2 63 -2 0 |
+5387 -2 62 -2 7459 5387 | | -2 62 -2 6882 -2 62 -1 28531 -2 63 -2 0 |
 5388 1 65 2 17418 5388 | | |
 5389 0 65 -2 19528 5389 | | 0 63 -1 86 0 64 -1 0 0 65 -2 5326 0 65 -1 0 | -1 65 -1 ~minecraft:flowing_lava 30 -1 64 -1 ~minecraft:water 5 0 63 -1 ~minecraft:water 5 1 63 -1 ~minecraft:water 5
 5390 1 65 1 22800 5390 | 1 65 1 502 | 1 65 1 86 1 66 1 0 | 1 65 1 ~minecraft:water 5 0 65 1 ~minecraft:water 5 1 65 2 ~minecraft:water 5
 5391 -1 63 -2 17248 5391 | -1 62 -2 118 | |
 5392 -2 66 -1 21553 5392 | | |
 5393 1 63 -2 11507 5393 | 2 62 -2 0 0 65 0 0 2 65 2 0 -2 66 2 0 | |
-5394 -1 62 2 15928 5394 | -1 61 2 1 -1 62 2 15066 -1 63 2 86 | -1 62 2 15088 -1 63 2 15067 | -1 63 2 ~minecraft:water 5
+5394 -1 62 2 15928 5394 | -1 61 2 1 -1 62 2 15066 -1 63 2 86 | -1 62 2 15088 -1 63 2 15067 0 63 2 29087 1 63 2 0 2 63 2 0 1 64 2 0 | -1 63 2 ~minecraft:water 5 2 64 2 ~minecraft:water 5
 5395 1 66 -1 6917 24005467 | | |
 5396 -1 66 -1 5070 5396 | -1 65 -1 0 -1 67 -1 1 | -1 65 -1 30286 -1 66 -1 30301 | -1 64 -1 minecraft:pointed_dripstone 2
 5397 -1 62 1 7386 5397 | | |
@@ -5385,7 +5385,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 5407 0 63 0 10174 5407 | | |
 5408 2 62 -2 8227 7005429 | 2 62 -2 20942 | 2 62 -2 0 2 63 -2 0 | 1 63 -2 ~minecraft:water 5
 5409 -2 63 0 11950 5409 | | |
-5410 -1 64 -1 18016 5410 | -1 63 -1 6997 -1 65 -1 0 | -1 64 -1 21030 -1 65 -1 21025 | -2 65 -1 minecraft:sand 2
+5410 -1 64 -1 18016 5410 | -1 63 -1 6997 -1 65 -1 0 | -1 64 -1 21030 -1 65 -1 21025 -1 65 0 29079 | -1 66 0 minecraft:bamboo 1 -2 65 -1 minecraft:sand 2 -2 65 0 ~minecraft:water 5
 5411 -1 66 0 12206 5411 | -1 66 0 502 | -1 66 0 86 | -1 65 0 minecraft:weeping_vines 1 -1 66 0 ~minecraft:water 5
 5412 0 63 1 13610 5412 | | |
 5413 -1 62 0 22527 5413 | -2 61 0 86 -1 61 0 118 -1 63 0 0 | -1 62 0 6951 0 62 0 0 | -1 61 0 minecraft:sand 2
@@ -5461,7 +5461,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 5483 1 64 -1 15881 5483 | 1 63 -1 118 2 63 -1 86 | 0 64 -1 0 1 64 -1 6951 | 0 64 0 minecraft:chorus_flower 1 1 63 -1 minecraft:sand 2 0 65 -1 ~minecraft:water 5
 5484 1 63 1 4187 5484 | | |
 5485 -1 65 1 22258 5485 | | |
-5486 -1 64 1 10244 5486 | | -1 64 1 29522 | 0 64 1 minecraft:chorus_plant 1 -1 63 1 ~minecraft:water 5
+5486 -1 64 1 10244 5486 | | -1 62 2 0 -1 63 2 0 -1 64 1 29522 -1 64 2 29545 0 64 2 0 | 0 64 1 minecraft:chorus_plant 1 -1 64 1 ~minecraft:water 5 -1 63 1 ~minecraft:water 5 0 62 2 ~minecraft:water 5
 5487 1 64 1 23536 5487 | 0 64 0 1 1 64 0 1 0 64 1 1 2 64 1 1 1 65 1 1 2 65 1 1 | |
 5488 1 66 2 19053 5488 | | |
 5489 -2 65 0 1321 5489 | -2 66 0 1 | -2 62 -1 0 -2 63 -1 86 -2 64 -1 0 -2 64 0 20983 -1 64 0 0 -2 65 0 21003 | -2 64 -2 ~minecraft:water 5 -2 63 -1 ~minecraft:water 5
@@ -5543,7 +5543,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 5565 -1 64 -2 7366 5565 | | |
 5566 2 62 0 4574 5566 | 2 62 -2 0 0 62 1 0 1 63 -2 0 -1 64 -1 0 -2 65 1 0 2 65 2 0 | |
 5567 -1 62 0 9908 5567 | | -1 62 0 32364 0 62 0 0 0 62 1 0 0 62 2 0 | -1 62 1 minecraft:chorus_flower 1 1 62 2 minecraft:mangrove_leaves 1 1 62 2 ~minecraft:water 5
-5568 0 63 -2 16456 5568 | 0 63 -2 502 | 0 62 -2 0 0 63 -2 86 | 0 63 -2 ~minecraft:water 5 -1 62 -2 ~minecraft:flowing_lava 30
+5568 0 63 -2 16456 5568 | 0 63 -2 502 | 0 62 -2 0 -1 63 -2 29547 0 63 -2 86 | 0 63 -2 ~minecraft:water 5 -2 63 -2 ~minecraft:flowing_lava 30 -1 62 -2 ~minecraft:flowing_lava 30
 5569 -1 63 -2 4314 5569 | | |
 5570 1 62 1 5494 5570 | 0 61 1 32361 3 62 1 32361 0 62 2 32361 0 63 0 32361 | 1 62 1 0 -1 62 2 0 0 62 2 0 1 62 2 0 | 1 62 0 minecraft:cactus 1 0 63 0 minecraft:open_eyeblossom 8 0 61 1 minecraft:open_eyeblossom 7 3 62 1 minecraft:open_eyeblossom 18 0 63 2 ~minecraft:water 5
 5571 -2 62 1 7101 5571 | | -2 62 1 32364 |
@@ -5565,7 +5565,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 5587 -1 64 2 12667 5587 | 0 63 1 0 -1 64 -1 0 -2 64 2 0 1 64 2 0 1 65 0 0 | -1 64 2 27785 |
 5588 -2 66 1 17860 5588 | | -2 66 1 29522 |
 5589 1 62 1 17186 5589 | 1 61 1 6997 1 63 1 0 | 1 62 1 21030 1 63 1 21016 | 0 63 1 ~minecraft:water 5
-5590 2 63 1 4097 5590 | | 2 62 1 14 2 63 1 6997 2 63 2 0 2 64 2 0 | 2 62 0 ~minecraft:water 5 1 63 1 ~minecraft:water 5
+5590 2 63 1 4097 5590 | | 2 62 1 14 2 63 1 6997 2 63 2 0 2 64 1 29545 2 64 2 0 | 2 64 0 minecraft:sugar_cane 1 2 62 0 ~minecraft:water 5 1 63 1 ~minecraft:water 5
 5591 -1 66 1 12379 5591 | | |
 5592 -2 64 2 6527 5592 | -2 63 1 5323 -3 63 2 10 -2 63 2 5322 -2 64 2 14812 | |
 5593 0 62 -2 17231 8005617 | -2 61 -4 8919 1 61 -4 1 0 61 -3 1 -1 61 -2 1 2 61 -1 8919 -2 61 0 1 -1 62 -2 0 2 62 -1 0 -2 62 0 0 | |
@@ -5594,7 +5594,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 5616 2 64 2 18833 5616 | | |
 5617 0 63 1 3906 5617 | 0 62 1 6997 0 64 1 0 | 0 63 1 21030 0 64 1 21020 |
 5618 -2 66 2 22382 5618 | -2 66 2 502 | -2 66 2 86 | -2 66 2 ~minecraft:water 5
-5619 1 62 0 3766 4005631 | 1 61 0 9 1 63 0 0 | 1 62 0 20942 2 62 0 0 |
+5619 1 62 0 3766 4005631 | 1 61 0 9 1 63 0 0 | 1 62 0 20942 2 62 0 0 2 62 1 29547 2 63 1 0 | 2 62 2 ~minecraft:water 5
 5620 2 65 2 21835 5620 | 2 65 2 419 | 2 64 2 0 2 65 2 0 | 2 64 1 minecraft:sand 2 2 66 2 minecraft:pointed_dripstone 1 2 66 2 ~minecraft:water 5
 5621 0 64 -1 389 372006737 | 0 62 -1 9462 0 63 -1 0 0 64 -1 30215 0 65 -1 30208 0 66 -1 30415 | 0 66 -1 6946 | -1 66 -1 minecraft:bamboo 1
 5622 -1 62 2 5736 5622 | | -1 62 2 6997 |
@@ -5733,7 +5733,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 5756 1 63 2 22352 5756 | 1 62 1 5323 1 62 2 5326 0 62 3 5322 1 62 3 10 0 63 2 0 1 63 2 14811 | |
 5757 2 65 0 5170 27005838 | | 2 65 0 29604 | 2 64 0 ~minecraft:water 5
 5758 1 63 2 21994 5758 | | 0 63 2 0 1 63 2 5326 | -1 63 2 minecraft:sugar_cane 1 0 62 2 minecraft:pointed_dripstone 2 2 63 2 minecraft:cactus 1 0 63 1 ~minecraft:water 5 0 62 2 ~minecraft:water 5
-5759 -1 63 -1 7172 5759 | 0 62 -2 32361 -2 63 -2 32361 1 63 -1 32361 -1 64 -2 32361 | 0 62 -2 0 -1 62 -1 8377 0 62 -1 0 0 62 0 0 1 62 0 14 0 63 -2 0 -1 63 -1 0 | 1 63 -2 minecraft:bamboo 1 -2 63 -2 minecraft:open_eyeblossom 11 -1 64 -2 minecraft:open_eyeblossom 11 1 63 -1 minecraft:open_eyeblossom 16 0 62 2 minecraft:open_eyeblossom 33 1 62 1 ~minecraft:water 5
+5759 -1 63 -1 7172 5759 | 0 62 -2 32361 -2 63 -2 32361 1 63 -1 32361 -1 64 -2 32361 | 0 62 -2 0 -1 62 -1 8377 0 62 -1 0 1 62 -1 28547 0 62 0 0 1 62 0 14 0 63 -2 0 -1 63 -1 0 1 63 -1 0 1 64 -1 0 2 64 -1 27949 | 1 63 -2 minecraft:bamboo 1 -2 63 -2 minecraft:open_eyeblossom 11 -1 64 -2 minecraft:open_eyeblossom 11 0 62 2 minecraft:open_eyeblossom 23 1 62 1 ~minecraft:water 5
 5760 -2 63 0 18642 5760 | -2 62 -1 10 -2 62 0 5326 -3 62 1 5323 -2 63 1 0 | |
 5761 -2 66 -1 4800 5761 | -2 62 -1 9461 -2 63 -1 0 -2 64 -1 13333 -2 66 -1 30216 -2 67 -1 30208 -2 68 -1 86 | |
 5762 -1 66 1 18376 27005843 | | |
@@ -5767,7 +5767,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 5790 1 62 -1 2969 5790 | | |
 5791 0 66 -1 20023 5791 | 0 67 -1 1 | |
 5792 -1 62 1 5369 20005852 | | |
-5793 -1 66 0 4066 27005874 | | -2 66 0 0 -1 66 0 27783 -1 66 1 0 | -2 66 -1 ~minecraft:water 5
+5793 -1 66 0 4066 27005874 | | -2 66 -1 29078 -2 66 0 0 -1 66 0 27783 -1 66 1 0 | -2 66 -1 ~minecraft:water 5
 5794 0 66 0 5754 14005836 | 0 65 0 6998 | 0 66 0 9448 |
 5795 -2 63 1 17611 5795 | -2 62 1 118 | |
 5796 -1 63 2 9455 27005877 | | |
@@ -5782,7 +5782,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 5805 -2 62 -2 23168 27005886 | | -2 62 -2 28454 -1 62 -2 0 -1 62 -1 0 | -2 62 -2 ~minecraft:water 5 0 62 -1 ~minecraft:water 5
 5806 -1 65 -1 6994 5806 | | -1 63 0 86 -1 64 -1 0 -1 64 0 0 -1 65 -1 5326 -1 65 0 0 -1 66 -1 0 -1 66 0 0 | -2 65 -1 minecraft:cherry_leaves 1 -2 65 0 minecraft:sugar_cane 1 0 65 0 ~minecraft:water 5 -1 63 0 ~minecraft:water 5
 5807 0 66 -2 8623 5807 | -2 65 -4 32361 -1 66 -4 32361 0 67 -3 32361 -2 67 -2 32361 | 0 66 -2 0 1 66 -2 0 | -1 66 -2 minecraft:sugar_cane 1 0 65 -2 minecraft:sand 2 -2 65 -4 minecraft:open_eyeblossom 21 -1 66 -4 minecraft:open_eyeblossom 18 0 67 -3 minecraft:open_eyeblossom 11 -2 67 -2 minecraft:open_eyeblossom 20
-5808 2 63 1 1350 5808 | 2 63 1 278 | 2 63 1 86 | 2 63 1 ~minecraft:water 5
+5808 2 63 1 1350 5808 | 2 63 1 278 | 1 63 1 29547 2 63 1 86 | 1 62 1 minecraft:sand 2 2 63 1 ~minecraft:water 5
 5809 0 63 1 8241 5809 | | 0 62 1 0 0 63 0 0 0 63 1 32364 | 0 64 0 minecraft:sugar_cane 1 1 62 1 minecraft:mangrove_leaves 1 0 63 2 ~minecraft:flowing_lava 30 -1 62 1 ~minecraft:water 5
 5810 2 63 2 17327 27005891 | | |
 5811 2 64 -2 11972 5811 | | |
@@ -5790,7 +5790,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 5813 -2 64 0 2606 5813 | -2 63 -1 5324 -1 63 -1 10 -2 63 0 5323 -1 63 0 10 | -2 64 0 10671 |
 5814 2 62 2 7736 5814 | | 2 62 2 6997 |
 5815 1 62 2 19338 5815 | 1 60 2 14705 1 61 2 14705 1 63 1 0 0 63 2 0 1 63 2 0 2 63 2 0 | 1 61 2 14703 1 62 2 14671 2 62 2 0 1 63 2 14710 | 1 60 2 minecraft:chorus_plant 1
-5816 -1 63 -1 19964 5816 | | -1 62 -2 0 -2 63 -2 0 -1 63 -2 0 -2 63 -1 0 -1 63 -1 5326 -2 64 -2 0 -2 64 -1 27919 | -2 62 -2 minecraft:mangrove_leaves 1
+5816 -1 63 -1 19964 5816 | | -1 62 -2 0 -2 63 -2 0 -1 63 -2 0 -2 63 -1 0 -1 63 -1 5326 -2 63 0 29547 -2 64 -2 0 -2 64 -1 27919 | -2 62 -2 minecraft:mangrove_leaves 1
 5817 0 66 -1 3130 5817 | 1 65 -1 32362 2 65 0 32362 2 66 -3 32362 0 67 -3 32362 | |
 5818 2 65 0 7957 5818 | | |
 5819 -2 66 2 18849 5819 | | |
@@ -5844,7 +5844,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 5868 2 62 -2 6145 5868 | 2 61 -4 8919 4 61 -4 1 0 61 -3 8919 0 61 -2 1 0 61 -1 8919 3 61 -1 1 0 62 -2 0 0 62 -1 0 | |
 5869 2 62 0 15965 5869 | 2 61 0 9 2 63 0 0 | 0 62 -1 8387 0 62 0 0 1 62 0 0 2 62 0 86 2 62 1 0 | 0 62 1 ~minecraft:water 5 2 62 0 ~minecraft:water 5 2 62 2 ~minecraft:water 5
 5870 -2 65 -1 15164 5870 | | |
-5871 -2 65 -2 8996 5871 | | -2 65 -2 32364 -1 65 -2 0 | -1 66 -2 minecraft:oak_leaves 1 -1 66 -2 ~minecraft:water 5
+5871 -2 65 -2 8996 5871 | | -2 65 -2 32364 -1 65 -2 0 -2 66 -2 29547 | -1 66 -2 minecraft:oak_leaves 1 -1 66 -2 ~minecraft:water 5
 5872 -2 64 2 23265 5872 | | |
 5873 1 63 -2 2303 5873 | 1 63 -2 502 | 1 63 -2 86 | 1 62 -2 minecraft:sand 2 1 63 -2 ~minecraft:water 5 1 63 -1 ~minecraft:water 5
 5874 -1 65 2 21565 5874 | | |
@@ -6097,7 +6097,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 6122 -2 66 2 20851 6122 | -3 65 1 5325 -2 65 2 5319 -2 65 3 5325 -1 66 2 0 | |
 6123 1 63 0 20926 20006183 | | |
 6124 2 62 1 5649 6124 | 2 60 1 9461 2 61 1 562 2 62 1 30236 2 63 1 24687 2 64 1 102 | |
-6125 -2 62 0 18838 6125 | | -2 62 0 6997 |
+6125 -2 62 0 18838 6125 | | -2 62 0 6997 -2 63 0 29547 | -2 63 1 ~minecraft:flowing_lava 30
 6126 2 66 2 13069 6126 | 2 66 2 503 | 2 66 2 0 |
 6127 1 64 -2 5870 6127 | 2 63 -3 10 1 63 -2 5325 0 63 -1 5322 1 63 -1 5326 | |
 6128 2 64 -1 14139 6128 | 1 63 -1 5319 2 63 -1 5325 3 63 -1 10 1 64 -1 0 | |
@@ -6113,7 +6113,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 6138 -1 62 -1 1553 6138 | | |
 6139 0 63 2 8269 6139 | 0 62 2 118 | |
 6140 -2 63 1 20510 6140 | | -2 62 1 0 -2 62 2 0 -2 63 1 86 | -1 62 1 ~minecraft:water 5 -2 63 1 ~minecraft:water 5
-6141 0 63 -2 10912 6141 | | 0 62 -2 0 0 63 -2 6884 0 63 -1 0 | 0 64 -1 minecraft:chorus_plant 1 0 62 -1 ~minecraft:water 5
+6141 0 63 -2 10912 6141 | | 0 62 -2 0 0 62 -1 29118 1 62 -1 0 0 63 -2 6884 0 63 -1 0 | 0 64 -1 minecraft:chorus_plant 1 0 62 -1 ~minecraft:water 5
 6142 -1 63 1 1813 6142 | -2 63 0 32361 0 64 -1 32361 -1 64 1 32361 0 64 2 32361 | -2 63 0 0 -1 63 0 0 0 63 0 0 -1 63 1 32362 -1 64 1 0 | 0 64 -1 minecraft:open_eyeblossom 14 0 64 2 minecraft:open_eyeblossom 12 -2 63 1 ~minecraft:water 5 0 63 -1 ~minecraft:water 5 -1 65 1 ~minecraft:water 5
 6143 -1 65 -2 936 6143 | | |
 6144 2 62 2 22678 6144 | 2 62 2 6883 | 2 62 2 6884 | 1 62 2 minecraft:cactus 1 2 63 2 minecraft:cactus 1
@@ -6236,7 +6236,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 6263 2 66 -2 1100 6263 | 2 65 -2 32361 0 65 0 32361 3 66 -2 32361 | 2 65 -2 0 2 65 -1 0 2 66 -2 0 3 66 -2 0 | 0 65 0 minecraft:open_eyeblossom 27 1 66 -2 ~minecraft:water 5
 6264 -2 62 1 6504 6264 | | -2 62 1 32364 |
 6265 -2 66 -1 7521 6265 | | -2 66 -1 5326 -2 66 0 0 | -2 66 -2 minecraft:oak_leaves 1 -2 66 -2 ~minecraft:water 5
-6266 0 62 2 23289 6266 | | 0 62 1 0 0 62 2 6997 |
+6266 0 62 2 23289 6266 | | 0 62 1 0 0 62 2 6997 -2 63 0 0 -1 63 0 8387 0 63 0 0 -1 63 1 0 0 63 1 29135 |
 6267 -1 64 2 7795 6267 | | 0 63 2 0 -1 64 2 6882 0 64 2 27918 | 0 64 2 ~minecraft:water 5
 6268 -1 62 1 23995 6268 | | |
 6269 2 62 1 5211 6269 | 2 62 1 418 | 2 62 1 86 | 2 62 1 ~minecraft:water 5 2 62 2 ~minecraft:water 5
@@ -6321,7 +6321,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 6349 0 63 -2 14171 6349 | 0 62 -3 10 0 62 -2 5326 1 62 -2 5319 0 63 -1 0 | 0 63 -2 14798 0 64 -2 0 |
 6350 0 65 1 18136 6350 | | 0 65 1 6882 |
 6351 -1 65 2 16841 6351 | | |
-6352 -2 63 0 23833 6352 | | -2 63 0 6884 |
+6352 -2 63 0 23833 6352 | | -2 62 -2 29547 -2 62 -1 0 -2 62 0 28515 -2 63 0 6884 |
 6353 0 62 -2 774 6353 | 0 62 -2 6883 | 0 62 -2 6884 | 0 63 -2 minecraft:mangrove_leaves 1 0 63 -2 ~minecraft:water 5
 6354 1 65 1 8073 6354 | 3 65 1 32362 3 65 2 32362 0 66 2 32362 -1 66 3 32362 | |
 6355 0 66 -1 21085 6355 | 2 65 -1 1 1 65 0 8919 2 65 1 8919 2 66 -1 0 | |
@@ -6344,7 +6344,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 6373 2 62 0 10826 6373 | 3 61 -2 32362 1 61 2 32362 1 63 -1 32362 | |
 6374 -1 66 2 7049 6374 | | |
 6375 1 63 -1 17518 6375 | 2 60 -1 10 2 61 -1 10 1 61 0 10 0 62 -2 10 0 62 -1 10 1 62 -1 10 1 62 0 6919 0 63 -1 10 | |
-6376 1 65 -2 18242 6376 | 1 64 -4 32362 -1 65 -2 32362 3 65 0 32362 | 1 65 -2 0 1 65 -1 0 1 66 -2 0 | 1 64 -4 minecraft:closed_eyeblossom 19 -1 65 -2 minecraft:closed_eyeblossom 12 3 65 0 minecraft:closed_eyeblossom 18 0 66 -2 ~minecraft:water 5
+6376 1 65 -2 18242 6376 | 1 64 -4 32362 -1 65 -2 32362 3 65 0 32362 | 1 63 -2 0 1 64 -2 0 1 65 -2 0 1 65 -1 0 1 66 -2 0 | 1 63 -1 minecraft:cherry_leaves 1 1 62 -2 minecraft:cherry_leaves 1 1 64 -4 minecraft:closed_eyeblossom 11 -1 65 -2 minecraft:closed_eyeblossom 18 3 65 0 minecraft:closed_eyeblossom 15 1 63 -1 ~minecraft:water 5 0 66 -2 ~minecraft:water 5
 6377 2 63 1 7252 12006413 | | |
 6378 2 64 0 12933 6378 | 1 63 -1 5326 2 63 -1 10 2 63 0 5326 2 65 0 0 | 2 64 0 14802 |
 6379 -1 63 -1 17776 6379 | -1 62 -1 9 -1 63 -1 20941 -1 64 -1 0 | |
@@ -6376,7 +6376,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 6405 1 62 -2 13044 5006420 | 1 61 -4 8919 2 61 -4 8919 -1 61 -3 1 2 61 -2 8919 2 62 -2 0 | |
 6406 0 62 -2 7918 6406 | | |
 6407 -2 62 -2 15334 6407 | -1 59 -1 10 -2 60 -1 10 -1 60 -1 6920 -1 61 -3 10 -3 61 -1 10 -2 61 -1 10 -1 62 -3 10 -3 62 -1 10 -1 63 -1 10 | |
-6408 -2 62 -1 5029 6408 | | -2 62 -1 6882 -1 62 -1 0 | -1 62 0 minecraft:oak_leaves 1 -2 62 0 minecraft:bamboo 1
+6408 -2 62 -1 5029 6408 | | -2 62 -1 6882 -1 62 -1 0 0 62 -1 29073 | -1 62 0 minecraft:oak_leaves 1 -2 62 0 minecraft:bamboo 1
 6409 2 66 1 15064 6409 | 0 65 3 32362 0 66 1 32362 1 67 -1 32362 | 2 66 1 0 2 66 2 86 | 1 67 -1 minecraft:closed_eyeblossom 23 0 66 1 minecraft:closed_eyeblossom 20 0 65 3 minecraft:closed_eyeblossom 28 2 66 2 ~minecraft:water 5
 6410 2 65 -1 15462 6410 | 2 64 -1 118 | |
 6411 2 62 1 16129 1006414 | 2 61 1 9 2 63 1 0 | |
@@ -6458,7 +6458,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 6488 -2 63 -2 9730 6488 | -2 63 -2 6881 | -2 63 -2 6882 -2 63 -1 0 | -1 63 -1 minecraft:bamboo 1
 6489 0 63 -1 17004 6489 | | |
 6490 2 65 -2 916 1006493 | 2 65 -3 146 | 2 65 -2 9489 | 2 64 -2 ~minecraft:water 5
-6491 -1 63 2 22952 6491 | -1 63 2 502 | -1 63 2 86 | -1 64 2 minecraft:cactus 1 -1 63 2 ~minecraft:water 5
+6491 -1 63 2 22952 6491 | -1 63 2 502 | -2 63 1 0 -1 63 1 29547 -1 63 2 86 -2 64 1 0 -2 64 2 0 | -1 64 2 minecraft:cactus 1 -1 63 2 ~minecraft:water 5 -1 62 1 ~minecraft:water 5
 6492 1 62 -2 316 6492 | | |
 6493 1 62 2 1709 6493 | | |
 6494 -2 62 2 12454 6494 | | |
@@ -6596,7 +6596,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 6628 2 65 -2 15018 10006658 | 2 65 -2 9484 3 65 -2 146 | 2 65 -2 9488 |
 6629 -1 66 -1 863 6629 | -2 65 -2 10 -1 65 -1 5319 -2 65 0 10 | -1 66 -1 5317 |
 6630 0 62 2 12614 6630 | | |
-6631 -1 62 2 19976 9006658 | | -1 62 2 28455 |
+6631 -1 62 2 19976 9006658 | | -1 62 2 28455 0 62 2 29135 1 62 2 0 | 1 62 1 minecraft:chorus_flower 1 0 62 1 minecraft:sand 2
 6632 1 64 0 20528 6632 | 1 65 0 86 | |
 6633 -1 65 -2 2952 6633 | -1 64 -2 118 | |
 6634 0 63 2 6917 11006667 | -1 62 0 1 -2 62 2 1 2 62 2 8919 -1 62 4 8919 0 62 4 8919 -1 63 0 0 -2 63 2 0 2 63 2 0 | |
@@ -6609,7 +6609,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 6641 1 66 -2 4097 6641 | | |
 6642 1 66 1 20348 9006669 | -1 62 -1 0 2 62 1 0 -1 63 0 0 1 63 1 0 1 64 1 0 -2 65 0 0 -2 65 1 0 0 66 -2 0 | 1 66 1 29549 |
 6643 -1 62 -2 6443 6643 | | -1 62 -2 0 |
-6644 -1 62 -1 13565 6644 | -1 61 -1 9 -1 63 -1 0 | -1 62 -1 15279 -1 63 -1 15281 -1 63 0 86 -2 63 1 0 -1 63 1 0 -1 64 0 0 | -1 63 0 ~minecraft:water 5 -2 63 2 ~minecraft:water 5 -1 62 0 ~minecraft:water 5
+6644 -1 62 -1 13565 6644 | -1 61 -1 9 -1 63 -1 0 | -1 62 -1 15279 -1 63 -2 29127 -1 63 -1 15281 -1 63 0 86 -2 63 1 0 -1 63 1 0 -1 64 0 0 | -1 63 0 ~minecraft:water 5 -2 63 2 ~minecraft:water 5 -1 62 0 ~minecraft:water 5
 6645 -2 65 0 4126 6645 | -1 64 -1 5320 -3 64 0 5322 -2 64 0 5325 -1 64 0 5323 -2 65 -1 0 | |
 6646 -2 66 -2 15932 6646 | | | -2 66 -2 minecraft:dried_ghast 5000
 6648 -1 62 0 6725 6648 | | -1 62 0 6997 | -1 62 -1 minecraft:chorus_flower 1 -1 62 1 minecraft:bamboo 1
@@ -6817,7 +6817,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 6851 2 63 -1 11584 6851 | | |
 6852 -2 62 1 23756 6852 | | | -2 62 1 minecraft:dried_ghast 5000
 6853 0 66 1 9911 6853 | | 0 66 1 6884 | -1 66 1 minecraft:mangrove_leaves 1
-6854 -1 64 -2 14717 6854 | -1 64 -2 278 | -1 64 -2 86 0 64 -2 0 1 64 -2 0 | 1 63 -2 minecraft:bamboo 1 -1 64 -2 ~minecraft:water 5 1 64 -1 ~minecraft:water 5 -1 63 -2 ~minecraft:water 5
+6854 -1 64 -2 14717 6854 | -1 64 -2 278 | 0 63 -2 29547 -1 64 -2 86 0 64 -2 0 1 64 -2 0 | 1 63 -2 minecraft:bamboo 1 -1 64 -2 ~minecraft:water 5 -1 63 -2 ~minecraft:water 5 1 64 -1 ~minecraft:water 5
 6855 0 63 2 7751 6855 | 0 62 2 0 0 64 2 1 | |
 6856 -2 64 -1 11122 6856 | | |
 6857 1 62 1 10649 6857 | | |
@@ -6970,7 +6970,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 7006 -1 63 -2 5669 7006 | -1 62 -2 6998 -1 63 -2 9447 | |
 7007 -1 63 2 8294 9007034 | | |
 7008 -1 65 -2 176 7008 | -2 62 -1 10 0 63 -2 10 -2 63 -1 0 0 64 -2 10 -2 65 -3 10 -1 65 -3 10 -1 65 -1 10 -1 66 -1 10 | 0 64 -2 9 -1 65 -3 9 |
-7009 -1 64 1 23511 7009 | | -1 62 -1 0 -2 62 0 0 -1 62 0 0 -1 63 0 0 -1 63 1 0 -1 63 2 0 -1 64 0 0 -1 64 1 6882 0 64 1 0 -1 65 -1 0 -1 65 0 0 0 65 0 0 | -2 65 0 ~minecraft:flowing_lava 30 0 65 -1 ~minecraft:water 5 -1 65 -2 ~minecraft:water 5
+7009 -1 64 1 23511 7009 | | -1 62 -1 0 -2 62 0 0 -1 62 0 0 -1 63 0 0 -1 63 1 0 -1 63 2 0 -2 64 0 28503 -1 64 0 0 -1 64 1 6882 0 64 1 0 -1 65 -1 0 -1 65 0 0 0 65 0 0 | -2 65 0 ~minecraft:flowing_lava 30 0 65 -1 ~minecraft:water 5 -1 65 -2 ~minecraft:water 5
 7010 0 62 -1 17723 7010 | 0 59 -1 14705 0 60 -1 14705 0 61 -1 14705 0 62 -1 14709 0 63 -2 0 -1 63 -1 0 0 63 -1 0 1 63 -1 0 0 63 0 0 0 64 -1 0 | 0 60 -1 14703 0 61 -1 14671 0 62 -2 0 -1 62 -1 29575 0 62 -1 14711 | 0 59 -1 minecraft:chorus_plant 1
 7011 0 64 0 7378 7011 | -1 63 -1 5322 0 63 0 5325 -1 63 1 10 1 63 1 5325 0 64 1 0 | |
 7012 1 63 1 23845 7012 | 2 60 2 10 0 62 0 10 0 62 1 10 2 64 0 10 0 64 1 10 1 64 1 0 0 64 2 10 0 65 1 6920 | |
@@ -7021,7 +7021,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 7058 1 64 0 13810 7058 | 1 63 0 118 1 64 -1 0 0 64 0 0 1 64 0 6937 2 65 0 0 1 65 1 0 | 1 64 0 6938 | 1 63 0 minecraft:sand 2
 7059 -2 64 2 438 7059 | | |
 7060 0 66 1 9182 7060 | 0 66 1 503 | 0 65 1 86 -1 66 1 0 0 66 1 0 | 0 65 1 ~minecraft:water 5
-7061 0 64 2 4908 7061 | 0 64 2 6883 | 0 64 1 0 1 64 1 0 0 64 2 6884 | -1 64 1 ~minecraft:water 5
+7061 0 64 2 4908 7061 | 0 64 2 6883 | 0 63 2 28519 0 64 1 0 1 64 1 0 0 64 2 6884 | -1 64 1 ~minecraft:water 5
 7062 2 66 -2 22784 9007089 | | 1 66 -2 0 2 66 -2 8258 | 2 66 -2 ~minecraft:water 5 2 65 -2 ~minecraft:water 5
 7063 -1 63 2 13219 7063 | | -1 63 2 6884 0 63 2 0 | -1 63 1 ~minecraft:water 5 1 63 2 ~minecraft:water 5 0 62 2 ~minecraft:water 5
 7064 2 62 0 9867 7064 | 3 61 -1 5324 2 61 0 5322 3 61 1 5321 2 62 -1 0 1 62 0 0 | |
@@ -7093,7 +7093,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 7130 -1 63 0 12526 7130 | | |
 7131 0 62 2 17216 7131 | | |
 7132 0 64 2 13461 28007216 | | 0 63 2 0 1 63 2 0 0 64 2 29522 | 0 62 2 ~minecraft:water 5 0 64 2 ~minecraft:water 5 0 65 2 ~minecraft:water 5
-7133 0 62 2 721 7133 | 1 59 1 10 0 60 1 10 1 61 1 10 -1 61 2 10 0 61 2 10 0 62 1 10 1 62 1 0 -1 62 3 10 0 63 1 6919 | 0 62 2 10 |
+7133 0 62 2 721 7133 | 1 59 1 10 0 60 1 10 1 61 1 10 -1 61 2 10 0 61 2 10 0 62 1 10 1 62 1 0 -1 62 3 10 0 63 1 6919 | -1 62 2 29545 0 62 2 10 | -2 62 2 minecraft:sand 2
 7134 -2 64 -2 23736 28007218 | -2 62 -2 0 1 62 -2 0 -2 64 -1 0 2 66 -1 0 | |
 7135 -2 62 -2 15055 7135 | -2 61 -3 5325 -3 61 -2 5320 -2 61 -2 5320 -3 61 -1 5324 -1 62 -2 0 -2 62 -1 0 | |
 7136 1 65 0 10141 7136 | | | 1 65 0 minecraft:dried_ghast 5000
@@ -7116,7 +7116,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 7153 -2 64 -1 950 7153 | -2 63 -1 5326 -2 63 0 10 -1 63 0 5320 -2 64 -1 5316 | |
 7154 -1 66 1 23175 7154 | -2 62 -1 0 0 63 1 0 1 63 1 0 0 64 -1 0 2 64 -1 0 -2 65 -1 0 -1 65 -1 0 0 66 2 0 | |
 7155 -2 64 0 12090 28007239 | | |
-7156 2 65 1 6082 7156 | 0 64 3 32361 2 64 3 32361 3 65 3 32361 0 66 1 32361 | 2 65 1 32362 | 2 64 1 minecraft:oak_leaves 1 2 66 1 minecraft:pointed_dripstone 1 0 66 1 minecraft:open_eyeblossom 12 0 64 3 minecraft:open_eyeblossom 26 2 64 3 minecraft:open_eyeblossom 22 3 65 3 minecraft:open_eyeblossom 16
+7156 2 65 1 6082 7156 | 0 64 3 32361 2 64 3 32361 3 65 3 32361 0 66 1 32361 | 1 65 1 29547 2 65 1 0 | 2 64 1 minecraft:oak_leaves 1 2 66 1 minecraft:pointed_dripstone 1 0 66 1 minecraft:open_eyeblossom 12 0 64 3 minecraft:open_eyeblossom 26 2 64 3 minecraft:open_eyeblossom 22 3 65 3 minecraft:open_eyeblossom 16
 7157 -1 66 0 6988 14007199 | -1 65 0 6998 | -1 66 0 9448 | -2 66 0 ~minecraft:water 5
 7158 1 63 -1 20473 7158 | | |
 7159 -2 62 -2 18933 7159 | | |
@@ -7208,7 +7208,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 7245 -1 62 -2 20457 7245 | -1 62 -2 6883 | -1 62 -2 6884 -1 63 -2 0 |
 7246 2 63 -1 18255 7246 | | |
 7247 1 64 -1 20371 7247 | | |
-7248 -1 64 -2 17837 7248 | | -1 64 -2 6884 |
+7248 -1 64 -2 17837 7248 | | -1 64 -2 6884 0 64 -2 28531 | 0 64 -1 ~minecraft:water 5
 7249 2 65 2 19583 7249 | | |
 7250 -2 62 -2 21991 7250 | -3 61 -2 10 -2 61 -2 5320 -1 61 -2 5323 | |
 7251 0 62 -1 15885 7251 | -1 61 -2 10 1 61 -2 5324 0 61 -1 5326 1 61 0 5320 0 62 -2 0 -1 62 -1 0 0 62 -1 14813 | |
@@ -7256,7 +7256,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 7293 0 63 1 23760 7293 | | |
 7294 2 64 0 8914 7294 | | 2 64 0 6884 |
 7295 1 63 -1 17199 11007328 | 3 62 -3 1 1 62 -2 8919 2 62 -2 8919 3 62 -2 1 3 62 -1 1 -1 63 -2 0 1 63 -2 0 2 63 -2 0 | |
-7296 2 63 2 8139 7296 | 2 63 2 6881 | 2 63 1 0 2 63 2 6882 |
+7296 2 63 2 8139 7296 | 2 63 2 6881 | 1 62 1 27919 2 62 1 29545 2 63 1 0 2 63 2 6882 |
 7297 0 63 -1 20795 7297 | | |
 7298 0 66 -2 22953 6007316 | | |
 7299 0 65 0 681 7299 | | |
@@ -7395,14 +7395,14 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 7433 -1 62 0 21685 7433 | -1 61 0 6998 | |
 7434 1 62 1 10069 7434 | 1 61 1 1 1 63 1 86 | |
 7435 2 62 1 21736 7435 | 2 63 1 1 | |
-7436 -1 62 -2 20331 7436 | -1 61 -2 9 -1 63 -2 0 | -1 62 -2 15279 0 62 -2 0 -1 63 -2 15281 | -1 64 -2 minecraft:oak_leaves 1 0 63 -2 ~minecraft:water 5 -2 62 -2 ~minecraft:water 5 -1 64 -2 ~minecraft:water 5
+7436 -1 62 -2 20331 7436 | -1 61 -2 9 -1 63 -2 0 | -1 62 -2 15279 0 62 -2 0 1 62 -2 29547 -1 63 -2 15281 | 2 62 -2 minecraft:cactus 1 -1 64 -2 minecraft:oak_leaves 1 0 63 -2 ~minecraft:water 5 -2 62 -2 ~minecraft:water 5 -1 64 -2 ~minecraft:water 5
 7437 1 65 -1 13955 7437 | | |
 7438 2 63 1 8348 7438 | | |
 7439 1 66 1 3165 7439 | | 1 66 1 32364 |
 7440 -1 64 2 18697 7440 | -1 62 2 9477 -1 63 2 14705 -1 64 2 14707 -1 65 1 0 0 65 2 0 | -1 63 2 14703 -1 64 1 0 -1 64 2 14671 -1 65 2 14707 |
 7441 1 64 -1 18756 7441 | -1 62 -2 0 2 62 -1 0 0 62 2 0 1 63 -2 0 2 63 1 0 -1 64 -1 0 1 64 0 0 1 64 2 0 2 66 -1 0 0 66 1 0 -1 66 2 0 | |
 7442 -1 63 0 489 7442 | -1 62 0 118 | |
-7443 0 65 -2 5351 7443 | | 0 65 -2 6882 1 65 -2 0 -1 66 -2 0 0 66 -2 30233 | -1 65 -2 minecraft:weeping_vines 1 0 66 -2 ~minecraft:water 5
+7443 0 65 -2 5351 7443 | | 0 65 -2 6882 1 65 -2 0 -1 66 -2 0 0 66 -2 30233 1 66 -2 29547 | -1 65 -2 minecraft:weeping_vines 1 0 66 -2 ~minecraft:water 5
 7444 2 66 -2 17262 7444 | 1 65 -3 5319 2 65 -2 5323 2 65 -1 5321 | |
 7445 1 64 1 4802 7445 | | |
 7446 -2 63 -2 272 6007464 | 1 62 -2 0 1 62 -1 0 0 62 0 0 -2 62 1 0 0 63 2 0 -1 65 -1 0 | -2 63 -2 27784 | -2 63 -1 ~minecraft:water 5
@@ -7613,7 +7613,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 7653 -1 64 2 6231 43007782 | | |
 7654 2 62 -2 5098 7654 | 2 62 -1 146 | |
 7655 1 63 -1 15473 7655 | 1 63 -2 146 | |
-7656 -1 63 -1 1804 7656 | | -1 63 -1 32364 | 0 63 -1 minecraft:mangrove_leaves 1
+7656 -1 63 -1 1804 7656 | | -2 63 -1 29545 -1 63 -1 32364 | -2 64 -1 minecraft:mangrove_leaves 1 0 63 -1 minecraft:mangrove_leaves 1
 7657 -2 66 2 8528 7657 | -2 66 2 9488 -1 66 2 146 | |
 7658 -2 62 0 19118 7658 | | |
 7659 -2 65 0 10285 7659 | -2 64 0 1 -2 66 0 86 | |
@@ -7928,7 +7928,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 7968 0 66 0 17733 7968 | | | 0 66 0 minecraft:dried_ghast 5000
 7969 -1 64 0 741 7969 | 0 62 -1 0 1 63 0 0 2 65 -2 0 | |
 7970 0 63 -2 5476 7970 | | |
-7971 2 62 0 22423 7971 | | 2 62 -1 86 2 62 0 32363 | 2 62 -1 ~minecraft:water 5
+7971 2 62 0 22423 7971 | | 2 62 -2 29545 2 62 -1 86 2 62 0 32363 | 2 62 -1 ~minecraft:water 5 2 63 -2 ~minecraft:water 5
 7972 2 63 2 15367 7972 | | |
 7973 2 64 0 11895 7973 | | |
 7974 0 62 0 10502 7974 | 0 61 0 118 | |
@@ -8026,7 +8026,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 8066 0 64 1 20810 1008069 | | |
 8067 1 64 0 18240 8067 | 0 63 -2 8919 2 63 -2 8919 3 63 -2 1 0 63 0 8919 -1 63 2 8919 0 64 -2 0 | |
 8068 1 64 -1 2735 8068 | | |
-8069 1 66 1 21787 3008078 | | 1 66 0 14 0 66 1 0 1 66 1 29604 2 66 1 0 | 1 65 0 minecraft:bamboo 1 1 66 1 ~minecraft:water 5 0 65 1 ~minecraft:water 5
+8069 1 66 1 21787 3008078 | | -1 65 0 0 -1 65 1 0 1 66 0 14 -1 66 1 0 0 66 1 0 1 66 1 29604 2 66 1 0 | 1 65 0 minecraft:bamboo 1 -1 64 0 minecraft:sugar_cane 1 1 66 1 ~minecraft:water 5 0 65 1 ~minecraft:water 5
 8070 2 62 -2 23311 14008112 | 2 59 -2 9460 2 60 -2 14639 2 61 -2 30216 2 62 -2 30220 2 63 -2 30208 | |
 8071 1 66 2 12454 8071 | 1 62 2 30232 1 63 2 0 1 65 2 30236 1 66 2 30240 1 67 2 24687 | |
 8072 0 66 -2 16076 8072 | 0 66 -2 278 | 0 66 -2 86 | 0 66 -2 ~minecraft:water 5
@@ -8083,7 +8083,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 8123 -1 62 -1 22308 8123 | -1 61 -1 6997 -1 63 -1 0 | |
 8124 0 62 2 23162 8124 | | |
 8125 -2 65 2 23391 8125 | -2 64 2 6997 | |
-8126 -2 63 1 22381 3008135 | -2 63 -1 0 -2 65 0 0 -2 65 1 0 0 66 -2 0 1 66 -1 0 -2 66 1 0 | -2 63 1 28000 |
+8126 -2 63 1 22381 3008135 | -2 63 -1 0 -2 65 0 0 -2 65 1 0 0 66 -2 0 1 66 -1 0 -2 66 1 0 | -2 63 0 29547 -2 63 1 27998 | -2 63 1 ~minecraft:water 5
 8127 1 63 2 5902 8127 | | |
 8128 -1 64 0 3119 8128 | -2 62 -1 10 -1 62 0 10 0 62 0 10 -1 62 1 10 -2 63 -1 0 -1 63 0 0 0 63 0 0 -1 63 1 6921 -1 64 -1 10 -2 65 -1 10 0 65 0 10 | |
 8129 -2 63 1 19914 3008138 | 1 62 1 0 1 63 -2 0 2 63 0 0 -2 63 2 0 -2 65 -2 0 0 65 0 0 | -2 63 1 29549 | -2 62 1 minecraft:oak_leaves 1 -2 64 1 ~minecraft:flowing_lava 30 -2 62 1 ~minecraft:water 5
@@ -8093,7 +8093,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 8133 2 65 0 13016 8133 | | |
 8134 0 64 -2 16572 8134 | 0 64 -2 503 | 0 64 -2 0 1 64 -2 0 | 2 64 -2 minecraft:oak_leaves 1
 8135 0 65 -2 4317 8135 | | | 0 65 -2 minecraft:dried_ghast 5000
-8136 -1 65 2 4796 8136 | -1 65 2 279 | -2 63 2 0 -2 64 2 86 -1 64 2 0 0 64 2 0 -1 65 2 0 | -1 65 1 minecraft:cactus 1 -2 64 2 ~minecraft:water 5 -2 63 1 ~minecraft:flowing_lava 30 -1 64 1 ~minecraft:water 5
+8136 -1 65 2 4796 8136 | -1 65 2 279 | -2 63 2 0 -2 64 2 86 -1 64 2 0 0 64 2 0 1 64 2 28531 -1 65 2 0 | -1 65 1 minecraft:cactus 1 -2 64 2 ~minecraft:water 5 -2 63 1 ~minecraft:flowing_lava 30 -1 64 1 ~minecraft:water 5
 8137 2 65 -2 3923 2008143 | 2 64 -2 6998 2 65 -2 9447 | 1 65 -2 0 2 65 -2 9448 | 1 65 -1 minecraft:bamboo 1 0 65 -2 ~minecraft:water 5
 8138 -1 64 0 5422 8138 | | |
 8139 -1 63 1 21003 8139 | | |
@@ -8175,7 +8175,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 8215 -2 66 1 18601 8215 | -3 63 0 10 -1 63 0 10 -3 64 0 10 -3 65 0 10 -3 66 1 10 -1 66 2 10 -3 67 2 10 -2 67 2 10 -3 68 2 6924 | |
 8216 -2 64 1 6037 8216 | 1 62 -2 0 1 62 1 0 -2 62 2 0 2 63 -2 0 0 63 2 0 2 66 -1 0 1 66 0 0 1 66 2 0 | |
 8217 0 66 0 5828 8217 | 0 65 0 9 | 0 66 -1 0 0 66 0 15279 0 66 1 0 0 67 0 15281 |
-8218 0 63 -2 3008 3008227 | | 0 63 -2 29599 |
+8218 0 63 -2 3008 3008227 | | 0 63 -2 29599 -1 63 -1 0 0 63 -1 28507 | -1 62 -1 minecraft:sulfur_spike 2
 8219 1 65 -1 21994 8219 | 2 64 -2 0 0 64 0 1 1 64 0 1 1 65 0 1 | |
 8220 -2 66 -2 15952 8220 | -2 65 -2 6998 | |
 8221 -2 63 -2 5855 8221 | | |
@@ -8486,7 +8486,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 8528 2 65 0 1492 8528 | 2 64 -1 10 3 64 -1 10 2 64 0 5323 | |
 8530 -2 65 1 4755 8530 | -1 64 0 10 -2 64 1 5324 -1 64 1 5325 -3 64 2 5325 -2 65 1 14813 | |
 8531 -2 65 1 5046 8531 | | |
-8532 -1 66 -1 1904 8532 | -1 65 -1 0 -1 67 -1 1 | -1 65 -1 30292 -1 66 -1 30302 |
+8532 -1 66 -1 1904 8532 | -1 65 -1 0 -1 67 -1 1 | -1 64 -1 29547 0 64 -1 0 -1 65 -1 30292 -1 66 -1 30302 | 0 64 0 minecraft:mangrove_leaves 1
 8533 1 63 2 6803 8533 | | |
 8534 -1 62 -1 8370 12008570 | -1 61 -1 9 -1 62 -1 15281 -1 63 -1 0 | -1 63 -1 15281 | -1 63 0 ~minecraft:flowing_lava 30 0 63 -1 ~minecraft:water 5
 8535 -1 66 -1 22840 8535 | | |
@@ -8590,12 +8590,12 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 8633 0 63 -2 18631 8633 | | |
 8634 0 66 1 1021 8634 | | 0 66 1 6957 |
 8635 -2 66 -1 3067 6008653 | -3 65 -3 8919 -2 65 -2 1 -4 65 -1 8919 -1 65 -1 1 -3 65 0 1 -2 65 1 8919 -1 66 -1 0 | |
-8636 -2 66 1 2799 8636 | | -2 65 1 0 -2 66 1 6884 | -1 66 1 minecraft:cactus 1 -2 66 2 minecraft:chorus_plant 1
+8636 -2 66 1 2799 8636 | | -2 65 1 0 -2 66 0 29545 -2 66 1 6884 | -1 66 1 minecraft:cactus 1 -2 66 2 minecraft:chorus_plant 1
 8637 2 63 -2 14557 8637 | 1 60 -3 10 1 60 -2 10 1 61 -3 6919 2 61 -3 10 1 61 -2 10 1 62 -3 10 1 64 -3 10 3 64 -2 10 | |
 8638 2 62 -1 9646 8638 | | |
 8639 -1 62 -1 15563 8639 | | -1 62 -1 6997 0 62 -1 0 0 62 0 0 0 62 1 0 | 1 62 0 ~minecraft:flowing_lava 30 0 62 2 ~minecraft:water 5
 8640 2 65 0 3865 8640 | -2 62 -2 0 2 63 -2 0 -2 63 2 0 0 63 2 0 0 64 2 0 2 65 1 0 | |
-8641 -1 62 1 11241 8641 | | -1 62 1 6997 -1 62 2 0 0 62 2 0 0 63 2 0 | -1 63 2 minecraft:sand 2 -2 62 1 ~minecraft:water 5 0 64 2 ~minecraft:water 5
+8641 -1 62 1 11241 8641 | | -1 62 0 29547 -1 62 1 6997 -1 62 2 0 0 62 2 0 0 63 2 0 | -1 63 2 minecraft:sand 2 -2 62 1 ~minecraft:water 5 0 64 2 ~minecraft:water 5
 8642 -2 66 -2 1492 8642 | | -2 66 -2 6882 |
 8643 -1 62 0 1005 8643 | -1 63 2 0 2 65 -2 0 0 66 0 0 | -1 62 0 29549 |
 8644 2 64 2 1452 8644 | 1 63 2 5326 2 63 2 5324 3 63 2 5319 3 63 3 5324 2 64 1 0 | |
@@ -8610,7 +8610,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 8653 -2 63 0 680 8653 | -4 62 -1 1 0 62 0 8919 0 62 1 8919 0 63 0 0 0 63 1 0 -1 63 2 0 0 63 2 0 | |
 8654 0 62 2 18900 8654 | 0 61 2 1 0 63 2 86 | -1 62 0 0 0 62 0 0 0 62 1 0 0 62 2 15088 0 63 2 15076 | 0 62 2 ~minecraft:water 5 0 63 2 ~minecraft:water 5
 8655 0 65 2 22826 8655 | 0 64 2 9 | 0 65 1 0 0 65 2 20944 -1 66 0 0 -1 66 1 0 0 66 1 0 | -1 65 2 ~minecraft:water 5 1 65 1 ~minecraft:water 5
-8656 0 63 -1 1231 8656 | | -1 62 -2 0 -1 63 -2 0 -1 63 -1 0 0 63 -1 28588 | 0 62 -1 minecraft:chorus_plant 1 0 64 -1 minecraft:bamboo 1
+8656 0 63 -1 1231 8656 | | -1 62 -2 0 -1 63 -2 0 -1 63 -1 0 0 63 -1 28591 | 0 62 -1 minecraft:chorus_plant 1 0 64 -1 minecraft:bamboo 1
 8657 -1 62 2 1501 8657 | -2 61 2 5320 -1 61 2 5321 0 61 2 10 -1 62 1 0 | |
 8658 -1 63 2 25 3008667 | 0 63 2 146 | -1 62 2 0 -1 63 2 9488 |
 8659 0 62 1 335 4008671 | 0 61 1 9 0 63 1 0 | 0 62 1 15279 0 62 2 8388 1 62 2 0 2 62 2 0 0 63 0 0 1 63 0 0 0 63 1 15281 1 63 1 0 1 63 2 0 | 0 62 0 minecraft:bamboo 1
@@ -8636,7 +8636,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 8679 -2 63 -2 11457 8679 | | -2 63 -2 0 |
 8680 2 62 0 22929 8680 | | |
 8681 1 62 0 20845 8681 | | |
-8682 -1 62 0 5719 8682 | 0 61 -1 5322 -2 61 0 5324 -1 61 0 5319 0 61 0 5321 -1 62 -1 0 -1 62 0 14806 0 62 0 0 -1 63 0 0 | -1 62 0 14808 -1 63 0 14807 | -1 63 1 minecraft:chorus_flower 1
+8682 -1 62 0 5719 8682 | 0 61 -1 5322 -2 61 0 5324 -1 61 0 5319 0 61 0 5321 -1 62 -1 0 -1 62 0 14806 0 62 0 0 -1 63 0 0 | -1 62 0 14808 -2 63 -1 7997 -2 63 0 28511 -1 63 0 14807 | -2 62 0 minecraft:cave_vines 1 -1 63 1 minecraft:chorus_flower 1
 8683 -2 65 1 13254 8683 | -2 65 1 418 | -1 64 1 0 -2 65 0 0 -2 65 1 86 -1 65 1 0 -2 65 2 0 | -2 65 1 ~minecraft:water 5
 8684 2 64 -2 3446 8684 | | |
 8685 -1 64 -1 10245 8685 | | |
@@ -8761,7 +8761,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 8804 -1 62 2 14384 8804 | -1 61 2 118 -1 62 1 0 -2 62 2 0 -1 62 2 6937 0 62 2 0 -1 63 1 0 -2 63 2 0 -1 63 2 0 0 63 2 0 | -1 62 2 6938 | -1 61 2 minecraft:sand 2
 8805 0 66 -2 20847 8805 | -2 63 -1 0 2 63 2 0 0 64 0 0 | |
 8806 -1 63 2 18497 20008866 | -1 62 2 6998 | -1 63 0 0 -1 63 1 0 -1 63 2 9449 | 0 63 2 minecraft:oak_leaves 1 -2 63 1 minecraft:sand 2
-8807 1 64 -1 71 8807 | | 0 62 -2 0 1 62 -2 0 0 62 -1 0 2 62 -1 0 0 63 -1 0 1 63 -1 86 2 63 -1 0 2 63 0 0 1 64 -1 32364 | 0 63 0 minecraft:mangrove_leaves 1 1 63 -1 ~minecraft:water 5 0 63 0 ~minecraft:water 5 2 64 0 ~minecraft:water 5
+8807 1 64 -1 71 8807 | | 0 62 -2 0 1 62 -2 0 0 62 -1 0 2 62 -1 0 0 63 -1 0 1 63 -1 86 2 63 -1 0 2 63 0 0 1 64 -1 32364 1 64 0 28523 | 1 65 0 minecraft:oak_leaves 1 0 63 0 minecraft:mangrove_leaves 1 2 64 0 ~minecraft:water 5 1 65 0 ~minecraft:water 5 1 63 -1 ~minecraft:water 5 0 63 0 ~minecraft:water 5
 8808 1 66 0 22416 8808 | 1 65 0 118 | |
 8809 2 66 -2 14916 13008848 | | |
 8810 -2 66 -2 8707 8810 | -2 65 -3 5321 -3 65 -2 10 -2 65 -2 5325 -2 66 -2 14811 -1 66 -2 0 | |
@@ -8883,7 +8883,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 8926 0 63 2 1043 8926 | 0 60 2 9463 0 62 2 0 0 63 2 30236 0 64 2 24687 0 65 2 86 | |
 8927 1 64 0 162 8927 | 1 63 0 9 1 65 0 0 | |
 8928 1 66 1 20057 8928 | | |
-8929 1 64 -1 2671 3008938 | | 2 64 -1 23443 |
+8929 1 64 -1 2671 3008938 | | 2 63 -1 28515 2 64 -1 23443 |
 8930 2 66 -2 22728 8930 | 3 65 -4 1 0 65 -3 8919 2 65 -3 8919 0 65 -2 1 1 65 -2 1 1 66 -2 0 | |
 8931 2 63 2 6656 8931 | 2 62 2 23426 2 63 1 23417 1 63 2 23423 3 63 2 23449 2 64 2 23448 | |
 8932 -1 64 -2 5317 8932 | -1 63 -2 118 | |
@@ -9068,7 +9068,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 9112 1 63 -1 23154 9112 | 0 62 -2 5319 1 62 -1 5323 0 62 0 10 2 62 0 10 1 63 -2 0 1 63 -1 14800 1 63 0 0 | |
 9113 -1 66 -2 4159 9113 | -1 65 -2 9 | -1 66 -2 79 | 0 66 -2 minecraft:cherry_leaves 1 0 66 -2 ~minecraft:water 5 -1 66 -1 ~minecraft:water 5
 9114 0 65 -2 14646 9114 | 0 64 -2 9 0 66 -2 0 | |
-9115 -2 65 -1 5322 9115 | -2 65 -1 502 | -2 65 -1 86 | -2 65 -1 ~minecraft:water 5
+9115 -2 65 -1 5322 9115 | -2 65 -1 502 | -2 64 -1 29547 -2 65 -2 29545 -2 65 -1 86 | -2 65 -1 ~minecraft:water 5
 9116 -1 63 1 3504 9116 | | |
 9117 0 63 -2 13275 15009162 | 0 62 0 0 0 63 -1 0 1 63 2 0 1 64 2 0 2 66 -2 0 -2 66 1 0 -1 66 1 0 0 66 1 0 | |
 9118 -2 64 0 13946 9118 | -3 63 0 86 -2 63 0 118 | -2 64 0 6951 | -2 64 -1 minecraft:cactus 1 -2 63 0 minecraft:sand 2
@@ -9088,7 +9088,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 9132 2 65 0 10738 9132 | | | 2 65 0 minecraft:dried_ghast 5000
 9133 1 62 -2 5252 9133 | | |
 9134 2 62 0 5465 9134 | | |
-9135 2 64 2 9220 9135 | 2 64 2 419 | 2 64 1 0 2 64 2 0 | 2 65 1 ~minecraft:water 5
+9135 2 64 2 9220 9135 | 2 64 2 419 | 2 63 2 28503 2 64 1 0 2 64 2 0 | 2 65 1 ~minecraft:water 5
 9136 0 63 -1 355 15009181 | | |
 9137 -1 62 -1 19230 9137 | | |
 9138 -1 62 2 21222 9138 | -1 59 3 10 0 59 3 10 -1 60 2 10 -2 60 3 10 -1 60 3 6920 0 60 3 6920 -2 63 1 10 -2 63 2 10 -1 63 3 10 | -1 62 1 0 -1 62 2 10 -1 63 2 30235 | 0 62 1 ~minecraft:water 5 -1 63 2 ~minecraft:water 5 -1 64 2 ~minecraft:water 5
@@ -9102,7 +9102,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 9146 1 62 1 2199 9146 | 1 62 1 20980 | |
 9147 2 66 0 16666 9147 | -1 63 -1 0 -2 63 0 0 -1 64 -2 0 -1 66 -1 0 1 66 -1 0 -1 66 0 0 | |
 9148 0 65 1 15226 18009202 | | |
-9149 -1 62 2 6329 9149 | -1 61 2 9 -1 62 2 15289 -1 63 2 0 | -1 63 1 0 0 63 1 0 -1 63 2 15287 |
+9149 -1 62 2 6329 9149 | -1 61 2 9 -1 62 2 15289 -1 63 2 0 | -1 63 1 0 0 63 1 0 1 63 1 29545 -1 63 2 15287 | 1 62 1 minecraft:cherry_leaves 1 1 62 1 ~minecraft:water 5
 9150 2 65 1 13911 9150 | 2 64 0 5321 2 64 1 5322 3 64 1 10 1 64 2 5320 2 66 1 0 | |
 9151 -1 66 -1 8058 9151 | | |
 9152 -1 63 1 11982 9152 | | |
@@ -9160,7 +9160,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 9204 -2 62 0 2740 9204 | -2 61 0 5324 -1 61 0 10 -1 61 1 5319 -1 62 0 0 | |
 9205 0 62 -2 18171 9205 | 0 62 -2 10672 | |
 9206 2 66 1 12830 9206 | | |
-9207 0 62 2 6581 9207 | 0 62 2 502 | 0 62 2 86 | -1 62 2 minecraft:sand 2 0 62 2 ~minecraft:water 5
+9207 0 62 2 6581 9207 | 0 62 2 502 | 0 62 2 86 0 63 2 29545 | -1 62 2 minecraft:sand 2 0 62 2 ~minecraft:water 5
 9208 -1 64 -2 6862 9208 | -1 64 -2 419 | -1 64 -2 0 | -1 65 -2 minecraft:mangrove_leaves 1
 9209 1 64 -1 16506 3009218 | 0 64 -1 146 1 64 -1 9483 | 1 64 -1 9487 |
 9210 1 62 2 8902 9210 | 1 61 2 9 1 63 2 0 | 1 62 2 20942 | 0 62 2 minecraft:chorus_plant 1 1 62 1 minecraft:sugar_cane 1
@@ -9425,7 +9425,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 9470 2 62 1 1365 9470 | | |
 9471 1 66 -1 539 7009492 | | |
 9472 1 63 2 9016 9472 | | |
-9473 -1 65 0 15234 9473 | -1 65 0 502 | -2 65 -2 0 -2 65 -1 0 -2 65 0 0 -1 65 0 86 0 65 0 86 | -1 65 0 ~minecraft:water 5 -2 64 0 ~minecraft:water 5 0 65 0 ~minecraft:water 5
+9473 -1 65 0 15234 9473 | -1 65 0 502 | -2 65 -2 0 -2 65 -1 0 -2 65 0 0 -1 65 0 86 0 65 0 86 -1 65 1 28539 | -1 65 0 ~minecraft:water 5 -2 64 0 ~minecraft:water 5 0 65 0 ~minecraft:water 5
 9474 0 62 2 1503 9474 | | |
 9475 0 64 -1 19650 9475 | 0 63 -1 5320 1 63 -1 5322 1 63 0 5324 | 0 64 -1 8347 0 65 -1 0 |
 9476 0 65 2 8493 9476 | 1 62 2 10 -1 63 1 10 1 63 2 0 0 64 2 10 1 65 2 10 0 65 3 10 -1 66 1 10 1 66 2 6926 -1 66 3 10 -1 67 1 6926 | 0 65 2 10 |
@@ -9583,7 +9583,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 9630 0 62 1 5672 1009633 | 0 61 1 6998 | 0 62 1 9448 | 0 62 0 minecraft:oak_leaves 1 0 62 0 ~minecraft:water 5
 9631 -2 62 -2 12465 9631 | -2 62 -2 6883 | -2 62 -2 6884 | -1 62 -2 minecraft:oak_leaves 1 -1 62 -2 ~minecraft:water 5
 9632 2 62 0 7572 9632 | | |
-9633 -2 64 2 7884 9633 | -2 64 2 418 | -2 64 2 86 | -2 64 2 ~minecraft:water 5
+9633 -2 64 2 7884 9633 | -2 64 2 418 | -2 64 2 86 -2 65 2 29545 | -2 64 2 ~minecraft:water 5
 9634 2 66 2 12138 9634 | | 2 66 1 0 1 66 2 0 2 66 2 0 | 1 66 1 ~minecraft:water 5 2 65 1 ~minecraft:water 5 1 65 2 ~minecraft:water 5
 9635 1 62 1 12013 9635 | | |
 9636 1 66 -2 23752 9636 | 1 65 -3 10 1 65 -2 5322 1 65 -1 5325 | |
@@ -9632,7 +9632,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 9679 0 65 -1 13102 9679 | | 0 65 -1 32363 |
 9680 1 65 -2 1640 9680 | 1 64 -2 9 | 1 65 -2 59 |
 9681 -1 62 -2 16740 9681 | 2 62 -1 0 2 62 2 0 0 63 2 0 1 64 -1 0 -1 64 2 0 0 65 -2 0 0 65 0 0 -2 66 0 0 | |
-9682 -1 64 0 6398 9682 | 0 63 -1 32361 -2 63 0 32361 0 64 -1 32361 -2 64 0 32361 | -2 63 0 0 -2 64 0 0 -1 64 0 0 | -1 64 1 minecraft:mangrove_leaves 1 -2 65 0 minecraft:chorus_plant 1 0 63 -1 minecraft:open_eyeblossom 14 0 64 -1 minecraft:open_eyeblossom 9 -1 65 1 minecraft:open_eyeblossom 9 -1 64 1 ~minecraft:water 5 -2 63 1 ~minecraft:water 5
+9682 -1 64 0 6398 9682 | 0 63 -1 32361 -2 63 0 32361 0 64 -1 32361 -2 64 0 32361 | -1 62 0 0 -2 63 0 0 -1 63 0 29547 -2 64 0 0 -1 64 0 0 | -1 64 1 minecraft:mangrove_leaves 1 -2 65 0 minecraft:chorus_plant 1 -1 62 1 minecraft:bamboo 1 0 63 -1 minecraft:open_eyeblossom 14 0 64 -1 minecraft:open_eyeblossom 9 -1 65 1 minecraft:open_eyeblossom 9 -2 63 1 ~minecraft:water 5 -1 64 1 ~minecraft:water 5
 9683 1 66 -1 16730 9683 | | |
 9684 1 66 0 67 9684 | | |
 9685 2 62 1 7518 9685 | | 2 62 1 6997 |
@@ -9731,7 +9731,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 9779 2 63 1 22739 3009788 | 2 64 2 1 | |
 9780 1 64 -2 174 12009816 | 1 63 -2 9 | 1 64 -2 60 |
 9781 1 65 -1 5447 7009802 | 0 62 0 0 -1 63 -2 0 1 63 -2 0 -2 63 1 0 -1 65 -2 0 1 65 -2 0 0 65 0 0 1 66 -2 0 0 66 -1 0 0 66 2 0 | 1 65 -1 29551 1 66 -1 0 |
-9782 -2 63 2 9199 9782 | -2 63 2 6883 | -2 63 1 0 -2 63 2 6884 |
+9782 -2 63 2 9199 9782 | -2 63 2 6883 | -2 63 1 0 -1 63 1 29127 -2 63 2 6884 | -1 63 0 minecraft:mangrove_leaves 1 -1 63 0 ~minecraft:water 5 -1 62 1 ~minecraft:water 5 -1 64 1 ~minecraft:water 5
 9783 1 62 2 2683 9783 | | 1 62 2 6882 |
 9784 2 64 1 6591 9784 | | |
 9785 1 62 -2 17333 9785 | | |
@@ -9757,7 +9757,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 9805 -1 64 1 22151 9805 | -1 63 1 0 -1 65 1 1 | |
 9806 1 63 0 4375 9806 | | |
 9807 0 64 -1 16468 9807 | | |
-9808 -1 66 1 7899 10009838 | 0 62 0 0 2 62 2 0 -2 63 -2 0 -1 65 2 0 | -2 66 1 0 -1 66 1 29197 | -1 66 2 minecraft:sugar_cane 1
+9808 -1 66 1 7899 10009838 | 0 62 0 0 2 62 2 0 -2 63 -2 0 -1 65 2 0 | -2 66 1 0 -1 66 1 29199 | -1 66 2 minecraft:sugar_cane 1
 9809 0 64 -1 17248 9809 | | 0 64 -1 5326 | 0 65 -1 ~minecraft:water 5
 9810 2 63 0 19331 9810 | | |
 9811 1 66 1 5753 9811 | | |
@@ -9854,7 +9854,7 @@ palette minecraft:stone minecraft:dirt minecraft:sand minecraft:water minecraft:
 9903 2 63 0 2077 9903 | | |
 9904 -1 66 -2 21228 9904 | | -1 66 -2 5324 -1 66 -1 0 |
 9905 -1 66 -2 19227 2009911 | -1 66 -2 9486 -1 66 -1 146 | -1 66 -2 9490 0 66 -2 0 | -2 66 -2 ~minecraft:water 5 -1 65 -2 ~minecraft:water 5
-9906 2 63 1 17951 9906 | 2 61 1 15290 2 62 1 15289 2 63 1 15285 2 64 1 0 | 2 61 1 15286 2 62 1 15287 2 64 1 15289 | 2 62 0 minecraft:mangrove_leaves 1 2 61 1 minecraft:bamboo 1
+9906 2 63 1 17951 9906 | 2 61 1 15290 2 62 1 15289 2 63 1 15285 2 64 1 0 | 2 61 1 15286 2 62 1 15287 2 62 2 29545 2 63 2 0 2 64 1 15289 | 2 62 0 minecraft:mangrove_leaves 1 2 61 1 minecraft:bamboo 1
 9907 2 62 -2 6787 9907 | | 1 62 -2 0 2 62 -2 32364 |
 9908 0 66 0 21527 9908 | | | 0 66 0 minecraft:dried_ghast 5000
 9909 2 64 2 16392 9909 | 1 63 2 5320 2 63 2 5323 3 63 2 5319 3 63 3 5322 2 65 2 0 | |

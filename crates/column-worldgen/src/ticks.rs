@@ -90,6 +90,11 @@ impl Ticks {
         self.now = now;
     }
 
+    /// Время игры, от которого считаются задержки.
+    pub fn now(&self) -> i64 {
+        self.now
+    }
+
     /// Принимает тики готового чанка; у уже принятого они свои.
     pub fn load(&mut self, chunk: ChunkPos, saved: &[SavedTick]) {
         self.chunks.entry(chunk).or_insert_with(|| ChunkQueue {

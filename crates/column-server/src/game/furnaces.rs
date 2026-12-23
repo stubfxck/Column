@@ -106,6 +106,7 @@ impl Game<'_> {
             }
             let nbt = Arc::new(furnace.store(table, view.block_entity(pos).as_deref()));
             view.set_block_entity(pos, nbt.clone());
+            placement::contents_changed(data, view, pos, random);
             nbt
         });
         if let Some((nbt, edited)) = result {

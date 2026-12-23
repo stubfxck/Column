@@ -4,6 +4,8 @@
 //! NBT под своим ключом `column:components`, который ваниль пропускает. Из мира и построек в виде
 //! NBT `components`: он сохраняется дословно.
 
+use std::collections::HashMap;
+
 use crate::registries::Registries;
 use column_protocol::item::{ItemStack, Patch};
 use column_worldgen::data::DataDir;
@@ -110,6 +112,12 @@ fn path(name: &str) -> &str {
 }
 
 impl Items {
+    /// Наибольшая стопка каждого предмета по имени.
+    pub fn stack_limits(&self) -> HashMap<String, i32> {
+        let limits = self.max_stack.iter().copied();
+        self.names.iter().cloned().zip(limits).collect()
+    }
+
     pub fn load(data: &DataDir, registries: &Registries) -> Result<Self, String> {
         let names = by_id(registries, "item");
         let components = by_id(registries, "data_component_type");

@@ -22,7 +22,7 @@
 //! саженцев) идут через [`ChunkService::feature_edit`].
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap};
+use std::collections::{BTreeMap, BinaryHeap, HashSet};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use crate::biome_source::{obfuscate_seed, zoom_quart};
@@ -31,7 +31,7 @@ use crate::dimension::Dimension;
 use crate::features::growth;
 use crate::features::level::Heightmap;
 use crate::features::level::{
-    BlockData, BlockView, ChunkData, FeatureLevel, Live, ShapeRules, Updates, flag,
+    BlockData, BlockView, ChunkData, FeatureLevel, Live, ShapeRules, Toggles, Updates, flag,
 };
 use crate::features::providers::Vertical;
 use crate::fxhash::FxHashMap;
@@ -155,6 +155,10 @@ struct State {
     /// Отложенные тики готовых чанков: блоков и жидкостей, очереди раздельные.
     ticks: Ticks,
     fluids: Ticks,
+    /// Выключения красных факелов за последние 60 тиков.
+    toggles: Toggles,
+    /// Тики блоков, набранные на этот игровой тик и еще не выполненные.
+    due: HashSet<((i32, i32, i32), u32)>,
     /// Время суток для правок (`BlockView::day_time`).
     day_time: i64,
     /// Уровни дождя и грозы для правок (`BlockView::weather`).
@@ -604,8 +608,8 @@ impl State {
     }
 }
 
-/// Правка готовых чанков области 3x3: читать можно всю область, писать не дальше блока от
-/// центрального чанка (так свет пересчитывается без соседей за краем области).
+/// Правка готовых чанков области 3x3: читать можно всю область. Писать дальше блока от
+/// центрального чанка можно, если готова и окрестность соседа: свет там считается в ее окне.
 pub struct EditView<'d> {
     data: &'d BlockData,
     dimension: &'static Dimension,
@@ -629,6 +633,11 @@ pub struct EditView<'d> {
     /// Зерно размытия границ биомов.
     zoom_seed: i64,
     updates: Updates,
+    toggles: &'d mut Toggles,
+    /// Тики блоков, набранные на этот игровой тик и еще не выполненные.
+    due: &'d mut HashSet<((i32, i32, i32), u32)>,
+    /// В каких чанках области можно писать дальше блока от центрального.
+    writable: [bool; 9],
 }
 
 /// Дальность распространения огня от игрока (`fire_spread_radius_around_player`).
@@ -644,6 +653,11 @@ impl EditView<'_> {
     pub fn block_entity(&self, pos: (i32, i32, i32)) -> Option<Arc<Tag>> {
         let chunk = &self.chunks[self.slot(pos.0, pos.2)?];
         chunk.block_entity_nbt.get(&pos).cloned()
+    }
+
+    /// Набранный тик блока начал выполняться.
+    pub fn ran_tick(&mut self, pos: (i32, i32, i32), block: u32) {
+        self.due.remove(&(pos, block));
     }
 
     /// Изменил ли что-нибудь вызывающий.
@@ -775,10 +789,13 @@ impl BlockView for EditView<'_> {
 
     fn set(&mut self, x: i32, y: i32, z: i32, state: StateId) -> bool {
         let (lx, lz) = (x - self.center.0 * 16, z - self.center.1 * 16);
-        if !(-1..=16).contains(&lx) || !(-1..=16).contains(&lz) || !self.inside(y) {
+        let near = (-1..=16).contains(&lx) && (-1..=16).contains(&lz);
+        let Some(i) = self.slot(x, z) else {
+            return false;
+        };
+        if !self.inside(y) || !near && !self.writable[i] {
             return false;
         }
-        let i = self.slot(x, z).expect("внутри окна");
         if self.get(x, y, z) == state {
             return true;
         }
@@ -825,6 +842,55 @@ impl BlockView for EditView<'_> {
         if self.slot(x, z).is_some() {
             self.fluids.schedule((x, y, z), fluid, delay, ticks::NORMAL);
         }
+    }
+
+    fn schedule_priority_tick(
+        &mut self,
+        x: i32,
+        y: i32,
+        z: i32,
+        block: u32,
+        delay: i32,
+        priority: i8,
+    ) {
+        if self.slot(x, z).is_some() {
+            self.ticks.schedule((x, y, z), block, delay, priority);
+        }
+    }
+
+    fn will_tick(&self, x: i32, y: i32, z: i32, block: u32) -> bool {
+        self.due.contains(&((x, y, z), block))
+    }
+
+    fn torch_history(&mut self) -> Option<(i64, &mut Toggles)> {
+        Some((self.ticks.now(), self.toggles))
+    }
+
+    fn entity_data(&self, x: i32, y: i32, z: i32) -> Option<Arc<Tag>> {
+        self.block_entity((x, y, z))
+    }
+
+    fn comparator_output(&self, x: i32, y: i32, z: i32) -> u8 {
+        let tag = self.block_entity((x, y, z));
+        let value = tag.as_deref().and_then(|t| t.get("OutputSignal"));
+        value
+            .and_then(Tag::as_int)
+            .map_or(0, |v| v.clamp(0, 15) as u8)
+    }
+
+    fn set_comparator_output(&mut self, x: i32, y: i32, z: i32, value: u8) {
+        let tag = self.block_entity((x, y, z));
+        let mut entries = match tag.as_deref() {
+            Some(Tag::Compound(entries)) => entries.clone(),
+            _ => vec![(
+                "id".to_string(),
+                Tag::String("minecraft:comparator".to_string()),
+            )],
+        };
+        entries.retain(|(key, _)| key != "OutputSignal");
+        entries.push(("OutputSignal".to_string(), Tag::Int(value.into())));
+        let tag = Tag::Compound(entries);
+        self.set_block_entity((x, y, z), Arc::new(tag));
     }
 }
 
@@ -1070,7 +1136,15 @@ impl ChunkService<'_> {
         let mut st = self.shared.lock();
         let window = st.window(center)?;
         let (day_time, weather) = (st.day_time, st.weather);
-        let State { ticks, fluids, .. } = &mut *st;
+        let around = footprint(center.0, center.1);
+        let writable = std::array::from_fn(|i| lit_around(&st.cells, around[i]));
+        let State {
+            ticks,
+            fluids,
+            toggles,
+            due,
+            ..
+        } = &mut *st;
         let mut view = EditView {
             data: self.blocks,
             dimension: self.dimension,
@@ -1086,6 +1160,9 @@ impl ChunkService<'_> {
             spilled: Vec::new(),
             destroyed: Vec::new(),
             updates: Updates::default(),
+            toggles,
+            due,
+            writable,
             players: None,
             weather,
             zoom_seed: self.zoom_seed,
@@ -1111,16 +1188,27 @@ impl ChunkService<'_> {
             }
             return Some((result, edited));
         }
-        let changes: Vec<Change> = view
-            .changes
-            .iter()
-            .map(|&((x, y, z), old)| Change {
-                x: (x - (center.0 - 1) * 16) as usize,
-                y: (y - self.min_y) as usize,
-                z: (z - (center.1 - 1) * 16) as usize,
-                old,
-            })
-            .collect();
+        // свет ближних изменений считается в своем окне, дальние идут потом по чанкам
+        let near = |x: i32, z: i32| {
+            let (lx, lz) = (x - center.0 * 16, z - center.1 * 16);
+            (-1..=16).contains(&lx) && (-1..=16).contains(&lz)
+        };
+        let change = |of: ChunkPos, (x, y, z): (i32, i32, i32), old| Change {
+            x: (x - (of.0 - 1) * 16) as usize,
+            y: (y - self.min_y) as usize,
+            z: (z - (of.1 - 1) * 16) as usize,
+            old,
+        };
+        let mut changes = Vec::new();
+        let mut far: BTreeMap<ChunkPos, Vec<Change>> = BTreeMap::new();
+        for &(pos, old) in &view.changes {
+            if near(pos.0, pos.2) {
+                changes.push(change(center, pos, old));
+            } else {
+                let chunk = (pos.0 >> 4, pos.2 >> 4);
+                far.entry(chunk).or_default().push(change(chunk, pos, old));
+            }
+        }
         let mut light = Window {
             blocks: std::array::from_fn(|i| view.chunks[i].blocks.as_slice()),
             light: std::array::from_fn(|i| window[i].1.clone()),
@@ -1154,7 +1242,31 @@ impl ChunkService<'_> {
                 .chunks
                 .push(st.store(pos, chunks[i].clone(), relit[i].clone()));
         }
+        for (chunk, changes) in far {
+            self.relight(&mut st, chunk, &changes, &mut edited);
+        }
         Some((result, edited))
+    }
+
+    /// Пересчет света после изменений в чанке `center`, блоки которых уже записаны.
+    fn relight(&self, st: &mut State, center: ChunkPos, changes: &[Change], edited: &mut Edited) {
+        let window = st
+            .window(center)
+            .expect("окрестность проверена перед правкой");
+        let mut light = Window {
+            blocks: std::array::from_fn(|i| window[i].0.blocks.as_slice()),
+            light: std::array::from_fn(|i| window[i].1.clone()),
+            sky: self.dimension.sky_light,
+        };
+        let sections = light::update(self.blocks, &mut light, changes);
+        let relit = light.light;
+        for (i, pos) in footprint(center.0, center.1).into_iter().enumerate() {
+            if !sections[i].is_empty() {
+                edited.light.push((pos, sections[i]));
+                let chunk = window[i].0.clone();
+                edited.chunks.push(st.store(pos, chunk, relit[i].clone()));
+            }
+        }
     }
 
     /// Постобработка чанка `center` (`LevelChunk.postProcessGeneration`): пометки снимаются, `f`
@@ -1315,8 +1427,12 @@ impl ChunkService<'_> {
     /// `ticking` и готовы все соседи.
     pub fn due_ticks(&self, max: usize, ticking: impl Fn(ChunkPos) -> bool) -> Vec<(TickPos, u32)> {
         let mut st = self.shared.lock();
-        let State { cells, ticks, .. } = &mut *st;
-        ticks.collect(max, |c| ticking(c) && lit_around(cells, c))
+        let State {
+            cells, ticks, due, ..
+        } = &mut *st;
+        let run = ticks.collect(max, |c| ticking(c) && lit_around(cells, c));
+        *due = run.iter().copied().collect();
+        run
     }
 
     /// То же для тиков жидкостей: ваниль выполняет их после тиков блоков.

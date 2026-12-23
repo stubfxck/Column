@@ -11,12 +11,14 @@ use column_worldgen::random::Random;
 use super::fire;
 use super::fluid;
 use super::portal;
+use super::rail;
+use super::redstone;
 use super::state::leaf_distance;
 use super::tick::{is_water_source, scaffolding_distance, wet};
 use super::{
     DOWN, EAST, NORTH, Pos, SOUTH, UP, WEST, at, attached_side, bool_text, emptied, facing,
     fall_delay, flagged, get, kind, multiface_holds, offset, opposite, same_block, set, sturdy,
-    tagged, wire_connects,
+    tagged, wire, wire_connects,
 };
 
 /// `BlockBehaviour.UPDATE_SHAPE_ORDER`: запад, восток, север, юг, вниз, вверх.
@@ -140,7 +142,7 @@ fn announce_limited(
     data: &BlockData,
     view: &mut impl BlockView,
     pos: Pos,
-    _old: StateId,
+    old: StateId,
     state: StateId,
     flags: u16,
     limit: u16,
@@ -150,21 +152,120 @@ fn announce_limited(
         return;
     }
     if flags & NEIGHBORS != 0 {
-        notify(data, view, pos, random);
+        notify(data, view, pos, old, random);
+        if analog(data, state) {
+            notify_comparators(data, view, pos, state, random);
+        }
     }
     if flags & KNOWN_SHAPE == 0 && limit > 0 {
         // `-34` ванили: изменения формы соседей `neighborChanged` не зовут
         let flags = flags & !(NEIGHBORS | SUPPRESS_DROPS);
+        let limit = limit - 1;
+        wire_shapes(data, view, pos, old, flags, limit, random);
         for d in UPDATE_ORDER {
             let update = Update::Shape {
                 pos: offset(pos, d),
                 toward: opposite(d),
                 neighbour: state,
                 flags,
-                limit: limit - 1,
+                limit,
             };
             enqueue(data, view, update, random);
         }
+        wire_shapes(data, view, pos, state, flags, limit, random);
+    }
+}
+
+/// `updateIndirectNeighbourShapes` провода: провода этажом выше и ниже по его сторонам.
+fn wire_shapes(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    state: StateId,
+    flags: u16,
+    limit: u16,
+    random: &mut impl Random,
+) {
+    for d in wire::HORIZONTAL {
+        for step in [DOWN, UP] {
+            let Some(cell) = wire::indirect(data, view, state, pos, d, step) else {
+                continue;
+            };
+            let toward = opposite(d);
+            let update = Update::Shape {
+                pos: cell,
+                toward,
+                neighbour: at(view, offset(cell, toward)),
+                flags,
+                limit,
+            };
+            enqueue(data, view, update, random);
+        }
+    }
+}
+
+/// `hasAnalogOutputSignal`: заполненность таких блоков читает компаратор.
+fn analog(data: &BlockData, state: StateId) -> bool {
+    matches!(
+        kind(data, state),
+        "composter"
+            | "cake"
+            | "candle_cake"
+            | "cauldron"
+            | "layered_cauldron"
+            | "lava_cauldron"
+            | "powder_snow_cauldron"
+            | "end_portal_frame"
+            | "beehive"
+            | "respawn_anchor"
+            | "copper_bulb_block"
+            | "weathering_copper_bulb"
+            | "copper_golem_statue"
+            | "weathering_copper_golem_statue"
+            | "chiseled_book_shelf"
+            | "creaking_heart"
+            | "decorated_pot"
+            | "shelf"
+            | "crafter"
+            | "chest"
+            | "trapped_chest"
+            | "copper_chest"
+            | "weathering_copper_chest"
+            | "barrel"
+            | "furnace"
+            | "blast_furnace"
+            | "smoker"
+            | "hopper"
+            | "dispenser"
+            | "dropper"
+            | "shulker_box"
+            | "brewing_stand"
+            | "jukebox"
+            | "lectern"
+            | "detector_rail"
+    )
+}
+
+/// `Level.updateNeighbourForOutputSignal`: компараторы рядом и за сплошным блоком.
+pub(super) fn notify_comparators(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    source: StateId,
+    random: &mut impl Random,
+) {
+    for d in wire::HORIZONTAL {
+        let mut cell = offset(pos, d);
+        if kind(data, at(view, cell)) != "comparator" {
+            if !data.has(at(view, cell), flag::CONDUCTOR) {
+                continue;
+            }
+            cell = offset(cell, d);
+            if kind(data, at(view, cell)) != "comparator" {
+                continue;
+            }
+        }
+        enqueue(data, view, Update::Neighbor { pos: cell, source }, random);
     }
 }
 
@@ -175,16 +276,47 @@ pub(super) fn crumble(data: &BlockData, view: &mut impl BlockView, pos: Pos, sta
     }
 }
 
-/// `Level.updateNeighborsAt`: `neighborChanged` всех соседей.
+/// `Level.updateNeighborsAt`: `neighborChanged` всех соседей; `source` блок, от которого весть.
 pub(super) fn notify(
     data: &BlockData,
     view: &mut impl BlockView,
     pos: Pos,
+    source: StateId,
     random: &mut impl Random,
 ) {
     let update = Update::Around {
         pos,
+        source,
         except: None,
+        next: 0,
+    };
+    enqueue(data, view, update, random);
+}
+
+/// `neighborChanged` одной клетки.
+pub(super) fn notify_one(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    source: StateId,
+    random: &mut impl Random,
+) {
+    enqueue(data, view, Update::Neighbor { pos, source }, random);
+}
+
+/// `updateNeighborsAtExceptFromFacing`.
+pub(super) fn notify_except(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    source: StateId,
+    except: Pos,
+    random: &mut impl Random,
+) {
+    let update = Update::Around {
+        pos,
+        source,
+        except: Some(except),
         next: 0,
     };
     enqueue(data, view, update, random);
@@ -237,12 +369,17 @@ fn step(
     random: &mut impl Random,
 ) -> bool {
     match update {
-        Update::Neighbor(pos) => neighbor_changed(data, view, *pos, random),
-        Update::Around { pos, except, next } => {
+        &mut Update::Neighbor { pos, source } => neighbor_changed(data, view, pos, source, random),
+        Update::Around {
+            pos,
+            source,
+            except,
+            next,
+        } => {
             let side = NOTIFY_ORDER[usize::from(*next)];
             *next += 1;
             if *except != Some(side) {
-                neighbor_changed(data, view, offset(*pos, side), random);
+                neighbor_changed(data, view, offset(*pos, side), *source, random);
             }
             return usize::from(*next) < NOTIFY_ORDER.len();
         }
@@ -273,18 +410,51 @@ fn step(
     false
 }
 
-/// `BlockState.handleNeighborChanged`: пока соседей слышат только жидкости и губка.
+/// `BlockState.handleNeighborChanged`.
 fn neighbor_changed(
     data: &BlockData,
     view: &mut impl BlockView,
     pos: Pos,
+    source: StateId,
     random: &mut impl Random,
 ) {
     let state = at(view, pos);
     match kind(data, state) {
         "liquid" => fluid::liquid_changed(data, view, pos, state, random),
         "sponge" => fluid::absorb(data, view, pos, random),
-        _ => {}
+        "rail" | "powered_rail" | "detector_rail" => {
+            rail_changed(data, view, pos, state, source, random);
+        }
+        _ => redstone::neighbor_changed(data, view, pos, state, source, random),
+    }
+}
+
+/// `BaseRailBlock.neighborChanged`: рельсы без опоры снимаются, питаемые пересчитывают питание,
+/// обычный переключает развилку.
+fn rail_changed(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    state: StateId,
+    source: StateId,
+    random: &mut impl Random,
+) {
+    let held = |cell: Pos| data.has(at(view, cell), flag::STURDY_UP_RIGID);
+    let slope = match get(data, state, "shape") {
+        Some("ascending_east") => Some(EAST),
+        Some("ascending_west") => Some(WEST),
+        Some("ascending_north") => Some(NORTH),
+        Some("ascending_south") => Some(SOUTH),
+        _ => None,
+    };
+    if !held(offset(pos, DOWN)) || slope.is_some_and(|d| !held(offset(pos, d))) {
+        view.drop_resources(pos, state);
+        let left = emptied(data, state);
+        replace(data, view, pos, left, random);
+    } else if kind(data, state) == "powered_rail" {
+        redstone::power_rail(data, view, pos, state, random);
+    } else if kind(data, state) == "rail" {
+        rail::switch(data, view, pos, state, source, random);
     }
 }
 
@@ -295,16 +465,16 @@ pub(super) fn notify_behind(
     view: &mut impl BlockView,
     pos: Pos,
     facing: Pos,
+    source: StateId,
     random: &mut impl Random,
 ) {
     let behind = offset(pos, opposite(facing));
-    enqueue(data, view, Update::Neighbor(behind), random);
-    let update = Update::Around {
+    let single = Update::Neighbor {
         pos: behind,
-        except: Some(facing),
-        next: 0,
+        source,
     };
-    enqueue(data, view, update, random);
+    enqueue(data, view, single, random);
+    notify_except(data, view, behind, source, facing, random);
 }
 
 /// `affectNeighborsAfterRemoval`: убранные механизмы будят соседей дальше своих.
@@ -324,47 +494,89 @@ pub(super) fn after_removal(
     let powered = get(data, old, "powered") == Some("true");
     let below = offset(pos, DOWN);
     match kind(data, old) {
-        "redstone_torch" | "redstone_wall_torch" => notify_around(data, view, pos, random),
-        "repeater" | "comparator" => notify_behind(data, view, pos, facing(data, old), random),
-        "observer" if powered => notify_behind(data, view, pos, facing(data, old), random),
+        "redstone_torch" | "redstone_wall_torch" => notify_around(data, view, pos, old, random),
+        "shelf" => {
+            notify_comparators(data, view, pos, old, random);
+            redstone::unchain(data, view, pos, old, random);
+        }
+        // убранный контейнер тоже сообщает компараторам (`Containers.updateNeighboursAfterDestroy`)
+        "chest"
+        | "trapped_chest"
+        | "copper_chest"
+        | "weathering_copper_chest"
+        | "barrel"
+        | "shulker_box"
+        | "furnace"
+        | "blast_furnace"
+        | "smoker"
+        | "hopper"
+        | "dispenser"
+        | "dropper"
+        | "brewing_stand"
+        | "beehive"
+        | "chiseled_book_shelf"
+        | "crafter"
+        | "creaking_heart"
+        | "decorated_pot"
+        | "jukebox"
+        | "copper_golem_statue"
+        | "weathering_copper_golem_statue"
+            if !same_block(data, old, new) =>
+        {
+            notify_comparators(data, view, pos, old, random);
+        }
+        "repeater" | "comparator" => {
+            notify_behind(data, view, pos, facing(data, old), old, random);
+        }
+        "observer" if powered => {
+            notify_behind(data, view, pos, facing(data, old), old, random);
+        }
         "redstone_wire" => {
-            notify_around(data, view, pos, random);
-            notify_wires(data, view, pos, random);
+            notify_around(data, view, pos, old, random);
+            wire::update_power(data, view, pos, old, random);
+            wire::notify_neighbors(data, view, pos, old, random);
         }
         "lever" | "button" if powered => notify_attached(data, view, pos, old, random),
         "pressure_plate" | "weighted_pressure_plate"
             if powered || get(data, old, "power").is_some_and(|p| p != "0") =>
         {
-            notify(data, view, pos, random);
-            notify(data, view, below, random);
+            notify(data, view, pos, old, random);
+            notify(data, view, below, old, random);
         }
         "rail" | "powered_rail" | "detector_rail" => {
             if get(data, old, "shape").is_some_and(|s| s.starts_with("ascending")) {
-                notify(data, view, offset(pos, UP), random);
+                notify(data, view, offset(pos, UP), old, random);
             }
             if kind(data, old) != "rail" {
-                notify(data, view, pos, random);
-                notify(data, view, below, random);
+                notify(data, view, pos, old, random);
+                notify(data, view, below, old, random);
             }
         }
         "lightning_rod" | "weathering_lightning_rod" if powered => {
-            notify(data, view, offset(pos, opposite(facing(data, old))), random);
+            let held = offset(pos, opposite(facing(data, old)));
+            notify(data, view, held, old, random);
         }
-        "lectern" if powered => notify(data, view, below, random),
+        "lectern" if powered => notify(data, view, below, old, random),
         "sculk_sensor" | "calibrated_sculk_sensor"
             if get(data, old, "sculk_sensor_phase") == Some("active") =>
         {
-            notify(data, view, pos, random);
-            notify(data, view, below, random);
+            notify(data, view, pos, old, random);
+            notify(data, view, below, old, random);
         }
         _ => {}
     }
 }
 
 /// `updateNeighborsAt` всех шести клеток вокруг: так будит соседей красный факел.
-fn notify_around(data: &BlockData, view: &mut impl BlockView, pos: Pos, random: &mut impl Random) {
+pub(super) fn notify_around(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    source: StateId,
+    random: &mut impl Random,
+) {
     for d in DIRECTIONS {
-        notify(data, view, offset(pos, d), random);
+        notify(data, view, offset(pos, d), source, random);
     }
 }
 
@@ -376,35 +588,9 @@ pub(super) fn notify_attached(
     state: StateId,
     random: &mut impl Random,
 ) {
-    notify(data, view, pos, random);
+    notify(data, view, pos, state, random);
     let support = offset(pos, opposite(attached_side(data, state)));
-    notify(data, view, support, random);
-}
-
-/// `RedStoneWireBlock.updateNeighborsOfNeighboringWires`: провода рядом, выше и ниже будят свое
-/// окружение.
-fn notify_wires(data: &BlockData, view: &mut impl BlockView, pos: Pos, random: &mut impl Random) {
-    const PLANE: [Pos; 4] = [NORTH, EAST, SOUTH, WEST];
-    for d in PLANE {
-        wire_corner(data, view, offset(pos, d), random);
-    }
-    for d in PLANE {
-        let side = offset(pos, d);
-        let step = if data.has(at(view, side), flag::CONDUCTOR) {
-            UP
-        } else {
-            DOWN
-        };
-        wire_corner(data, view, offset(side, step), random);
-    }
-}
-
-/// `checkCornerChangeAt`.
-fn wire_corner(data: &BlockData, view: &mut impl BlockView, pos: Pos, random: &mut impl Random) {
-    if kind(data, at(view, pos)) == "redstone_wire" {
-        notify(data, view, pos, random);
-        notify_around(data, view, pos, random);
-    }
+    notify(data, view, support, state, random);
 }
 
 /// `onPlace` блоков, которым он ставит тик: падающий проверит опору, коралл без воды погибнет,
@@ -424,11 +610,7 @@ fn on_place(
     let new_block = !same_block(data, old, state);
     let powered = || get(data, state, "powered") == Some("true");
     match kind(data, state) {
-        // Сигнала редстоуна в мире еще нет: лампа по входу гаснет, а громоотвод гаснет тиком.
-        "copper_bulb" | "weathering_copper_bulb" if new_block && powered() => {
-            let off = set(data, state, "powered", "false");
-            replace(data, view, pos, off, random);
-        }
+        // громоотвод, поставленный заряженным, гаснет тиком
         "lightning_rod" | "weathering_lightning_rod" if new_block && powered() => {
             schedule(data, view, state, pos, 8);
         }
@@ -448,14 +630,14 @@ fn on_place(
         }
         "liquid" => fluid::liquid_changed(data, view, pos, state, random),
         "sponge" if new_block => fluid::absorb(data, view, pos, random),
-        "redstone_torch" | "redstone_wall_torch" => notify_around(data, view, pos, random),
-        "repeater" | "comparator" => notify_behind(data, view, pos, facing(data, state), random),
-        "redstone_wire" if new_block => {
-            notify(data, view, offset(pos, UP), random);
-            notify(data, view, below, random);
-            notify_wires(data, view, pos, random);
+        "rail" | "powered_rail" | "detector_rail" if new_block => {
+            rail::on_place(data, view, pos, state, random);
         }
-        _ => {}
+        // полный компостер дозревает за секунду
+        "composter" if get(data, state, "level") == Some("7") => {
+            schedule(data, view, state, pos, 20);
+        }
+        _ => redstone::on_place(data, view, pos, old, state, random),
     }
 }
 
@@ -853,15 +1035,21 @@ pub(super) fn updated(
     }
     match kind(data, state) {
         // Растения, ковры и снег пропадают без опоры, с какой бы стороны ни пришло изменение;
-        // рельсы и механизмы так убирает `neighborChanged`.
+        // рельсы так убирает `neighborChanged`.
         "flower" | "tall_grass" | "bush" | "sapling" | "sweet_berry_bush" | "firefly_bush"
         | "eyeblossom" | "flower_bed" | "leaf_litter" | "dry_vegetation" | "short_dry_grass"
         | "tall_dry_grass" | "azalea" | "mushroom" | "cactus_flower" | "lily_pad"
         | "wither_rose" | "nether_roots" | "nether_fungus" | "nether_sprouts" | "nether_wart"
         | "sea_pickle" | "stem" | "crop" | "beetroot" | "carrot" | "potato"
         | "torchflower_crop" | "mangrove_propagule" | "carpet" | "wool_carpet" | "snow_layer"
-        | "frogspawn" | "soul_fire" | "rail" | "powered_rail" | "detector_rail"
-        | "redstone_wire" | "repeater" | "comparator" => checked(view),
+        | "frogspawn" | "soul_fire" => checked(view),
+        "redstone_wire" if dir == DOWN => checked(view),
+        "redstone_wire" => wire::shaped(data, view, state, pos, dir),
+        "repeater" | "comparator" if dir == DOWN => checked(view),
+        "repeater" if (dir.0 != 0) != (facing(data, state).0 != 0) => {
+            let locked = redstone::repeater_locked(data, view, pos, state);
+            set(data, state, "locked", bool_text(locked))
+        }
         // расстояние до опоры подмостки пересчитывают тиком
         "scaffolding" => {
             schedule(data, view, state, pos, 1);

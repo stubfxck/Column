@@ -61,5 +61,5 @@ pub fn command_placed(
     if data.reg.block_index_of(old) != data.reg.block_index_of(new) {
         after_removal(data, view, pos, old, new, random);
     }
-    notify(data, view, pos, random);
+    notify(data, view, pos, old, random);
 }

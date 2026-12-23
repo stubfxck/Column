@@ -9,7 +9,7 @@ use column_worldgen::biome_source::MultiNoiseBiomes;
 use column_worldgen::carver::Carvers;
 use column_worldgen::data::DataDir;
 use column_worldgen::features::Decorator;
-use column_worldgen::features::level::BlockData;
+use column_worldgen::features::level::{BlockData, BlockView};
 use column_worldgen::features::providers::Vertical;
 use column_worldgen::noise_chunk::WorldNoise;
 use column_worldgen::pipeline::Pipeline;
@@ -247,6 +247,34 @@ fn services_sharing_threads_do_not_mix() {
             }
         });
     }
+}
+
+#[test]
+fn edits_reach_into_neighbour_chunks_and_light_them() {
+    let Some(f) = Fixture::new() else {
+        return;
+    };
+    let pipeline = f.pipeline();
+    let glowstone = f.blocks.reg.default_state("minecraft:glowstone").unwrap();
+    let air = f.blocks.air;
+    pipeline.serve(8, |service| {
+        service.request(&area(-2, -2, 6));
+        service.wait_idle();
+        // высоко над землей свет расходится без помех; клетка в соседнем чанке, свет доходит
+        // еще на чанк дальше
+        let (x, y, z) = (28, 200, 8);
+        for (state, near, far) in [(glowstone, 15, 5), (air, 0, 0)] {
+            let (written, edited) = service
+                .edit((0, 0), |view| view.set(x, y, z, state))
+                .unwrap();
+            assert!(written);
+            let chunks = by_pos(edited.chunks);
+            let height = y - VERT.min_y;
+            let own = chunks[&(1, 0)].light.at(height, x, z).unwrap();
+            let next = chunks[&(2, 0)].light.at(height, x + 10, z).unwrap();
+            assert_eq!((own.1, next.1), (near, far));
+        }
+    });
 }
 
 /// Пропускная способность и задержка службы на квадрате `SIDE^2` чанков вокруг игрока

@@ -122,8 +122,6 @@ final class ClickOracle {
 
    /** Предметы, поведение которых сервер пока не повторяет. */
    static final java.util.Set<String> SKIPPED = java.util.Set.of(
-      // редстоун и соединения рельсов при установке
-      "redstone", "repeater", "comparator", "rail", "powered_rail", "detector_rail", "activator_rail",
       // леса, вода под ногами и блоки только для операторов
       "scaffolding", "lily_pad", "frogspawn", "command_block", "chain_command_block",
       "repeating_command_block", "structure_block", "jigsaw", "test_block", "test_instance_block", "light",
@@ -131,8 +129,8 @@ final class ClickOracle {
       "wet_sponge");
 
    /**
-    * Очередь обновлений ванили: изменения внутри ответа на соседа применяются после него. Блоки, что
-    * отвечают соседям редстоуном, не слышат: сервер этого еще не умеет.
+    * Очередь обновлений ванили: изменения внутри ответа на соседа применяются после него. Блоки, чей
+    * ответ соседям сервер еще не повторяет, не слышат.
     */
    static final class Updater extends net.minecraft.world.level.redstone.CollectingNeighborUpdater {
       private final MockLevel level;
@@ -155,9 +153,23 @@ final class ClickOracle {
          if (listens(level.getBlockState(pos).getBlock())) super.neighborChanged(pos, block, orientation);
       }
 
+      /** Так компаратору сообщают о новом сигнале контейнера. */
+      @Override
+      public void neighborChanged(BlockState state, BlockPos pos, Block block,
+            net.minecraft.world.level.redstone.Orientation orientation, boolean movedByPiston) {
+         if (listens(state.getBlock())) super.neighborChanged(state, pos, block, orientation, movedByPiston);
+      }
+
+      /** Блоки, чей ответ соседям сервер повторяет. */
+      private static final java.util.Set<String> ANSWERS = java.util.Set.of(
+         "LiquidBlock", "SpongeBlock", "RedStoneWireBlock", "RedstoneTorchBlock", "DiodeBlock",
+         "RedstoneLampBlock", "TrapDoorBlock", "DoorBlock", "FenceGateBlock", "CopperBulbBlock",
+         "NoteBlock", "BellBlock", "HopperBlock", "DispenserBlock", "AbstractSkullBlock", "ShelfBlock", "BaseRailBlock",
+         "CrafterBlock", "BigDripleafBlock");
+
       private static boolean listens(Block block) {
-         if (block instanceof LiquidBlock || block instanceof SpongeBlock) return true;
          for (Class<?> c = block.getClass(); c != BlockBehaviour.class; c = c.getSuperclass()) {
+            if (ANSWERS.contains(c.getSimpleName())) return true;
             for (var m : c.getDeclaredMethods()) {
                if (m.getName().equals("neighborChanged")) return false;
             }
@@ -194,6 +206,10 @@ final class ClickOracle {
       List<LevelChunkTicks<Block>> queues;
       List<LevelChunkTicks<Fluid>> fluidQueues;
       private Updater updater;
+      /** Время игры: идет только в схемах редстоуна. */
+      long now;
+      /** Блок-сущности компараторов и контейнеров там, где проверяются схемы. */
+      Map<BlockPos, BlockEntity> entities;
       /** Последняя появившаяся сущность: падающий блок тикают вручную. */
       Entity spawned;
       /** Режим случайных тиков: свет по номеру случая, атрибуты по времени суток, сундуки. */
@@ -230,6 +246,7 @@ final class ClickOracle {
          BlockState old = getBlockState(pos);
          if (old == state || pos.getY() < getMinY() || pos.getY() > getMaxY()) return false;
          blocks.put(pos, state);
+         if (entities != null && !old.is(state.getBlock())) entities.remove(pos);
          // как `LevelChunk.setBlockState`: убранные механизмы будят соседей дальше своих
          boolean changed = !old.is(state.getBlock());
          if ((changed || state.getBlock() instanceof net.minecraft.world.level.block.BaseRailBlock) && (flags & 1) != 0) {
@@ -238,7 +255,10 @@ final class ClickOracle {
          }
          state.onPlace(this, pos, old, (flags & 64) != 0);
          if (getBlockState(pos) != state) return true;
-         if ((flags & 1) != 0) updateNeighborsAt(pos, old.getBlock());
+         if ((flags & 1) != 0) {
+            updateNeighborsAt(pos, old.getBlock());
+            if (state.hasAnalogOutputSignal()) updateNeighbourForOutputSignal(pos, state.getBlock());
+         }
          if ((flags & 16) == 0 && limit > 0) {
             int neighbour = flags & -34;
             old.updateIndirectNeighbourShapes(this, pos, neighbour, limit - 1);
@@ -275,10 +295,6 @@ final class ClickOracle {
       }
 
       @Override
-      public void updateNeighbourForOutputSignal(BlockPos pos, Block block) {
-      }
-
-      @Override
       public void neighborChanged(BlockPos pos, Block block, net.minecraft.world.level.redstone.Orientation orientation) {
          updater().neighborChanged(pos, block, orientation);
       }
@@ -290,8 +306,21 @@ final class ClickOracle {
       }
 
       @Override
+      public void blockEntityChanged(BlockPos pos) {
+         if (entities == null) super.blockEntityChanged(pos);
+      }
+
+      @Override
       public BlockEntity getBlockEntity(BlockPos pos) {
          BlockState state = getBlockState(pos);
+         if (entities != null) {
+            if (!(state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock block)) return null;
+            return entities.computeIfAbsent(pos.immutable(), p -> {
+               BlockEntity made = block.newBlockEntity(p, state);
+               if (made != null) made.setLevel(this);
+               return made;
+            });
+         }
          // Пчелы селятся в улей сразу при росте дерева; без мира он никому об этом не сообщает.
          if (growing && state.getBlock() instanceof net.minecraft.world.level.block.BeehiveBlock) {
             return new net.minecraft.world.level.block.entity.BeehiveBlockEntity(pos, state);
@@ -354,6 +383,7 @@ final class ClickOracle {
       @Override
       public void neighborChanged(BlockState state, BlockPos pos, Block block,
             net.minecraft.world.level.redstone.Orientation orientation, boolean movedByPiston) {
+         updater().neighborChanged(state, pos, block, orientation, movedByPiston);
       }
 
       @Override
@@ -403,7 +433,7 @@ final class ClickOracle {
       // Тики копятся в очередях, задержка отсчитывается от нуля.
       @Override
       public long getGameTime() {
-         return 0;
+         return now;
       }
 
       // Сорвавшийся сталактит становится сущностью, ее здесь нет.
@@ -486,9 +516,11 @@ final class ClickOracle {
             net.minecraft.world.level.gameevent.GameEvent.Context context) {
       }
 
+      // Сущностей здесь нет: рамок перед компаратором тоже.
       @Override
-      public boolean hasNeighborSignal(BlockPos pos) {
-         return false;
+      public <T extends Entity> List<T> getEntitiesOfClass(Class<T> type, net.minecraft.world.phys.AABB box,
+            java.util.function.Predicate<? super T> predicate) {
+         return new ArrayList<>();
       }
 
       // Ни защиты спавна, ни границы мира у ведра здесь нет.
@@ -643,6 +675,7 @@ final class ClickOracle {
    }
 
    static <T> List<LevelChunkTicks<T>> setTicks(net.minecraft.server.level.ServerLevel level, String name, int from, int to) {
+      forgetToggles();
       LevelTicks<T> ticks = new LevelTicks<>(pos -> true);
       List<LevelChunkTicks<T>> queues = new ArrayList<>();
       for (int cx = from; cx <= to; cx++) {
@@ -660,6 +693,17 @@ final class ClickOracle {
          throw new IllegalStateException(e);
       }
       return queues;
+   }
+
+   /** Память о выключениях красных факелов общая на мир, а мир здесь один на все случаи. */
+   static void forgetToggles() {
+      try {
+         Field f = net.minecraft.world.level.block.RedstoneTorchBlock.class.getDeclaredField("RECENT_TOGGLES");
+         f.setAccessible(true);
+         ((Map<?, ?>) f.get(null)).clear();
+      } catch (ReflectiveOperationException e) {
+         throw new IllegalStateException(e);
+      }
    }
 
    static void setRotation(Entity entity, String name, float value) {

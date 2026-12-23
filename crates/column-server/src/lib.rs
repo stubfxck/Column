@@ -255,6 +255,10 @@ impl Server {
         let falling_type = registries.id("entity_type", "minecraft:falling_block")?;
         let item_type = registries.id("entity_type", "minecraft:item")?;
         let item_table = Items::load(&world.data, &registries)?;
+        world
+            .blocks
+            .stack_limits
+            .get_or_init(|| item_table.stack_limits());
         let loot = Loot::load(&world.data, &registries, &item_table)?;
         let mining = Mining::load(&world.data, &item_table)?;
         let recipes = Recipes::load(&world.data, &item_table, &registries)?;

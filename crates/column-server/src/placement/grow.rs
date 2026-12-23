@@ -39,7 +39,8 @@ fn set_edge(level: &mut FeatureLevel, random: &mut FRandom, pos: Pos, state: Sta
 
 fn notify_tree(level: &mut FeatureLevel, random: &mut FRandom, pos: Pos) {
     let data = level.data;
-    notify(data, level, pos, random);
+    // дерево пишет на место воздуха и растений, от них весть ничего не меняет
+    notify(data, level, pos, data.air, random);
 }
 
 /// Какие деревья растит саженец: имена настроенных фич.

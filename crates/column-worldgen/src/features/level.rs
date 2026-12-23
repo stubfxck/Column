@@ -5,7 +5,7 @@
 //! (`OCEAN_FLOOR`, `WORLD_SURFACE`, `MOTION_BLOCKING*`) всегда соответствуют текущим блокам.
 
 use super::climate::{BiomeClimates, Precipitation};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
@@ -20,6 +20,7 @@ use crate::data::{DataDir, Result};
 use crate::day::{DayCycle, Daytime};
 use crate::dimension::Dimension;
 use crate::light::ChunkLight;
+use crate::nbt::Tag;
 use crate::noise_chunk::{AnyRandom, Factory};
 use crate::ticks::{self, SavedTick};
 
@@ -181,6 +182,9 @@ pub struct BlockData {
     post_process: [(u32, i32); 4],
     pub air: StateId,
     pub bedrock: StateId,
+    /// Наибольшая стопка по имени предмета: по ней компаратор считает заполненность. Таблицу
+    /// предметов кладет сервер.
+    pub stack_limits: std::sync::OnceLock<HashMap<String, i32>>,
 }
 
 impl BlockData {
@@ -254,6 +258,7 @@ impl BlockData {
             climates: BiomeClimates::load(data)?,
             day,
             post_process,
+            stack_limits: Default::default(),
             water_block: reg.block_index("minecraft:water").ok_or("нет water")?,
             lava_block: reg.block_index("minecraft:lava").ok_or("нет lava")?,
             bedrock: reg
@@ -673,11 +678,15 @@ impl BlockData {
 /// Отложенное обновление соседей (`CollectingNeighborUpdater`).
 #[derive(Clone, Copy, Debug)]
 pub enum Update {
-    /// `neighborChanged` одной клетки.
-    Neighbor((i32, i32, i32)),
+    /// `neighborChanged` одной клетки; `source` состояние блока, от которого пришла весть.
+    Neighbor {
+        pos: (i32, i32, i32),
+        source: StateId,
+    },
     /// `updateNeighborsAt`: соседи `pos` по очереди, кроме стороны `except`; `next` номер следующего.
     Around {
         pos: (i32, i32, i32),
+        source: StateId,
         except: Option<(i32, i32, i32)>,
         next: u8,
     },
@@ -690,6 +699,9 @@ pub enum Update {
         limit: u16,
     },
 }
+
+/// Выключения красных факелов: позиция и время игры.
+pub type Toggles = VecDeque<((i32, i32, i32), i64)>;
 
 /// Очередь обновлений мира: поставленные во время другого выполняются после него.
 #[derive(Default)]
@@ -722,6 +734,37 @@ pub trait BlockView {
     fn schedule_block_tick(&mut self, x: i32, y: i32, z: i32, block: u32, delay: i32);
     /// `scheduleTick` жидкости: тип из [`crate::fluid`], очередь своя.
     fn schedule_fluid_tick(&mut self, x: i32, y: i32, z: i32, fluid: u32, delay: i32);
+    /// `scheduleTick` с приоритетом (`TickPriority`, от -3 до 3).
+    fn schedule_priority_tick(
+        &mut self,
+        x: i32,
+        y: i32,
+        z: i32,
+        block: u32,
+        delay: i32,
+        _priority: i8,
+    ) {
+        self.schedule_block_tick(x, y, z, block, delay);
+    }
+    /// `getBlockTicks().willTickThisTick`: тик уже набран на этот шаг и еще не выполнен.
+    fn will_tick(&self, _x: i32, _y: i32, _z: i32, _block: u32) -> bool {
+        false
+    }
+    /// Время игры и недавние выключения красных факелов; без истории факел не перегорает.
+    fn torch_history(&mut self) -> Option<(i64, &mut Toggles)> {
+        None
+    }
+    /// Выход компаратора из его блок-сущности.
+    fn comparator_output(&self, _x: i32, _y: i32, _z: i32) -> u8 {
+        0
+    }
+    fn set_comparator_output(&mut self, _x: i32, _y: i32, _z: i32, _value: u8) {}
+    /// Данные блока-сущности, если они есть.
+    fn entity_data(&self, _x: i32, _y: i32, _z: i32) -> Option<Arc<Tag>> {
+        None
+    }
+    /// `Level.blockEvent`: событие блока для клиентов (нота, поршень).
+    fn block_event(&mut self, _pos: (i32, i32, i32), _a: u8, _b: u8) {}
     /// `level.getRandom().nextInt(bound)` для правил блоков в генерации.
     fn level_random(&mut self, _bound: i32) -> i32 {
         0

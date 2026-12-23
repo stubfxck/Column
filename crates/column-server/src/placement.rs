@@ -15,14 +15,18 @@ mod fluid;
 mod forcer;
 mod grow;
 mod portal;
+mod rail;
 mod random_tick;
 mod ray;
+mod redstone;
+mod signal;
 mod standup;
 mod state;
 mod tick;
 mod tool;
 mod update;
 mod weather;
+mod wire;
 
 use column_worldgen::blocks::StateId;
 use column_worldgen::data::DataDir;
@@ -57,6 +61,16 @@ use update::{
     survives, write,
 };
 pub(crate) use update::{chest_partner, replace};
+
+/// Содержимое контейнера в `pos` изменилось.
+pub(crate) fn contents_changed(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    random: &mut impl Random,
+) {
+    redstone::contents_changed(data, view, pos, random);
+}
 pub use weather::precipitation;
 
 pub type Pos = (i32, i32, i32);
@@ -472,6 +486,7 @@ fn place(
         return;
     }
     set_placed_by(data, view, state, pos, random);
+    redstone::placed_by(data, view, pos);
 }
 
 /// `Block.setPlacedBy`: вторая половина двери, растения или кровати и верх мшистого ковра.
@@ -684,7 +699,10 @@ fn interact(
         }
         "fence_gate" => "open",
         "lever" => "powered",
-        _ => return,
+        _ => {
+            redstone::click(data, view, pos, random);
+            return;
+        }
     };
     let now = get(data, state, property) != Some("true");
     let mut new = set(data, state, property, bool_text(now));
@@ -699,6 +717,9 @@ fn interact(
     } else {
         CLIENTS | IMMEDIATE
     };
+    if !lever {
+        redstone::sound_pitch(random);
+    }
     if set_flags(data, view, pos, new, flags, random) {
         if lever {
             // `LeverBlock.pull` после записи будит соседей еще раз и соседей опоры
@@ -745,9 +766,15 @@ pub fn use_on(
         pitch: click.pitch,
         sneaking: click.sneaking,
     };
-    if !(click.sneaking && click.holding) && takes_click(data, state) {
-        interact(data, view, click.pos, &context, random);
-        return true;
+    if !(click.sneaking && click.holding) {
+        if takes_click(data, state) {
+            interact(data, view, click.pos, &context, random);
+            return true;
+        }
+        // крест провода щелчком сворачивается в точку и обратно
+        if kind(data, state) == "redstone_wire" && redstone::click(data, view, click.pos, random) {
+            return true;
+        }
     }
     let Some(item) = item else {
         return false;

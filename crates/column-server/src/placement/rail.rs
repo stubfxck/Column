@@ -6,7 +6,7 @@ use column_worldgen::features::level::{BlockData, BlockView, flag};
 
 use super::signal;
 use super::update::{CLIENTS, NEIGHBORS, notify, notify_comparators, notify_one, set_flags};
-use super::{DOWN, EAST, NORTH, Pos, Random, SOUTH, UP, WEST, at, get, kind, offset, set};
+use super::{DOWN, EAST, NORTH, Pos, Random, SOUTH, UP, WEST, at, get, holds, kind, offset, set};
 
 pub(super) fn is_rail(data: &BlockData, state: StateId) -> bool {
     matches!(kind(data, state), "rail" | "powered_rail" | "detector_rail")
@@ -294,7 +294,7 @@ pub(super) fn on_place(
     if kind(data, state) != "rail" {
         notify_one(data, view, pos, state, random);
     }
-    let held = data.has(at(view, offset(pos, DOWN)), flag::STURDY_UP_RIGID);
+    let held = holds(view, offset(pos, DOWN), flag::STURDY_UP_RIGID);
     if kind(data, state) != "detector_rail" || !held {
         return;
     }

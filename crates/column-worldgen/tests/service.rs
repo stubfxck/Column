@@ -1,7 +1,8 @@
 //! Служба генерации: те же блоки и свет, что и последовательная генерация в порядке запуска
 //! FEATURES; от числа потоков результат не зависит; отпущенное отменяется; ближнее идет первым.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
@@ -9,11 +10,11 @@ use column_worldgen::biome_source::MultiNoiseBiomes;
 use column_worldgen::carver::Carvers;
 use column_worldgen::data::DataDir;
 use column_worldgen::features::Decorator;
-use column_worldgen::features::level::{BlockData, BlockView};
+use column_worldgen::features::level::{BlockData, BlockView, Moving};
 use column_worldgen::features::providers::Vertical;
 use column_worldgen::noise_chunk::WorldNoise;
 use column_worldgen::pipeline::Pipeline;
-use column_worldgen::service::{ChunkPos, FullChunk, serve_together};
+use column_worldgen::service::{ChunkPos, ChunkStore, FullChunk, StoredChunk, serve_together};
 use column_worldgen::structure::world::StructureWorld;
 use column_worldgen::surface::SurfaceWorld;
 
@@ -274,6 +275,65 @@ fn edits_reach_into_neighbour_chunks_and_light_them() {
             let next = chunks[&(2, 0)].light.at(height, x + 10, z).unwrap();
             assert_eq!((own.1, next.1), (near, far));
         }
+    });
+}
+
+/// Хранилище в памяти.
+#[derive(Default)]
+struct Memory(Mutex<HashMap<ChunkPos, StoredChunk>>);
+
+impl ChunkStore for Memory {
+    fn load(&self, pos: ChunkPos) -> Option<StoredChunk> {
+        self.0.lock().unwrap().get(&pos).cloned()
+    }
+
+    fn save(&self, chunk: StoredChunk) {
+        self.0.lock().unwrap().insert((chunk.chunk.x, chunk.chunk.z), chunk);
+    }
+}
+
+#[test]
+fn moving_blocks_survive_unloading() {
+    let Some(f) = Fixture::new() else {
+        return;
+    };
+    let pipeline = f.pipeline();
+    let state = |name: &str| f.blocks.reg.default_state(name).unwrap();
+    let ghost = state("minecraft:moving_piston");
+    let moving = Moving {
+        state: state("minecraft:stone"),
+        facing: 5,
+        progress: 0.5,
+        previous: 0.5,
+        extending: true,
+        source: false,
+        ticked: 0,
+        number: 0,
+    };
+    let store = Memory::default();
+    let chunks = area(-2, -2, 5);
+    let sources = [(&pipeline, Some(&store as &dyn ChunkStore))];
+    serve_together(8, sources, |[service]| {
+        service.request(&chunks);
+        service.wait_idle();
+        service.edit((0, 0), |view| {
+            view.set(8, 200, 8, ghost);
+            view.set_moving(8, 200, 8, Some(moving));
+        });
+        service.release(&chunks);
+        // первый проход только начинает отсчет простоя
+        while service.unload(0) > 0 {}
+        service.unload(0);
+        assert!(service.moving_blocks().is_empty());
+        service.request(&chunks);
+        service.wait_idle();
+        let woken = service.moving_blocks();
+        assert_eq!(woken.iter().map(|w| w.0).collect::<Vec<_>>(), [(8, 200, 8)]);
+        let (found, _) = service
+            .edit((0, 0), |view| view.moving(8, 200, 8))
+            .unwrap();
+        let number = woken[0].1;
+        assert_eq!(found, Some(Moving { number, ..moving }));
     });
 }
 

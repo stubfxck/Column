@@ -143,6 +143,14 @@ final class BlockFlagsDump {
          if (state.propagatesSkylightDown()) f |= 1L << 56;
          if (state.ignitedByLava()) f |= 1L << 57;
          if (state.isSuffocating(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) f |= 1L << 58;
+         // реакция на поршень: 0 двигается, 1 ломается, 2 не двигается, 3 только толкается
+         f |= switch (state.getPistonPushReaction()) {
+            case DESTROY -> 1L;
+            case BLOCK -> 2L;
+            case PUSH_ONLY -> 3L;
+            default -> 0L;
+         } << 59;
+         if (state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) == -1.0F) f |= 1L << 62;
          sb.append(String.format("%x%n", f));
          // Свет: затухание и грани окклюзии (в клетках 1/16) для состояний, где форма учитывается.
          {

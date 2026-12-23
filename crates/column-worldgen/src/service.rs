@@ -31,7 +31,8 @@ use crate::dimension::Dimension;
 use crate::features::growth;
 use crate::features::level::Heightmap;
 use crate::features::level::{
-    BlockData, BlockView, ChunkData, FeatureLevel, Live, ShapeRules, Toggles, Updates, flag,
+    BlockData, BlockEvent, BlockView, ChunkData, FeatureLevel, Live, Moving, MovingList,
+    ShapeRules, Sound, Toggles, Updates, flag,
 };
 use crate::features::providers::Vertical;
 use crate::fxhash::FxHashMap;
@@ -159,6 +160,14 @@ struct State {
     toggles: Toggles,
     /// Тики блоков, набранные на этот игровой тик и еще не выполненные.
     due: HashSet<((i32, i32, i32), u32)>,
+    /// Едущие блоки поршней.
+    moving: MovingList,
+    /// Номер последней записи в `moving`.
+    moved: u64,
+    /// Готовые чанки, чьи едущие блоки еще не подняты из данных.
+    asleep: Vec<ChunkPos>,
+    /// События блоков, ждущие своей очереди.
+    block_events: Vec<BlockEvent>,
     /// Время суток для правок (`BlockView::day_time`).
     day_time: i64,
     /// Уровни дождя и грозы для правок (`BlockView::weather`).
@@ -179,6 +188,55 @@ fn pack_ticks(ticks: &Ticks, fluids: &Ticks, pos: ChunkPos, chunk: &mut ChunkDat
     if let Some(ticks) = fluids.pack(pos) {
         chunk.fluid_ticks = ticks;
     }
+}
+
+/// Данные едущего блока в том виде, в каком их хранит ваниль.
+fn moving_tag(data: &BlockData, moving: &Moving) -> Tag {
+    let text = data.reg.format_state(moving.state);
+    let (name, rest) = text.split_once('[').unwrap_or((&text, ""));
+    let mut state = vec![("Name".to_string(), Tag::String(name.to_string()))];
+    let properties: Vec<_> = rest
+        .trim_end_matches(']')
+        .split(',')
+        .filter_map(|p| p.split_once('='))
+        .map(|(k, v)| (k.to_string(), Tag::String(v.to_string())))
+        .collect();
+    if !properties.is_empty() {
+        state.push(("Properties".to_string(), Tag::Compound(properties)));
+    }
+    Tag::Compound(vec![
+        ("blockState".to_string(), Tag::Compound(state)),
+        ("facing".to_string(), Tag::Int(moving.facing.into())),
+        ("progress".to_string(), Tag::Float(moving.previous)),
+        ("extending".to_string(), Tag::Byte(moving.extending.into())),
+        ("source".to_string(), Tag::Byte(moving.source.into())),
+    ])
+}
+
+/// Едущий блок из сохраненных данных.
+fn read_moving(data: &BlockData, tag: &Tag) -> Option<Moving> {
+    let saved = tag.get("blockState")?;
+    let mut state = data.reg.default_state(saved.get("Name")?.as_str()?)?;
+    if let Some(Tag::Compound(properties)) = saved.get("Properties") {
+        for (name, value) in properties {
+            state = data.reg.with_property(state, name, value.as_str()?)?;
+        }
+    }
+    let flag = |name| tag.get(name).and_then(Tag::as_int).unwrap_or(0) != 0;
+    let progress = match tag.get("progress") {
+        Some(&Tag::Float(v)) => v,
+        _ => 0.0,
+    };
+    Some(Moving {
+        state,
+        facing: tag.get("facing").and_then(Tag::as_int).unwrap_or(0) as u8,
+        progress,
+        previous: progress,
+        extending: flag("extending"),
+        source: flag("source"),
+        ticked: 0,
+        number: 0,
+    })
 }
 
 fn distance(a: ChunkPos, b: ChunkPos) -> u32 {
@@ -507,9 +565,32 @@ impl State {
         if let Some(chunk) = self.cells[&p].chunk.clone() {
             self.ticks.load(p, &chunk.block_ticks);
             self.fluids.load(p, &chunk.fluid_ticks);
+            if !chunk.block_entity_nbt.is_empty() {
+                self.asleep.push(p);
+            }
         }
         if wanted {
             self.emit(p);
+        }
+    }
+
+    /// Едущие блоки из данных готового чанка снова встают в очередь шагов.
+    fn wake_moving(&mut self, data: &BlockData, p: ChunkPos) {
+        let Some(chunk) = self.cells.get(&p).and_then(|c| c.chunk.clone()) else {
+            return;
+        };
+        let mut found: Vec<_> = chunk
+            .block_entity_nbt
+            .iter()
+            .filter_map(|(&pos, tag)| Some((pos, read_moving(data, tag)?)))
+            .collect();
+        found.sort_by_key(|&(pos, _)| pos);
+        for (pos, mut moving) in found {
+            if !self.moving.iter().any(|(at, _)| *at == pos) {
+                self.moved += 1;
+                moving.number = self.moved;
+                self.moving.push((pos, moving));
+            }
         }
     }
 
@@ -567,6 +648,9 @@ impl State {
             }
             self.ticks.unload(pos);
             self.fluids.unload(pos);
+            // сами блоки остаются в данных чанка и поедут, когда он вернется
+            self.moving
+                .retain(|((x, _, z), _)| (x >> 4, z >> 4) != pos);
         }
         drop.len()
     }
@@ -624,6 +708,7 @@ pub struct EditView<'d> {
     fluids: &'d mut Ticks,
     day_time: i64,
     events: Vec<LevelEvent>,
+    sounds: Vec<Sound>,
     spilled: Vec<Spilled>,
     destroyed: Vec<Destroyed>,
     /// Где стоят игроки, если огню разрешено расходиться только рядом с ними.
@@ -636,6 +721,11 @@ pub struct EditView<'d> {
     toggles: &'d mut Toggles,
     /// Тики блоков, набранные на этот игровой тик и еще не выполненные.
     due: &'d mut HashSet<((i32, i32, i32), u32)>,
+    moving: &'d mut MovingList,
+    moved: &'d mut u64,
+    block_events: &'d mut Vec<BlockEvent>,
+    /// Правка идет из тиков мира.
+    in_tick: bool,
     /// В каких чанках области можно писать дальше блока от центрального.
     writable: [bool; 9],
 }
@@ -653,6 +743,11 @@ impl EditView<'_> {
     pub fn block_entity(&self, pos: (i32, i32, i32)) -> Option<Arc<Tag>> {
         let chunk = &self.chunks[self.slot(pos.0, pos.2)?];
         chunk.block_entity_nbt.get(&pos).cloned()
+    }
+
+    /// Правка делается из тиков мира, от этого зависит, как поршень убирается.
+    pub fn set_in_tick(&mut self) {
+        self.in_tick = true;
     }
 
     /// Набранный тик блока начал выполняться.
@@ -800,6 +895,13 @@ impl BlockView for EditView<'_> {
             return true;
         }
         let at = (x, y, z);
+        // другой блок на месте едущего убирает его запись
+        let data = self.data;
+        if let Some(i) = self.moving.iter().position(|(pos, _)| *pos == at)
+            && data.reg.block_index_of(self.get(x, y, z)) != data.reg.block_index_of(state)
+        {
+            self.moving.remove(i);
+        }
         let nbt = self.chunks[i].block_entity_nbt.get(&at).cloned();
         let loot = self.chunks[i].loot.get(&at).cloned();
         let old = Arc::make_mut(&mut self.chunks[i]).replace(self.data, self.min_y, x, y, z, state);
@@ -870,6 +972,73 @@ impl BlockView for EditView<'_> {
         self.block_entity((x, y, z))
     }
 
+    fn block_event(&mut self, pos: (i32, i32, i32), action: u8, value: u8) {
+        let block = self.data.reg.block_index_of(self.get(pos.0, pos.1, pos.2));
+        let event = BlockEvent {
+            pos,
+            block,
+            action,
+            value,
+        };
+        if !self.block_events.contains(&event) {
+            self.block_events.push(event);
+        }
+    }
+
+    fn moving(&self, x: i32, y: i32, z: i32) -> Option<Moving> {
+        let at = (x, y, z);
+        self.moving
+            .iter()
+            .find(|(pos, _)| *pos == at)
+            .map(|&(_, m)| m)
+    }
+
+    fn set_moving(&mut self, x: i32, y: i32, z: i32, moving: Option<Moving>) {
+        let at = (x, y, z);
+        let slot = self.moving.iter().position(|(pos, _)| *pos == at);
+        let Some(mut moving) = moving else {
+            if let Some(slot) = slot {
+                self.moving.remove(slot);
+            }
+            if let Some(i) = self.slot(x, z) {
+                Arc::make_mut(&mut self.chunks[i])
+                    .block_entity_nbt
+                    .remove(&at);
+            }
+            return;
+        };
+        match slot {
+            Some(slot) => {
+                moving.number = self.moving[slot].1.number;
+                self.moving[slot].1 = moving;
+            }
+            None => {
+                *self.moved += 1;
+                moving.number = *self.moved;
+                self.moving.push((at, moving));
+            }
+        }
+        let tag = moving_tag(self.data, &moving);
+        self.set_block_entity(at, Arc::new(tag));
+    }
+
+    fn height_range(&self) -> (i32, i32) {
+        let height = (self.chunks[4].blocks.len() >> 8) as i32;
+        (self.min_y, self.min_y + height - 1)
+    }
+
+    fn sound(&mut self, sound: Sound) {
+        self.sounds.push(sound);
+    }
+
+    fn game_time(&self) -> i64 {
+        self.ticks.now()
+    }
+
+    fn handling_tick(&self) -> bool {
+        self.in_tick
+    }
+
     fn comparator_output(&self, x: i32, y: i32, z: i32) -> u8 {
         let tag = self.block_entity((x, y, z));
         let value = tag.as_deref().and_then(|t| t.get("OutputSignal"));
@@ -934,6 +1103,7 @@ pub struct Edited {
     pub blocks: Vec<((i32, i32, i32), StateId)>,
     /// Звуки и частицы по порядку.
     pub events: Vec<LevelEvent>,
+    pub sounds: Vec<Sound>,
     /// Убранные блоки-сущности по порядку.
     pub spilled: Vec<Spilled>,
     /// Блоки, оставляющие добычу, по порядку.
@@ -1143,6 +1313,9 @@ impl ChunkService<'_> {
             fluids,
             toggles,
             due,
+            moving,
+            moved,
+            block_events,
             ..
         } = &mut *st;
         let mut view = EditView {
@@ -1157,11 +1330,16 @@ impl ChunkService<'_> {
             fluids,
             day_time,
             events: Vec::new(),
+            sounds: Vec::new(),
             spilled: Vec::new(),
             destroyed: Vec::new(),
             updates: Updates::default(),
             toggles,
             due,
+            moving,
+            moved,
+            block_events,
+            in_tick: false,
             writable,
             players: None,
             weather,
@@ -1169,11 +1347,13 @@ impl ChunkService<'_> {
         };
         let result = f(&mut view);
         let events = std::mem::take(&mut view.events);
+        let sounds = std::mem::take(&mut view.sounds);
         let spilled = std::mem::take(&mut view.spilled);
         let destroyed = std::mem::take(&mut view.destroyed);
         if view.changes.is_empty() {
             let mut edited = Edited {
                 events,
+                sounds,
                 spilled,
                 destroyed,
                 ..Edited::default()
@@ -1224,6 +1404,7 @@ impl ChunkService<'_> {
                 .map(|&((x, y, z), _)| ((x, y, z), view.get(x, y, z)))
                 .collect(),
             events,
+            sounds,
             spilled,
             destroyed,
             ..Edited::default()
@@ -1421,6 +1602,26 @@ impl ChunkService<'_> {
             }
         }
         out
+    }
+
+    /// Следующее событие блока; появившиеся по ходу выполнения встают в конец той же очереди.
+    pub fn next_block_event(&self) -> Option<BlockEvent> {
+        let mut st = self.shared.lock();
+        (!st.block_events.is_empty()).then(|| st.block_events.remove(0))
+    }
+
+    /// Возвращает события чанков, что сейчас не тикают.
+    pub fn keep_block_events(&self, events: Vec<BlockEvent>) {
+        self.shared.lock().block_events.extend(events);
+    }
+
+    /// Едущие блоки в порядке их шагов: позиция и номер записи.
+    pub fn moving_blocks(&self) -> Vec<((i32, i32, i32), u64)> {
+        let mut st = self.shared.lock();
+        for p in std::mem::take(&mut st.asleep) {
+            st.wake_moving(self.blocks, p);
+        }
+        st.moving.iter().map(|&(pos, m)| (pos, m.number)).collect()
     }
 
     /// Забирает тики, которым пора, в порядке выполнения: не больше `max`, из чанков, где

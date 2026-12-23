@@ -81,6 +81,13 @@ fn ticking(slots: &FxHashMap<ChunkPos, Slot>, pos: ChunkPos) -> bool {
     finished(slots, pos) && around(pos).all(|p| slots.get(&p).is_some_and(|s| s.chunk.is_some()))
 }
 
+/// Лежит ли чанк не дальше `range` чанков хотя бы от одного из `centers`.
+fn near(centers: &[ChunkPos], (x, z): ChunkPos, range: i32) -> bool {
+    centers
+        .iter()
+        .any(|&(cx, cz)| (x - cx).abs().max((z - cz).abs()) <= range)
+}
+
 /// Видимый чанк держит и соседей: без них не пройти постобработку и тики.
 fn hold(slots: &mut FxHashMap<ChunkPos, Slot>, dirty: &mut Vec<ChunkPos>, pos: ChunkPos) {
     for p in around(pos) {
@@ -368,8 +375,10 @@ impl<'a> Game<'a> {
         self.run_block_ticks(service);
         self.run_fluid_ticks(service);
         self.run_random_ticks(service);
+        self.run_block_events(service);
         self.run_falling(service);
         self.tick_drops();
+        self.run_moving_blocks(service);
         self.tick_furnaces(service);
         self.tick_campfires(service);
         self.tick_sleep(service);

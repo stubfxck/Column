@@ -5,14 +5,16 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use column_worldgen::blocks::StateId;
-use column_worldgen::features::level::{BlockData, BlockView, Toggles, Updates};
+use column_worldgen::features::level::{
+    BlockData, BlockEvent, BlockView, Moving, Toggles, Updates,
+};
 use column_worldgen::nbt::Tag;
 use column_worldgen::random::LegacyRandom;
 use column_worldgen::ticks::{self, Ticks};
 
 use super::{Y, vanilla_data};
 use crate::placement::update::set_flags;
-use crate::placement::{Click, Pos, UP, contents_changed, tick, use_on};
+use crate::placement::{Click, Pos, UP, contents_changed, run_event, step_moving, tick, use_on};
 
 /// Пол и постройки вокруг начала координат.
 const REACH: i32 = 4;
@@ -29,6 +31,13 @@ struct Sim<'a> {
     entities: HashMap<Pos, Arc<Tag>>,
     updates: Updates,
     now: i64,
+    /// Ждущие события блоков, без повторов.
+    events: Vec<BlockEvent>,
+    /// Едущие блоки в порядке появления.
+    moving: Vec<(Pos, Moving)>,
+    moved: u64,
+    /// Идут ли тики мира.
+    handling: bool,
 }
 
 impl<'a> Sim<'a> {
@@ -54,18 +63,35 @@ impl<'a> Sim<'a> {
             entities: HashMap::new(),
             updates: Updates::default(),
             now: 0,
+            events: Vec::new(),
+            moving: Vec::new(),
+            moved: 0,
+            handling: false,
         }
     }
 
-    /// Один игровой тик: что подошло по времени, выполняется по порядку.
+    /// Один игровой тик: что подошло по времени, выполняется по порядку, потом события блоков и
+    /// шаг едущих блоков.
     fn step(&mut self, random: &mut LegacyRandom) {
         self.now += 1;
         self.ticks.set_time(self.now);
+        self.handling = true;
         let due = self.ticks.collect(65536, |_| true);
         self.pending = due.iter().copied().collect();
         for (pos, block) in due {
             self.pending.remove(&(pos, block));
             tick(self.data, self, pos, block, random);
+        }
+        while !self.events.is_empty() {
+            let event = self.events.remove(0);
+            run_event(self.data, self, event, random);
+        }
+        self.handling = false;
+        let movers: Vec<(Pos, u64)> = self.moving.iter().map(|(p, m)| (*p, m.number)).collect();
+        for (pos, number) in movers {
+            if self.moving.iter().any(|(p, m)| *p == pos && m.number == number) {
+                step_moving(self.data, self, pos, random);
+            }
         }
     }
 
@@ -102,6 +128,7 @@ impl BlockView for Sim<'_> {
         let old = self.get(x, y, z);
         if self.data.reg.block_index_of(old) != self.data.reg.block_index_of(state) {
             self.entities.remove(&(x, y, z));
+            self.moving.retain(|(p, _)| *p != (x, y, z));
         }
         self.blocks.insert((x, y, z), state);
         if self.data.reg.name(state) != "minecraft:comparator" {
@@ -138,6 +165,51 @@ impl BlockView for Sim<'_> {
 
     fn will_tick(&self, x: i32, y: i32, z: i32, block: u32) -> bool {
         self.pending.contains(&((x, y, z), block))
+    }
+
+    fn block_event(&mut self, pos: Pos, action: u8, value: u8) {
+        let block = self.data.reg.block_index_of(self.get(pos.0, pos.1, pos.2));
+        let event = BlockEvent {
+            pos,
+            block,
+            action,
+            value,
+        };
+        if !self.events.contains(&event) {
+            self.events.push(event);
+        }
+    }
+
+    fn moving(&self, x: i32, y: i32, z: i32) -> Option<Moving> {
+        let found = self.moving.iter().find(|(p, _)| *p == (x, y, z));
+        found.map(|(_, m)| *m)
+    }
+
+    fn set_moving(&mut self, x: i32, y: i32, z: i32, moving: Option<Moving>) {
+        let at = self.moving.iter().position(|(p, _)| *p == (x, y, z));
+        match (at, moving) {
+            (Some(i), Some(m)) => {
+                let number = self.moving[i].1.number;
+                self.moving[i].1 = Moving { number, ..m };
+            }
+            (Some(i), None) => {
+                self.moving.remove(i);
+            }
+            (None, Some(m)) => {
+                self.moved += 1;
+                let number = self.moved;
+                self.moving.push(((x, y, z), Moving { number, ..m }));
+            }
+            (None, None) => {}
+        }
+    }
+
+    fn game_time(&self) -> i64 {
+        self.now
+    }
+
+    fn handling_tick(&self) -> bool {
+        self.handling
     }
 
     fn torch_history(&mut self) -> Option<(i64, &mut Toggles)> {
@@ -268,8 +340,13 @@ fn circuits_match_vanilla() {
                 _ => sim.step(&mut random),
             }
             let mut got = BTreeMap::new();
+            // эталон смотрит только на эту коробку
+            let inside = |p: Pos| {
+                let span = -REACH - 1..=REACH + 1;
+                span.contains(&p.0) && span.contains(&p.2) && (Y - 2..=Y + 4).contains(&p.1)
+            };
             for (&pos, &state) in &sim.blocks {
-                if seen.get(&pos).copied().unwrap_or(data.air) != state {
+                if inside(pos) && seen.get(&pos).copied().unwrap_or(data.air) != state {
                     got.insert(pos, state);
                 }
             }

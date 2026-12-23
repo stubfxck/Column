@@ -44,6 +44,17 @@ final class RedstoneOracle {
       "rail", "rail", "rail", "rail", "rail", "rail", "powered_rail", "powered_rail", "powered_rail",
       "activator_rail", "detector_rail",
       "crafter", "crafter", "big_dripleaf", "big_dripleaf",
+      "piston", "piston", "piston", "piston", "sticky_piston", "sticky_piston", "sticky_piston",
+      "slime_block", "slime_block", "honey_block", "obsidian", "white_glazed_terracotta",
+   };
+
+   /** Палитра `PALETTE=pistons`: что толкать, чем липнуть и что ломается, для проверки толкания. */
+   private static final String[] PUSHED = {
+      "piston", "piston", "piston", "piston", "sticky_piston", "sticky_piston", "sticky_piston", "sticky_piston",
+      "slime_block", "slime_block", "slime_block", "slime_block", "honey_block", "honey_block", "honey_block",
+      "stone", "stone", "glass", "obsidian", "white_glazed_terracotta", "redstone_block", "redstone_block",
+      "redstone_block", "lever", "lever", "lever", "redstone_torch", "observer", "observer", "observer",
+      "redstone_wire", "repeater", "stone_button", "rail", "iron_door", "barrel", "note_block",
    };
 
    /** Чем наполняют контейнеры: стопки по 64, 16 и 1. */
@@ -52,13 +63,15 @@ final class RedstoneOracle {
    /** Свойства, которые у ставящегося блока берутся по умолчанию: их задают сигналы и соседи. */
    private static final java.util.Set<String> CALM = java.util.Set.of(
       "power", "powered", "lit", "open", "locked", "triggered", "waterlogged", "enabled", "has_book",
-      "in_wall", "side_chain", "snowy");
+      "in_wall", "side_chain", "snowy", "extended");
 
    static void run(Path file, int cases) throws IOException {
       OracleWorld.boot();
       ClickOracle.noDrops();
       ClickOracle.MockLevel level = ClickOracle.allocate(ClickOracle.MockLevel.class);
       ClickOracle.defaults(level);
+      // едущим блокам нужны реестры
+      level.registries = StructureOracle.registries();
       ClickOracle.MockPlayer player = ClickOracle.allocate(ClickOracle.MockPlayer.class);
       var abilities = new net.minecraft.world.entity.player.Abilities();
       abilities.mayBuild = true;
@@ -66,10 +79,13 @@ final class RedstoneOracle {
       ClickOracle.setFinal(net.minecraft.world.entity.player.Player.class, player, "abilities", abilities);
       ClickOracle.setField(player, "level", level);
       List<Block> parts = new ArrayList<>();
-      for (String name : PARTS) parts.add(ClickOracle.block(name));
+      boolean pushing = "pistons".equals(System.getenv("PALETTE"));
+      for (String name : pushing ? PUSHED : PARTS) parts.add(ClickOracle.block(name));
       StringBuilder out = new StringBuilder();
       Map<String, Integer> errors = new TreeMap<>();
-      for (int n = 0; n < cases; n++) {
+      // другие номера случаев для дополнительных проверок
+      int first = Integer.parseInt(System.getenv().getOrDefault("FIRST", "0"));
+      for (int n = first; n < first + cases; n++) {
          ClickOracle.SplitMix random = new ClickOracle.SplitMix(n);
          level.blocks = new HashMap<>();
          for (int x = -REACH - 1; x <= REACH + 1; x++) {
@@ -82,6 +98,8 @@ final class RedstoneOracle {
          level.mockRandom = RandomSource.create(n);
          level.entities = new HashMap<>();
          level.now = 0;
+         level.events = new java.util.LinkedHashSet<>();
+         level.movers = new ArrayList<>();
          StringBuilder story = new StringBuilder("c ").append(n).append('\n');
          Map<BlockPos, BlockState> seen = new HashMap<>(level.blocks);
          try {
@@ -99,6 +117,7 @@ final class RedstoneOracle {
       }
       errors.forEach((what, count) -> System.out.println("не выполнено " + count + ": " + what));
       level.entities = null;
+      level.events = null;
       Files.createDirectories(file.getParent());
       Files.writeString(file, out.toString());
    }
@@ -234,11 +253,13 @@ final class RedstoneOracle {
 
    private static void tick(StringBuilder out, ClickOracle.MockLevel level, Map<BlockPos, BlockState> seen) {
       level.now++;
+      level.handling = true;
       LevelTicks<Block> ticks = (LevelTicks<Block>) level.getBlockTicks();
       ticks.tick(level.now, 65536, (pos, block) -> {
          BlockState state = level.getBlockState(pos);
          if (state.is(block)) state.tick(level, pos, level.getRandom());
       });
+      level.finishTick();
       out.append("o t 0 0 0");
       result(out, level, seen);
    }

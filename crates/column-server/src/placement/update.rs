@@ -10,6 +10,7 @@ use column_worldgen::random::Random;
 
 use super::fire;
 use super::fluid;
+use super::piston;
 use super::portal;
 use super::rail;
 use super::redstone;
@@ -17,7 +18,7 @@ use super::state::leaf_distance;
 use super::tick::{is_water_source, scaffolding_distance, wet};
 use super::{
     DOWN, EAST, NORTH, Pos, SOUTH, UP, WEST, at, attached_side, bool_text, emptied, facing,
-    fall_delay, flagged, get, kind, multiface_holds, offset, opposite, same_block, set, sturdy,
+    fall_delay, flagged, get, holds, kind, multiface_holds, offset, opposite, same_block, set, sturdy,
     tagged, wire, wire_connects,
 };
 
@@ -162,18 +163,54 @@ fn announce_limited(
         let flags = flags & !(NEIGHBORS | SUPPRESS_DROPS);
         let limit = limit - 1;
         wire_shapes(data, view, pos, old, flags, limit, random);
-        for d in UPDATE_ORDER {
-            let update = Update::Shape {
-                pos: offset(pos, d),
-                toward: opposite(d),
-                neighbour: state,
-                flags,
-                limit,
-            };
-            enqueue(data, view, update, random);
-        }
+        shapes_limited(data, view, pos, state, flags, limit, random);
         wire_shapes(data, view, pos, state, flags, limit, random);
     }
+}
+
+fn shapes_limited(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    neighbour: StateId,
+    flags: u16,
+    limit: u16,
+    random: &mut impl Random,
+) {
+    for d in UPDATE_ORDER {
+        let update = Update::Shape {
+            pos: offset(pos, d),
+            toward: opposite(d),
+            neighbour,
+            flags,
+            limit,
+        };
+        enqueue(data, view, update, random);
+    }
+}
+
+/// `updateNeighbourShapes`: соседи `pos` перестраиваются, будто там стоит `neighbour`.
+pub(super) fn shape_around(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    neighbour: StateId,
+    flags: u16,
+    random: &mut impl Random,
+) {
+    shapes_limited(data, view, pos, neighbour, flags, UPDATE_LIMIT, random);
+}
+
+/// `updateIndirectNeighbourShapes`: такое есть только у провода.
+pub(super) fn indirect_shapes(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    state: StateId,
+    flags: u16,
+    random: &mut impl Random,
+) {
+    wire_shapes(data, view, pos, state, flags, UPDATE_LIMIT, random);
 }
 
 /// `updateIndirectNeighbourShapes` провода: провода этажом выше и ниже по его сторонам.
@@ -425,6 +462,13 @@ fn neighbor_changed(
         "rail" | "powered_rail" | "detector_rail" => {
             rail_changed(data, view, pos, state, source, random);
         }
+        "piston_base" => piston::check(data, view, pos, state),
+        "piston_head" => {
+            if piston::head_survives(data, view, state, pos) {
+                let base = offset(pos, opposite(facing(data, state)));
+                notify_one(data, view, base, source, random);
+            }
+        }
         _ => redstone::neighbor_changed(data, view, pos, state, source, random),
     }
 }
@@ -439,7 +483,7 @@ fn rail_changed(
     source: StateId,
     random: &mut impl Random,
 ) {
-    let held = |cell: Pos| data.has(at(view, cell), flag::STURDY_UP_RIGID);
+    let held = |cell: Pos| holds(view, cell, flag::STURDY_UP_RIGID);
     let slope = match get(data, state, "shape") {
         Some("ascending_east") => Some(EAST),
         Some("ascending_west") => Some(WEST),
@@ -495,6 +539,7 @@ pub(super) fn after_removal(
     let below = offset(pos, DOWN);
     match kind(data, old) {
         "redstone_torch" | "redstone_wall_torch" => notify_around(data, view, pos, old, random),
+        "piston_head" => piston::head_removed(data, view, pos, old, random),
         "shelf" => {
             notify_comparators(data, view, pos, old, random);
             redstone::unchain(data, view, pos, old, random);
@@ -633,6 +678,9 @@ fn on_place(
         "rail" | "powered_rail" | "detector_rail" if new_block => {
             rail::on_place(data, view, pos, state, random);
         }
+        "piston_base" if new_block && view.moving(pos.0, pos.1, pos.2).is_none() => {
+            piston::check(data, view, pos, state);
+        }
         // полный компостер дозревает за секунду
         "composter" if get(data, state, "level") == Some("7") => {
             schedule(data, view, state, pos, 20);
@@ -659,7 +707,7 @@ pub(super) fn survives(data: &BlockData, view: &impl BlockView, state: StateId, 
     let lit = || view.brightness(pos.0, pos.1, pos.2) >= 8;
     let upper = || get(data, state, "half") == Some("upper");
     match kind(data, state) {
-        "torch" | "redstone_torch" | "candle" => data.has(under, flag::STURDY_UP_CENTER),
+        "torch" | "redstone_torch" | "candle" => holds(view, below, flag::STURDY_UP_CENTER),
         "wall_torch"
         | "redstone_wall_torch"
         | "ladder"
@@ -668,10 +716,10 @@ pub(super) fn survives(data: &BlockData, view: &impl BlockView, state: StateId, 
         | "base_coral_wall_fan"
         | "coral_wall_fan" => {
             let f = facing(data, state);
-            sturdy(data, view, offset(pos, opposite(f)), f)
+            sturdy(view, offset(pos, opposite(f)), f)
         }
         "base_coral_plant" | "base_coral_fan" | "coral_plant" | "coral_fan" => {
-            data.has(under, flag::STURDY_UP)
+            holds(view, below, flag::STURDY_UP)
         }
         "wall_sign" | "wall_banner" => flagged(
             data,
@@ -682,30 +730,30 @@ pub(super) fn survives(data: &BlockData, view: &impl BlockView, state: StateId, 
         "standing_sign" | "banner" | "cake" | "candle_cake" => data.has(under, flag::SOLID),
         "lever" | "button" => {
             let side = attached_side(data, state);
-            sturdy(data, view, offset(pos, opposite(side)), side)
+            sturdy(view, offset(pos, opposite(side)), side)
         }
         "bell" => match get(data, state, "attachment") {
-            Some("floor") => data.has(under, flag::STURDY_UP),
-            Some("ceiling") => flagged(data, view, above, flag::STURDY_DOWN_CENTER),
+            Some("floor") => holds(view, below, flag::STURDY_UP),
+            Some("ceiling") => holds(view, above, flag::STURDY_DOWN_CENTER),
             _ => {
                 let f = facing(data, state);
-                sturdy(data, view, offset(pos, f), opposite(f))
+                sturdy(view, offset(pos, f), opposite(f))
             }
         },
         "lantern" | "weathering_lantern" => {
             if get(data, state, "hanging") == Some("true") {
-                flagged(data, view, above, flag::STURDY_DOWN_CENTER)
+                holds(view, above, flag::STURDY_DOWN_CENTER)
             } else {
-                data.has(under, flag::STURDY_UP_CENTER)
+                holds(view, below, flag::STURDY_UP_CENTER)
             }
         }
-        "ceiling_hanging_sign" => flagged(data, view, above, flag::STURDY_DOWN_CENTER),
+        "ceiling_hanging_sign" => holds(view, above, flag::STURDY_DOWN_CENTER),
         "rail" | "powered_rail" | "detector_rail" | "repeater" | "comparator" => {
-            data.has(under, flag::STURDY_UP_RIGID)
+            holds(view, below, flag::STURDY_UP_RIGID)
         }
-        "redstone_wire" => data.has(under, flag::STURDY_UP) || kind(data, under) == "hopper",
+        "redstone_wire" => holds(view, below, flag::STURDY_UP) || kind(data, under) == "hopper",
         "pressure_plate" | "weighted_pressure_plate" => {
-            data.has(under, flag::STURDY_UP_RIGID | flag::STURDY_UP_CENTER)
+            holds(view, below, flag::STURDY_UP_RIGID | flag::STURDY_UP_CENTER)
         }
         "wool_carpet" => !data.is_air_state(under),
         "cocoa" => tagged(
@@ -752,7 +800,7 @@ pub(super) fn survives(data: &BlockData, view: &impl BlockView, state: StateId, 
         "chorus_plant" => chorus_plant_holds(data, view, state, pos),
         "weeping_vines" | "weeping_vines_plant" | "twisting_vines" | "twisting_vines_plant" => {
             let behind = offset(pos, opposite(growth(data, state)));
-            family(data, state, at(view, behind)) || sturdy(data, view, behind, growth(data, state))
+            family(data, state, at(view, behind)) || sturdy(view, behind, growth(data, state))
         }
         "hanging_moss" => {
             flagged(data, view, above, flag::FACE_FULL[0])
@@ -770,6 +818,7 @@ pub(super) fn survives(data: &BlockData, view: &impl BlockView, state: StateId, 
         }
         "pointed_dripstone" | "sulfur_spike" => tree_shape::speleothem_survives(view, state, pos),
         "scaffolding" => scaffolding_distance(data, view, pos) < 7,
+        "piston_head" => piston::head_survives(data, view, state, pos),
         _ if survival::is_supported(data, state) => {
             survival::can_survive(view, state, pos.0, pos.1, pos.2)
         }
@@ -1043,6 +1092,7 @@ pub(super) fn updated(
         | "sea_pickle" | "stem" | "crop" | "beetroot" | "carrot" | "potato"
         | "torchflower_crop" | "mangrove_propagule" | "carpet" | "wool_carpet" | "snow_layer"
         | "frogspawn" | "soul_fire" => checked(view),
+        "piston_head" if dir == opposite(facing(data, state)) => checked(view),
         "redstone_wire" if dir == DOWN => checked(view),
         "redstone_wire" => wire::shaped(data, view, state, pos, dir),
         "repeater" | "comparator" if dir == DOWN => checked(view),

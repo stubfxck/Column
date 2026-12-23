@@ -1,10 +1,11 @@
 //! Механизмы редстоуна: что они делают по `neighborChanged`, по тику, при постановке и по щелчку.
 
 use column_worldgen::blocks::StateId;
-use column_worldgen::features::level::{BlockData, BlockView, flag};
+use column_worldgen::features::level::{BlockData, BlockView, flag, Sound};
 use column_worldgen::nbt::Tag;
 use column_worldgen::random::Random;
 
+use super::piston;
 use super::signal::{self, Wires};
 use super::update::{
     CLIENTS, NEIGHBORS, chest_partner, notify, notify_around, notify_attached, notify_behind,
@@ -37,6 +38,9 @@ fn with(data: &BlockData, state: StateId, property: &str, on: bool) -> StateId {
 fn powered_by(data: &BlockData, view: &impl BlockView, pos: Pos) -> bool {
     signal::has_neighbor_signal(data, view, pos)
 }
+
+/// `SoundSource.RECORDS`.
+const RECORDS: u8 = 2;
 
 /// Звук дверей берет из случайных чисел мира высоту тона.
 pub(super) fn sound_pitch(random: &mut impl Random) {
@@ -251,6 +255,7 @@ fn analog_output(data: &BlockData, view: &impl BlockView, pos: Pos, state: State
         "furnace" | "blast_furnace" | "smoker" => fullness(data, view, &[pos], 3),
         "hopper" | "brewing_stand" => fullness(data, view, &[pos], 5),
         "dispenser" | "dropper" => fullness(data, view, &[pos], 9),
+        "crafter" => crafter_signal(view, pos),
         // сигнал дают только вагонетки, их пока нет
         "detector_rail" => 0,
         _ => return None,
@@ -278,6 +283,19 @@ fn chest_signal(data: &BlockData, view: &impl BlockView, pos: Pos, state: StateI
     }
     let size = halves.len() as u32 * 27;
     fullness(data, view, &halves, size)
+}
+
+/// Крафтер считает занятые и отключенные ячейки (`getRedstoneSignal`).
+fn crafter_signal(view: &impl BlockView, pos: Pos) -> u8 {
+    let Some(tag) = view.entity_data(pos.0, pos.1, pos.2) else {
+        return 0;
+    };
+    let items = tag.get("Items").and_then(Tag::as_list).map_or(0, <[Tag]>::len);
+    let disabled = match tag.get("disabled_slots") {
+        Some(Tag::IntArray(slots)) => slots.len(),
+        _ => 0,
+    };
+    (items + disabled).min(9) as u8
 }
 
 /// `getRedstoneSignalFromContainer`: средняя заполненность ячеек в долях от 15.
@@ -795,6 +813,42 @@ fn play_note(data: &BlockData, view: &mut impl BlockView, pos: Pos) {
     }
 }
 
+/// Нота доигрывается по событию блока (`NoteBlock.triggerEvent`). Ложь, если звука нет: у
+/// блока под чужой головой он записан в самой голове, а ее данные не хранятся.
+pub(super) fn sound_note(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    random: &mut impl Random,
+) -> bool {
+    let state = at(view, pos);
+    let instrument = get(data, state, "instrument").unwrap_or("harp");
+    let (name, tuned) = match instrument {
+        "custom_head" => return false,
+        "zombie" | "skeleton" | "creeper" | "wither_skeleton" | "piglin" => {
+            (format!("imitate.{instrument}"), false)
+        }
+        "dragon" => ("imitate.ender_dragon".to_string(), false),
+        other => (other.to_string(), true),
+    };
+    let note = get(data, state, "note").and_then(|v| v.parse::<i32>().ok());
+    let pitch = if tuned {
+        2.0f64.powf(f64::from(note.unwrap_or(0) - 12) / 12.0) as f32
+    } else {
+        1.0
+    };
+    // зерно звука тоже берется из потока мира
+    random.next_long();
+    view.sound(Sound {
+        pos,
+        source: RECORDS,
+        name: format!("minecraft:block.note_block.{name}"),
+        volume: 3.0,
+        pitch,
+    });
+    true
+}
+
 /// Тик механизма. Ложь, если у блока своего редстоунового тика нет.
 pub(super) fn tick(
     data: &BlockData,
@@ -985,6 +1039,9 @@ pub(super) fn on_place(
 /// `setPlacedBy` диода: вход уже есть, значит тик на следующем шаге.
 pub(super) fn placed_by(data: &BlockData, view: &mut impl BlockView, pos: Pos) {
     let state = at(view, pos);
+    if kind(data, state) == "piston_base" {
+        piston::check(data, view, pos, state);
+    }
     let on = match kind(data, state) {
         "repeater" => diode_input(data, view, pos, state) > 0,
         "comparator" => comparator_on(data, view, pos, state),

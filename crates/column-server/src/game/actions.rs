@@ -9,14 +9,14 @@ use column_protocol::serverbound::{PlayerAction, UseItem, UseItemOn};
 use column_worldgen::blocks::StateId;
 use column_worldgen::dimension::Dimension;
 use column_worldgen::features::FRandom;
-use column_worldgen::features::level::BlockView;
+use column_worldgen::features::level::{BlockView, Sound};
 use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::random::{Random, XoroshiroRandom};
 use column_worldgen::service::{ChunkPos, ChunkService, EditView, Edited, RandomCells};
 
 use super::containers::{BLOCKS_SOURCE, add_to_inventory};
 use super::survival::{ADVENTURE, CREATIVE, SPECTATOR};
-use super::{Game, Player, ticking};
+use super::{Game, Player, near, ticking};
 use crate::chunk::CachedChunk;
 use crate::items::Stack;
 use crate::placement::{self, Bucket, Effect, Eyes, Pos, Poured, Ticked, Tool, Tooled};
@@ -40,6 +40,8 @@ const BONE_MEAL_USED: i32 = 1505;
 const PORTAL_OPENED: i32 = 1038;
 /// Дальше этого звук блока не слышен.
 const BLOCK_SOUND: f64 = 16.0;
+/// Так далеко уходит пакет события блока.
+const BLOCK_EVENT_RANGE: f64 = 64.0;
 /// Дальше стольких блоков общее событие слышно с этой стороны.
 const HEARD: f64 = 32.0;
 /// `levelEvent` погашенного игроком огня.
@@ -579,11 +581,8 @@ impl Game<'_> {
         if centers.is_empty() {
             return;
         }
-        let due = service.due_ticks(MAX_BLOCK_TICKS, |(x, z)| {
-            centers
-                .iter()
-                .any(|&(cx, cz)| (x - cx).abs().max((z - cz).abs()) <= range)
-                && ticking(&self.slots, (x, z))
+        let due = service.due_ticks(MAX_BLOCK_TICKS, |chunk| {
+            near(&centers, chunk, range) && ticking(&self.slots, chunk)
         });
         let players = self.player_positions();
         // подряд идущие тики одного чанка выполняются одной правкой
@@ -592,6 +591,7 @@ impl Game<'_> {
             let random = &mut self.random;
             let result = service.edit(chunk_of_block(batch[0].0), |view| {
                 view.set_players(players.clone());
+                view.set_in_tick();
                 batch
                     .iter()
                     .filter_map(|&(pos, block)| {
@@ -618,6 +618,77 @@ impl Game<'_> {
         }
     }
 
+    /// События блоков: сработавшие клиенты получают пакетом раньше самих изменений и двигают
+    /// блоки у себя (`ServerLevel.runBlockEvents`).
+    pub(super) fn run_block_events(&mut self, service: &ChunkService) {
+        let range = self.shared.config.simulation_distance + 1;
+        let centers = self.tick_centers();
+        if centers.is_empty() {
+            return;
+        }
+        let players = self.player_positions();
+        let mut kept = Vec::new();
+        while let Some(event) = service.next_block_event() {
+            let chunk = chunk_of_block(event.pos);
+            if !near(&centers, chunk, range) || !ticking(&self.slots, chunk) {
+                kept.push(event);
+                continue;
+            }
+            let data = &self.shared.world.blocks;
+            let random = &mut self.random;
+            let result = service.edit(chunk, |view| {
+                view.set_players(players.clone());
+                view.set_in_tick();
+                let state = view.get(event.pos.0, event.pos.1, event.pos.2);
+                placement::run_event(data, view, event, random).then_some(state)
+            });
+            let Some((done, edited)) = result else {
+                kept.push(event);
+                continue;
+            };
+            if let Some(state) = done {
+                let name = data.reg.name(state);
+                let block = self.shared.registries.id("block", name).unwrap_or(0);
+                let packet = play::block_event(event.pos, event.action, event.value, block);
+                let center = [event.pos.0, event.pos.1, event.pos.2].map(f64::from);
+                self.send_near(center, BLOCK_EVENT_RANGE, &packet);
+            }
+            self.publish(edited);
+        }
+        service.keep_block_events(kept);
+    }
+
+    /// Шаг едущих блоков: ваниль двигает их вместе с прочими блок-сущностями.
+    pub(super) fn run_moving_blocks(&mut self, service: &ChunkService) {
+        let range = self.shared.config.simulation_distance + 1;
+        let centers = self.tick_centers();
+        if centers.is_empty() {
+            return;
+        }
+        let moving = service.moving_blocks();
+        let players = self.player_positions();
+        for batch in moving.chunk_by(|a, b| chunk_of_block(a.0) == chunk_of_block(b.0)) {
+            let chunk = chunk_of_block(batch[0].0);
+            if !near(&centers, chunk, range) || !ticking(&self.slots, chunk) {
+                continue;
+            }
+            let data = &self.shared.world.blocks;
+            let random = &mut self.random;
+            let result = service.edit(chunk, |view| {
+                view.set_players(players.clone());
+                for &((x, y, z), number) in batch {
+                    // убранное или замененное за этот тик ждет следующего
+                    if view.moving(x, y, z).is_some_and(|m| m.number == number) {
+                        placement::step_moving(data, view, (x, y, z), random);
+                    }
+                }
+            });
+            if let Some(((), edited)) = result {
+                self.publish(edited);
+            }
+        }
+    }
+
     /// Тики жидкостей: ваниль выполняет их после тиков блоков.
     pub(super) fn run_fluid_ticks(&mut self, service: &ChunkService) {
         let range = self.shared.config.simulation_distance + 1;
@@ -625,11 +696,8 @@ impl Game<'_> {
         if centers.is_empty() {
             return;
         }
-        let due = service.due_fluid_ticks(MAX_BLOCK_TICKS, |(x, z)| {
-            centers
-                .iter()
-                .any(|&(cx, cz)| (x - cx).abs().max((z - cz).abs()) <= range)
-                && ticking(&self.slots, (x, z))
+        let due = service.due_fluid_ticks(MAX_BLOCK_TICKS, |chunk| {
+            near(&centers, chunk, range) && ticking(&self.slots, chunk)
         });
         for batch in due.chunk_by(|a, b| chunk_of_block(a.0) == chunk_of_block(b.0)) {
             let data = &self.shared.world.blocks;
@@ -686,6 +754,7 @@ impl Game<'_> {
             let random = &mut self.random;
             let result = service.edit(chunk, |view| {
                 view.set_players(players.clone());
+                view.set_in_tick();
                 for &column in &columns {
                     placement::precipitation(data, view, column, random);
                 }
@@ -752,7 +821,14 @@ impl Game<'_> {
             let packet = play::level_event(event, pos, data);
             self.send_to_viewers(chunk_of_block(pos), &packet, None);
         }
+        for sound in edited.sounds {
+            self.world_sound(&sound);
+        }
         for (pos, state) in edited.blocks {
+            // едущие блоки клиент расставляет сам по событию поршня, ваниль их не шлет
+            if self.shared.world.blocks.reg.name(state) == "minecraft:moving_piston" {
+                continue;
+            }
             let packet = play::block_update(pos, u32::from(state));
             self.send_to_viewers(chunk_of_block(pos), &packet, None);
         }
@@ -767,6 +843,20 @@ impl Game<'_> {
         }
         self.spill(edited.spilled);
         self.drop_loot(edited.destroyed, None);
+    }
+
+    /// Звук мира слышно на шестнадцать блоков, а громкий на столько же за каждую единицу
+    /// громкости.
+    fn world_sound(&mut self, sound: &Sound) {
+        let Ok(id) = self.shared.registries.id("sound_event", &sound.name) else {
+            return;
+        };
+        let (x, y, z) = sound.pos;
+        let at = [x, y, z].map(|v| f64::from(v) + 0.5);
+        let seed = self.random.next_long();
+        let source = i32::from(sound.source);
+        let packet = play::sound(id, source, at, sound.volume, sound.pitch, seed);
+        self.send_near(at, f64::from(sound.volume.max(1.0)) * BLOCK_SOUND, &packet);
     }
 
     /// Событие на весь сервер (`ServerLevel.globalLevelEvent`): в своем измерении звук приходит

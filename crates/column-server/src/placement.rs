@@ -15,6 +15,7 @@ mod fluid;
 mod forcer;
 mod grow;
 mod portal;
+mod piston;
 mod rail;
 mod random_tick;
 mod ray;
@@ -30,7 +31,7 @@ mod wire;
 
 use column_worldgen::blocks::StateId;
 use column_worldgen::data::DataDir;
-use column_worldgen::features::level::{BlockData, BlockView, flag};
+use column_worldgen::features::level::{BlockData, BlockEvent, BlockView, flag};
 use column_worldgen::features::simple::{mossy_has_faces, mossy_topper};
 use column_worldgen::features::survival::{self, DIRECTIONS, face_index, face_name};
 use column_worldgen::fluid::Fluid;
@@ -61,6 +62,37 @@ use update::{
     survives, write,
 };
 pub(crate) use update::{chest_partner, replace};
+
+/// Событие блока дождалось очереди. Ложь, если на месте уже другой блок или он ничего не сделал;
+/// истину клиенты должны получить пакетом.
+pub(crate) fn run_event(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    event: BlockEvent,
+    random: &mut impl Random,
+) -> bool {
+    let state = at(view, event.pos);
+    if data.reg.block_index_of(state) != event.block {
+        return false;
+    }
+    match kind(data, state) {
+        "piston_base" => {
+            piston::trigger(data, view, event.pos, event.action, event.value, random)
+        }
+        "note" => redstone::sound_note(data, view, event.pos, random),
+        _ => false,
+    }
+}
+
+/// Шаг едущего блока в `pos`.
+pub(crate) fn step_moving(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    random: &mut impl Random,
+) {
+    piston::step(data, view, pos, random);
+}
 
 /// Содержимое контейнера в `pos` изменилось.
 pub(crate) fn contents_changed(
@@ -240,8 +272,13 @@ fn at(view: &impl BlockView, pos: Pos) -> StateId {
 }
 
 /// Опорная грань `face` у блока в `pos`.
-fn sturdy(data: &BlockData, view: &impl BlockView, pos: Pos, face: Pos) -> bool {
-    data.has(at(view, pos), flag::sturdy_face(face))
+fn sturdy(view: &impl BlockView, pos: Pos, face: Pos) -> bool {
+    view.support(pos.0, pos.1, pos.2) & flag::sturdy_face(face) != 0
+}
+
+/// Держит ли клетка тем, что описано битом `bit`.
+fn holds(view: &impl BlockView, pos: Pos, bit: u64) -> bool {
+    view.support(pos.0, pos.1, pos.2) & bit != 0
 }
 
 fn flagged(data: &BlockData, view: &impl BlockView, pos: Pos, bit: u64) -> bool {
@@ -550,7 +587,8 @@ pub fn destroy(
     remove(data, view, pos, true, random)
 }
 
-/// То же, когда добыча не выпадает: блок ломает игрок в творческом.
+/// Блок ломает игрок. Добычу своего блока он считает сам, поэтому `drops` тогда ложно, а
+/// едущий блок забирает с собой выпустившее его основание.
 pub(crate) fn remove(
     data: &BlockData,
     view: &mut impl BlockView,
@@ -568,6 +606,9 @@ pub(crate) fn remove(
         view.drop_resources(pos, state);
     }
     announce(data, view, pos, state, left, flags, random);
+    if !drops && kind(data, state) == "moving_piston" {
+        piston::ghost_removed(data, view, pos, state, random);
+    }
     Some(state)
 }
 
@@ -587,6 +628,12 @@ pub fn dig(
     if let Some((other, theirs, left)) = other_half(data, view, pos, state) {
         replace(data, view, other, left, random);
         broken.push((other, theirs));
+    }
+    // `PistonHeadBlock.playerWillDestroy`: основание уходит первым и без добычи
+    if let Some(base) = piston::base_of(data, view, pos, state) {
+        let theirs = at(view, base);
+        replace(data, view, base, data.air, random);
+        broken.push((base, theirs));
     }
     // вторая половина могла уже разрушить и этот блок, но о нем все равно сообщают
     if remove(data, view, pos, false, random).is_some() || !broken.is_empty() {

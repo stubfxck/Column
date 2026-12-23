@@ -3391,3 +3391,116 @@ fn a_bed_skips_the_night_and_keeps_the_spawn_point() {
     stopper.stop();
     running.join().unwrap().unwrap();
 }
+
+/// Поршень от блока красного камня выдвигается и тянет камень назад, а клиент узнает об этом
+/// событием блока и звуком; сломанная в творческом головка забирает с собой поршень.
+#[test]
+fn pistons_push_blocks_and_tell_clients() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let report = |name: &str| -> serde_json::Value {
+        let text = std::fs::read_to_string(format!("{data_dir}/reports/{name}")).unwrap();
+        serde_json::from_str(&text).unwrap()
+    };
+    let (blocks, registries) = (report("blocks.json"), report("registries.json"));
+    let state = |name: &str, wanted: &[(&str, &str)]| -> i32 {
+        let states = blocks[name]["states"].as_array().unwrap();
+        let fits = |s: &&serde_json::Value| {
+            wanted
+                .iter()
+                .all(|&(key, value)| s["properties"][key] == value)
+        };
+        states.iter().find(fits).unwrap()["id"].as_i64().unwrap() as i32
+    };
+    let sound = |name: &str| {
+        registries["minecraft:sound_event"]["entries"][name]["protocol_id"]
+            .as_i64()
+            .unwrap() as i32
+    };
+    let out = state(
+        "minecraft:sticky_piston",
+        &[("facing", "east"), ("extended", "true")],
+    );
+    let back = state(
+        "minecraft:sticky_piston",
+        &[("facing", "east"), ("extended", "false")],
+    );
+    let head = state(
+        "minecraft:piston_head",
+        &[("facing", "east"), ("type", "sticky"), ("short", "false")],
+    );
+    let stone = state("minecraft:stone", &[]);
+    let air = state("minecraft:air", &[]);
+    let extend = sound("minecraft:block.piston.extend");
+    let contract = sound("minecraft:block.piston.contract");
+
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        seed: Some(12345),
+        view_distance: VIEW,
+        simulation_distance: 2,
+        random_tick_speed: 0,
+        ..Config::default()
+    })
+    .unwrap();
+    let address = server.address();
+    let stopper = server.stopper();
+    let console = server.console();
+    let running = std::thread::spawn(move || server.run());
+
+    let mut bot = Bot::join(address, "Engineer");
+    bot.expect(ids::play_cb::LOGIN);
+    let mut world = new_world();
+    play_until(&mut bot, &mut world, |w| {
+        w.loaded.len() == visible((0, 0)).len()
+    });
+    assert!(console.run("op Engineer"));
+    answer(&mut bot, &mut world, "chat.type.admin");
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    // над головой, чтобы рельеф не мешал
+    let y = y + 4;
+    let source = (x + 1, y, z);
+    let piston = (x + 2, y, z);
+    let near = (x + 3, y, z);
+    let far = (x + 4, y, z);
+    let place = |bot: &mut Bot, world: &mut World, at: (i32, i32, i32), block: &str| {
+        let line = format!("setblock {} {} {} {block}", at.0, at.1, at.2);
+        done(bot, world, &line, "commands.setblock.success");
+    };
+    place(&mut bot, &mut world, piston, "sticky_piston[facing=east]");
+    place(&mut bot, &mut world, near, "stone");
+    place(&mut bot, &mut world, source, "redstone_block");
+    play_until(&mut bot, &mut world, |w| {
+        w.block_events.contains(&(piston, 0, 5))
+            && w.sounds.contains(&extend)
+            && w.blocks.get(&piston) == Some(&out)
+            && w.blocks.get(&near) == Some(&head)
+            && w.blocks.get(&far) == Some(&stone)
+    });
+
+    place(&mut bot, &mut world, source, "air");
+    play_until(&mut bot, &mut world, |w| {
+        w.block_events.contains(&(piston, 1, 5))
+            && w.sounds.contains(&contract)
+            && w.blocks.get(&piston) == Some(&back)
+            && w.blocks.get(&near) == Some(&stone)
+            && w.blocks.get(&far) == Some(&air)
+    });
+
+    place(&mut bot, &mut world, source, "redstone_block");
+    play_until(&mut bot, &mut world, |w| {
+        w.blocks.get(&near) == Some(&head) && w.blocks.get(&far) == Some(&stone)
+    });
+    dig(&mut bot, near, 1);
+    play_until(&mut bot, &mut world, |w| {
+        w.blocks.get(&piston) == Some(&air) && w.blocks.get(&near) == Some(&air)
+    });
+
+    drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
+}

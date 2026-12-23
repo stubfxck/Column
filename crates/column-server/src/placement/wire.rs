@@ -70,7 +70,7 @@ fn connects_to(data: &BlockData, state: StateId, dir: Option<Pos>) -> bool {
 
 /// Держится ли провод на клетке снизу.
 pub(super) fn carries(data: &BlockData, view: &impl BlockView, pos: Pos) -> bool {
-    sturdy(data, view, pos, UP) || kind(data, at(view, pos)) == "hopper"
+    sturdy(view, pos, UP) || kind(data, at(view, pos)) == "hopper"
 }
 
 fn connecting_side(
@@ -88,7 +88,7 @@ fn connecting_side(
             "trapdoor" | "weathering_copper_trapdoor"
         ) || carries(data, view, next);
         if climbable && connects_to(data, at(view, offset(next, UP)), None) {
-            return if sturdy(data, view, next, opposite(d)) {
+            return if sturdy(view, next, opposite(d)) {
                 Side::Up
             } else {
                 Side::Flat

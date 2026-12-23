@@ -34,7 +34,7 @@ pub(super) fn scaffolding_distance(data: &BlockData, view: &impl BlockView, pos:
     let below = offset(pos, DOWN);
     let mut distance = match number(at(view, below)) {
         Some(under) => under,
-        None if sturdy(data, view, below, UP) => return 0,
+        None if sturdy(view, below, UP) => return 0,
         None => 7,
     };
     for side in [NORTH, EAST, SOUTH, WEST] {

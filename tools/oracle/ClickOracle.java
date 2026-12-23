@@ -165,7 +165,7 @@ final class ClickOracle {
          "LiquidBlock", "SpongeBlock", "RedStoneWireBlock", "RedstoneTorchBlock", "DiodeBlock",
          "RedstoneLampBlock", "TrapDoorBlock", "DoorBlock", "FenceGateBlock", "CopperBulbBlock",
          "NoteBlock", "BellBlock", "HopperBlock", "DispenserBlock", "AbstractSkullBlock", "ShelfBlock", "BaseRailBlock",
-         "CrafterBlock", "BigDripleafBlock");
+         "CrafterBlock", "BigDripleafBlock", "PistonBaseBlock", "PistonHeadBlock");
 
       private static boolean listens(Block block) {
          for (Class<?> c = block.getClass(); c != BlockBehaviour.class; c = c.getSuperclass()) {
@@ -199,6 +199,15 @@ final class ClickOracle {
       }
    }
 
+   /** Место едущего блока в очереди шагов. */
+   static final class Slot {
+      final BlockPos pos;
+
+      Slot(BlockPos pos) {
+         this.pos = pos;
+      }
+   }
+
    /** Мир подменный: блоки и очереди тиков, без чанков и сущностей. Создается без конструктора. */
    static class MockLevel extends net.minecraft.server.level.ServerLevel {
       Map<BlockPos, BlockState> blocks;
@@ -210,6 +219,11 @@ final class ClickOracle {
       long now;
       /** Блок-сущности компараторов и контейнеров там, где проверяются схемы. */
       Map<BlockPos, BlockEntity> entities;
+      /** События блоков поршней и едущие блоки; тоже только в схемах. */
+      java.util.LinkedHashSet<net.minecraft.world.level.BlockEventData> events;
+      List<Slot> movers;
+      /** Идут ли тики мира. */
+      boolean handling;
       /** Последняя появившаяся сущность: падающий блок тикают вручную. */
       Entity spawned;
       /** Режим случайных тиков: свет по номеру случая, атрибуты по времени суток, сундуки. */
@@ -246,10 +260,11 @@ final class ClickOracle {
          BlockState old = getBlockState(pos);
          if (old == state || pos.getY() < getMinY() || pos.getY() > getMaxY()) return false;
          blocks.put(pos, state);
-         if (entities != null && !old.is(state.getBlock())) entities.remove(pos);
+         if (entities != null && !old.is(state.getBlock())) removeBlockEntity(pos);
          // как `LevelChunk.setBlockState`: убранные механизмы будят соседей дальше своих
          boolean changed = !old.is(state.getBlock());
-         if ((changed || state.getBlock() instanceof net.minecraft.world.level.block.BaseRailBlock) && (flags & 1) != 0) {
+         if ((changed || state.getBlock() instanceof net.minecraft.world.level.block.BaseRailBlock)
+               && ((flags & 1) != 0 || (flags & 64) != 0)) {
             old.affectNeighborsAfterRemoval(this, pos, (flags & 64) != 0);
             if (!getBlockState(pos).is(state.getBlock())) return false;
          }
@@ -303,6 +318,47 @@ final class ClickOracle {
       public boolean destroyBlock(BlockPos pos, boolean drop, Entity breaker, int limit) {
          FluidState fluid = getFluidState(pos);
          return setBlock(pos, fluid.createLegacyBlock(), 3, limit);
+      }
+
+      @Override
+      public void setBlockEntity(BlockEntity entity) {
+         if (entities == null || !getBlockState(entity.getBlockPos()).hasBlockEntity()) return;
+         BlockPos pos = entity.getBlockPos().immutable();
+         entity.setLevel(this);
+         entities.put(pos, entity);
+         if (entity instanceof net.minecraft.world.level.block.piston.PistonMovingBlockEntity
+               && movers.stream().noneMatch(s -> s.pos.equals(pos))) {
+            movers.add(new Slot(pos));
+         }
+      }
+
+      @Override
+      public void removeBlockEntity(BlockPos pos) {
+         if (entities == null) return;
+         entities.remove(pos);
+         movers.removeIf(s -> s.pos.equals(pos));
+      }
+
+      @Override
+      public boolean isHandlingTick() {
+         return handling;
+      }
+
+      /** События блоков, потом шаг едущих блоков; появившиеся на этом шаге ждут следующего. */
+      void finishTick() {
+         while (!events.isEmpty()) {
+            var event = events.removeFirst();
+            BlockState state = getBlockState(event.pos());
+            if (state.is(event.block())) state.triggerEvent(this, event.pos(), event.paramA(), event.paramB());
+         }
+         handling = false;
+         for (Slot slot : new java.util.ArrayList<>(movers)) {
+            if (movers.stream().noneMatch(s -> s == slot)) continue;
+            if (getBlockEntity(slot.pos) instanceof net.minecraft.world.level.block.piston.PistonMovingBlockEntity moving) {
+               net.minecraft.world.level.block.piston.PistonMovingBlockEntity.tick(this, slot.pos,
+                     getBlockState(slot.pos), moving);
+            }
+         }
       }
 
       @Override
@@ -464,6 +520,11 @@ final class ClickOracle {
       }
 
       @Override
+      public void playSeededSound(Entity except, double x, double y, double z,
+            net.minecraft.core.Holder<SoundEvent> sound, SoundSource source, float volume, float pitch, long seed) {
+      }
+
+      @Override
       public void broadcastEntityEvent(Entity entity, byte event) {
       }
 
@@ -529,9 +590,12 @@ final class ClickOracle {
          return true;
       }
 
-      // События блоков (поршни) и узоры призыва (иссушитель, големы) мир не трогают.
+      // Вне схем события блоков и узоры призыва (иссушитель, големы) мир не трогают.
       @Override
       public void blockEvent(BlockPos pos, Block block, int b0, int b1) {
+         if (events != null) {
+            events.add(new net.minecraft.world.level.BlockEventData(pos.immutable(), block, b0, b1));
+         }
       }
 
       @Override

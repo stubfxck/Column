@@ -809,7 +809,7 @@ impl Game<'_> {
             .count()
     }
 
-    fn send_near(&self, center: [f64; 3], range: f64, packet: &[u8]) {
+    pub(super) fn send_near(&self, center: [f64; 3], range: f64, packet: &[u8]) {
         for player in self.players.values() {
             let [x, y, z] = player.position;
             let distance =

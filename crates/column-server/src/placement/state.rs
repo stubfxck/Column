@@ -105,15 +105,15 @@ fn bell(data: &BlockData, view: &impl BlockView, block: StateId, ctx: &Context) 
         return survives(data, view, state, pos).then_some(state);
     }
     let axis = (ctx.face.0.abs(), 0, ctx.face.2.abs());
-    let both = sturdy(data, view, offset(pos, opposite(axis)), axis)
-        && sturdy(data, view, offset(pos, axis), opposite(axis));
+    let both = sturdy(view, offset(pos, opposite(axis)), axis)
+        && sturdy(view, offset(pos, axis), opposite(axis));
     let state = set(data, block, "facing", face_name(opposite(ctx.face)));
     let attachment = if both { "double_wall" } else { "single_wall" };
     let state = set(data, state, "attachment", attachment);
     if survives(data, view, state, pos) {
         return Some(state);
     }
-    let floor_ok = sturdy(data, view, offset(pos, DOWN), UP);
+    let floor_ok = sturdy(view, offset(pos, DOWN), UP);
     let attachment = if floor_ok { "floor" } else { "ceiling" };
     let state = set(data, state, "attachment", attachment);
     survives(data, view, state, pos).then_some(state)
@@ -162,7 +162,7 @@ fn wall_hanging_holds(data: &BlockData, view: &impl BlockView, pos: Pos, front: 
             if tagged(data, "minecraft:wall_hanging_signs", there) {
                 same_axis(facing(data, there), front)
             } else {
-                sturdy(data, view, next, opposite(d))
+                sturdy(view, next, opposite(d))
             }
         })
 }
@@ -449,7 +449,7 @@ pub(super) fn state_for(
             let side = horizontals().find(|&d| {
                 let candidate = toward(state, opposite(d));
                 if coral {
-                    sturdy(data, view, offset(pos, d), opposite(d))
+                    sturdy(view, offset(pos, d), opposite(d))
                 } else {
                     survives(data, view, candidate, pos)
                 }

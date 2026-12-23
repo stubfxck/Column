@@ -65,6 +65,9 @@ pub mod flag {
     pub const IGNITED_BY_LAVA: u64 = 1 << 57;
     /// Душит голову внутри (`isSuffocating`).
     pub const SUFFOCATING: u64 = 1 << 58;
+    /// Два бита реакции на поршень: 0 двигается, 1 ломается, 2 не двигается, 3 только толкается.
+    pub const PUSH_SHIFT: u32 = 59;
+    pub const UNBREAKABLE: u64 = 1 << 62;
     /// Опорная (`SupportType.FULL`) грань блока в направлении `d`.
     pub fn sturdy_face(d: (i32, i32, i32)) -> u64 {
         match d {
@@ -700,6 +703,84 @@ pub enum Update {
     },
 }
 
+/// Движущийся блок поршня (`PistonMovingBlockEntity`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Moving {
+    /// Что едет.
+    pub state: StateId,
+    /// Направление поршня (`Direction.get3DDataValue`).
+    pub facing: u8,
+    pub progress: f32,
+    /// Прогресс на прошлом шаге.
+    pub previous: f32,
+    pub extending: bool,
+    /// Едет сам поршень: его головка или основание.
+    pub source: bool,
+    /// Игровой тик последнего шага.
+    pub ticked: i64,
+    /// Порядковый номер записи: по нему шаг отличает замененный блок от прежнего.
+    pub number: u64,
+}
+
+/// Движущиеся блоки в порядке появления: в нем они и шагают.
+pub type MovingList = Vec<((i32, i32, i32), Moving)>;
+
+/// Событие блока, ждущее своей очереди (`BlockEventData`).
+/// Опорные грани едущего блока (`PistonMovingBlockEntity.getCollisionShape`). Доехавший держит
+/// как поставленный блок; в пути держит только грань, что отстает по ходу, а у втягивающегося
+/// поршня его неподвижная задняя.
+fn moving_support(data: &BlockData, moving: &Moving) -> u64 {
+    // номера граней `Direction`: соседние в паре противоположны
+    let face = |index: u8| {
+        let d = crate::features::survival::DIRECTIONS[usize::from(index.min(5))];
+        let extra = match d {
+            (0, 1, 0) => flag::STURDY_UP_CENTER | flag::STURDY_UP_RIGID,
+            (0, -1, 0) => flag::STURDY_DOWN_CENTER,
+            _ => 0,
+        };
+        flag::sturdy_face(d) | extra
+    };
+    let all = (0..6).fold(0, |bits, i| bits | face(i));
+    let own = data.flags(moving.state);
+    let name = data.reg.name(moving.state);
+    let retracting = moving.source
+        && !moving.extending
+        && matches!(name, "minecraft:piston" | "minecraft:sticky_piston");
+    let back = moving.facing ^ 1;
+    if retracting {
+        return if moving.progress >= 1.0 {
+            all
+        } else {
+            face(back)
+        };
+    }
+    if moving.progress >= 1.0 {
+        return own & all;
+    }
+    let trailing = if moving.extending { back } else { moving.facing };
+    let whole = !moving.source && moving.progress > 0.0 && own & flag::FULL_COLLISION != 0;
+    if whole { own & face(trailing) } else { 0 }
+}
+
+/// Звук в середине клетки. `source` это номер `SoundSource`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sound {
+    pub pos: (i32, i32, i32),
+    pub source: u8,
+    pub name: String,
+    pub volume: f32,
+    pub pitch: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockEvent {
+    pub pos: (i32, i32, i32),
+    /// Номер блока: событие пропадает, если на месте уже другой.
+    pub block: u32,
+    pub action: u8,
+    pub value: u8,
+}
+
 /// Выключения красных факелов: позиция и время игры.
 pub type Toggles = VecDeque<((i32, i32, i32), i64)>;
 
@@ -763,14 +844,46 @@ pub trait BlockView {
     fn entity_data(&self, _x: i32, _y: i32, _z: i32) -> Option<Arc<Tag>> {
         None
     }
-    /// `Level.blockEvent`: событие блока для клиентов (нота, поршень).
-    fn block_event(&mut self, _pos: (i32, i32, i32), _a: u8, _b: u8) {}
+    /// `Level.blockEvent`: событие блока, выполняется после тиков (нота, поршень).
+    fn block_event(&mut self, _pos: (i32, i32, i32), _action: u8, _value: u8) {}
+    /// Движущийся блок в клетке.
+    fn moving(&self, _x: i32, _y: i32, _z: i32) -> Option<Moving> {
+        None
+    }
+    /// Ставит или убирает движущийся блок в клетке; номер записи выдает мир.
+    fn set_moving(&mut self, _x: i32, _y: i32, _z: i32, _moving: Option<Moving>) {}
+    /// Нижняя и верхняя клетки мира по высоте.
+    fn height_range(&self) -> (i32, i32) {
+        (-64, 319)
+    }
+    /// Время игры (`getGameTime`).
+    fn game_time(&self) -> i64 {
+        0
+    }
+    /// Идут ли сейчас тики мира (`ServerLevel.isHandlingTick`).
+    fn handling_tick(&self) -> bool {
+        false
+    }
     /// `level.getRandom().nextInt(bound)` для правил блоков в генерации.
     fn level_random(&mut self, _bound: i32) -> i32 {
         0
     }
     /// `levelEvent`: звук и частицы у клетки. Вне сервера их некому показывать.
     fn level_event(&mut self, _pos: (i32, i32, i32), _event: i32, _data: i32) {}
+    /// Флаги клетки с точки зрения опоры: у едущего блока грани зависят от того, где он сейчас.
+    fn support(&self, x: i32, y: i32, z: i32) -> u64 {
+        let data = self.data();
+        let flags = data.flags(self.get(x, y, z));
+        if flags & flag::BLOCK_ENTITY == 0 {
+            return flags;
+        }
+        match self.moving(x, y, z) {
+            Some(moving) => flags | moving_support(data, &moving),
+            None => flags,
+        }
+    }
+    /// Звук мира в клетке (`playSound` без исключенного игрока). Вне сервера его некому слушать.
+    fn sound(&mut self, _sound: Sound) {}
     /// `Block.dropResources`: блок разрушен миром, а не игроком, и должен оставить добычу. Вызывать,
     /// пока соседи блока еще на месте: от них зависит, что выпадет.
     fn drop_resources(&mut self, _pos: (i32, i32, i32), _state: StateId) {}

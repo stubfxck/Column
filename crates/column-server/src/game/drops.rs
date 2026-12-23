@@ -771,9 +771,10 @@ impl Game<'_> {
             let (low, high) = bounds(item.position);
             let near = self.players.iter().find(|(_, p)| {
                 let [x, y, z] = p.position;
-                let height = if p.crouching() { 1.5 } else { 1.8 };
-                let min = [x - 1.3, y - 0.5, z - 1.3];
-                let max = [x + 1.3, y + height + 0.5, z + 1.3];
+                let (width, height) = p.size();
+                let reach = width / 2.0 + 1.0;
+                let min = [x - reach, y - 0.5, z - reach];
+                let max = [x + reach, y + height + 0.5, z + reach];
                 let present = !p.won && p.vitals.alive() && p.game_mode != SPECTATOR;
                 present && (0..3).all(|a| low[a] < max[a] && high[a] > min[a])
             });

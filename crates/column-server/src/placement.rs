@@ -17,6 +17,7 @@ mod grow;
 mod portal;
 mod random_tick;
 mod ray;
+mod standup;
 mod state;
 mod tick;
 mod tool;
@@ -47,6 +48,7 @@ pub use forcer::{
 pub use grow::{grow_tree, shape_rules};
 pub use portal::is_portal;
 pub use random_tick::{Effect, bone_meal, random_tick};
+pub use standup::{anchor_stand_up, bed_stand_up, look_yaw};
 use state::state_for;
 pub use tick::{Ticked, post_process, tick};
 pub use tool::{Tool, Tooled, use_tool};
@@ -230,7 +232,7 @@ fn flagged(data: &BlockData, view: &impl BlockView, pos: Pos, bit: u64) -> bool 
 }
 
 /// Направление свойства `facing` (`north`, `up`, ...).
-fn facing(data: &BlockData, state: StateId) -> Pos {
+pub(crate) fn facing(data: &BlockData, state: StateId) -> Pos {
     let name = get(data, state, "facing").unwrap_or("north");
     DIRECTIONS
         .into_iter()

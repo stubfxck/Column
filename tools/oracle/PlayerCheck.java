@@ -6,6 +6,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.ItemStackWithSlot;
 import net.minecraft.world.entity.EntityEquipment;
@@ -43,6 +44,10 @@ final class PlayerCheck {
          require(data.get(name) instanceof net.minecraft.nbt.NumericTag, name);
       }
       new FoodData().readAdditionalSaveData(input);
+      require(data.get("SleepTimer") instanceof net.minecraft.nbt.NumericTag, "SleepTimer");
+      var respawn = input.read("respawn", ServerPlayer.RespawnConfig.CODEC);
+      require(respawn.isPresent() == data.contains("respawn"), "respawn");
+      respawn.ifPresent(config -> System.out.println("точка возрождения " + config.respawnData()));
 
       int stacks = 0;
       for (String list : new String[] {"Inventory", "EnderItems"}) {

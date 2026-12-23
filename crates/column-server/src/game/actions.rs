@@ -70,7 +70,7 @@ fn eye_position(player: &Player) -> [f64; 3] {
 }
 
 /// `Mth.wrapDegrees`.
-fn wrap_degrees(angle: f32) -> f32 {
+pub(super) fn wrap_degrees(angle: f32) -> f32 {
     let wrapped = angle % 360.0;
     if wrapped >= 180.0 {
         wrapped - 360.0
@@ -218,14 +218,16 @@ impl Game<'_> {
                 && (self.open_table(id, pos, service)
                     || self.open_station(id, pos, service)
                     || self.open_furnace(id, pos, service)
-                    || self.open_storage(id, pos, service));
+                    || self.open_storage(id, pos, service)
+                    || self.use_bed(id, pos, service));
             // еда на костер ложится из любой руки
             let slot = match click.hand {
                 0 => self.players.get(&id).map(|p| HOTBAR + p.held),
                 _ => Some(OFFHAND),
             };
-            let used =
-                opened || valid && slot.is_some_and(|s| self.use_campfire(id, pos, s, service));
+            let used = opened
+                || valid && slot.is_some_and(|s| self.use_campfire(id, pos, s, service))
+                || valid && self.use_anchor(id, pos, click.hand, service);
             if valid && !used {
                 self.click(id, &click, face, service);
             }
@@ -407,13 +409,14 @@ impl Game<'_> {
             thrown
                 || players.values().filter(|p| !p.won).any(|p| {
                     let [x, y, z] = p.position;
-                    let height = if p.crouching() { 1.5 } else { 1.8 };
+                    let (width, height) = p.size();
+                    let half = width / 2.0;
                     placement::intersects(
                         data,
                         state,
                         at,
-                        [x - 0.3, y, z - 0.3],
-                        [x + 0.3, y + height, z + 0.3],
+                        [x - half, y, z - half],
+                        [x + half, y + height, z + half],
                     )
                 })
         };
@@ -502,24 +505,33 @@ impl Game<'_> {
     }
 
     /// Звук, частицы и выпавшее после инструмента; `old` это блок до него.
-    fn after_tool(&mut self, id: u64, pos: Pos, face: Pos, old: StateId, done: Tooled) {
-        if let Some(name) = done.sound
-            && let Ok(sound) = self
-                .shared
-                .registries
-                .id("sound_event", &format!("minecraft:{name}"))
-        {
-            let center = [pos.0, pos.1, pos.2].map(|v| f64::from(v) + 0.5);
-            let seed = self.random.next_long();
-            let packet = play::sound(sound, BLOCKS_SOURCE, center, 1.0, 1.0, seed);
-            for (&other, player) in &self.players {
-                let away: f64 = (0..3)
-                    .map(|i| (player.position[i] - center[i]).powi(2))
-                    .sum();
-                if other != id && away < BLOCK_SOUND * BLOCK_SOUND {
-                    player.out.packet(packet.clone());
-                }
+    /// Звук блока всем, кто рядом (`Level.playSound`).
+    pub(super) fn block_sound(&mut self, pos: Pos, name: &str) {
+        self.block_sound_except(None, pos, name);
+    }
+
+    /// То же, кроме того, чей клиент уже сыграл звук сам.
+    fn block_sound_except(&mut self, except: Option<u64>, pos: Pos, name: &str) {
+        let name = format!("minecraft:{name}");
+        let Ok(sound) = self.shared.registries.id("sound_event", &name) else {
+            return;
+        };
+        let center = [pos.0, pos.1, pos.2].map(|v| f64::from(v) + 0.5);
+        let seed = self.random.next_long();
+        let packet = play::sound(sound, BLOCKS_SOURCE, center, 1.0, 1.0, seed);
+        for (&other, player) in &self.players {
+            let away: f64 = (0..3)
+                .map(|i| (player.position[i] - center[i]).powi(2))
+                .sum();
+            if Some(other) != except && away < BLOCK_SOUND * BLOCK_SOUND {
+                player.out.packet(packet.clone());
             }
+        }
+    }
+
+    fn after_tool(&mut self, id: u64, pos: Pos, face: Pos, old: StateId, done: Tooled) {
+        if let Some(name) = done.sound {
+            self.block_sound_except(Some(id), pos, name);
         }
         if let Some((event, everyone)) = done.event {
             let data = &self.shared.world.blocks;

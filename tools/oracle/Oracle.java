@@ -649,6 +649,11 @@ public class Oracle {
                Integer.parseInt(System.getenv().getOrDefault("CASES", "1500")));
          return;
       }
+      if ("stand_up".equals(System.getenv("ORACLE_ONLY"))) {
+         StandOracle.run(dir.resolve("../../../column-server/tests/golden/stand_up.txt").normalize(),
+               Integer.parseInt(System.getenv().getOrDefault("CASES", "20000")));
+         return;
+      }
       if ("tools".equals(System.getenv("ORACLE_ONLY"))) {
          ToolOracle.run(dir.resolve("../../../column-server/tests/golden/tool_uses.txt").normalize());
          return;

@@ -24,7 +24,8 @@ use super::{
     end_platform, fluid_tick, grow_tree, ignite, insert_eye, post_process, precipitation,
     random_tick, shape_rules, tick, use_bucket, use_on,
 };
-use super::{build_portal, destroy, find_spot, rectangle, relative, update};
+use super::{anchor_stand_up, bed_stand_up, look_yaw};
+use super::{build_portal, destroy, find_spot, offset, opposite, rectangle, relative, update};
 
 const Y: i32 = 64;
 /// Сколько падающих блоков дописывает оракул в конец палитры.
@@ -1346,4 +1347,82 @@ fn end_portals_match_vanilla() {
     }
     eprintln!("открыто порталов: {opened}");
     report(checked, &failures);
+}
+
+/// Место подъема у кровати и якоря сверяется с `stand_up.txt`: окрестность строится из номера
+/// случая тем же генератором, что в `StandOracle`.
+#[test]
+fn stand_up_places_match_vanilla() {
+    let Some((_, data)) = vanilla_data() else {
+        return;
+    };
+    let (palette, cases) = golden(&data, "STAND", "stand_up.txt");
+    let facings = [(0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)];
+    let at = (0, 64, 0);
+    let bed = data.reg.default_state("minecraft:red_bed").unwrap();
+    let anchor = data.reg.default_state("minecraft:respawn_anchor").unwrap();
+    let lay = |blocks: &mut HashMap<Pos, StateId>, head: Pos, facing: Pos| {
+        let name = ["north", "south", "west", "east"];
+        let side = facings.iter().position(|&f| f == facing).unwrap();
+        let state = data.reg.with_property(bed, "facing", name[side]).unwrap();
+        let part = |part| data.reg.with_property(state, "part", part).unwrap();
+        blocks.insert(head, part("head"));
+        blocks.insert(offset(head, opposite(facing)), part("foot"));
+    };
+    let mut failures = 0;
+    for (n, want) in cases.lines().enumerate() {
+        let mut random = SplitMix(n as u64);
+        let mut blocks = HashMap::new();
+        for y in -3..=2 {
+            for z in -3..=3 {
+                for x in -3..=3 {
+                    if random.below(100) >= if y == -1 { 85 } else { 30 } {
+                        continue;
+                    }
+                    let block = data.reg.block(palette[random.below(palette.len())]);
+                    let state =
+                        block.first_state + random.below(block.state_count as usize) as StateId;
+                    blocks.insert(offset(at, (x, y, z)), state);
+                }
+            }
+        }
+        let facing = facings[random.below(4)];
+        let yaw = random.below(3600) as f32 / 10.0 - 180.0;
+        let on_anchor = random.below(4) == 0;
+        if on_anchor {
+            blocks.insert(at, anchor);
+        } else {
+            lay(&mut blocks, at, facing);
+            if random.below(5) == 0 {
+                lay(&mut blocks, offset(at, (0, -1, 0)), facing);
+            }
+        }
+        let view = Patch {
+            data: &data,
+            blocks,
+            ticks: Vec::new(),
+            day_time: 0,
+            light: None,
+            spreads: true,
+            biome: String::new(),
+            rain: false,
+            nether: false,
+        };
+        let found = if on_anchor {
+            anchor_stand_up(&data, &view, at)
+        } else {
+            bed_stand_up(&data, &view, at, facing, yaw)
+        };
+        let got = found.map_or("-".to_string(), |p| {
+            let [x, y, z] = p.map(|v| (v * 1024.0).round() as i64);
+            format!("{x} {y} {z} {}", look_yaw(p, at).to_bits() as i32)
+        });
+        if got != want {
+            failures += 1;
+            if failures <= 5 {
+                eprintln!("случай {n}: ваниль {want}, сервер {got}");
+            }
+        }
+    }
+    assert_eq!(failures, 0);
 }

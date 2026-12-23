@@ -513,6 +513,13 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                             thrown.expect("начало падения у не падающего").2 = start;
                             0
                         }
+                        11 => {
+                            let some = r.u8().unwrap() != 0;
+                            if some {
+                                r.i64().unwrap();
+                            }
+                            i32::from(some)
+                        }
                         20 | 42 => r.varint().unwrap(),
                         other => panic!("неизвестный тип данных {other}"),
                     };
@@ -3264,4 +3271,123 @@ fn players_come_back_where_they_left_with_their_things() {
     assert_eq!(data.get("Health"), Some(&Tag::Float(20.0)));
     assert_eq!(data.get("XpLevel"), None);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_bed_skips_the_night_and_keeps_the_spawn_point() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        seed: Some(12345),
+        view_distance: VIEW,
+        simulation_distance: 2,
+        random_tick_speed: 0,
+        ..Config::default()
+    })
+    .unwrap();
+    let address = server.address();
+    let stopper = server.stopper();
+    let console = server.console();
+    let running = std::thread::spawn(move || server.run());
+
+    let mut bot = Bot::join(address, "Sleeper");
+    let login = bot.expect(ids::play_cb::LOGIN);
+    let me = Reader::new(&login).i32().unwrap();
+    let mut world = new_world();
+    play_until(&mut bot, &mut world, |w| {
+        w.loaded.len() == visible((0, 0)).len()
+    });
+    bot.send(Writer::packet(ids::play_sb::PLAYER_LOADED));
+    assert!(console.run("op Sleeper"));
+    answer(&mut bot, &mut world, "chat.type.admin");
+    let origin = world.spawn;
+    let [x, y, z] = origin.map(|v| v.floor() as i32);
+    let home = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
+    let floor = format!(
+        "fill {} {} {} {} {} {} stone",
+        x - 3,
+        y - 1,
+        z - 3,
+        x + 5,
+        y - 1,
+        z + 3
+    );
+    done(&mut bot, &mut world, &floor, "commands.fill.success");
+    let air = format!(
+        "fill {} {y} {} {} {} {} air",
+        x - 3,
+        z - 3,
+        x + 5,
+        y + 3,
+        z + 3
+    );
+    command(&mut bot, &air);
+    let head = (x + 3, y, z);
+    for (at, part) in [(x + 3, "head"), (x + 2, "foot")] {
+        let line = format!("setblock {at} {y} {z} red_bed[facing=east,part={part}]");
+        done(&mut bot, &mut world, &line, "commands.setblock.success");
+    }
+    stand_at(&mut bot, home);
+
+    // днем спать нельзя, но точка возрождения запоминается
+    click_top(&mut bot, head, 1);
+    answer(&mut bot, &mut world, "block.minecraft.set_spawn");
+    click_top(&mut bot, head, 2);
+    answer(&mut bot, &mut world, "block.minecraft.bed.no_sleep");
+
+    done(&mut bot, &mut world, "time set night", "commands.time.set");
+    world.blocks.clear();
+    click_top(&mut bot, head, 3);
+    play_until(&mut bot, &mut world, |w| {
+        w.data.get(&(me, 14)) == Some(&1) && w.data.get(&(me, 6)) == Some(&2)
+    });
+    let occupied = world.blocks[&head];
+
+    // спят все, значит через сто тиков наступает утро и спящий встает
+    play_until(&mut bot, &mut world, |w| {
+        let morning = w.clocks.iter().any(|&(_, t)| t == 24_000);
+        morning && w.data.get(&(me, 14)) == Some(&0) && w.swings.contains(&(me, 2))
+    });
+    assert_ne!(world.blocks[&head], occupied, "кровать освободилась");
+    let near_bed = |at: [f64; 3]| {
+        (at[0] - f64::from(head.0) - 0.5).abs() <= 2.0
+            && (at[2] - f64::from(head.2) - 0.5).abs() <= 2.0
+    };
+    assert!(near_bed(world.spawn), "встал у кровати: {:?}", world.spawn);
+
+    let die = |bot: &mut Bot, world: &mut World, times: usize| {
+        command(bot, "kill");
+        play_until(bot, world, |w| w.health == 0.0);
+        let mut w = Writer::packet(ids::play_sb::CLIENT_COMMAND);
+        w.varint(0);
+        bot.send(w);
+        world.spawn = [0.0; 3];
+        play_until(bot, world, |w| {
+            w.respawned == times && w.health == 20.0 && w.spawn != [0.0; 3]
+        });
+    };
+    die(&mut bot, &mut world, 1);
+    assert!(
+        near_bed(world.spawn),
+        "возродился у кровати: {:?}",
+        world.spawn
+    );
+    assert!(world.game_events.iter().all(|&(event, _)| event != 0));
+
+    // без кровати игрок возвращается в точку появления мира и узнает почему
+    stand_at(&mut bot, world.spawn);
+    command(&mut bot, &format!("setblock {} {y} {z} air", head.0));
+    answer(&mut bot, &mut world, "commands.setblock.success");
+    die(&mut bot, &mut world, 2);
+    assert!(world.game_events.contains(&(0, 0.0)));
+    assert_eq!(world.spawn, origin);
+
+    drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
 }

@@ -45,6 +45,12 @@ impl Weather {
         f64::from(self.rain) > 0.2
     }
 
+    /// `resetWeatherCycle`: ночь проспали, дождь и гроза кончаются, уровни спадают постепенно.
+    pub fn reset(&mut self) {
+        (self.data.rain_time, self.data.raining) = (0, false);
+        (self.data.thunder_time, self.data.thundering) = (0, false);
+    }
+
     /// Один тик погоды; возвращает пакеты для всех игроков.
     pub fn advance(&mut self, random: &mut impl Random) -> Vec<Vec<u8>> {
         let was_raining = self.raining();

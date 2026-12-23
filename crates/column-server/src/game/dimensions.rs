@@ -78,7 +78,7 @@ impl Dimensions<'_, '_> {
             }
             Event::Left(id) => {
                 if let Some(at) = self.home(id) {
-                    self.games[at].leave(id);
+                    self.games[at].leave(id, self.services[at]);
                 }
             }
             Event::Console(line) => self.console_command(&line),
@@ -89,13 +89,11 @@ impl Dimensions<'_, '_> {
         self.respawn();
     }
 
-    /// Возвращает в Верхний мир тех, кто досмотрел титры.
+    /// Отправляет домой тех, кто возрождается или досмотрел титры.
     fn respawn(&mut self) {
-        for at in 0..self.games.len() {
-            for id in std::mem::take(&mut self.games[at].respawns) {
-                if let Some(player) = self.games[at].take(id) {
-                    self.games[0].homecoming(id, player);
-                }
+        for game in &mut self.games {
+            for id in std::mem::take(&mut game.respawns) {
+                self.journeys.extend(game.go_home(id));
             }
         }
     }
@@ -108,7 +106,7 @@ impl Dimensions<'_, '_> {
             .enumerate()
             .find_map(|(at, g)| Some((at, g.player_by_uuid(joined.uuid)?)));
         if let Some((at, old)) = same {
-            self.games[at].kick(old, "Вход с другого места");
+            self.games[at].kick(old, "Вход с другого места", self.services[at]);
             self.settle();
         }
         let id = joined.id;
@@ -194,10 +192,27 @@ impl Dimensions<'_, '_> {
             game.clocks = self.clocks;
         }
         self.tick_games();
+        self.skip_night();
         self.settle();
         self.travel();
         if self.games[0].game_time() % AUTOSAVE_EVERY == 0 {
             self.save();
+        }
+    }
+
+    /// Ночь проспана: общие часы переходят к утру (`moveToTimeMarker`).
+    fn skip_night(&mut self) {
+        if !std::mem::take(&mut self.games[0].night_skipped) {
+            return;
+        }
+        let clock = self.games[0].clock_index();
+        let state = &mut self.clocks[clock];
+        let marker = "minecraft:wake_up_from_sleep";
+        let timelines = &self.shared.timelines;
+        if let Some(total) = timelines.resolve(clock, marker, state.total_ticks) {
+            state.total_ticks = total;
+            state.partial_tick = 0.0;
+            self.set_clock(clock);
         }
     }
 
@@ -220,7 +235,7 @@ impl Dimensions<'_, '_> {
             match self.games[to].exit(&mut journey, self.services[to]) {
                 Some(exit) => {
                     if let Some(player) = self.games[from].take(journey.id) {
-                        self.games[to].receive_from_portal(journey.id, player, exit);
+                        self.games[to].arrive_from(&journey, player, exit);
                     }
                     // теперь чанки держит сам игрок
                     self.games[to].release(&mut journey);

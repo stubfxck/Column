@@ -10,6 +10,7 @@ use column_worldgen::dimension::Dimension;
 use column_worldgen::features::level::Heightmap;
 use column_worldgen::service::{ChunkPos, ChunkService};
 
+use super::sleeping::Respawn;
 use super::{Game, Player, around, chunk_of, entities, hold, playerdata, survival, unhold};
 use crate::placement::{self, Pos, Rectangle};
 use crate::tracking::Tracker;
@@ -17,10 +18,8 @@ use crate::tracking::Tracker;
 /// `getDimensionChangingDelay` игрока: столько тиков вне портала, прежде чем он снова сработает.
 const COOLDOWN: i32 = 10;
 const PORTAL_TRAVEL: i32 = 1032;
-/// Ширина и высота игрока; в ванили они одинарной точности.
-const WIDTH: f64 = 0.6f32 as f64;
-const HEIGHT: f64 = 1.8f32 as f64;
-const SNEAKING_HEIGHT: f64 = 1.5;
+/// `ClientboundGameEventPacket.NO_RESPAWN_BLOCK_AVAILABLE`.
+const NO_RESPAWN_BLOCK: u8 = 0;
 
 /// Игрок на пути в другое измерение.
 pub(super) struct Journey {
@@ -45,8 +44,25 @@ enum Route {
     },
     /// Через портал Края на площадку в Краю.
     Platform,
-    /// Из Края в точку появления.
-    Home,
+    /// В свою точку возрождения или в точку появления мира.
+    Home(Homeward),
+}
+
+#[derive(Clone, Copy)]
+struct Homeward {
+    reason: Reason,
+    respawn: Option<Respawn>,
+    /// Точки возрождения на месте не оказалось.
+    missing: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Reason {
+    Death,
+    /// Конец титров.
+    Credits,
+    /// Выход из Края порталом.
+    Portal,
 }
 
 /// Куда ставить прибывшего.
@@ -70,20 +86,23 @@ enum Touched {
 }
 
 impl Journey {
+    fn home(id: u64, from: usize, respawn: Option<Respawn>, reason: Reason) -> Self {
+        Self {
+            id,
+            from,
+            to: respawn.map_or(Dimension::OVERWORLD.index(), |r| r.dimension),
+            route: Route::Home(Homeward {
+                reason,
+                respawn,
+                missing: false,
+            }),
+            held: Vec::new(),
+        }
+    }
+
     /// Чанки отпущены: переход надо начать заново.
     pub(super) fn holds_nothing(&self) -> bool {
         self.held.is_empty()
-    }
-}
-
-impl Player {
-    fn size(&self) -> (f64, f64) {
-        let height = if self.crouching() {
-            SNEAKING_HEIGHT
-        } else {
-            HEIGHT
-        };
-        (WIDTH, height)
     }
 }
 
@@ -147,7 +166,7 @@ impl Game<'_> {
         let from = self.dimension.index();
         let mut entered = Vec::new();
         for (&id, player) in &self.players {
-            if player.teleport.is_none() && !player.travelling && !player.won {
+            if player.teleport.is_none() && !player.travelling && !player.won && !player.lying() {
                 entered.push((id, self.touched_portal(player)));
             }
         }
@@ -210,19 +229,30 @@ impl Game<'_> {
     }
 
     fn end_journey(&self, id: u64, from: usize) -> Journey {
-        let home = self.dimension.id == Dimension::END.id;
-        let to = if home {
-            Dimension::OVERWORLD
-        } else {
-            Dimension::END
-        };
+        if self.dimension.id == Dimension::END.id {
+            let respawn = self.players.get(&id).and_then(|p| p.respawn);
+            return Journey::home(id, from, respawn, Reason::Portal);
+        }
         Journey {
             id,
             from,
-            to: to.index(),
-            route: if home { Route::Home } else { Route::Platform },
+            to: Dimension::END.index(),
+            route: Route::Platform,
             held: Vec::new(),
         }
+    }
+
+    /// Возрождение после смерти или конца титров: переход в свою точку или в точку появления.
+    pub(super) fn go_home(&mut self, id: u64) -> Option<Journey> {
+        let from = self.dimension.index();
+        let player = self.players.get_mut(&id).filter(|p| !p.travelling)?;
+        player.travelling = true;
+        let reason = if player.vitals.alive() {
+            Reason::Credits
+        } else {
+            Reason::Death
+        };
+        Some(Journey::home(id, from, player.respawn, reason))
     }
 
     /// `ServerPlayer.showEndCredits`: игрок пропадает из мира, пока клиент показывает титры.
@@ -256,7 +286,7 @@ impl Game<'_> {
                     found.unwrap_or(*target)
                 }
                 Route::Platform => placement::PLATFORM,
-                Route::Home => self.spawn_block(),
+                Route::Home(home) => home.respawn.map_or_else(|| self.spawn_block(), |r| r.pos),
             };
             journey.held = around((x >> 4, z >> 4)).collect();
             for &pos in &journey.held {
@@ -305,13 +335,7 @@ impl Game<'_> {
                 found,
             } => (target, x_axis, offset, size, found),
             Route::Platform => return self.platform(service),
-            Route::Home => {
-                let (yaw, pitch) = self.spawn_angle;
-                return Some(Exit {
-                    position: self.spawn,
-                    facing: Facing::Set(yaw, pitch),
-                });
-            }
+            Route::Home(home) => return self.home_exit(journey, home, service),
         };
         let (rectangle, x_axis) = if let Some(found) = found {
             let state = self.block(found);
@@ -403,6 +427,54 @@ impl Game<'_> {
         Some(player)
     }
 
+    fn home_exit(
+        &mut self,
+        journey: &mut Journey,
+        home: Homeward,
+        service: &ChunkService,
+    ) -> Option<Exit> {
+        if let Some(respawn) = home.respawn {
+            let found = self.find_respawn(respawn, home.reason == Reason::Death, service);
+            let Some((position, (yaw, pitch))) = found else {
+                // своей точки больше нет: в обычное место появления
+                self.release(journey);
+                journey.to = Dimension::OVERWORLD.index();
+                journey.route = Route::Home(Homeward {
+                    respawn: None,
+                    missing: true,
+                    ..home
+                });
+                return None;
+            };
+            return Some(Exit {
+                position,
+                facing: Facing::Set(yaw, pitch),
+            });
+        }
+        let (yaw, pitch) = self.spawn_angle;
+        Some(Exit {
+            position: self.spawn,
+            facing: Facing::Set(yaw, pitch),
+        })
+    }
+
+    /// Ставит прибывшего на выходе из перехода.
+    pub(super) fn arrive_from(&mut self, journey: &Journey, player: Player, exit: Exit) {
+        match journey.route {
+            Route::Home(home) if home.reason != Reason::Portal => {
+                self.homecoming(journey.id, player, exit, home);
+            }
+            Route::Home(home) => {
+                if home.missing {
+                    let event = play::game_event(NO_RESPAWN_BLOCK, 0.0);
+                    player.out.packet(event);
+                }
+                self.receive_from_portal(journey.id, player, exit);
+            }
+            _ => self.receive_from_portal(journey.id, player, exit),
+        }
+    }
+
     /// Принимает игрока из другого измерения (`ServerPlayer.teleport`).
     pub(super) fn receive(&mut self, id: u64, player: Player, exit: Exit) {
         // `KEEP_ALL_DATA`: смена измерения без смерти
@@ -419,9 +491,8 @@ impl Game<'_> {
         }
     }
 
-    /// Конец титров или возрождение после смерти (`PlayerList.respawn`): игрок возвращается в
-    /// точку появления.
-    pub(super) fn homecoming(&mut self, id: u64, mut player: Player) {
+    /// Конец титров или возрождение после смерти (`PlayerList.respawn`).
+    fn homecoming(&mut self, id: u64, mut player: Player, exit: Exit, home: Homeward) {
         // после смерти все начинается заново, после титров сохраняются свойства
         let keep = u8::from(player.vitals.alive());
         if !player.vitals.alive() {
@@ -429,13 +500,16 @@ impl Game<'_> {
             playerdata::forget_on_death(&mut player);
         }
         player.won = false;
-        let (yaw, pitch) = self.spawn_angle;
-        let exit = Exit {
-            position: self.spawn,
-            facing: Facing::Set(yaw, pitch),
-        };
+        if home.missing {
+            player.respawn = None;
+            player.out.packet(play::game_event(NO_RESPAWN_BLOCK, 0.0));
+        }
+        let respawn = player.respawn.filter(|_| home.reason == Reason::Death);
         // `KEEP_ATTRIBUTE_MODIFIERS`
         self.settle_in(id, player, exit, keep);
+        if let Some(respawn) = respawn {
+            self.hear_anchor(id, respawn.pos);
+        }
     }
 
     fn settle_in(&mut self, id: u64, mut player: Player, exit: Exit, keep: u8) {

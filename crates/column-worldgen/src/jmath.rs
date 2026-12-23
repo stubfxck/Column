@@ -91,6 +91,46 @@ pub fn mth_cos(x: f64) -> f32 {
     sin_table()[((x * 10430.378350470453 + 16384.0) as i64 & 65535) as usize]
 }
 
+/// `Mth.atan2`: приближение с таблицей арксинусов на 257 отсчетов; от точного значения оно
+/// отличается уже в знаках `float`. Таблица считается здешними `asin` и `cos`, и часть ее значений
+/// расходится с Java на последний бит.
+pub fn mth_atan2(y: f64, x: f64) -> f64 {
+    const BIAS: f64 = f64::from_bits(4_805_340_802_404_319_232);
+    static TABLE: std::sync::OnceLock<[(f64, f64); 257]> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let angle = (i as f64 / 256.0).asin();
+            (angle, angle.cos())
+        })
+    });
+    let square = x * x + y * y;
+    if square.is_nan() {
+        return f64::NAN;
+    }
+    let (mut a, mut b) = (x.abs(), y.abs());
+    let steep = b > a;
+    if steep {
+        std::mem::swap(&mut a, &mut b);
+    }
+    // `fastInvSqrt`
+    let shifted = (square.to_bits() as i64 >> 1) as u64;
+    let guess = f64::from_bits(6_910_469_410_427_058_090_u64.wrapping_sub(shifted));
+    let inverse = guess * (1.5 - 0.5 * square * guess * guess);
+    let (a, b) = (a * inverse, b * inverse);
+    let biased = BIAS + b;
+    let (phi, cos_phi) = table[biased.to_bits() as u32 as usize];
+    let sin_phi = biased - BIAS;
+    let rest = b * cos_phi - a * sin_phi;
+    let mut theta = phi + (6.0 + rest * rest) * rest * 0.16666666666666666;
+    if steep {
+        theta = std::f64::consts::FRAC_PI_2 - theta;
+    }
+    if x < 0.0 {
+        theta = std::f64::consts::PI - theta;
+    }
+    if y < 0.0 { -theta } else { theta }
+}
+
 /// Хеш таблицы синусов (для сверки с ванилью): сумма `биты * (индекс*2+1)`.
 pub fn sin_table_hash() -> i64 {
     let mut h = 0i64;

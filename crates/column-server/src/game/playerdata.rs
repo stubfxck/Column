@@ -2,9 +2,11 @@
 //! и эндер-сундук. Поля, про которые сервер еще не знает (опыт, эффекты), остаются как были.
 
 use super::actions::{HOTBAR, OFFHAND};
+use super::sleeping::Respawn;
 use super::{Player, health, survival};
 use crate::items::{Items, Stack};
 use column_storage::DATA_VERSION;
+use column_worldgen::dimension::Dimension;
 use column_worldgen::nbt::Tag;
 use std::sync::Arc;
 
@@ -80,6 +82,25 @@ pub(super) fn forget_on_death(player: &mut Player) {
     }
 }
 
+/// `ServerPlayer.RespawnConfig` из файла.
+fn respawn(data: &Tag) -> Option<Respawn> {
+    let entry = data.get("respawn")?;
+    let name = entry.get("dimension")?.as_str()?;
+    let Some(Tag::IntArray(pos)) = entry.get("pos") else {
+        return None;
+    };
+    let &[x, y, z] = &pos[..] else {
+        return None;
+    };
+    Some(Respawn {
+        dimension: Dimension::ALL.iter().position(|d| d.id == name)?,
+        pos: (x, y, z),
+        yaw: number(entry, "yaw")? as f32,
+        pitch: number(entry, "pitch")? as f32,
+        forced: number(entry, "forced") == Some(1.0),
+    })
+}
+
 /// Переносит сохраненное в только что созданного игрока.
 pub(super) fn restore(player: &mut Player, data: &Tag, table: &Items) {
     if let Some(position) = numbers::<3>(data, "Pos") {
@@ -123,6 +144,8 @@ pub(super) fn restore(player: &mut Player, data: &Tag, table: &Items) {
     let held = data.get("SelectedItemSlot").and_then(Tag::as_int);
     player.held = held.map_or(0, |h| h.clamp(0, 8) as usize);
     player.seen_credits = data.get("seenCredits").and_then(Tag::as_int) == Some(1);
+    player.respawn = respawn(data);
+    player.sleep.counter = number(data, "SleepTimer").map_or(0, |t| t.clamp(0.0, 100.0) as u32);
     player.portal_cooldown = data
         .get("PortalCooldown")
         .and_then(Tag::as_int)
@@ -257,9 +280,28 @@ pub(super) fn snapshot(
         ("Inventory", inventory),
         ("EnderItems", ender),
         ("abilities", abilities(player.game_mode, player.flying)),
+        ("SleepTimer", Tag::Short(player.sleep.counter as i16)),
     ];
     for (name, value) in own {
         set(&mut fields, name, value);
+    }
+    fields.retain(|(name, _)| name != "respawn");
+    if let Some(point) = player.respawn {
+        let (x, y, z) = point.pos;
+        let mut entry = vec![
+            (
+                "dimension",
+                Tag::String(Dimension::ALL[point.dimension].id.to_string()),
+            ),
+            ("pos", Tag::IntArray(vec![x, y, z])),
+            ("yaw", Tag::Float(point.yaw)),
+            ("pitch", Tag::Float(point.pitch)),
+        ];
+        // значение по умолчанию кодек ванили не пишет
+        if point.forced {
+            entry.push(("forced", Tag::Byte(1)));
+        }
+        fields.push(("respawn".to_string(), compound(entry)));
     }
     fields.retain(|(name, _)| name != "equipment");
     if !worn.is_empty() {

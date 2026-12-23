@@ -328,7 +328,8 @@ impl Dimensions<'_, '_> {
                 for target in self.players(source, &targets)? {
                     let args = vec![target.name.into(), reason.clone()];
                     self.report(source, translate("commands.kick.success", args));
-                    self.games[target.game].kick(target.id, reason.clone());
+                    let service = self.services[target.game];
+                    self.games[target.game].kick(target.id, reason.clone(), service);
                 }
                 self.settle();
             }
@@ -442,6 +443,8 @@ impl Dimensions<'_, '_> {
 
     /// Переносит игрока в точку измерения `to`.
     fn move_player(&mut self, player: &Found, to: usize, position: [f64; 3], rotation: (f32, f32)) {
+        let service = self.services[player.game];
+        self.games[player.game].wake(player.id, true, service);
         if to == player.game {
             self.games[to].teleport(player.id, position, rotation);
         } else if let Some(taken) = self.games[player.game].take(player.id) {
@@ -483,7 +486,8 @@ impl Dimensions<'_, '_> {
             None => return Err(error("permissions.requires.entity")),
         };
         for target in &targets {
-            self.games[target.game].hurt(target.id, Cause::Kill, f32::MAX);
+            let service = self.services[target.game];
+            self.games[target.game].hurt(target.id, Cause::Kill, f32::MAX, service);
         }
         let text = match targets.as_slice() {
             [one] => {
@@ -575,7 +579,7 @@ impl Dimensions<'_, '_> {
     }
 
     /// Меняет часы и сообщает о них всем (`ServerClockManager.modifyClock`).
-    fn set_clock(&mut self, clock: usize) {
+    pub(super) fn set_clock(&mut self, clock: usize) {
         let data = self.clocks[clock];
         for game in &mut self.games {
             game.clocks = self.clocks;

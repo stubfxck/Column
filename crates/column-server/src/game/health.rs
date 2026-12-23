@@ -6,6 +6,7 @@ use column_protocol::text::Text;
 use column_worldgen::features::level::flag;
 use column_worldgen::fluid::Fluid;
 use column_worldgen::random::Random;
+use column_worldgen::service::ChunkService;
 
 use super::Game;
 use super::actions::HOTBAR;
@@ -350,10 +351,18 @@ impl Game<'_> {
     }
 
     /// `hurtServer`: урон с учетом передышки после прошлого удара; `true`, если он прошел.
-    pub(super) fn hurt(&mut self, id: u64, cause: Cause, amount: f32) -> bool {
+    pub(super) fn hurt(
+        &mut self,
+        id: u64,
+        cause: Cause,
+        amount: f32,
+        service: &ChunkService,
+    ) -> bool {
         if !self.vulnerable(id, cause) {
             return false;
         }
+        // урон будит
+        self.wake(id, true, service);
         let Some(player) = self.players.get_mut(&id) else {
             return false;
         };
@@ -503,11 +512,12 @@ impl Game<'_> {
         };
         let blocks = &self.shared.world.blocks;
         let [x, y, z] = player.position;
-        let height = if player.crouching() { 1.5 } else { 1.8 };
+        let (width, height) = player.size();
+        let half = width / 2.0;
         let cell = |v: f64| v.floor() as i32;
         let span = |low: f64, high: f64| cell(low + 0.001)..=cell(high - 0.001);
-        for cx in span(x - HALF_WIDTH, x + HALF_WIDTH) {
-            for cz in span(z - HALF_WIDTH, z + HALF_WIDTH) {
+        for cx in span(x - half, x + half) {
+            for cz in span(z - half, z + half) {
                 for cy in span(y, y + height) {
                     let state = self.block((cx, cy, cz));
                     if let Some(fluid) = Fluid::of(blocks, state) {
@@ -543,7 +553,11 @@ impl Game<'_> {
             let under = self.block((cell(x), cell(y - 0.2), cell(z)));
             around.hot_floor = blocks.reg.name(under) == "minecraft:magma_block";
         }
-        let eyes = y + if player.crouching() { 1.27 } else { 1.62 };
+        // спящий в стене не задыхается (`isInWall`)
+        if player.lying() {
+            return around;
+        }
+        let eyes = y + player.eye_height();
         let reach = 0.8 * HALF_WIDTH;
         for cx in cell(x - reach)..=cell(x + reach) {
             for cz in cell(z - reach)..=cell(z + reach) {
@@ -555,7 +569,7 @@ impl Game<'_> {
     }
 
     /// Раз в тик для каждого живого игрока: воздух, огонь, колючки, голод и еда.
-    pub(super) fn tick_vitals(&mut self) {
+    pub(super) fn tick_vitals(&mut self, service: &ChunkService) {
         let ids: Vec<u64> = self.players.keys().copied().collect();
         for id in ids {
             let Some(player) = self.players.get_mut(&id) else {
@@ -574,22 +588,22 @@ impl Game<'_> {
             vitals.loading = (vitals.loading - 1).max(0);
             vitals.invulnerable = (vitals.invulnerable - 1).max(0);
             if player.game_mode != SPECTATOR {
-                self.breathe(id);
-                self.burn(id);
-                self.starve(id);
+                self.breathe(id, service);
+                self.burn(id, service);
+                self.starve(id, service);
                 self.chew(id);
             }
-            self.fall_out(id);
+            self.fall_out(id, service);
             self.report_vitals(id);
         }
     }
 
-    fn breathe(&mut self, id: u64) {
+    fn breathe(&mut self, id: u64, service: &ChunkService) {
         let Some(player) = self.players.get(&id) else {
             return;
         };
         let [x, y, z] = player.position;
-        let eyes = y + if player.crouching() { 1.27 } else { 1.62 };
+        let eyes = y + player.eye_height();
         let at = (x.floor() as i32, eyes.floor() as i32, z.floor() as i32);
         let under_water = self.eyes_in_water(player)
             && self.shared.world.blocks.reg.name(self.block(at)) != "minecraft:bubble_column";
@@ -614,7 +628,7 @@ impl Game<'_> {
             }
             if vitals.air <= -20 {
                 vitals.air = 0;
-                self.hurt(id, Cause::Drown, 2.0);
+                self.hurt(id, Cause::Drown, 2.0, service);
             }
         } else if vitals.air < MAX_AIR {
             vitals.air = (vitals.air + 4).min(MAX_AIR);
@@ -622,7 +636,7 @@ impl Game<'_> {
     }
 
     /// Огонь на игроке и все, что жжет и колет его из клеток вокруг.
-    fn burn(&mut self, id: u64) {
+    fn burn(&mut self, id: u64, service: &ChunkService) {
         let around = self.surroundings(id);
         let Some(player) = self.players.get_mut(&id) else {
             return;
@@ -640,7 +654,7 @@ impl Game<'_> {
             let flare = vitals.fire % 20 == 0 && !around.lava;
             vitals.fire -= 1;
             if flare {
-                self.hurt(id, Cause::OnFire, 1.0);
+                self.hurt(id, Cause::OnFire, 1.0, service);
             }
         }
         let Some(player) = self.players.get_mut(&id) else {
@@ -675,11 +689,11 @@ impl Game<'_> {
             around.suffocating.then_some((Cause::InWall, 1.0)),
         ];
         for (cause, amount) in contacts.into_iter().flatten() {
-            self.hurt(id, cause, amount);
+            self.hurt(id, cause, amount, service);
         }
     }
 
-    fn starve(&mut self, id: u64) {
+    fn starve(&mut self, id: u64, service: &ChunkService) {
         let difficulty = self.shared.config.difficulty;
         let Some(player) = self.players.get_mut(&id) else {
             return;
@@ -691,15 +705,15 @@ impl Game<'_> {
             player.vitals.pamper();
         }
         if player.vitals.hunger(difficulty) {
-            self.hurt(id, Cause::Starve, 1.0);
+            self.hurt(id, Cause::Starve, 1.0, service);
         }
     }
 
     /// Ниже мира на 64 блока начинается пустота.
-    fn fall_out(&mut self, id: u64) {
+    fn fall_out(&mut self, id: u64, service: &ChunkService) {
         let floor = f64::from(self.dimension.vert.min_y - 64);
         if self.players.get(&id).is_some_and(|p| p.position[1] < floor) {
-            self.hurt(id, Cause::OutOfWorld, 4.0);
+            self.hurt(id, Cause::OutOfWorld, 4.0, service);
         }
     }
 
@@ -727,7 +741,13 @@ impl Game<'_> {
     }
 
     /// Игрок пришел ногами в `to` из `from`: копится или кончается падение и тратится еда.
-    pub(super) fn moved(&mut self, id: u64, from: [f64; 3], was_on_ground: bool) {
+    pub(super) fn moved(
+        &mut self,
+        id: u64,
+        from: [f64; 3],
+        was_on_ground: bool,
+        service: &ChunkService,
+    ) {
         let around = self.surroundings(id);
         let under_water = self.players.get(&id).is_some_and(|p| self.eyes_in_water(p));
         let Some(player) = self.players.get_mut(&id) else {
@@ -766,7 +786,7 @@ impl Game<'_> {
             vitals.fall *= 0.5;
         }
         if on_ground && vitals.fall > 0.0 {
-            self.land(id);
+            self.land(id, service);
         }
         let held = on_ground || dy > 0.0 || self.climbable(to);
         if held && let Some(player) = self.players.get_mut(&id) {
@@ -807,7 +827,7 @@ impl Game<'_> {
     }
 
     /// `Block.fallOn`: приземление, смягченное или усиленное блоком под ногами.
-    fn land(&mut self, id: u64) {
+    fn land(&mut self, id: u64, service: &ChunkService) {
         let Some(player) = self.players.get(&id) else {
             return;
         };
@@ -831,7 +851,7 @@ impl Game<'_> {
         };
         let damage = ((fall + 1.0e-6 - SAFE_FALL) * scale).floor();
         if damage > 0.0 {
-            self.hurt(id, cause, damage as f32);
+            self.hurt(id, cause, damage as f32, service);
         }
     }
 

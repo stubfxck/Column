@@ -13,6 +13,7 @@ mod falling;
 mod furnaces;
 pub(crate) mod health;
 mod playerdata;
+mod sleeping;
 mod spawn;
 pub(crate) mod survival;
 mod travel;
@@ -146,6 +147,9 @@ struct Player {
     /// Клиент показывает титры после Края: игрока в мире нет, пока он не вернется.
     won: bool,
     seen_credits: bool,
+    /// Сон в кровати и своя точка возрождения.
+    sleep: sleeping::Sleep,
+    respawn: Option<sleeping::Respawn>,
     /// Прочитанное из файла игрока при входе: поля, которых сервер не знает, уйдут обратно.
     saved: Option<Arc<Tag>>,
 }
@@ -203,6 +207,10 @@ pub struct Game<'a> {
     commands: Vec<(u64, String)>,
     /// Досмотревшие титры, их забирает Верхний мир.
     respawns: Vec<u64>,
+    /// Сколько здесь людей и сколько из них спит.
+    sleepers: sleeping::Sleepers,
+    /// Ночь проспали: общие часы пора перевести на утро.
+    night_skipped: bool,
     /// Закрытые окна, о которых блоки еще не знают.
     closing: Vec<(containers::Storage, Vec<Pos>)>,
     /// События, слышные всему серверу: номер и место.
@@ -245,6 +253,8 @@ impl<'a> Game<'a> {
             outgoing: Vec::new(),
             commands: Vec::new(),
             respawns: Vec::new(),
+            sleepers: Default::default(),
+            night_skipped: false,
             closing: Vec::new(),
             heard: Vec::new(),
             portals: saved.map_or_else(BTreeSet::new, |saved| {
@@ -354,7 +364,7 @@ impl<'a> Game<'a> {
         service.set_time(self.game_time);
         service.set_day_time(self.day_time());
         self.tick_digging(service);
-        self.tick_vitals();
+        self.tick_vitals(service);
         self.run_block_ticks(service);
         self.run_fluid_ticks(service);
         self.run_random_ticks(service);
@@ -362,6 +372,7 @@ impl<'a> Game<'a> {
         self.tick_drops();
         self.tick_furnaces(service);
         self.tick_campfires(service);
+        self.tick_sleep(service);
         self.send_furnace_data();
         self.check_windows(service);
         self.sync_requests(service);
@@ -404,7 +415,7 @@ impl<'a> Game<'a> {
             }
         }
         for id in silent {
-            self.kick(id, "Истекло время ожидания ответа");
+            self.kick(id, "Истекло время ожидания ответа", service);
         }
         self.sync_players();
     }
@@ -663,6 +674,8 @@ impl<'a> Game<'a> {
             travelling: false,
             won: false,
             seen_credits: false,
+            sleep: Default::default(),
+            respawn: None,
             saved,
         };
         if let Some(data) = player.saved.clone() {
@@ -751,7 +764,8 @@ impl<'a> Game<'a> {
         }
     }
 
-    fn leave(&mut self, id: u64) {
+    fn leave(&mut self, id: u64, service: &ChunkService) {
+        self.wake(id, true, service);
         // стопка в руке и сетки крафта у ушедшего падают в мир
         let carried = self.players.get_mut(&id).and_then(|p| p.carried.take());
         for stack in carried.into_iter().chain(self.take_crafting(id)) {
@@ -773,11 +787,11 @@ impl<'a> Game<'a> {
         self.announce(&left.colored("yellow"));
     }
 
-    fn kick(&mut self, id: u64, reason: impl Into<Text>) {
+    fn kick(&mut self, id: u64, reason: impl Into<Text>, service: &ChunkService) {
         if let Some(player) = self.players.get(&id) {
             player.out.packet(play::disconnect(&reason.into()));
             player.out.close();
-            self.leave(id);
+            self.leave(id, service);
         }
     }
 
@@ -819,7 +833,7 @@ impl<'a> Game<'a> {
                 if player.keep_alive_pending == Some(value) {
                     player.keep_alive_pending = None;
                 } else {
-                    self.kick(id, "Неверный ответ на проверку связи");
+                    self.kick(id, "Неверный ответ на проверку связи", service);
                 }
             }
             Play::Move {
@@ -836,14 +850,25 @@ impl<'a> Game<'a> {
                     && rotation.0.is_finite()
                     && rotation.1.is_finite()
                 {
-                    player.rotation = rotation;
+                    let wrap = actions::wrap_degrees;
+                    player.rotation = (wrap(rotation.0), wrap(rotation.1));
                 }
                 if let Some(position) = position {
                     let sane = position
                         .iter()
                         .all(|v| v.is_finite() && v.abs() <= MAX_COORDINATE);
                     if !sane {
-                        self.kick(id, "Недопустимые координаты");
+                        self.kick(id, "Недопустимые координаты", service);
+                        return;
+                    }
+                    // лежащего сервер не двигает, а далеко ушедшего возвращает на кровать
+                    if player.lying() {
+                        let at = player.position;
+                        let far: f64 = (0..3).map(|a| (position[a] - at[a]).powi(2)).sum();
+                        if far > 1.0 {
+                            let look = player.rotation;
+                            self.teleport(id, at, look);
+                        }
                         return;
                     }
                     let moved = chunk_of(position) != chunk_of(player.position);
@@ -852,7 +877,7 @@ impl<'a> Game<'a> {
                         self.update_view(id);
                     }
                 }
-                self.moved(id, from, was_on_ground);
+                self.moved(id, from, was_on_ground, service);
             }
             Play::Chat(text) => {
                 let args = vec![player.name.clone().into(), text.into()];
@@ -902,6 +927,7 @@ impl<'a> Game<'a> {
                 }
             }
             Play::PlayerInput(keys) => player.sneaking = keys & 32 != 0,
+            Play::PlayerCommand(0) => self.wake(id, false, service),
             Play::PlayerCommand(1) => player.sprinting = true,
             Play::PlayerCommand(2) => player.sprinting = false,
             // Летать можно в творческом, а наблюдатель всегда летит.

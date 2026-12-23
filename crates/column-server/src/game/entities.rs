@@ -8,6 +8,7 @@ use column_protocol::item::ItemStack;
 
 use super::{Game, Player, actions, chunk_of};
 use crate::items::Stack;
+use crate::placement::Pos;
 
 /// Дальность, с которой виден игрок (`EntityType.PLAYER`), в блоках.
 const RANGE: i32 = 32 * 16;
@@ -21,6 +22,7 @@ const ON_FIRE: u8 = 0x01;
 const CROUCHING: u8 = 0x02;
 const SPRINTING: u8 = 0x08;
 const POSE_STANDING: i32 = 0;
+const POSE_SLEEPING: i32 = 2;
 const POSE_CROUCHING: i32 = 5;
 /// Погибшего зрители видят еще столько тиков (`tickDeath`).
 const DYING: u32 = 20;
@@ -38,6 +40,7 @@ pub(super) struct Sent {
     on_ground: bool,
     flags: u8,
     pose: i32,
+    bed: Option<Pos>,
     skin_parts: u8,
     main_hand: i32,
     living: u8,
@@ -55,6 +58,7 @@ impl Sent {
             on_ground: false,
             flags: 0,
             pose: POSE_STANDING,
+            bed: None,
             skin_parts,
             main_hand,
             living: 0,
@@ -103,8 +107,10 @@ fn living(player: &Player) -> u8 {
     }
 }
 
-fn pose(player: &Player) -> i32 {
-    if player.crouching() {
+pub(super) fn pose(player: &Player) -> i32 {
+    if player.lying() {
+        POSE_SLEEPING
+    } else if player.crouching() {
         POSE_CROUCHING
     } else {
         POSE_STANDING
@@ -116,6 +122,7 @@ fn dirty_data(player: &Player) -> bool {
     let sent = &player.sent;
     flags(player) != sent.flags
         || pose(player) != sent.pose
+        || player.sleep.bed != sent.bed
         || player.skin_parts != sent.skin_parts
         || player.main_hand != sent.main_hand
         || living(player) != sent.living
@@ -198,6 +205,10 @@ fn changes(player: &mut Player, tick: i64) -> Vec<Vec<u8>> {
         sent.pose = now_pose;
         data.push(EntityData::Pose(now_pose));
     }
+    if player.sleep.bed != sent.bed {
+        sent.bed = player.sleep.bed;
+        data.push(EntityData::SleepingPos(sent.bed));
+    }
     if player.skin_parts != sent.skin_parts {
         sent.skin_parts = player.skin_parts;
         data.push(EntityData::SkinParts(sent.skin_parts));
@@ -245,6 +256,9 @@ fn pairing(player: &Player, kind: i32) -> Vec<Vec<u8>> {
     if sent.pose != POSE_STANDING {
         data.push(EntityData::Pose(sent.pose));
     }
+    if sent.bed.is_some() {
+        data.push(EntityData::SleepingPos(sent.bed));
+    }
     if sent.skin_parts != 0 {
         data.push(EntityData::SkinParts(sent.skin_parts));
     }
@@ -268,6 +282,32 @@ impl Player {
     /// Поза приседания (`Player.getDesiredPose`): клавиша зажата и игрок не летит.
     pub(super) fn crouching(&self) -> bool {
         self.sneaking && !self.flying
+    }
+
+    pub(super) fn lying(&self) -> bool {
+        self.sleep.bed.is_some()
+    }
+
+    /// Ширина и высота по позе (`Player.getDimensions`); в ванили они одинарной точности.
+    pub(super) fn size(&self) -> (f64, f64) {
+        let (width, height): (f32, f32) = if self.lying() {
+            (0.2, 0.2)
+        } else if self.crouching() {
+            (0.6, 1.5)
+        } else {
+            (0.6, 1.8)
+        };
+        (f64::from(width), f64::from(height))
+    }
+
+    pub(super) fn eye_height(&self) -> f64 {
+        if self.lying() {
+            0.2
+        } else if self.crouching() {
+            1.27
+        } else {
+            1.62
+        }
     }
 }
 

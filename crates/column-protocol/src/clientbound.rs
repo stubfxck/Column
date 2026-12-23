@@ -850,6 +850,8 @@ pub mod play {
         /// Рука занята предметом (0x01), и это вторая рука (0x02).
         Living(u8),
         Health(f32),
+        /// Изголовье кровати, в которой лежат.
+        SleepingPos(Option<(i32, i32, i32)>),
     }
 
     pub fn set_entity_data(entity_id: i32, values: &[EntityData]) -> Vec<u8> {
@@ -859,6 +861,7 @@ pub mod play {
         const FLOAT: i32 = 3;
         const ITEM_STACK: i32 = 7;
         const BLOCK_POS: i32 = 10;
+        const OPTIONAL_BLOCK_POS: i32 = 11;
         const POSE: i32 = 20;
         const HUMANOID_ARM: i32 = 42;
         let mut w = Writer::packet(id::SET_ENTITY_DATA);
@@ -909,6 +912,14 @@ pub mod play {
                     w.u8(8);
                     w.varint(BLOCK_POS);
                     w.position(x, y, z);
+                }
+                EntityData::SleepingPos(pos) => {
+                    w.u8(14);
+                    w.varint(OPTIONAL_BLOCK_POS);
+                    w.bool(pos.is_some());
+                    if let Some((x, y, z)) = pos {
+                        w.position(x, y, z);
+                    }
                 }
             }
         }

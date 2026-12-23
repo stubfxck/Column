@@ -298,7 +298,7 @@ fn distance_to_block(eye: [f64; 3], pos: Pos) -> f64 {
 }
 
 impl Game<'_> {
-    fn kind_at(&self, pos: Pos) -> &str {
+    pub(super) fn kind_at(&self, pos: Pos) -> &str {
         placement::kind(&self.shared.world.blocks, self.block(pos))
     }
 

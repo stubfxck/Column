@@ -237,7 +237,13 @@ impl Game<'_> {
 
     pub(super) fn eyes_in_water(&self, player: &Player) -> bool {
         let [x, y, z] = player.position;
-        let eyes = y + if player.sneaking { 1.27 } else { 1.62 };
+        let eyes = y + if player.lying() {
+            player.eye_height()
+        } else if player.sneaking {
+            1.27
+        } else {
+            1.62
+        };
         let cell = (x.floor() as i32, eyes.floor() as i32, z.floor() as i32);
         let water = |pos| {
             let fluid = Fluid::of(&self.shared.world.blocks, self.block(pos));

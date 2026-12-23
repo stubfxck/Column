@@ -12,6 +12,7 @@ use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::fluid::{self, Fluid};
 use column_worldgen::random::Random;
 
+use super::redstone;
 use super::tick::is_water_source;
 use super::update::{column_below, crumble, replace, replace_quietly, schedule, survives};
 use super::{
@@ -365,13 +366,44 @@ impl<V: BlockView, R: Random> Flow<'_, V, R> {
         if !holds(self.data, state, new) || get(self.data, state, "waterlogged") != Some("false") {
             return;
         }
-        let mut wet = set(self.data, state, "waterlogged", "true");
-        if matches!(kind(self.data, state), "candle" | "campfire") {
-            wet = set(self.data, wet, "lit", "false");
-        }
-        replace(self.data, self.view, pos, wet, self.random);
-        schedule_water(self.view, pos);
+        soak(self.data, self.view, pos, state, self.random);
     }
+}
+
+/// `placeLiquid` блока с `waterlogged`: костер и свеча в воде гаснут и шипят.
+pub(super) fn soak(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    state: StateId,
+    random: &mut impl Random,
+) {
+    let mut wet = set(data, state, "waterlogged", "true");
+    let kind = kind(data, state);
+    let sound = match kind {
+        "campfire" if get(data, state, "lit") == Some("true") => {
+            Some("entity.generic.extinguish_fire")
+        }
+        "candle" if get(data, state, "lit") == Some("true") => Some("block.candle.extinguish"),
+        "dried_ghast" => Some("block.dried_ghast.place_in_water"),
+        _ => None,
+    };
+    if matches!(kind, "candle" | "campfire") {
+        wet = set(data, wet, "lit", "false");
+    }
+    // костер шипит до замены блока, свеча и гаст после
+    let early = kind == "campfire";
+    let hiss = |view: &mut _, name| {
+        redstone::knock(view, pos, format!("minecraft:{name}"), 1.0, 1.0, false)
+    };
+    if let Some(name) = sound.filter(|_| early) {
+        hiss(view, name);
+    }
+    replace(data, view, pos, wet, random);
+    if let Some(name) = sound.filter(|_| !early) {
+        hiss(view, name);
+    }
+    schedule_water(view, pos);
 }
 
 /// `canHoldAnyFluid`.
@@ -519,6 +551,8 @@ pub(super) fn absorb(
         && let Some(wet) = data.reg.default_state("minecraft:wet_sponge")
     {
         replace_quietly(data, view, pos, wet, random);
+        let name = "minecraft:block.sponge.absorb".to_string();
+        redstone::knock(view, pos, name, 1.0, 1.0, false);
     }
 }
 

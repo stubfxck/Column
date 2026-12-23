@@ -810,11 +810,21 @@ impl Game<'_> {
     }
 
     pub(super) fn send_near(&self, center: [f64; 3], range: f64, packet: &[u8]) {
-        for player in self.players.values() {
+        self.send_near_except(center, range, None, packet);
+    }
+
+    pub(super) fn send_near_except(
+        &self,
+        center: [f64; 3],
+        range: f64,
+        except: Option<u64>,
+        packet: &[u8],
+    ) {
+        for (&id, player) in &self.players {
             let [x, y, z] = player.position;
             let distance =
                 (x - center[0]).powi(2) + (y - center[1]).powi(2) + (z - center[2]).powi(2);
-            if distance < range * range {
+            if Some(id) != except && distance < range * range {
                 player.out.packet(packet.to_vec());
             }
         }

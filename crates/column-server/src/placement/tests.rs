@@ -14,7 +14,7 @@ use column_worldgen::dimension::Dimension;
 use column_worldgen::features::FRandom;
 use column_worldgen::features::growth::{self, Trees};
 use column_worldgen::features::level::{
-    BlockData, BlockView, ChunkData, FeatureLevel, Heightmap, Live, Primed, Updates,
+    BlockData, BlockView, ChunkData, FeatureLevel, Heightmap, Live, Primed, Sound, Updates,
 };
 use column_worldgen::features::providers::Vertical;
 use column_worldgen::features::survival::DIRECTIONS;
@@ -57,12 +57,31 @@ struct Patch<'a> {
     nether: bool,
     /// Динамит, взведенный за случай.
     primed: Vec<Primed>,
+    /// Прозвучавшее, строками эталона.
+    heard: Vec<String>,
     updates: Updates,
+}
+
+/// Звук так, как его пишет эталон: имя, клетка, категория, громкость, высота и свой ли он.
+fn described(sound: &Sound) -> String {
+    let (x, y, z) = sound.pos;
+    format!(
+        "{} {x} {y} {z} {} {} {} {}",
+        sound.name,
+        sound.source,
+        sound.volume.to_bits(),
+        sound.pitch.to_bits(),
+        u8::from(sound.own)
+    )
 }
 
 impl BlockView for Patch<'_> {
     fn updates(&mut self) -> &mut Updates {
         &mut self.updates
+    }
+
+    fn sound(&mut self, sound: Sound) {
+        self.heard.push(described(&sound));
     }
 
     fn data(&self) -> &BlockData {
@@ -379,6 +398,7 @@ fn clicks_match_vanilla() {
             biome: String::new(),
             rain: false,
             primed: Vec::new(),
+            heard: Vec::new(),
             nether: false,
         };
         let click = Click {
@@ -400,7 +420,15 @@ fn clicks_match_vanilla() {
         }
 
         checked += 1;
-        if let Some(wrong) = difference(&data, &start, &view, changes, ticks) {
+        let sounds = line.split(" |").nth(3).unwrap().trim();
+        let mut wrong = difference(&data, &start, &view, changes, ticks);
+        if wrong.is_none() && view.heard.join(" ") != sounds {
+            wrong = Some(format!(
+                "  звуки ванили: {sounds}\n  звуки сервера: {}",
+                view.heard.join(" ")
+            ));
+        }
+        if let Some(wrong) = wrong {
             let at = data
                 .reg
                 .format_state(start.get(&pos).copied().unwrap_or(data.air));
@@ -471,6 +499,7 @@ fn block_ticks_match_vanilla() {
             biome: String::new(),
             rain: false,
             primed: Vec::new(),
+            heard: Vec::new(),
             nether: false,
         };
         let block = data.reg.block_index_of(start[&pos]);
@@ -525,6 +554,7 @@ fn random_ticks_match_vanilla() {
             biome: String::new(),
             rain: false,
             primed: Vec::new(),
+            heard: Vec::new(),
             nether: false,
         };
         random_tick(&data, &mut view, pos, &mut LegacyRandom::new(seed));
@@ -575,6 +605,7 @@ fn bone_meal_matches_vanilla() {
             biome: String::new(),
             rain: false,
             primed: Vec::new(),
+            heard: Vec::new(),
             nether: false,
         };
         let fed = bone_meal(&data, &mut view, pos, &mut LegacyRandom::new(seed));
@@ -604,7 +635,7 @@ fn fire_matches_vanilla() {
     for line in lines.lines() {
         // `случай вид x y z грань игрок выгорание | клетки поверх окрестности | изменения | тики`
         let parts: Vec<&str> = line.split(" |").collect();
-        let [head, cells, changes, ticks] = parts[..] else {
+        let [head, cells, changes, ticks, sounds] = parts[..] else {
             panic!("строка эталона: {line}");
         };
         let (numbers, biome) = head.rsplit_once(' ').unwrap();
@@ -629,6 +660,7 @@ fn fire_matches_vanilla() {
             biome: biome.to_string(),
             rain: rain == 1,
             primed: Vec::new(),
+            heard: Vec::new(),
             nether: false,
         };
         let mut random = LegacyRandom::new(i64::from(case));
@@ -643,30 +675,21 @@ fn fire_matches_vanilla() {
             }
             _ => {
                 let face = DIRECTIONS[face as usize];
-                // ваниль тратит число на высоту звука, только если поджигает
-                let mut trial = Patch {
-                    updates: Default::default(),
-                    blocks: start.clone(),
-                    ticks: Vec::new(),
-                    biome: view.biome.clone(),
-                    primed: Vec::new(),
-                    ..view
-                };
-                if ignite(
-                    &data,
-                    &mut trial,
-                    pos,
-                    face,
-                    NORTH,
-                    &mut LegacyRandom::new(0),
-                ) {
-                    random.next_float();
-                }
-                ignite(&data, &mut view, pos, face, NORTH, &mut random);
+                // каждый восьмой случай поджигает огненным шаром
+                let striker = case % 8 != 7;
+                ignite(&data, &mut view, pos, face, NORTH, striker, &mut random);
             }
         }
         checked += 1;
-        if let Some(wrong) = difference(&data, &start, &view, changes, ticks) {
+        let wrong = difference(&data, &start, &view, changes, ticks).or_else(|| {
+            (view.heard.join(" ") != sounds.trim()).then(|| {
+                format!(
+                    "  звуки ванили: {sounds}\n  звуки сервера: {}",
+                    view.heard.join(" ")
+                )
+            })
+        });
+        if let Some(wrong) = wrong {
             let at = data.reg.format_state(state);
             failures.push(format!("случай {case}: вид {kind}, {at} {pos:?}\n{wrong}"));
         }
@@ -709,6 +732,7 @@ fn weather_matches_vanilla() {
             biome: biome.to_string(),
             rain: rain == 1,
             primed: Vec::new(),
+            heard: Vec::new(),
             nether: false,
         };
         let mut random = LegacyRandom::new(i64::from(case));
@@ -765,6 +789,7 @@ fn falling_blocks_match_vanilla() {
             biome: String::new(),
             rain: false,
             primed: Vec::new(),
+            heard: Vec::new(),
             nether: false,
         };
         let block = data.reg.block_index_of(start[&pos]);
@@ -866,6 +891,7 @@ fn check_cells(
             biome: String::new(),
             rain: false,
             primed: Vec::new(),
+            heard: Vec::new(),
             nether: false,
         };
         act(&data, &mut view, pos, &mut LegacyRandom::new(case));
@@ -890,7 +916,7 @@ fn buckets_match_vanilla() {
     let (mut checked, mut failures) = (0, Vec::new());
     for line in lines.lines() {
         let parts: Vec<&str> = line.split(" |").collect();
-        let [head, cells, changes, ticks] = parts[..] else {
+        let [head, cells, changes, ticks, sounds] = parts[..] else {
             panic!("строка эталона: {line}");
         };
         let head: Vec<&str> = head.split(' ').collect();
@@ -911,6 +937,10 @@ fn buckets_match_vanilla() {
             pitch: pitch.parse().unwrap(),
             sneaking: sneaking == "1",
             reach: 5.0,
+            stands: {
+                let at = |v: &str| v.parse::<f64>().unwrap().floor() as i32;
+                (at(x), at(y), at(z))
+            },
         };
         let mut start = neighbourhood(&data, &mut SplitMix(case), &palette);
         overlay(&mut start, cells);
@@ -925,6 +955,7 @@ fn buckets_match_vanilla() {
             biome: String::new(),
             rain: false,
             primed: Vec::new(),
+            heard: Vec::new(),
             nether: false,
         };
         let mut random = LegacyRandom::new(case as i64);
@@ -933,7 +964,13 @@ fn buckets_match_vanilla() {
             _ => "-",
         };
         checked += 1;
-        let wrong = difference(&data, &start, &view, changes, ticks);
+        let mut wrong = difference(&data, &start, &view, changes, ticks);
+        if wrong.is_none() && view.heard.join(" ") != sounds.trim() {
+            wrong = Some(format!(
+                "  звуки ванили: {sounds}\n  звуки сервера: {}",
+                view.heard.join(" ")
+            ));
+        }
         if got != given || wrong.is_some() {
             failures.push(format!(
                 "случай {case}: {item}, ваниль набрала {given}, сервер {got}\n{}",
@@ -964,6 +1001,7 @@ fn creaking_heart_wakes_at_night() {
             biome: String::new(),
             rain: false,
             primed: Vec::new(),
+            heard: Vec::new(),
             nether: false,
         };
         let block = data.reg.block_index_of(heart);
@@ -1255,6 +1293,7 @@ fn portals_match_vanilla() {
             biome: "minecraft:plains".to_string(),
             rain: false,
             primed: Vec::new(),
+            heard: Vec::new(),
             nether,
         };
         let mut random = LegacyRandom::new(i64::from(case));
@@ -1263,26 +1302,7 @@ fn portals_match_vanilla() {
                 let pos = (f[2], f[3], f[4]);
                 let face = DIRECTIONS[f[5] as usize];
                 let facing = DIRECTIONS[f[6] as usize];
-                // ваниль тратит число на высоту звука, только если поджигает
-                let mut trial = Patch {
-                    updates: Default::default(),
-                    blocks: start.clone(),
-                    ticks: Vec::new(),
-                    biome: view.biome.clone(),
-                    primed: Vec::new(),
-                    ..view
-                };
-                if ignite(
-                    &data,
-                    &mut trial,
-                    pos,
-                    face,
-                    facing,
-                    &mut LegacyRandom::new(0),
-                ) {
-                    random.next_float();
-                }
-                ignite(&data, &mut view, pos, face, facing, &mut random);
+                ignite(&data, &mut view, pos, face, facing, true, &mut random);
                 None
             }
             1 => {
@@ -1367,6 +1387,7 @@ fn end_portals_match_vanilla() {
             biome: "minecraft:plains".to_string(),
             rain: false,
             primed: Vec::new(),
+            heard: Vec::new(),
             nether: false,
         };
         let mut random = LegacyRandom::new(i64::from(case));
@@ -1450,6 +1471,7 @@ fn stand_up_places_match_vanilla() {
             biome: String::new(),
             rain: false,
             primed: Vec::new(),
+            heard: Vec::new(),
             nether: false,
         };
         let found = if on_anchor {
@@ -1506,6 +1528,7 @@ fn explosions_match_vanilla() {
             biome: String::new(),
             rain: false,
             primed: Vec::new(),
+            heard: Vec::new(),
             nether: false,
         };
         let mut random = LegacyRandom::new(case as i64);

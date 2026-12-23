@@ -866,6 +866,8 @@ struct Ids {
     fire: std::ops::RangeInclusive<i32>,
     flint: i32,
     ender_eye: i32,
+    /// Звуки: камень ставят, дверь открывают, ведро льют и набирают.
+    heard: [i32; 4],
 }
 
 fn ids_from_reports(data_dir: &str) -> Ids {
@@ -916,6 +918,18 @@ fn ids_from_reports(data_dir: &str) -> Ids {
         fire: fire[0]..=fire[fire.len() - 1],
         flint: item("minecraft:flint_and_steel"),
         ender_eye: item("minecraft:ender_eye"),
+        heard: [
+            "block.stone.place",
+            "block.wooden_door.open",
+            "item.bucket.empty",
+            "item.bucket.fill",
+        ]
+        .map(|name| {
+            let name = format!("minecraft:{name}");
+            registries["minecraft:sound_event"]["entries"][name]["protocol_id"]
+                .as_i64()
+                .unwrap() as i32
+        }),
     }
 }
 
@@ -1160,6 +1174,11 @@ fn client_joins_loads_chunks_moves_and_chats() {
     ];
     move_to(&mut first, spot);
     move_to(&mut second, spot);
+    // звук слышат только рядом, поэтому щелкать можно, когда сервер уже переставил второго
+    play_until(&mut first, &mut world, |w| {
+        let near = |p: &[f64; 3]| (p[0] - spot[0]).abs() + (p[2] - spot[2]).abs() < 0.1;
+        w.entities.values().any(near)
+    });
     let free = free_above(&seen[&home], 10, 8);
     let (bx, bz) = (corner.0 + 10, corner.1 + 8);
     let base = (bx, free + 2, bz);
@@ -1176,6 +1195,10 @@ fn client_joins_loads_chunks_moves_and_chats() {
     });
     assert_eq!(other.blocks[&base], ids_.stone);
     assert!(other.relit.contains(&home));
+    // чужую постановку слышно, свою клиент озвучивает сам
+    let [put_stone, opening, poured, filled] = ids_.heard;
+    let count = |w: &World, sound| w.sounds.iter().filter(|&&s| s == sound).count();
+    play_until(&mut second, &mut other, |w| count(w, put_stone) == 2);
 
     dig(&mut first, above, 3);
     play_until(&mut first, &mut world, |w| w.acks.contains(&3));
@@ -1198,6 +1221,7 @@ fn client_joins_loads_chunks_moves_and_chats() {
     play_until(&mut first, &mut world, |w| w.acks.contains(&5));
     assert!(ids_.door.contains(&world.blocks[&above]) && world.blocks[&above] != lower);
     assert!(ids_.door.contains(&world.blocks[&top]) && world.blocks[&top] != upper);
+    play_until(&mut second, &mut other, |w| count(w, opening) == 1);
     let opened = [
         (2001, above, world.blocks[&above]),
         (2001, top, world.blocks[&top]),
@@ -1264,6 +1288,11 @@ fn client_joins_loads_chunks_moves_and_chats() {
     hold(&mut first, ids_.bucket);
     use_at(&mut first, eye, side, 12);
     play_until(&mut first, &mut world, |w| w.acks.contains(&12) && !wet(w));
+    play_until(&mut second, &mut other, |w| {
+        count(w, poured) == 1 && count(w, filled) == 1
+    });
+    let own = [put_stone, opening, poured, filled];
+    assert_eq!(own.map(|sound| count(&world, sound)), [0; 4]);
 
     // костная мука: трава на земле вырастает в высокую, частицы видит и тот, кто удобрял
     hold(&mut first, ids_.dirt_item);

@@ -8,6 +8,7 @@ use column_worldgen::random::Random;
 
 use super::explosion;
 use super::portal;
+use super::redstone;
 use super::update::{replace, replace_quietly, schedule, survives};
 use super::{DOWN, Pos, UP, at, emptied, get, kind, offset, set, tagged};
 
@@ -299,17 +300,19 @@ fn can_light(data: &BlockData, state: StateId) -> bool {
 }
 
 /// Огниво и огненный шар по блоку `pos` с грани `face`; `facing`: куда смотрит игрок по
-/// горизонтали. Ложь, если поджечь нечего.
+/// горизонтали, `striker`: в руке огниво. Ложь, если поджечь нечего.
 pub fn ignite(
     data: &BlockData,
     view: &mut impl BlockView,
     pos: Pos,
     face: Pos,
     facing: Pos,
+    striker: bool,
     random: &mut impl Random,
 ) -> bool {
     let state = at(view, pos);
     if can_light(data, state) {
+        strike(view, pos, striker, random);
         replace(data, view, pos, set(data, state, "lit", "true"), random);
         return true;
     }
@@ -321,6 +324,18 @@ pub fn ignite(
     if !survives(data, view, fire, target) && !portal::fits(data, view, target, facing) {
         return false;
     }
+    strike(view, target, striker, random);
     replace(data, view, target, fire, random);
     true
+}
+
+/// Огниво щелкнувшему уже озвучил его клиент, огненный шар сервер озвучивает всем.
+fn strike(view: &mut impl BlockView, pos: Pos, striker: bool, random: &mut impl Random) {
+    let (name, pitch) = if striker {
+        ("item.flintandsteel.use", random.next_float() * 0.4 + 0.8)
+    } else {
+        let pitch = (random.next_float() - random.next_float()) * 0.2 + 1.0;
+        ("item.firecharge.use", pitch)
+    };
+    redstone::knock(view, pos, format!("minecraft:{name}"), 1.0, pitch, striker);
 }

@@ -185,6 +185,7 @@ final class BlockFlagsDump {
       blockItems(file.resolveSibling("block_items.txt"));
       lootTables(file.resolveSibling("loot_tables.txt"));
       mining(file.resolveSibling("mining.txt"));
+      sounds(file.resolveSibling("sounds.txt"));
       shapes(file.resolveSibling("collision.txt"), (state, pos) -> state.getCollisionShape(EmptyBlockGetter.INSTANCE, pos));
       shapes(file.resolveSibling("outline.txt"), (state, pos) -> state.getShape(EmptyBlockGetter.INSTANCE, pos));
       weathering(file.resolveSibling("weathering.txt"));
@@ -220,6 +221,21 @@ final class BlockFlagsDump {
          }
          out.append(blocks.getKey(block)).append(' ').append(hardness).append(' ').append(state.requiresCorrectToolForDrops() ? 1 : 0)
             .append(' ').append(block.getExplosionResistance()).append('\n');
+      }
+      Files.writeString(file, out.toString());
+   }
+
+   /** Звук постановки каждого блока: `имя_блока звук громкость высота`. */
+   private static void sounds(Path file) throws IOException {
+      StringBuilder out = new StringBuilder();
+      var blocks = net.minecraft.core.registries.BuiltInRegistries.BLOCK;
+      for (var block : blocks) {
+         var type = block.defaultBlockState().getSoundType();
+         // порошковый снег ставит только ведро, и звук у него свой
+         var place = block == net.minecraft.world.level.block.Blocks.POWDER_SNOW
+            ? net.minecraft.sounds.SoundEvents.BUCKET_EMPTY_POWDER_SNOW : type.getPlaceSound();
+         out.append(blocks.getKey(block)).append(' ').append(place.location()).append(' ')
+            .append(type.getVolume()).append(' ').append(type.getPitch()).append('\n');
       }
       Files.writeString(file, out.toString());
    }

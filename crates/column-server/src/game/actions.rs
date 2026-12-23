@@ -290,6 +290,11 @@ impl Game<'_> {
             pitch: player.rotation.1,
             sneaking: player.sneaking,
             reach: if player.creative() { 5.0 } else { 4.5 },
+            stands: (
+                player.position[0].floor() as i32,
+                player.position[1].floor() as i32,
+                player.position[2].floor() as i32,
+            ),
         };
         let center = chunk_of_block((
             player.position[0].floor() as i32,
@@ -313,7 +318,7 @@ impl Game<'_> {
             Some(Poured::Emptied) => self.empty_bucket(id, slot),
             None => {}
         }
-        self.publish(edited);
+        self.publish_by(edited, Some(id));
     }
 
     /// Набранное ведро (`createFilledResult`): одиночное пустое им и становится, из стопки уходит одно.
@@ -449,7 +454,7 @@ impl Game<'_> {
                 return (false, spent(view, Spent::One));
             }
             if igniter {
-                placement::ignite(data, view, use_.pos, face, facing, random);
+                placement::ignite(data, view, use_.pos, face, facing, striker, random);
                 let how = if striker { Spent::Wear } else { Spent::One };
                 return (false, spent(view, how));
             }
@@ -479,7 +484,7 @@ impl Game<'_> {
             (matches!(fed.0, Some(Effect::Grow)), Some(Spent::One))
         });
         if let Some(((sapling, spent), edited)) = result {
-            self.publish(edited);
+            self.publish_by(edited, Some(id));
             if let Some(portal) = opened {
                 self.heard.push((PORTAL_OPENED, portal));
             }
@@ -534,14 +539,7 @@ impl Game<'_> {
         let center = [pos.0, pos.1, pos.2].map(|v| f64::from(v) + 0.5);
         let seed = self.random.next_long();
         let packet = play::sound(sound, BLOCKS_SOURCE, center, 1.0, 1.0, seed);
-        for (&other, player) in &self.players {
-            let away: f64 = (0..3)
-                .map(|i| (player.position[i] - center[i]).powi(2))
-                .sum();
-            if Some(other) != except && away < BLOCK_SOUND * BLOCK_SOUND {
-                player.out.packet(packet.clone());
-            }
-        }
+        self.send_near_except(center, BLOCK_SOUND, except, &packet);
     }
 
     fn after_tool(&mut self, id: u64, pos: Pos, face: Pos, old: StateId, done: Tooled) {
@@ -820,6 +818,11 @@ impl Game<'_> {
 
     /// Рассылает изменения тем, кто видит чанки, и обновляет кадры чанков.
     pub(super) fn publish(&mut self, edited: Edited) {
+        self.publish_by(edited, None);
+    }
+
+    /// То же для правки от щелчка: `actor` не получает звуки, что уже сыграл его клиент.
+    fn publish_by(&mut self, edited: Edited, actor: Option<u64>) {
         for &(pos, state) in &edited.blocks {
             self.note_block(pos, state);
         }
@@ -835,7 +838,7 @@ impl Game<'_> {
             self.send_to_viewers(chunk_of_block(pos), &packet, None);
         }
         for sound in edited.sounds {
-            self.world_sound(&sound);
+            self.world_sound(&sound, actor);
         }
         for primed in edited.tnt {
             self.spawn_tnt(primed);
@@ -863,7 +866,7 @@ impl Game<'_> {
 
     /// Звук мира слышно на шестнадцать блоков, а громкий на столько же за каждую единицу
     /// громкости.
-    fn world_sound(&mut self, sound: &Sound) {
+    fn world_sound(&mut self, sound: &Sound, actor: Option<u64>) {
         let Ok(id) = self.shared.registries.id("sound_event", &sound.name) else {
             return;
         };
@@ -872,7 +875,8 @@ impl Game<'_> {
         let seed = self.random.next_long();
         let source = i32::from(sound.source);
         let packet = play::sound(id, source, at, sound.volume, sound.pitch, seed);
-        self.send_near(at, f64::from(sound.volume.max(1.0)) * BLOCK_SOUND, &packet);
+        let range = f64::from(sound.volume.max(1.0)) * BLOCK_SOUND;
+        self.send_near_except(at, range, actor.filter(|_| sound.own), &packet);
     }
 
     /// Событие на весь сервер (`ServerLevel.globalLevelEvent`): в своем измерении звук приходит

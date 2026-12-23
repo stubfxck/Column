@@ -100,6 +100,7 @@ final class RedstoneOracle {
          level.now = 0;
          level.events = new java.util.LinkedHashSet<>();
          level.movers = new ArrayList<>();
+         level.heard = new ArrayList<>();
          StringBuilder story = new StringBuilder("c ").append(n).append('\n');
          Map<BlockPos, BlockState> seen = new HashMap<>(level.blocks);
          try {
@@ -118,6 +119,7 @@ final class RedstoneOracle {
       errors.forEach((what, count) -> System.out.println("не выполнено " + count + ": " + what));
       level.entities = null;
       level.events = null;
+      level.heard = null;
       Files.createDirectories(file.getParent());
       Files.writeString(file, out.toString());
    }
@@ -287,6 +289,9 @@ final class RedstoneOracle {
                out.append(' ').append(BuiltInRegistries.BLOCK.getKey(t.type())).append(' ')
                      .append(t.triggerTick() - level.now).append(' ').append(t.priority().getValue());
             });
+      out.append(" |");
+      for (String sound : level.heard) out.append(' ').append(sound);
+      level.heard.clear();
       out.append('\n');
    }
 }

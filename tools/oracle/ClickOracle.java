@@ -226,6 +226,16 @@ final class ClickOracle {
       boolean handling;
       /** Все появившиеся сущности там, где они считаются. */
       List<Entity> added;
+      /** Прозвучавшее: в схемах и щелчках. */
+      List<String> heard;
+
+      private void hear(Entity except, double x, double y, double z, SoundEvent sound, SoundSource source,
+            float volume, float pitch) {
+         if (heard == null) return;
+         heard.add(sound.location() + " " + net.minecraft.util.Mth.floor(x) + " " + net.minecraft.util.Mth.floor(y)
+               + " " + net.minecraft.util.Mth.floor(z) + " " + source.ordinal() + " " + Float.floatToIntBits(volume)
+               + " " + Float.floatToIntBits(pitch) + " " + (except == null ? 0 : 1));
+      }
       /** Последняя появившаяся сущность: падающий блок тикают вручную. */
       Entity spawned;
       /** Режим случайных тиков: свет по номеру случая, атрибуты по времени суток, сундуки. */
@@ -379,6 +389,12 @@ final class ClickOracle {
                return made;
             });
          }
+         // Колокол звонит только со своей блок-сущностью.
+         if (state.getBlock() instanceof net.minecraft.world.level.block.BellBlock) {
+            var bell = new net.minecraft.world.level.block.entity.BellBlockEntity(pos, state);
+            bell.setLevel(this);
+            return bell;
+         }
          // Пчелы селятся в улей сразу при росте дерева; без мира он никому об этом не сообщает.
          if (growing && state.getBlock() instanceof net.minecraft.world.level.block.BeehiveBlock) {
             return new net.minecraft.world.level.block.entity.BeehiveBlockEntity(pos, state);
@@ -514,16 +530,19 @@ final class ClickOracle {
       @Override
       public void playSound(Entity except, double x, double y, double z, SoundEvent sound, SoundSource source,
             float volume, float pitch) {
+         hear(except, x, y, z, sound, source, volume, pitch);
       }
 
       @Override
       public void playSound(Entity except, double x, double y, double z, net.minecraft.core.Holder<SoundEvent> sound,
             SoundSource source, float volume, float pitch) {
+         hear(except, x, y, z, sound.value(), source, volume, pitch);
       }
 
       @Override
       public void playSeededSound(Entity except, double x, double y, double z,
             net.minecraft.core.Holder<SoundEvent> sound, SoundSource source, float volume, float pitch, long seed) {
+         hear(except, x, y, z, sound.value(), source, volume, pitch);
       }
 
       @Override
@@ -561,6 +580,7 @@ final class ClickOracle {
 
       @Override
       public void playSound(Entity except, BlockPos pos, SoundEvent sound, SoundSource source, float volume, float pitch) {
+         hear(except, pos.getX(), pos.getY(), pos.getZ(), sound, source, volume, pitch);
       }
 
       @Override
@@ -720,10 +740,6 @@ final class ClickOracle {
       public double blockInteractionRange() {
          return 5.0;
       }
-
-      @Override
-      public void playSound(SoundEvent sound, float volume, float pitch) {
-      }
    }
 
    static sun.misc.Unsafe unsafe() {
@@ -869,6 +885,7 @@ final class ClickOracle {
          setField(player, "level", level);
          Vec3 location = new Vec3(clicked.getX() + (double) hx, clicked.getY() + (double) hy, clicked.getZ() + (double) hz);
          var hit = new BlockHitResult(location, face, clicked, false);
+         level.heard = new ArrayList<>();
          // Каждый четвертый случай ломает блок вместо щелчка.
          boolean dig = n % 4 == 3;
          String key = dig ? "dig" : BuiltInRegistries.ITEM.getKey(item).toString();
@@ -893,6 +910,12 @@ final class ClickOracle {
             .append(hx).append(' ').append(hy).append(' ').append(hz).append(' ')
             .append(yaw).append(' ').append(pitch).append(' ').append(sneaking ? 1 : 0);
          result(out, level, blocks);
+         // звуки идут четвертой частью строки
+         out.setLength(out.length() - 1);
+         out.append(" |");
+         for (String sound : level.heard) out.append(' ').append(sound);
+         out.append('\n');
+         level.heard = null;
       }
       errors.forEach((what, count) -> System.out.println("не выполнено " + count + ": " + what));
       Files.createDirectories(file.getParent());
@@ -1487,6 +1510,7 @@ final class ClickOracle {
          level.queues = setTicks(level, "blockTicks");
          level.fluidQueues = setTicks(level, "fluidTicks");
          level.mockRandom = RandomSource.create(n);
+         level.heard = new ArrayList<>();
          Map<BlockPos, BlockState> before = new HashMap<>(level.blocks);
 
          Item item = buckets[random.below(3)];
@@ -1532,10 +1556,19 @@ final class ClickOracle {
          out.append(" |");
          changes(out, level.blocks, before);
          ticks(out, level);
+         heard(out, level);
       }
       errors.forEach((what, count) -> System.out.println("не выполнено " + count + ": " + what));
       Files.createDirectories(file.getParent());
       Files.writeString(file, out.toString());
+   }
+
+   /** Звуки случая идут еще одной частью строки. */
+   static void heard(StringBuilder out, MockLevel level) {
+      out.setLength(out.length() - 1);
+      out.append(" |");
+      for (String sound : level.heard) out.append(' ').append(sound);
+      out.append('\n');
    }
 
    /** Что помечает генерация сверх жидкостей: соединяющиеся блоки построек, грибы и наросты. */
@@ -1813,6 +1846,7 @@ final class ClickOracle {
          }
          Map<BlockPos, BlockState> before = new HashMap<>(level.blocks);
          level.mockRandom = RandomSource.create(n);
+         level.heard = new ArrayList<>();
          level.fireSpreads = spreads;
          level.attributes = net.minecraft.world.attribute.EnvironmentAttributeSystem.builder()
             .addConstantLayer(net.minecraft.world.attribute.EnvironmentAttributes.INCREASED_FIRE_BURNOUT, base -> burnout)
@@ -1826,11 +1860,12 @@ final class ClickOracle {
                state.randomTick(level, at, level.mockRandom);
                state.getFluidState().randomTick(level, at, level.mockRandom);
             } else {
-               player.stack = new ItemStack(Items.FLINT_AND_STEEL);
+               Item lighter = n % 8 == 7 ? Items.FIRE_CHARGE : Items.FLINT_AND_STEEL;
+               player.stack = new ItemStack(lighter);
                setRotation(player, "yRot", yaw);
                setField(player, "level", level);
                var hit = new BlockHitResult(Vec3.atCenterOf(at), Direction.from3DDataValue(face), at, false);
-               Items.FLINT_AND_STEEL.useOn(new net.minecraft.world.item.context.UseOnContext(
+               lighter.useOn(new net.minecraft.world.item.context.UseOnContext(
                   level, player, InteractionHand.MAIN_HAND, player.stack, hit) {
                });
             }
@@ -1844,6 +1879,7 @@ final class ClickOracle {
             .append(raining ? 1 : 0).append(' ').append(biome).append(" |");
          changes(out, before, start);
          result(out, level, before);
+         heard(out, level);
       }
       errors.forEach((what, count) -> System.out.println("не выполнено " + count + ": " + what));
       Files.createDirectories(file.getParent());

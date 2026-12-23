@@ -32,7 +32,7 @@ mod wire;
 
 use column_worldgen::blocks::StateId;
 use column_worldgen::data::DataDir;
-use column_worldgen::features::level::{BlockData, BlockEvent, BlockView, flag};
+use column_worldgen::features::level::{BlockData, BlockEvent, BlockView, Sound, flag};
 use column_worldgen::features::simple::{mossy_has_faces, mossy_topper};
 use column_worldgen::features::survival::{self, DIRECTIONS, face_index, face_name};
 use column_worldgen::fluid::Fluid;
@@ -80,6 +80,8 @@ pub(crate) fn run_event(
     match kind(data, state) {
         "piston_base" => piston::trigger(data, view, event.pos, event.action, event.value, random),
         "note" => redstone::sound_note(data, view, event.pos, random),
+        // колокол качается только у клиента
+        "bell" => event.action == 1,
         _ => false,
     }
 }
@@ -524,6 +526,17 @@ fn place(
     }
     set_placed_by(data, view, state, pos, random);
     redstone::placed_by(data, view, pos);
+    // `BlockItem.place`: звучит то, что в клетке в итоге стоит; поставивший слышит это у себя
+    if let Some(sound) = data.place_sound(at(view, pos)) {
+        view.sound(Sound {
+            pos,
+            source: redstone::BLOCKS,
+            name: sound.name.clone(),
+            volume: (sound.volume + 1.0) / 2.0,
+            pitch: sound.pitch * 0.8,
+            own: true,
+        });
+    }
 }
 
 /// `Block.setPlacedBy`: вторая половина двери, растения или кровати и верх мшистого ковра.
@@ -537,6 +550,12 @@ fn set_placed_by(
     let placed = at(view, pos);
     if !same_block(data, placed, state) {
         return;
+    }
+    if kind(data, placed) == "dried_ghast" {
+        let wet = get(data, placed, "waterlogged") == Some("true");
+        let way = if wet { "place_in_water" } else { "place" };
+        let name = format!("minecraft:block.dried_ghast.{way}");
+        redstone::knock(view, pos, name, 1.0, 1.0, false);
     }
     let above = offset(pos, UP);
     let upper = set(
@@ -746,6 +765,10 @@ fn interact(
         }
         "fence_gate" => "open",
         "lever" => "powered",
+        "bell" => {
+            redstone::ring(view, pos, ctx.face);
+            return;
+        }
         _ => {
             redstone::click(data, view, pos, random);
             return;
@@ -764,9 +787,6 @@ fn interact(
     } else {
         CLIENTS | IMMEDIATE
     };
-    if !lever {
-        redstone::sound_pitch(random);
-    }
     if set_flags(data, view, pos, new, flags, random) {
         if lever {
             // `LeverBlock.pull` после записи будит соседей еще раз и соседей опоры
@@ -775,6 +795,14 @@ fn interact(
         if kind(data, new).ends_with("trapdoor") && get(data, new, "waterlogged") == Some("true") {
             fluid::schedule_water(view, pos);
         }
+    }
+    if lever {
+        let pitch = if now { 0.6 } else { 0.5 };
+        let name = "minecraft:block.lever.click".to_string();
+        // рычаг сервер щелкает всем: клиент рисует только частицы
+        redstone::knock(view, pos, name, 0.3, pitch, false);
+    } else {
+        redstone::swing(data, view, pos, new, now, true, random);
     }
 }
 
@@ -814,7 +842,10 @@ pub fn use_on(
         sneaking: click.sneaking,
     };
     if !(click.sneaking && click.holding) {
-        if takes_click(data, state) {
+        // мимо колокола щелчок достается предмету в руке
+        let missed = kind(data, state) == "bell"
+            && !redstone::hits_bell(data, state, click.face, click.cursor[1]);
+        if takes_click(data, state) && !missed {
             interact(data, view, click.pos, &context, random);
             return true;
         }

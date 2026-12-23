@@ -131,7 +131,6 @@ fn parse_fire(text: &str, reg: &BlockRegistry) -> Result<FireTables> {
     Ok((blocks, burnout))
 }
 
-/// Строки `derived/weathering.txt`: `блок возраст множитель следующий`.
 /// Четвертый столбец `mining.txt`: стойкость блока к взрыву.
 fn parse_resistance(text: &str, reg: &BlockRegistry) -> Result<HashMap<u32, f32>> {
     let mut out = HashMap::new();
@@ -147,6 +146,35 @@ fn parse_resistance(text: &str, reg: &BlockRegistry) -> Result<HashMap<u32, f32>
     Ok(out)
 }
 
+/// Звук постановки блока (`SoundType.getPlaceSound`).
+pub struct PlaceSound {
+    pub name: String,
+    pub volume: f32,
+    pub pitch: f32,
+}
+
+/// Строки `derived/sounds.txt`: `блок звук громкость высота`.
+fn parse_sounds(text: &str, reg: &BlockRegistry) -> Result<HashMap<u32, PlaceSound>> {
+    let mut out = HashMap::new();
+    for line in text.lines() {
+        let bad = || format!("sounds: {line}");
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let [block, name, volume, pitch] = fields[..] else {
+            return Err(bad());
+        };
+        let sound = PlaceSound {
+            name: name.to_string(),
+            volume: volume.parse().map_err(|_| bad())?,
+            pitch: pitch.parse().map_err(|_| bad())?,
+        };
+        if let Some(block) = reg.block_index(block) {
+            out.insert(block, sound);
+        }
+    }
+    Ok(out)
+}
+
+/// Строки `derived/weathering.txt`: `блок возраст множитель следующий`.
 fn parse_weathering(text: &str, reg: &BlockRegistry) -> Result<HashMap<u32, Weathering>> {
     let mut out = HashMap::new();
     for line in text.lines() {
@@ -191,6 +219,8 @@ pub struct BlockData {
     fire: HashMap<u32, (i32, i32)>,
     /// Стойкость к взрыву по номеру блока.
     resistance: HashMap<u32, f32>,
+    /// Звуки постановки по номеру блока.
+    place_sounds: HashMap<u32, PlaceSound>,
     /// Биомы, где огонь выгорает быстрее.
     burnout: Vec<String>,
     /// Климат биомов: что и где идет с неба.
@@ -258,6 +288,7 @@ impl BlockData {
         let day = DayCycle::parse(&data.derived("day_cycle")?)?;
         let (fire, burnout) = parse_fire(&data.derived("fire")?, &reg)?;
         let resistance = parse_resistance(&data.derived("mining")?, &reg)?;
+        let place_sounds = parse_sounds(&data.derived("sounds")?, &reg)?;
         // `postProcess` в `Blocks`: у грибов это сам блок, у песка душ и магмы блок над ним
         let marked = |name: &str, up: i32| -> Result<(u32, i32)> {
             Ok((
@@ -277,6 +308,7 @@ impl BlockData {
             fire,
             burnout,
             resistance,
+            place_sounds,
             climates: BiomeClimates::load(data)?,
             day,
             post_process,
@@ -355,6 +387,10 @@ impl BlockData {
 
     pub fn light(&self) -> &crate::light::LightTables {
         &self.light
+    }
+
+    pub fn place_sound(&self, state: StateId) -> Option<&PlaceSound> {
+        self.place_sounds.get(&self.reg.block_index_of(state))
     }
 
     #[inline]
@@ -809,6 +845,8 @@ pub struct Sound {
     pub name: String,
     pub volume: f32,
     pub pitch: f32,
+    /// Щелкнувший игрок уже услышал это у себя (`playSound` с исключенным игроком).
+    pub own: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

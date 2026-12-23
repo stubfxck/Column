@@ -213,6 +213,8 @@ fn run(
         "composter" => {
             if get(data, state, "level") == Some("7") {
                 replace(data, view, pos, set(data, state, "level", "8"), random);
+                let name = "minecraft:block.composter.ready".to_string();
+                redstone::knock(view, pos, name, 1.0, 1.0, false);
             }
         }
         _ if redstone::tick(data, view, pos, state, random) => {}

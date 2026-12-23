@@ -4,6 +4,7 @@
 use column_worldgen::blocks::StateId;
 use column_worldgen::features::level::{BlockData, BlockView, Moving, Sound, flag};
 
+use super::redstone::BLOCKS;
 use super::signal::{self, Wires};
 use super::update::{
     CLIENTS, KNOWN_SHAPE, MOVING, NEIGHBORS, UPDATE_ORDER, after_removal, crumble, indirect_shapes,
@@ -18,8 +19,6 @@ use super::{
 const INVISIBLE: u16 = 4;
 /// `UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS`.
 const SKIP_ENTITY: u16 = 256;
-/// `SoundSource.BLOCKS`.
-const BLOCKS: u8 = 4;
 
 /// Звук поршня: высота тона берется из случайных чисел мира.
 fn voice(view: &mut impl BlockView, pos: Pos, action: &str, spread: f32, random: &mut impl Random) {
@@ -30,6 +29,7 @@ fn voice(view: &mut impl BlockView, pos: Pos, action: &str, spread: f32, random:
         name: format!("minecraft:block.piston.{action}"),
         volume: 0.5,
         pitch,
+        own: false,
     });
 }
 

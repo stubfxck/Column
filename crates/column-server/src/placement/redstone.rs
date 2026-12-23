@@ -12,8 +12,8 @@ use super::update::{
     notify_comparators, replace, replace_quietly, schedule, set_flags, survives,
 };
 use super::{
-    DOWN, EAST, NORTH, Pos, SOUTH, UP, WEST, at, bool_text, facing, fluid, get, kind, offset,
-    opposite, same_block, set, wire,
+    DIRECTIONS, DOWN, EAST, NORTH, Pos, SOUTH, UP, WEST, at, bool_text, facing, fluid, get, kind,
+    offset, opposite, same_block, set, wire,
 };
 
 /// `TickPriority`.
@@ -41,10 +41,95 @@ fn powered_by(data: &BlockData, view: &impl BlockView, pos: Pos) -> bool {
 
 /// `SoundSource.RECORDS`.
 const RECORDS: u8 = 2;
+/// `SoundSource.BLOCKS`.
+pub(super) const BLOCKS: u8 = 4;
 
-/// Звук дверей берет из случайных чисел мира высоту тона.
-pub(super) fn sound_pitch(random: &mut impl Random) {
-    random.next_float();
+/// Материал в имени звука двери, люка, калитки и кнопки (`BlockSetType`, `WoodType`); пусто у
+/// обычного дерева.
+fn material(block: &str) -> &'static str {
+    let name = block.trim_start_matches("minecraft:");
+    let starts = |prefix: &str| name.starts_with(prefix);
+    if name.contains("copper") {
+        "copper"
+    } else if starts("iron_") {
+        "iron"
+    } else if starts("cherry_") {
+        "cherry_wood"
+    } else if starts("bamboo_") {
+        "bamboo_wood"
+    } else if starts("crimson_") || starts("warped_") {
+        "nether_wood"
+    } else if starts("stone_") || starts("polished_") {
+        "stone"
+    } else {
+        ""
+    }
+}
+
+pub(super) fn knock(
+    view: &mut impl BlockView,
+    pos: Pos,
+    name: String,
+    volume: f32,
+    pitch: f32,
+    own: bool,
+) {
+    view.sound(Sound {
+        pos,
+        source: BLOCKS,
+        name,
+        volume,
+        pitch,
+        own,
+    });
+}
+
+/// `BellBlock.attemptToRing`: звон, а качается колокол у клиента по событию блока.
+pub(super) fn ring(view: &mut impl BlockView, pos: Pos, side: Pos) {
+    let index = DIRECTIONS.iter().position(|&d| d == side).unwrap_or(0) as u8;
+    view.block_event(pos, 1, index);
+    let name = "minecraft:block.bell.use".to_string();
+    knock(view, pos, name, 2.0, 1.0, false);
+}
+
+/// `BellBlock.isProperHit`: звонят только сбоку по самому колоколу, с подходящей стороны.
+pub(super) fn hits_bell(data: &BlockData, state: StateId, face: Pos, height: f32) -> bool {
+    if face.1 != 0 || height > 0.8124 {
+        return false;
+    }
+    let along = (facing(data, state).0 != 0) == (face.0 != 0);
+    match get(data, state, "attachment") {
+        Some("floor") => along,
+        Some("single_wall" | "double_wall") => !along,
+        _ => true,
+    }
+}
+
+/// Дверь, люк или калитка открылись или закрылись: высота тона берется из случайных чисел мира.
+/// `own` значит, что это сделал щелчок игрока.
+pub(super) fn swing(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    state: StateId,
+    open: bool,
+    own: bool,
+    random: &mut impl Random,
+) {
+    let pitch = random.next_float() * 0.1 + 0.9;
+    let part = match kind(data, state) {
+        "fence_gate" => "fence_gate",
+        "door" | "weathering_copper_door" => "door",
+        _ => "trapdoor",
+    };
+    let made = match material(data.reg.name(state)) {
+        "" if part == "fence_gate" => String::new(),
+        "" => "wooden_".to_string(),
+        other => format!("{other}_"),
+    };
+    let action = if open { "open" } else { "close" };
+    let name = format!("minecraft:block.{made}{part}.{action}");
+    knock(view, pos, name, 1.0, pitch, own);
 }
 
 fn priority_tick(
@@ -644,7 +729,7 @@ pub(super) fn neighbor_changed(
             let signal = powered_by(data, view, pos);
             if signal != is(data, state, "powered") {
                 if is(data, state, "open") != signal {
-                    sound_pitch(random);
+                    swing(data, view, pos, state, signal, false, random);
                 }
                 let moved = with(data, state, "open", signal);
                 let new = with(data, moved, "powered", signal);
@@ -664,7 +749,7 @@ pub(super) fn neighbor_changed(
             // вести от такой же двери пропускаются
             if !same_block(data, source, state) && signal != is(data, state, "powered") {
                 if is(data, state, "open") != signal {
-                    sound_pitch(random);
+                    swing(data, view, pos, state, signal, false, random);
                 }
                 let moved = with(data, state, "open", signal);
                 let new = with(data, moved, "powered", signal);
@@ -678,7 +763,7 @@ pub(super) fn neighbor_changed(
                 let new = with(data, moved, "powered", signal);
                 replace_quietly(data, view, pos, new, random);
                 if is(data, state, "open") != signal {
-                    sound_pitch(random);
+                    swing(data, view, pos, state, signal, false, random);
                 }
             }
         }
@@ -714,6 +799,9 @@ pub(super) fn neighbor_changed(
         "bell" => {
             let signal = powered_by(data, view, pos);
             if signal != is(data, state, "powered") {
+                if signal {
+                    ring(view, pos, facing(data, state));
+                }
                 replace(
                     data,
                     view,
@@ -731,6 +819,9 @@ pub(super) fn neighbor_changed(
                     new = linked(data, new, false, false);
                 }
                 replace(data, view, pos, new, random);
+                let way = if signal { "activate" } else { "deactivate" };
+                let name = format!("minecraft:block.shelf.{way}");
+                knock(view, pos, name, 1.0, 1.0, false);
             }
         }
         "hopper" => check_hopper(data, view, pos, state, random),
@@ -791,7 +882,11 @@ fn flip_bulb(
     if signal != is(data, state, "powered") {
         let mut new = state;
         if !is(data, state, "powered") {
-            new = with(data, new, "lit", !is(data, state, "lit"));
+            let lit = !is(data, state, "lit");
+            new = with(data, new, "lit", lit);
+            let turn = if lit { "on" } else { "off" };
+            let name = format!("minecraft:block.copper_bulb.turn_{turn}");
+            knock(view, pos, name, 1.0, 1.0, false);
         }
         replace(data, view, pos, with(data, new, "powered", signal), random);
     }
@@ -848,6 +943,7 @@ pub(super) fn sound_note(
         name: format!("minecraft:block.note_block.{name}"),
         volume: 3.0,
         pitch,
+        own: false,
     });
     true
 }
@@ -888,6 +984,12 @@ pub(super) fn tick(
                 let off = with(data, state, "powered", false);
                 replace(data, view, pos, off, random);
                 notify_attached(data, view, pos, off, random);
+                let made = match material(data.reg.name(state)) {
+                    "" => "wooden",
+                    other => other,
+                };
+                let name = format!("minecraft:block.{made}_button.click_off");
+                knock(view, pos, name, 1.0, 1.0, false);
             }
         }
         _ => return false,
@@ -907,7 +1009,7 @@ fn tip(
 ) {
     let next = set(data, state, "tilt", tilt);
     replace_quietly(data, view, pos, next, random);
-    sound_pitch(random);
+    tilt_sound(view, pos, "down", random);
     schedule(data, view, next, pos, delay);
 }
 
@@ -922,8 +1024,14 @@ fn reset_tilt(
     let level = set(data, state, "tilt", "none");
     replace_quietly(data, view, pos, level, random);
     if level != state {
-        sound_pitch(random);
+        tilt_sound(view, pos, "up", random);
     }
+}
+
+fn tilt_sound(view: &mut impl BlockView, pos: Pos, way: &str, random: &mut impl Random) {
+    let pitch = random.next_float() * (1.2f32 - 0.8) + 0.8;
+    let name = format!("minecraft:block.big_dripleaf.tilt_{way}");
+    knock(view, pos, name, 1.0, pitch, false);
 }
 
 /// `PoweredRailBlock.updateState`: питание от соседей или по рельсам не дальше восьми.
@@ -1081,6 +1189,9 @@ pub(super) fn click(
                 "compare"
             };
             let new = set(data, state, "mode", mode);
+            let pitch = if mode == "subtract" { 0.55 } else { 0.5 };
+            let name = "minecraft:block.comparator.click".to_string();
+            knock(view, pos, name, 0.3, pitch, true);
             replace_quietly(data, view, pos, new, random);
             if kind(data, at(view, pos)) == "comparator" {
                 refresh_comparator(data, view, pos, new, random);
@@ -1107,6 +1218,12 @@ pub(super) fn click(
                 30
             };
             schedule(data, view, on, pos, time);
+            let made = match material(data.reg.name(on)) {
+                "" => "wooden",
+                other => other,
+            };
+            let name = format!("minecraft:block.{made}_button.click_on");
+            knock(view, pos, name, 1.0, 1.0, true);
         }
         _ => return false,
     }

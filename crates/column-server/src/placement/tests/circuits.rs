@@ -1,12 +1,12 @@
 //! Схемы редстоуна против ванили (`RedstoneOracle`): те же действия, после каждого те же
-//! изменения блоков и те же ждущие тики.
+//! изменения блоков, те же ждущие тики и те же звуки.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use column_worldgen::blocks::StateId;
 use column_worldgen::features::level::{
-    BlockData, BlockEvent, BlockView, Moving, Toggles, Updates,
+    BlockData, BlockEvent, BlockView, Moving, Sound, Toggles, Updates,
 };
 use column_worldgen::nbt::Tag;
 use column_worldgen::random::LegacyRandom;
@@ -38,6 +38,8 @@ struct Sim<'a> {
     moved: u64,
     /// Идут ли тики мира.
     handling: bool,
+    /// Прозвучавшее с прошлого действия.
+    heard: Vec<String>,
 }
 
 impl<'a> Sim<'a> {
@@ -67,6 +69,7 @@ impl<'a> Sim<'a> {
             moving: Vec::new(),
             moved: 0,
             handling: false,
+            heard: Vec::new(),
         }
     }
 
@@ -169,6 +172,10 @@ impl BlockView for Sim<'_> {
 
     fn will_tick(&self, x: i32, y: i32, z: i32, block: u32) -> bool {
         self.pending.contains(&((x, y, z), block))
+    }
+
+    fn sound(&mut self, sound: Sound) {
+        self.heard.push(super::described(&sound));
     }
 
     fn block_event(&mut self, pos: Pos, action: u8, value: u8) {
@@ -357,6 +364,8 @@ fn circuits_match_vanilla() {
             seen.extend(got.iter().map(|(&p, &s)| (p, s)));
             let expected = cells(parts.next().unwrap());
             let ticks = waiting(parts.next().unwrap());
+            let sounds = parts.next().unwrap().trim();
+            let heard = std::mem::take(&mut sim.heard).join(" ");
             let named =
                 |cell: (Pos, StateId)| format!("{:?} {}", cell.0, data.reg.format_state(cell.1));
             story.push(match kind {
@@ -365,7 +374,7 @@ fn circuits_match_vanilla() {
                 "i" => format!("i {at:?} {} {} {item}", rest[3], rest[4]),
                 _ => "t".to_string(),
             });
-            if got != expected || sim.waiting() != ticks {
+            if got != expected || sim.waiting() != ticks || heard != sounds {
                 broken = true;
                 failed += 1;
                 if failures.len() < shown {
@@ -381,7 +390,7 @@ fn circuits_match_vanilla() {
                         .map(|(&p, &s)| (p, s))
                         .collect();
                     failures.push(format!(
-                        "случай {case}, действие {}: {}\n  ваниль: {}\n  сервер: {}\n  тики ванили: {ticks:?}\n  тики сервера: {:?}\n  стоит: {}\n  было: {}",
+                        "случай {case}, действие {}: {}\n  ваниль: {}\n  сервер: {}\n  тики ванили: {ticks:?}\n  тики сервера: {:?}\n  звуки ванили: {sounds}\n  звуки сервера: {heard}\n  стоит: {}\n  было: {}",
                         story.len(),
                         story.last().unwrap(),
                         list(&expected),

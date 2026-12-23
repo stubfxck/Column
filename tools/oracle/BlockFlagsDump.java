@@ -182,6 +182,20 @@ final class BlockFlagsDump {
       weathering(file.resolveSibling("weathering.txt"));
       dayCycle(file.resolveSibling("day_cycle.txt"));
       fire(file.resolveSibling("fire.txt"));
+      fuel(file.resolveSibling("fuel.txt"));
+   }
+
+   /** Топливо печей: `имя тиков`. Нужны теги датапака, поэтому реестры берутся настоящие. */
+   static void fuel(Path file) throws IOException {
+      var values = net.minecraft.world.level.block.entity.FuelValues.vanillaBurnTimes(
+            StructureOracle.registries(), net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS);
+      StringBuilder out = new StringBuilder();
+      var items = net.minecraft.core.registries.BuiltInRegistries.ITEM;
+      for (var item : items) {
+         int ticks = values.burnDuration(new net.minecraft.world.item.ItemStack(item));
+         if (ticks > 0) out.append(items.getKey(item)).append(' ').append(ticks).append('\n');
+      }
+      Files.writeString(file, out.toString());
    }
 
    /** Как ломается блок: `имя твердость нужен_инструмент`; твердость -1 у неразрушимых. */

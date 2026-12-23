@@ -477,6 +477,8 @@ impl Game<'_> {
             .out
             .packet(play::player_combat_kill(entity, &message));
         let carried = player.carried.take();
+        // итог крафта не вещь: он появляется из сетки
+        player.inventory[0] = None;
         let spilled: Vec<Stack> = player
             .inventory
             .iter_mut()

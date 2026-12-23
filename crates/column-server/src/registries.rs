@@ -68,6 +68,8 @@ pub struct Registries {
     ids: BTreeMap<&'static str, HashMap<String, i32>>,
     /// Пакеты `registry_data` в порядке отправки и пакет тегов.
     pub packets: Vec<Vec<u8>>,
+    /// Имя реестра -> тег -> номера записей.
+    tags: BTreeMap<&'static str, HashMap<String, Vec<i32>>>,
 }
 
 impl Registries {
@@ -89,15 +91,22 @@ impl Registries {
         }
 
         let mut tags = Vec::new();
+        let mut kept = BTreeMap::new();
         for (&registry, numbered) in &ids {
             let dir = root.join("tags").join(registry);
             if !dir.is_dir() {
                 continue;
             }
-            tags.push((full_id(registry), resolve_tags(&dir, numbered)?));
+            let resolved = resolve_tags(&dir, numbered)?;
+            kept.insert(registry, resolved.iter().cloned().collect());
+            tags.push((full_id(registry), resolved));
         }
         packets.push(configuration::update_tags(&tags));
-        Ok(Self { ids, packets })
+        Ok(Self {
+            ids,
+            packets,
+            tags: kept,
+        })
     }
 
     /// Номер записи реестра, который клиент получает от сервера или знает сам.
@@ -109,6 +118,11 @@ impl Registries {
             .ok_or_else(|| format!("в реестре {registry} нет записи {name}"))
     }
 
+    /// Номера записей тега.
+    pub fn tag(&self, registry: &str, name: &str) -> Option<&[i32]> {
+        self.tags.get(registry)?.get(name).map(Vec::as_slice)
+    }
+
     pub fn entries(&self, registry: &str) -> impl Iterator<Item = (&str, i32)> {
         self.ids
             .get(registry)
@@ -118,7 +132,7 @@ impl Registries {
 }
 
 /// Имена всех `.json` каталога (с подкаталогами) в порядке номеров: по пути.
-fn entry_names(dir: &Path) -> Result<Vec<String>> {
+pub(crate) fn entry_names(dir: &Path) -> Result<Vec<String>> {
     let mut paths = Vec::new();
     collect(dir, "", &mut paths)?;
     paths.sort();

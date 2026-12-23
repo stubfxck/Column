@@ -1,0 +1,507 @@
+use super::*;
+use crate::furnace::Furnace;
+use crate::menu::{Drag, Input, Layout, Menu};
+
+struct Vanilla {
+    items: Items,
+    loot: Loot,
+    recipes: Recipes,
+    registries: Registries,
+}
+
+impl Vanilla {
+    fn load() -> Option<Self> {
+        let data = DataDir::vanilla()?;
+        let registries = Registries::load(&data).unwrap();
+        let items = Items::load(&data, &registries).unwrap();
+        let loot = Loot::load(&data, &registries, &items).unwrap();
+        let recipes = Recipes::load(&data, &items, &registries).unwrap();
+        Some(Self {
+            items,
+            loot,
+            recipes,
+            registries,
+        })
+    }
+
+    fn kind(&self, name: &str) -> i32 {
+        self.registries.id("data_component_type", name).unwrap()
+    }
+
+    /// `-` или `имя,число[,отличия]` как в эталоне.
+    fn stack(&self, text: &str) -> Option<Stack> {
+        if text == "-" {
+            return None;
+        }
+        let mut parts = text.split(',');
+        let item = self.items.id(&full_id(parts.next()?)).unwrap();
+        let mut stack = Stack::new(item, parts.next()?.parse().unwrap());
+        let mut enchantments = Vec::new();
+        let mut effects = Vec::new();
+        for extra in parts {
+            let (mark, value) = extra.split_at(1);
+            match mark {
+                "d" => self.items.set_damage(&mut stack, value.parse().unwrap()),
+                "c" => {
+                    let color: i32 = value.parse().unwrap();
+                    set_component(
+                        &mut stack,
+                        self.kind("minecraft:dyed_color"),
+                        "minecraft:dyed_color",
+                        color.to_be_bytes().to_vec(),
+                        Tag::Int(color),
+                    );
+                }
+                "n" => set_component(
+                    &mut stack,
+                    self.kind("minecraft:custom_name"),
+                    "minecraft:custom_name",
+                    vec![8, 0, 1, b'a'],
+                    Tag::String("a".into()),
+                ),
+                "s" => {
+                    let (name, ticks) = value.split_once(':').unwrap();
+                    effects.push((full_id(name), ticks.parse::<i32>().unwrap()));
+                }
+                "e" => {
+                    let (name, level) = value.split_once(':').unwrap();
+                    enchantments.push((full_id(name), level.parse::<i32>().unwrap()));
+                }
+                _ => panic!("отличие {extra}"),
+            }
+        }
+        if !effects.is_empty() {
+            let mut wire = Writer::new();
+            wire.varint(effects.len() as i32);
+            for (name, ticks) in effects {
+                wire.varint(self.registries.id("mob_effect", &name).unwrap());
+                wire.varint(ticks);
+            }
+            set_component(
+                &mut stack,
+                self.kind("minecraft:suspicious_stew_effects"),
+                "minecraft:suspicious_stew_effects",
+                wire.into_vec(),
+                Tag::List(Vec::new()),
+            );
+        }
+        if !enchantments.is_empty() {
+            let mut wire = Writer::new();
+            wire.varint(enchantments.len() as i32);
+            let mut saved = Vec::new();
+            for (name, level) in enchantments {
+                wire.varint(self.registries.id("enchantment", &name).unwrap());
+                wire.varint(level);
+                saved.push((name, Tag::Int(level)));
+            }
+            set_component(
+                &mut stack,
+                self.kind("minecraft:enchantments"),
+                "minecraft:enchantments",
+                wire.into_vec(),
+                Tag::Compound(saved),
+            );
+        }
+        Some(stack)
+    }
+
+    fn name_of(&self, registry: &str, id: i32) -> String {
+        let found = self.registries.entries(registry).find(|e| e.1 == id);
+        found
+            .unwrap()
+            .0
+            .trim_start_matches("minecraft:")
+            .to_string()
+    }
+
+    fn text(&self, stack: Option<&Stack>) -> String {
+        let Some(stack) = stack else {
+            return "-".into();
+        };
+        let mut extra = Vec::new();
+        for (kind, value) in &stack.components.added {
+            let mut r = Reader::new(value);
+            let mut number = || r.varint().unwrap();
+            match self.name_of("data_component_type", *kind).as_str() {
+                "damage" => extra.push(format!("d{}", number())),
+                "dyed_color" => {
+                    let color = i32::from_be_bytes(value.as_slice().try_into().unwrap());
+                    extra.push(format!("c{color}"));
+                }
+                "custom_name" => extra.push("n".into()),
+                "enchantments" => {
+                    for _ in 0..number() {
+                        let name = self.name_of("enchantment", number());
+                        extra.push(format!("e{name}:{}", number()));
+                    }
+                }
+                "suspicious_stew_effects" => {
+                    for _ in 0..number() {
+                        let name = self.name_of("mob_effect", number());
+                        extra.push(format!("s{name}:{}", number()));
+                    }
+                }
+                other => extra.push(format!("?{other}")),
+            }
+        }
+        for &kind in &stack.components.removed {
+            extra.push(format!("!{}", self.name_of("data_component_type", kind)));
+        }
+        extra.sort();
+        let mut text = format!(
+            "{},{}",
+            self.items.name(stack.item).trim_start_matches("minecraft:"),
+            stack.count
+        );
+        for part in extra {
+            text.push(',');
+            text.push_str(&part);
+        }
+        text
+    }
+
+    fn cell<'a>(&self, entry: &'a str) -> (usize, &'a str) {
+        let (at, value) = entry.split_once('=').unwrap();
+        (at.parse().unwrap(), value)
+    }
+}
+
+#[test]
+fn grids_match_vanilla() {
+    let Some(game) = Vanilla::load() else {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    };
+    let golden = include_str!("../../tests/golden/crafting.txt");
+    let mut failures = Vec::new();
+    for line in golden.lines() {
+        // `ширина | клетка=стопка ... | итог | остатки`
+        let parts: Vec<&str> = line.split(" |").collect();
+        let [width, cells, result, rest] = parts[..] else {
+            panic!("строка эталона: {line}");
+        };
+        let width: usize = width.parse().unwrap();
+        let mut grid = vec![None; width * width];
+        for entry in cells.split_whitespace() {
+            let (at, value) = game.cell(entry);
+            grid[at] = game.stack(value);
+        }
+        let made = game.recipes.craft(&grid, width, &game.items, &game.loot);
+        let got = game.text(made.as_ref());
+        let left: Vec<String> = grid
+            .iter()
+            .enumerate()
+            .filter_map(|(at, stack)| {
+                let rest = game.recipes.remainder(stack.as_ref()?.item)?;
+                made.as_ref()?;
+                Some(format!("{at}={}", game.text(Some(&rest))))
+            })
+            .collect();
+        let want_left: Vec<&str> = rest.split_whitespace().collect();
+        if got != result.trim() || left != want_left {
+            failures.push(format!("{line}\n  сервер: {got} {left:?}"));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "расхождений {}:\n{}",
+        failures.len(),
+        failures[..failures.len().min(8)].join("\n")
+    );
+}
+
+#[test]
+fn crafting_clicks_match_vanilla() {
+    let Some(game) = Vanilla::load() else {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    };
+    let golden = include_str!("../../tests/golden/craft_menus.txt");
+    let rules = Rulebook {
+        items: &game.items,
+        loot: &game.loot,
+        recipes: &game.recipes,
+        shulker: false,
+    };
+    let mut failures = Vec::new();
+    for line in golden.lines() {
+        // `случай инвентарь творчество ячейка | слоты o= c= | щелчок кнопка тип: изменения ; ...`
+        let parts: Vec<&str> = line.split(" |").collect();
+        let [head, start, clicks] = parts[..] else {
+            panic!("строка эталона: {line}");
+        };
+        let head: Vec<usize> = head.split(' ').map(|s| s.parse().unwrap()).collect();
+        let [case, own, creative, selected] = head[..] else {
+            panic!("строка эталона: {line}");
+        };
+        let layout = if own == 1 {
+            Layout::Inventory
+        } else {
+            Layout::Table
+        };
+        let mut slots = vec![None; 46];
+        let (mut offhand, mut carried) = (None, None);
+        // состояние строками: так с ним и сравнивается эталон
+        let mut want = vec!["-".to_string(); 46];
+        let (mut want_offhand, mut want_carried) = ("-".to_string(), "-".to_string());
+        for entry in start.split_whitespace() {
+            let (key, value) = entry.split_once('=').unwrap();
+            match key {
+                "o" => (offhand, want_offhand) = (game.stack(value), value.to_string()),
+                "c" => (carried, want_carried) = (game.stack(value), value.to_string()),
+                _ => {
+                    let at: usize = key.parse().unwrap();
+                    (slots[at], want[at]) = (game.stack(value), value.to_string());
+                }
+            }
+        }
+        let mut drag = Drag::default();
+        for (step, click) in clicks.split(" ;").filter(|s| !s.is_empty()).enumerate() {
+            let (what, changes) = click.split_once(':').unwrap();
+            let what: Vec<i32> = what.trim().split(' ').map(|s| s.parse().unwrap()).collect();
+            let mut menu = Menu {
+                slots: &mut slots,
+                layout,
+                offhand: &mut offhand,
+                carried: &mut carried,
+                drag: &mut drag,
+                selected,
+                creative: creative == 1,
+                rules: &rules,
+                dropped: Vec::new(),
+            };
+            menu.click(what[0], what[1], Input::from_id(what[2]).unwrap());
+            let dropped: Vec<String> = menu.dropped.iter().map(|s| game.text(Some(s))).collect();
+            let mut want_dropped = Vec::new();
+            for entry in changes.split_whitespace() {
+                let (key, value) = entry.split_once('=').unwrap();
+                match key {
+                    "o" => want_offhand = value.to_string(),
+                    "c" => want_carried = value.to_string(),
+                    "d" => want_dropped.push(value.to_string()),
+                    _ => want[key.parse::<usize>().unwrap()] = value.to_string(),
+                }
+            }
+            let got: Vec<String> = slots.iter().map(|s| game.text(s.as_ref())).collect();
+            let got_offhand = game.text(offhand.as_ref());
+            let got_carried = game.text(carried.as_ref());
+            if got != want
+                || got_carried != want_carried
+                || layout == Layout::Table && got_offhand != want_offhand
+                || dropped != want_dropped
+            {
+                let diff: Vec<String> = (0..46)
+                    .filter(|&i| got[i] != want[i])
+                    .map(|i| format!("  слот {i}: ваниль {}, сервер {}", want[i], got[i]))
+                    .collect();
+                failures.push(format!(
+                    "случай {case} инвентарь {own} творчество {creative} щелчок {step} \
+                     {what:?}\n{}\n  рука {want_carried} / {got_carried}, выброшено \
+                     {want_dropped:?} / {dropped:?}",
+                    diff.join("\n")
+                ));
+                break;
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "расхождений {}:\n{}",
+        failures.len(),
+        failures[..failures.len().min(8)].join("\n")
+    );
+}
+
+/// Слоты и счетчики печи строкой эталона.
+fn furnace_state(game: &Vanilla, furnace: &Furnace, lit: bool) -> String {
+    let mut out: Vec<String> = furnace
+        .items
+        .iter()
+        .map(|s| game.text(s.as_ref()))
+        .collect();
+    out.extend(
+        [
+            furnace.cooking,
+            furnace.total,
+            furnace.lit,
+            furnace.lit_total,
+        ]
+        .map(|n| n.to_string()),
+    );
+    out.push(i32::from(lit).to_string());
+    let mut used: Vec<String> = furnace
+        .used
+        .iter()
+        .map(|(name, count)| format!("{}:{count}", name.trim_start_matches("minecraft:")))
+        .collect();
+    used.sort();
+    out.extend(used);
+    out.join(" ")
+}
+
+#[test]
+fn furnace_ticks_match_vanilla() {
+    let Some(game) = Vanilla::load() else {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    };
+    let golden = include_str!("../../tests/golden/furnace_ticks.txt");
+    let mut failures = Vec::new();
+    for line in golden.lines() {
+        // `печь | состояние | действие : состояние ; ...`
+        let parts: Vec<&str> = line.split(" |").collect();
+        let [kind, start, steps] = parts[..] else {
+            panic!("строка эталона: {line}");
+        };
+        let mut furnace = Furnace::new(Cooker::ALL[kind.parse::<usize>().unwrap()]);
+        let fields: Vec<&str> = start.split_whitespace().collect();
+        for slot in 0..3 {
+            furnace.items[slot] = game.stack(fields[slot]);
+        }
+        let number = |i: usize| fields[i].parse::<i32>().unwrap();
+        (furnace.cooking, furnace.total) = (number(3), number(4));
+        (furnace.lit, furnace.lit_total) = (number(5), number(6));
+        let mut lit = number(7) == 1;
+        for (step, entry) in steps.split(" ;").filter(|s| !s.is_empty()).enumerate() {
+            let (action, want) = entry.split_once(" : ").unwrap();
+            let action: Vec<&str> = action.split_whitespace().collect();
+            match action[..] {
+                ["t", ticks] => {
+                    for _ in 0..ticks.parse::<u32>().unwrap() {
+                        let before = furnace.lit > 0;
+                        furnace.tick(&game.recipes, &game.items);
+                        if before != (furnace.lit > 0) {
+                            lit = !before;
+                        }
+                    }
+                }
+                ["s", slot, stack] => furnace.set(
+                    slot.parse().unwrap(),
+                    game.stack(stack),
+                    &game.recipes,
+                    &game.items,
+                ),
+                _ => panic!("действие {action:?}"),
+            }
+            let got = furnace_state(&game, &furnace, lit);
+            if got != want.trim() {
+                failures.push(format!(
+                    "{kind} |{start} шаг {step} {action:?}\n  ваниль {want}\n  сервер {got}"
+                ));
+                break;
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "расхождений {}:\n{}",
+        failures.len(),
+        failures[..failures.len().min(8)].join("\n")
+    );
+}
+
+#[test]
+fn furnace_clicks_match_vanilla() {
+    let Some(game) = Vanilla::load() else {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    };
+    let golden = include_str!("../../tests/golden/furnace_menus.txt");
+    let rules = Rulebook {
+        items: &game.items,
+        loot: &game.loot,
+        recipes: &game.recipes,
+        shulker: false,
+    };
+    let mut failures = Vec::new();
+    for line in golden.lines() {
+        // `случай печь творчество ячейка время/всего | слоты o= c= | щелчок кнопка тип: изменения ; ...`
+        let parts: Vec<&str> = line.split(" |").collect();
+        let [head, start, clicks] = parts[..] else {
+            panic!("строка эталона: {line}");
+        };
+        let head: Vec<&str> = head.split(' ').collect();
+        let [case, kind, creative, selected, times] = head[..] else {
+            panic!("строка эталона: {line}");
+        };
+        let mut furnace = Furnace::new(Cooker::ALL[kind.parse::<usize>().unwrap()]);
+        let timers = |f: &Furnace| format!("{}/{}", f.cooking, f.total);
+        let (cooking, total) = times.split_once('/').unwrap();
+        (furnace.cooking, furnace.total) = (cooking.parse().unwrap(), total.parse().unwrap());
+        let mut slots = vec![None; 39];
+        let (mut offhand, mut carried) = (None, None);
+        let mut want = vec!["-".to_string(); 39];
+        let (mut want_offhand, mut want_carried) = ("-".to_string(), "-".to_string());
+        for entry in start.split_whitespace() {
+            let (key, value) = entry.split_once('=').unwrap();
+            match key {
+                "o" => (offhand, want_offhand) = (game.stack(value), value.to_string()),
+                "c" => (carried, want_carried) = (game.stack(value), value.to_string()),
+                _ => {
+                    let at: usize = key.parse().unwrap();
+                    (slots[at], want[at]) = (game.stack(value), value.to_string());
+                }
+            }
+        }
+        furnace.items.clone_from_slice(&slots[..3]);
+        let mut want_times = times.to_string();
+        let mut drag = Drag::default();
+        for (step, click) in clicks.split(" ;").filter(|s| !s.is_empty()).enumerate() {
+            let (what, changes) = click.split_once(':').unwrap();
+            let what: Vec<i32> = what.trim().split(' ').map(|s| s.parse().unwrap()).collect();
+            let mut menu = Menu {
+                slots: &mut slots,
+                layout: Layout::Furnace(furnace.cooker),
+                offhand: &mut offhand,
+                carried: &mut carried,
+                drag: &mut drag,
+                selected: selected.parse().unwrap(),
+                creative: creative == "1",
+                rules: &rules,
+                dropped: Vec::new(),
+            };
+            menu.click(what[0], what[1], Input::from_id(what[2]).unwrap());
+            let dropped: Vec<String> = menu.dropped.iter().map(|s| game.text(Some(s))).collect();
+            furnace.replace(&slots, &game.recipes);
+            let mut want_dropped = Vec::new();
+            for entry in changes.split_whitespace() {
+                let (key, value) = entry.split_once('=').unwrap();
+                match key {
+                    "o" => want_offhand = value.to_string(),
+                    "c" => want_carried = value.to_string(),
+                    "d" => want_dropped.push(value.to_string()),
+                    "p" => want_times = value.to_string(),
+                    _ => want[key.parse::<usize>().unwrap()] = value.to_string(),
+                }
+            }
+            let got: Vec<String> = slots.iter().map(|s| game.text(s.as_ref())).collect();
+            let got_offhand = game.text(offhand.as_ref());
+            let got_carried = game.text(carried.as_ref());
+            if got != want
+                || got_carried != want_carried
+                || got_offhand != want_offhand
+                || dropped != want_dropped
+                || timers(&furnace) != want_times
+            {
+                let diff: Vec<String> = (0..39)
+                    .filter(|&i| got[i] != want[i])
+                    .map(|i| format!("  слот {i}: ваниль {}, сервер {}", want[i], got[i]))
+                    .collect();
+                failures.push(format!(
+                    "случай {case} печь {kind} творчество {creative} щелчок {step} {what:?}\n{}\n  \
+                     рука {want_carried} / {got_carried}, выброшено {want_dropped:?} / {dropped:?}, \
+                     время {want_times} / {}",
+                    diff.join("\n"),
+                    timers(&furnace)
+                ));
+                break;
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "расхождений {}:\n{}",
+        failures.len(),
+        failures[..failures.len().min(8)].join("\n")
+    );
+}

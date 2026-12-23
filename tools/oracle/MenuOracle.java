@@ -40,6 +40,7 @@ final class MenuOracle {
    static final class Clicker extends Player {
       Inventory inventory;
       List<ItemStack> dropped;
+      boolean creative;
 
       private Clicker() {
          super(null, null);
@@ -47,6 +48,9 @@ final class MenuOracle {
 
       void enter(Level level) {
          setLevel(level);
+         // иначе надевание брони пыталось бы проиграть звук в мире
+         firstTick = true;
+         creative = true;
       }
 
       @Override
@@ -62,7 +66,7 @@ final class MenuOracle {
 
       @Override
       public boolean hasInfiniteMaterials() {
-         return true;
+         return creative;
       }
 
       @Override
@@ -76,7 +80,7 @@ final class MenuOracle {
 
       @Override
       public GameType gameMode() {
-         return GameType.CREATIVE;
+         return creative ? GameType.CREATIVE : GameType.SURVIVAL;
       }
 
       @Override
@@ -107,7 +111,7 @@ final class MenuOracle {
    }
 
    /** Игрок без мира и без конструктора: клики спрашивают у него только инвентарь и права. */
-   private static Clicker clicker() {
+   static Clicker clicker() {
       try {
          var field = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
          field.setAccessible(true);
@@ -116,6 +120,8 @@ final class MenuOracle {
          // перед особым поведением предмета клик спрашивает у мира набор возможностей
          player.enter((ClickOracle.MockLevel) unsafe.allocateInstance(ClickOracle.MockLevel.class));
          player.dropped = new ArrayList<>();
+         // броня спрашивает тип того, на кого надевается
+         FeatureOracle.setField(unsafe, player, "type", net.minecraft.world.entity.EntityTypes.PLAYER);
          player.inventory = new Inventory(player, new EntityEquipment());
          return player;
       } catch (ReflectiveOperationException e) {

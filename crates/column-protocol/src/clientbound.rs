@@ -247,6 +247,15 @@ pub mod play {
         w.into_vec()
     }
 
+    /// Число, которое окно показывает полосками: у печи огонь и ход переплавки.
+    pub fn container_set_data(container: i32, id: i16, value: i16) -> Vec<u8> {
+        let mut w = Writer::packet(id::CONTAINER_SET_DATA);
+        w.varint(container);
+        w.i16(id);
+        w.i16(value);
+        w.into_vec()
+    }
+
     /// Стопка в руке при открытом окне.
     pub fn set_cursor_item(item: Option<&ItemStack>) -> Vec<u8> {
         let mut w = Writer::packet(id::SET_CURSOR_ITEM);

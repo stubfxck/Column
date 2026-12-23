@@ -11,7 +11,6 @@ use column_worldgen::features::level::Heightmap;
 use column_worldgen::service::{ChunkPos, ChunkService};
 
 use super::{Game, Player, around, chunk_of, entities, hold, survival, unhold};
-use crate::items::Stack;
 use crate::placement::{self, Pos, Rectangle};
 use crate::tracking::Tracker;
 
@@ -474,17 +473,12 @@ impl Game<'_> {
         let abilities = survival::abilities(player.game_mode, player.flying);
         out.packet(play::player_abilities(abilities, 0.05, 0.1));
         self.send_level_info(&player);
-        let inventory: Vec<_> = player
-            .inventory
-            .iter()
-            .map(|s| s.as_ref().map(Stack::wire))
-            .collect();
-        out.packet(play::container_set_content(0, 0, &inventory, None));
         out.packet(play::set_held_slot(player.held as i32));
         let center = chunk_of(player.position);
         out.packet(play::set_chunk_cache_center(center.0, center.1));
 
         self.players.insert(id, player);
+        self.send_inventory(id);
         self.focus_changed = true;
         self.update_view(id);
     }

@@ -288,8 +288,14 @@ struct World {
     screen: Option<(i32, i32)>,
     /// Номер состояния окна и его слоты.
     window_state: i32,
+    /// Номер состояния своего инвентаря.
+    own_state: i32,
     window: Vec<Option<(i32, i32)>>,
     cursor: Option<(i32, i32)>,
+    /// Числа полосок открытого окна.
+    bars: [i16; 4],
+    /// Время мира в тиках из последней сводки.
+    time: i64,
     /// Закрытые сервером окна.
     closed: Vec<i32>,
     /// События блоков: место, действие и значение.
@@ -385,7 +391,7 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
             cb::COMMANDS => world.trees.push(r.varint().unwrap()),
             cb::ENTITY_EVENT => world.statuses.push((r.i32().unwrap(), r.u8().unwrap())),
             cb::SET_TIME => {
-                r.i64().unwrap();
+                world.time = r.i64().unwrap();
                 let count = r.varint().unwrap();
                 let clocks: Vec<(i32, i64)> = (0..count)
                     .map(|_| {
@@ -516,17 +522,30 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 if own {
                     world.inventory = slots;
                     world.worn = worn;
+                    world.own_state = state;
+                    world.cursor = read_stack(&mut r);
                 } else {
                     world.window_state = state;
                     world.window = slots;
                     world.cursor = read_stack(&mut r);
                 }
             }
-            cb::CONTAINER_SET_SLOT => {
+            cb::CONTAINER_SET_DATA => {
                 r.varint().unwrap();
-                world.window_state = r.varint().unwrap();
+                let bar = r.i16().unwrap() as usize;
+                world.bars[bar] = r.i16().unwrap();
+            }
+            cb::CONTAINER_SET_SLOT => {
+                let own = r.varint().unwrap() == 0;
+                let state = r.varint().unwrap();
                 let slot = r.i16().unwrap() as usize;
-                world.window[slot] = read_stack(&mut r);
+                if own {
+                    world.own_state = state;
+                    world.inventory[slot] = read_stack(&mut r);
+                } else {
+                    world.window_state = state;
+                    world.window[slot] = read_stack(&mut r);
+                }
             }
             cb::SET_CURSOR_ITEM => world.cursor = read_stack(&mut r),
             cb::CONTAINER_CLOSE => {
@@ -649,8 +668,11 @@ fn new_world() -> World {
         cracks: Vec::new(),
         screen: None,
         window_state: 0,
+        own_state: 0,
         window: Vec::new(),
         cursor: None,
+        bars: [0; 4],
+        time: 0,
         closed: Vec::new(),
         block_events: Vec::new(),
         sounds: Vec::new(),
@@ -1814,9 +1836,19 @@ fn end_portals_lead_to_the_end_and_back() {
 
 /// Клик по слоту окна, без своих предположений о результате.
 fn click_slot(bot: &mut Bot, world: &World, slot: i16, button: u8, input: i32) {
+    let window = world.screen.expect("окно открыто").0;
+    send_click(bot, (window, world.window_state), slot, button, input);
+}
+
+/// Щелчок по своему инвентарю (окно 0).
+fn click_own(bot: &mut Bot, world: &World, slot: i16, button: u8, input: i32) {
+    send_click(bot, (0, world.own_state), slot, button, input);
+}
+
+fn send_click(bot: &mut Bot, (window, state): (i32, i32), slot: i16, button: u8, input: i32) {
     let mut w = Writer::packet(ids::play_sb::CONTAINER_CLICK);
-    w.varint(world.screen.expect("окно открыто").0);
-    w.varint(world.window_state);
+    w.varint(window);
+    w.varint(state);
     w.i16(slot);
     w.u8(button);
     w.varint(input);
@@ -2558,4 +2590,293 @@ fn players_get_hurt_eat_die_and_come_back() {
     drop(bot);
     stopper.stop();
     running.join().unwrap().unwrap();
+}
+
+#[test]
+fn players_craft_in_their_inventory_and_at_a_table() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        seed: Some(12345),
+        view_distance: VIEW,
+        simulation_distance: 2,
+        random_tick_speed: 0,
+        ..Config::default()
+    })
+    .unwrap();
+    let address = server.address();
+    let stopper = server.stopper();
+    let console = server.console();
+    let running = std::thread::spawn(move || server.run());
+
+    let mut bot = Bot::join(address, "Crafter");
+    bot.expect(ids::play_cb::LOGIN);
+    let mut world = new_world();
+    play_until(&mut bot, &mut world, |w| {
+        w.loaded.len() == visible((0, 0)).len()
+    });
+    bot.send(Writer::packet(ids::play_sb::PLAYER_LOADED));
+    assert!(console.run("op Crafter"));
+    answer(&mut bot, &mut world, "chat.type.admin");
+    let report = std::fs::read_to_string(format!("{data_dir}/reports/registries.json"));
+    let report: serde_json::Value = serde_json::from_str(&report.unwrap()).unwrap();
+    let id = |registry: &str, name: &str| {
+        let entry = &report[registry]["entries"][name]["protocol_id"];
+        entry.as_i64().unwrap() as i32
+    };
+    let item = |name: &str| id("minecraft:item", name);
+    let (log, planks, table) = (
+        item("minecraft:oak_log"),
+        item("minecraft:oak_planks"),
+        item("minecraft:crafting_table"),
+    );
+    let slabs = item("minecraft:oak_slab");
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    let home = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
+    let floor = format!(
+        "fill {} {} {} {} {} {} stone",
+        x - 3,
+        y - 1,
+        z - 3,
+        x + 3,
+        y - 1,
+        z + 3
+    );
+    done(&mut bot, &mut world, &floor, "commands.fill.success");
+    let air = format!(
+        "fill {} {y} {} {} {} {} air",
+        x - 3,
+        z - 3,
+        x + 3,
+        y + 3,
+        z + 3
+    );
+    command(&mut bot, &air);
+    stand_at(&mut bot, home);
+    creative_slot(&mut bot, 36, log, 3);
+    done(
+        &mut bot,
+        &mut world,
+        "gamemode survival",
+        "commands.gamemode.success.self",
+    );
+    let at = |w: &World, slot: usize| w.inventory.get(slot).copied().flatten();
+
+    // одно бревно в сетку 2x2: итог появляется сам
+    click_own(&mut bot, &world, 36, 0, 0);
+    play_until(&mut bot, &mut world, |w| w.cursor == Some((log, 3)));
+    click_own(&mut bot, &world, 1, 1, 0);
+    play_until(&mut bot, &mut world, |w| {
+        at(w, 0) == Some((planks, 4)) && at(w, 1) == Some((log, 1))
+    });
+    // про курсор, совпавший с заявленным пустым, сервер молчит
+    click_own(&mut bot, &world, 36, 0, 0);
+    play_until(&mut bot, &mut world, |w| at(w, 36) == Some((log, 2)));
+    // щелчок с шифтом забирает доски и расходует бревно
+    click_own(&mut bot, &world, 0, 0, 1);
+    play_until(&mut bot, &mut world, |w| {
+        at(w, 44) == Some((planks, 4)) && at(w, 0).is_none() && at(w, 1).is_none()
+    });
+
+    // четыре доски квадратом дают верстак
+    click_own(&mut bot, &world, 44, 0, 0);
+    play_until(&mut bot, &mut world, |w| w.cursor == Some((planks, 4)));
+    for slot in 1..5 {
+        click_own(&mut bot, &world, slot, 1, 0);
+        play_until(&mut bot, &mut world, |w| {
+            at(w, slot as usize) == Some((planks, 1))
+        });
+    }
+    play_until(&mut bot, &mut world, |w| at(w, 0) == Some((table, 1)));
+    click_own(&mut bot, &world, 0, 0, 0);
+    play_until(&mut bot, &mut world, |w| w.cursor == Some((table, 1)));
+    click_own(&mut bot, &world, 37, 0, 0);
+    play_until(&mut bot, &mut world, |w| at(w, 37) == Some((table, 1)));
+
+    // верстак ставится в клетку рядом и открывается пустой рукой
+    let mut w = Writer::packet(ids::play_sb::SET_CARRIED_ITEM);
+    w.i16(1);
+    bot.send(w);
+    click_top(&mut bot, (x + 2, y - 1, z), 1);
+    play_until(&mut bot, &mut world, |w| at(w, 37).is_none());
+    click_top(&mut bot, (x + 2, y, z), 2);
+    let menu = id("minecraft:menu", "minecraft:crafting");
+    play_until(&mut bot, &mut world, |w| {
+        w.screen.is_some_and(|s| s.1 == menu) && w.window.len() == 46
+    });
+
+    // доски из бревен 2x2 на верстаке, потом полублоки из трех досок
+    let held = |w: &World, slot: usize| w.window.get(slot).copied().flatten();
+    assert_eq!(held(&world, 37), Some((log, 2)));
+    click_slot(&mut bot, &world, 37, 0, 0);
+    play_until(&mut bot, &mut world, |w| w.cursor == Some((log, 2)));
+    click_slot(&mut bot, &world, 5, 0, 0);
+    play_until(&mut bot, &mut world, |w| held(w, 0) == Some((planks, 4)));
+    click_slot(&mut bot, &world, 0, 0, 1);
+    play_until(&mut bot, &mut world, |w| {
+        held(w, 45) == Some((planks, 8)) && held(w, 5).is_none() && held(w, 0).is_none()
+    });
+    click_slot(&mut bot, &world, 45, 0, 0);
+    play_until(&mut bot, &mut world, |w| w.cursor == Some((planks, 8)));
+    for slot in 7..10 {
+        click_slot(&mut bot, &world, slot, 1, 0);
+        play_until(&mut bot, &mut world, |w| {
+            held(w, slot as usize) == Some((planks, 1))
+        });
+    }
+    play_until(&mut bot, &mut world, |w| held(w, 0) == Some((slabs, 6)));
+    click_slot(&mut bot, &world, 45, 0, 0);
+    play_until(&mut bot, &mut world, |w| held(w, 45) == Some((planks, 5)));
+
+    // закрытое окно возвращает содержимое сетки в инвентарь
+    close_screen(&mut bot, &mut world);
+    play_until(&mut bot, &mut world, |w| {
+        w.inventory
+            .iter()
+            .flatten()
+            .filter(|s| s.0 == planks)
+            .map(|s| s.1)
+            .sum::<i32>()
+            == 8
+    });
+    assert!(world.inventory.iter().flatten().all(|s| s.0 != slabs));
+
+    drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
+}
+
+#[test]
+fn furnaces_smelt_and_keep_burning_after_a_restart() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("column-furnace-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let report = std::fs::read_to_string(format!("{data_dir}/reports/registries.json"));
+    let report: serde_json::Value = serde_json::from_str(&report.unwrap()).unwrap();
+    let id = |registry: &str, name: &str| {
+        let entry = &report[registry]["entries"][name]["protocol_id"];
+        entry.as_i64().unwrap() as i32
+    };
+    let item = |name: &str| id("minecraft:item", name);
+    let (raw, coal, ingot) = (
+        item("minecraft:raw_iron"),
+        item("minecraft:coal"),
+        item("minecraft:iron_ingot"),
+    );
+    let menu = id("minecraft:menu", "minecraft:furnace");
+    let blocks = std::fs::read_to_string(format!("{data_dir}/reports/blocks.json"));
+    let blocks: serde_json::Value = serde_json::from_str(&blocks.unwrap()).unwrap();
+    let states = blocks["minecraft:furnace"]["states"].as_array().unwrap();
+    let lit = states
+        .iter()
+        .find(|s| s["properties"]["facing"] == "north" && s["properties"]["lit"] == "true")
+        .map(|s| s["id"].as_i64().unwrap() as i32)
+        .unwrap();
+    let config = || Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        world_dir: Some(dir.clone()),
+        seed: Some(12345),
+        view_distance: VIEW,
+        simulation_distance: 2,
+        random_tick_speed: 0,
+        ..Config::default()
+    };
+    let start = || {
+        let server = Server::bind(config()).unwrap();
+        let address = server.address();
+        let stopper = server.stopper();
+        let console = server.console();
+        let running = std::thread::spawn(move || server.run());
+        let mut bot = Bot::join(address, "Smith");
+        bot.expect(ids::play_cb::LOGIN);
+        let mut world = new_world();
+        play_until(&mut bot, &mut world, |w| {
+            w.loaded.len() == visible((0, 0)).len()
+        });
+        bot.send(Writer::packet(ids::play_sb::PLAYER_LOADED));
+        (bot, world, console, stopper, running)
+    };
+
+    let (mut bot, mut world, console, stopper, running) = start();
+    assert!(console.run("op Smith"));
+    answer(&mut bot, &mut world, "chat.type.admin");
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    let home = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
+    let floor = format!(
+        "fill {} {} {} {} {} {} stone",
+        x - 3,
+        y - 1,
+        z - 3,
+        x + 3,
+        y - 1,
+        z + 3
+    );
+    done(&mut bot, &mut world, &floor, "commands.fill.success");
+    let air = format!(
+        "fill {} {y} {} {} {} {} air",
+        x - 3,
+        z - 3,
+        x + 3,
+        y + 3,
+        z + 3
+    );
+    command(&mut bot, &air);
+    let furnace = (x + 2, y, z);
+    let place = format!("setblock {} {y} {z} furnace", x + 2);
+    done(&mut bot, &mut world, &place, "commands.setblock.success");
+    stand_at(&mut bot, home);
+    creative_slot(&mut bot, 36, raw, 2);
+    creative_slot(&mut bot, 37, coal, 1);
+    click_top(&mut bot, furnace, 1);
+    play_until(&mut bot, &mut world, |w| {
+        w.screen.is_some_and(|s| s.1 == menu) && w.window.len() == 39
+    });
+    let held = |w: &World, slot: usize| w.window.get(slot).copied().flatten();
+    assert_eq!(held(&world, 30), Some((raw, 2)));
+
+    // щелчки с шифтом сами кладут сырье в верхний слот, а уголь в нижний
+    click_slot(&mut bot, &world, 30, 0, 1);
+    play_until(&mut bot, &mut world, |w| held(w, 0) == Some((raw, 2)));
+    click_slot(&mut bot, &world, 31, 0, 1);
+    play_until(&mut bot, &mut world, |w| {
+        // числа идут по очереди, последним общее время переплавки
+        held(w, 1).is_none() && w.bars[3] > 0 && w.blocks.get(&furnace) == Some(&lit)
+    });
+    assert_eq!((world.bars[1], world.bars[3]), (1600, 200));
+    play_until(&mut bot, &mut world, |w| held(w, 2) == Some((ingot, 1)));
+    assert_eq!(held(&world, 0), Some((raw, 1)));
+    close_screen(&mut bot, &mut world);
+    drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
+
+    // после перезапуска печь догорает сама, окно для этого не нужно
+    let (mut bot, mut world, _, stopper, running) = start();
+    // железа осталось на двести тиков: ждем с запасом по часам мира
+    play_until(&mut bot, &mut world, |w| w.time > 0);
+    let due = world.time + 240;
+    play_until(&mut bot, &mut world, |w| w.time >= due);
+    stand_at(&mut bot, home);
+    click_top(&mut bot, furnace, 2);
+    // уголь еще горит: числа приходят следом за содержимым
+    play_until(&mut bot, &mut world, |w| {
+        w.screen.is_some_and(|s| s.1 == menu) && w.window.len() == 39 && w.bars[1] > 0
+    });
+    let held = |w: &World, slot: usize| w.window.get(slot).copied().flatten();
+    assert_eq!(held(&world, 2), Some((ingot, 2)));
+    assert_eq!(held(&world, 0), None);
+    drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
 }

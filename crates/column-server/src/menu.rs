@@ -1,9 +1,10 @@
-//! Клики по слотам открытого хранилища (`AbstractContainerMenu.doClick`). Здесь только перестановка
-//! предметов: чей это сундук и кому слать изменения, решает вызывающий.
+//! Клики по слотам открытого окна (`AbstractContainerMenu.doClick`): хранилища, верстак, печи и
+//! инвентарь самого игрока. Здесь только перестановка предметов: чей это сундук и кому слать
+//! изменения, решает вызывающий.
 //!
-//! Слоты меню идут в порядке ванили: сначала само хранилище, за ним основная часть инвентаря (27)
-//! и полоска быстрого доступа (9).
+//! Слоты идут в порядке ванили, смотри [`Layout`].
 
+use crate::furnace::{self, Cooker};
 use crate::items::Stack;
 use std::collections::BTreeSet;
 
@@ -57,21 +58,81 @@ impl Drag {
     }
 }
 
+/// Устройство окна.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    /// Хранилище из стольких слотов, за ним инвентарь (27) и полоска (9).
+    Storage(usize),
+    /// `CraftingMenu`: итог, сетка 3x3, инвентарь, полоска.
+    Table,
+    /// `InventoryMenu`: итог, сетка 2x2, доспехи, инвентарь, полоска, вторая рука.
+    Inventory,
+    /// `AbstractFurnaceMenu`: сырье, топливо, итог, инвентарь, полоска.
+    Furnace(Cooker),
+}
+
+impl Layout {
+    /// Первый слот инвентаря игрока.
+    fn main(self) -> usize {
+        match self {
+            Self::Storage(size) => size,
+            Self::Table => 10,
+            Self::Inventory => 9,
+            Self::Furnace(_) => furnace::SLOTS,
+        }
+    }
+
+    fn hotbar(self) -> usize {
+        self.main() + HOTBAR_AT
+    }
+
+    /// Ширина сетки крафта.
+    pub fn grid(self) -> Option<usize> {
+        match self {
+            Self::Storage(_) | Self::Furnace(_) => None,
+            Self::Table => Some(3),
+            Self::Inventory => Some(2),
+        }
+    }
+}
+
+/// Слоты доспехов и второй руки в инвентаре игрока.
+const ARMOR: std::ops::Range<usize> = 5..9;
+const OFFHAND_SLOT: usize = 45;
+
+/// То, что меню не знает о предметах само.
+pub trait Rules {
+    fn max_stack(&self, stack: &Stack) -> i32;
+    /// Можно ли положить в слот хранилища (в шалкер не кладут шалкер).
+    fn accepts(&self, stack: &Stack) -> bool;
+    /// Куда предмет надевается: слот доспехов или второй руки.
+    fn equip_slot(&self, stack: &Stack) -> Option<usize>;
+    /// Надетое в выживании не снять (проклятие несъемности).
+    fn binds(&self, stack: &Stack) -> bool;
+    /// Итог для сетки `width` на `width`.
+    fn craft(&self, grid: &[Option<Stack>], width: usize) -> Option<Stack>;
+    /// Что остается на месте израсходованного.
+    fn remainder(&self, item: i32) -> Option<Stack>;
+    /// Есть ли в этой печи рецепт из такого сырья.
+    fn cooks(&self, cooker: Cooker, stack: &Stack) -> bool;
+    fn fuel(&self, stack: &Stack) -> bool;
+    fn bucket(&self, stack: &Stack) -> bool;
+}
+
 /// Все, чего касается один клик.
 pub struct Menu<'a> {
-    /// Хранилище, инвентарь и полоска одним списком.
+    /// Все слоты окна по порядку.
     pub slots: &'a mut [Option<Stack>],
-    /// Сколько первых слотов занимает хранилище.
-    pub container: usize,
+    pub layout: Layout,
+    /// Вторая рука, когда своего слота в окне у нее нет.
     pub offhand: &'a mut Option<Stack>,
     pub carried: &'a mut Option<Stack>,
     pub drag: &'a mut Drag,
     /// Выбранная ячейка полоски: туда сначала докладывают возвращенное.
     pub selected: usize,
-    /// Наибольшая стопка этого предмета.
-    pub max_stack: &'a dyn Fn(&Stack) -> i32,
-    /// Можно ли положить предмет в слот хранилища (в шалкер не кладут шалкер).
-    pub accepts: &'a dyn Fn(&Stack) -> bool,
+    /// Бесконечные материалы: копирование средней кнопкой, снятие проклятого.
+    pub creative: bool,
+    pub rules: &'a dyn Rules,
     /// Выброшенное из окна.
     pub dropped: Vec<Stack>,
 }
@@ -97,13 +158,82 @@ fn split(stack: &mut Option<Stack>, amount: i32) -> Option<Stack> {
 }
 
 impl Menu<'_> {
-    /// Наибольшая стопка предмета в слоте: ограничение слота у ванили 99.
-    fn limit(&self, stack: &Stack) -> i32 {
-        (self.max_stack)(stack).min(99)
+    fn is_result(&self, slot: usize) -> bool {
+        slot == 0 && self.layout.grid().is_some()
+    }
+
+    /// Наибольшая стопка предмета в этом слоте: ограничение самого слота у ванили 99.
+    fn limit(&self, slot: usize, stack: &Stack) -> i32 {
+        let own = self.rules.max_stack(stack).min(99);
+        let single = match self.layout {
+            Layout::Inventory => ARMOR.contains(&slot),
+            Layout::Furnace(_) => slot == furnace::FUEL && self.rules.bucket(stack),
+            _ => false,
+        };
+        if single { own.min(1) } else { own }
     }
 
     fn may_place(&self, slot: usize, stack: &Stack) -> bool {
-        slot >= self.container || (self.accepts)(stack)
+        match self.layout {
+            Layout::Storage(size) => slot >= size || self.rules.accepts(stack),
+            Layout::Table => slot != 0,
+            Layout::Inventory if ARMOR.contains(&slot) => {
+                self.rules.equip_slot(stack) == Some(slot)
+            }
+            Layout::Inventory => slot != 0,
+            Layout::Furnace(_) => match slot {
+                furnace::FUEL => self.rules.fuel(stack) || self.rules.bucket(stack),
+                furnace::RESULT => false,
+                _ => true,
+            },
+        }
+    }
+
+    fn may_pickup(&self, slot: usize) -> bool {
+        let worn = self.layout == Layout::Inventory && ARMOR.contains(&slot);
+        !worn
+            || self.creative
+            || !self.slots[slot]
+                .as_ref()
+                .is_some_and(|s| self.rules.binds(s))
+    }
+
+    /// Пересчитывает итог по сетке (`slotsChanged`).
+    fn recraft(&mut self) {
+        if let Some(width) = self.layout.grid() {
+            self.slots[0] = self.rules.craft(&self.slots[1..1 + width * width], width);
+        }
+    }
+
+    /// Забирают из слота. Итог крафта отдается всегда целиком и расходует сетку.
+    fn take(&mut self, slot: usize, amount: i32) -> Option<Stack> {
+        if !self.is_result(slot) {
+            return split(&mut self.slots[slot], amount);
+        }
+        let taken = self.slots[slot].take()?;
+        self.consume();
+        Some(taken)
+    }
+
+    /// `ResultSlot.onTake`: из каждой занятой клетки уходит по предмету.
+    fn consume(&mut self) {
+        let Some(width) = self.layout.grid() else {
+            return;
+        };
+        for cell in 1..1 + width * width {
+            let Some(used) = split(&mut self.slots[cell], 1) else {
+                continue;
+            };
+            let Some(rest) = self.rules.remainder(used.item) else {
+                continue;
+            };
+            match &mut self.slots[cell] {
+                None => self.slots[cell] = Some(rest),
+                Some(held) if held.same(&rest) => held.count += rest.count,
+                Some(_) => self.add(rest),
+            }
+        }
+        self.recraft();
     }
 
     /// `safeInsert`: кладет в слот до `amount` предметов, возвращает остаток.
@@ -114,7 +244,7 @@ impl Menu<'_> {
         }
         let moved = amount
             .min(input.count)
-            .min(self.limit(input) - count(&self.slots[slot]));
+            .min(self.limit(slot, input) - count(&self.slots[slot]));
         if moved <= 0 {
             return stack;
         }
@@ -134,19 +264,19 @@ impl Menu<'_> {
     fn move_to(
         &mut self,
         stack: &mut Option<Stack>,
-        from: usize,
-        to: usize,
+        range: std::ops::Range<usize>,
         backwards: bool,
     ) -> bool {
+        let (from, to) = (range.start, range.end);
         let order = |i: usize| if backwards { to - 1 - i } else { from + i };
         let mut changed = false;
-        if stack.as_ref().is_some_and(|s| (self.max_stack)(s) > 1) {
+        if stack.as_ref().is_some_and(|s| self.rules.max_stack(s) > 1) {
             for i in 0..to - from {
                 let slot = order(i);
                 let Some(moving) = stack.as_mut() else {
                     break;
                 };
-                let limit = self.slots[slot].as_ref().map_or(0, |t| self.limit(t));
+                let limit = self.slots[slot].as_ref().map_or(0, |t| self.limit(slot, t));
                 let Some(target) = self.slots[slot].as_mut().filter(|t| moving.same(t)) else {
                     continue;
                 };
@@ -163,11 +293,11 @@ impl Menu<'_> {
             }
         }
         if let Some(moving) = stack.as_ref() {
-            let limit = self.limit(moving);
             let free = (0..to - from)
                 .map(order)
                 .find(|&slot| self.slots[slot].is_none() && self.may_place(slot, moving));
             if let Some(slot) = free {
+                let limit = self.limit(slot, moving);
                 self.slots[slot] = split(stack, limit);
                 changed = true;
             }
@@ -175,30 +305,85 @@ impl Menu<'_> {
         changed
     }
 
-    /// `quickMoveStack` хранилищ: из хранилища в инвентарь с конца, обратно с начала. Возвращает
-    /// стопку, какой она была, если что-то переложено.
+    /// Куда уходит стопка из слота по щелчку с шифтом (`quickMoveStack` каждого меню).
+    fn route(&mut self, slot: usize, stack: &mut Option<Stack>) -> bool {
+        let main = self.layout.main();
+        let hotbar = self.layout.hotbar();
+        let end = hotbar + 9;
+        match self.layout {
+            Layout::Storage(size) if slot < size => self.move_to(stack, size..end, true),
+            Layout::Storage(size) => self.move_to(stack, 0..size, false),
+            Layout::Table | Layout::Inventory if slot == 0 => self.move_to(stack, main..end, true),
+            Layout::Table if slot >= main => {
+                self.move_to(stack, 1..main, false)
+                    || if slot < hotbar {
+                        self.move_to(stack, hotbar..end, false)
+                    } else {
+                        self.move_to(stack, main..hotbar, false)
+                    }
+            }
+            Layout::Table => self.move_to(stack, main..end, false),
+            Layout::Furnace(_) if slot == furnace::RESULT => self.move_to(stack, main..end, true),
+            Layout::Furnace(_) if slot < main => self.move_to(stack, main..end, false),
+            Layout::Furnace(cooker) => {
+                let cooks = stack.as_ref().is_some_and(|s| self.rules.cooks(cooker, s));
+                let burns = stack.as_ref().is_some_and(|s| self.rules.fuel(s));
+                if cooks {
+                    self.move_to(stack, furnace::INPUT..furnace::INPUT + 1, false)
+                } else if burns {
+                    self.move_to(stack, furnace::FUEL..furnace::FUEL + 1, false)
+                } else if slot < hotbar {
+                    self.move_to(stack, hotbar..end, false)
+                } else {
+                    self.move_to(stack, main..hotbar, false)
+                }
+            }
+            Layout::Inventory if slot < main => self.move_to(stack, main..end, false),
+            Layout::Inventory => {
+                let worn = stack.as_ref().and_then(|s| self.rules.equip_slot(s));
+                // щелчок по самой второй руке уводит щит из нее, а не обратно
+                match worn.filter(|&at| at != slot && self.slots[at].is_none()) {
+                    Some(at) => self.move_to(stack, at..at + 1, false),
+                    None if (main..hotbar).contains(&slot) => {
+                        self.move_to(stack, hotbar..end, false)
+                    }
+                    None if (hotbar..end).contains(&slot) => {
+                        self.move_to(stack, main..hotbar, false)
+                    }
+                    None => self.move_to(stack, main..end, false),
+                }
+            }
+        }
+    }
+
+    /// Возвращает стопку, какой она была, если что-то переложено.
     fn quick_move(&mut self, slot: usize) -> Option<Stack> {
         let before = self.slots[slot].clone()?;
         let mut moving = self.slots[slot].take();
-        let changed = if slot < self.container {
-            let end = self.slots.len();
-            self.move_to(&mut moving, self.container, end, true)
-        } else {
-            self.move_to(&mut moving, 0, self.container, false)
-        };
-        self.slots[slot] = moving;
-        changed.then_some(before)
+        let changed = self.route(slot, &mut moving);
+        if !self.is_result(slot) {
+            self.slots[slot] = moving;
+            return changed.then_some(before);
+        }
+        if !changed {
+            self.slots[slot] = moving;
+            return None;
+        }
+        // не влезший остаток итога падает, а сетка расходуется
+        self.consume();
+        self.dropped.extend(moving);
+        Some(before)
     }
 
     /// `canItemQuickReplace` без учета размера: слот пуст или в нем такое же.
     fn can_replace(&self, slot: usize, stack: &Stack) -> bool {
         match &self.slots[slot] {
-            Some(held) => stack.same(held) && held.count <= (self.max_stack)(stack),
+            Some(held) => stack.same(held) && held.count <= self.rules.max_stack(stack),
             None => true,
         }
     }
 
-    fn quick_craft(&mut self, slot: i32, button: i32, creative: bool) {
+    fn quick_craft(&mut self, slot: i32, button: i32) {
         let expected = self.drag.stage;
         self.drag.stage = button & 3;
         if (expected != 1 || self.drag.stage != 2) && expected != self.drag.stage {
@@ -212,7 +397,7 @@ impl Menu<'_> {
         match self.drag.stage {
             0 => {
                 self.drag.kind = button >> 2 & 3;
-                if self.drag.kind < 2 || self.drag.kind == 2 && creative {
+                if self.drag.kind < 2 || self.drag.kind == 2 && self.creative {
                     self.drag.stage = 1;
                     self.drag.slots.clear();
                 } else {
@@ -236,7 +421,7 @@ impl Menu<'_> {
                     let kind = self.drag.kind;
                     self.drag.reset();
                     if let Some(only) = only {
-                        self.click(only as i32, kind, Input::Pickup, creative);
+                        self.click(only as i32, kind, Input::Pickup);
                     }
                     return;
                 }
@@ -256,7 +441,7 @@ impl Menu<'_> {
         let each = match self.drag.kind {
             0 => source.count / size,
             1 => 1,
-            _ => (self.max_stack)(source),
+            _ => self.rules.max_stack(source),
         };
         let mut remaining = source.count;
         for slot in slots {
@@ -265,7 +450,7 @@ impl Menu<'_> {
                 && (self.drag.kind == 2 || source.count >= size)
             {
                 let carry = count(&self.slots[slot]);
-                let placed = (each + carry).min(self.limit(source));
+                let placed = (each + carry).min(self.limit(slot, source));
                 remaining -= placed - carry;
                 let mut stack = source.clone();
                 stack.count = placed;
@@ -292,13 +477,16 @@ impl Menu<'_> {
             }
             return;
         };
+        if !self.may_pickup(slot) {
+            return;
+        }
         let Some(carried) = self.carried.clone() else {
             let amount = if primary {
                 clicked.count
             } else {
                 (clicked.count + 1) / 2
             };
-            *self.carried = split(&mut self.slots[slot], amount);
+            *self.carried = self.take(slot, amount);
             return;
         };
         if self.may_place(slot, &carried) {
@@ -306,13 +494,16 @@ impl Menu<'_> {
                 let amount = if primary { carried.count } else { 1 };
                 let held = self.carried.take();
                 *self.carried = self.insert(slot, held, amount);
-            } else if carried.count <= self.limit(&carried) {
+            } else if carried.count <= self.limit(slot, &carried) {
                 *self.carried = self.slots[slot].replace(carried);
             }
         } else if clicked.same(&carried) {
-            // взять можно только всю стопку слота и только если влезает в руку
-            let room = (self.max_stack)(&carried) - carried.count;
-            if let Some(taken) = split(&mut self.slots[slot], clicked.count.min(room))
+            // из слота, куда класть нельзя, берут только всю стопку и только если влезает в руку
+            let room = self.rules.max_stack(&carried) - carried.count;
+            if room < clicked.count {
+                return;
+            }
+            if let Some(taken) = self.take(slot, clicked.count.min(room))
                 && let Some(held) = self.carried.as_mut()
             {
                 held.count += taken.count;
@@ -322,31 +513,36 @@ impl Menu<'_> {
 
     /// Цифра или клавиша второй руки над слотом.
     fn swap(&mut self, slot: usize, button: i32) {
-        let hand = self.container + HOTBAR_AT + button as usize;
-        let source = if button == OFFHAND_BUTTON {
-            self.offhand.clone()
+        let hand = if button == OFFHAND_BUTTON {
+            (self.layout == Layout::Inventory).then_some(OFFHAND_SLOT)
         } else {
-            self.slots[hand].clone()
+            Some(self.layout.hotbar() + button as usize)
+        };
+        let source = match hand {
+            Some(at) => self.slots[at].clone(),
+            None => self.offhand.clone(),
         };
         let target = self.slots[slot].clone();
-        let set_hand = |menu: &mut Self, stack: Option<Stack>| {
-            if button == OFFHAND_BUTTON {
-                *menu.offhand = stack;
-            } else {
-                menu.slots[hand] = stack;
-            }
+        let set_hand = |menu: &mut Self, stack: Option<Stack>| match hand {
+            Some(at) => menu.slots[at] = stack,
+            None => *menu.offhand = stack,
         };
         let Some(source) = source else {
-            if let Some(target) = target {
+            if let Some(target) = target
+                && self.may_pickup(slot)
+            {
                 set_hand(self, Some(target));
                 self.slots[slot] = None;
+                if self.is_result(slot) {
+                    self.consume();
+                }
             }
             return;
         };
-        if !self.may_place(slot, &source) {
+        if target.is_some() && !self.may_pickup(slot) || !self.may_place(slot, &source) {
             return;
         }
-        let limit = self.limit(&source);
+        let limit = self.limit(slot, &source);
         if source.count > limit {
             let mut rest = Some(source);
             self.slots[slot] = split(&mut rest, limit);
@@ -360,14 +556,15 @@ impl Menu<'_> {
         }
     }
 
-    /// `Inventory.add` в творческом режиме: что не влезло, пропадает.
+    /// `Inventory.add`: что не влезло, в творческом пропадает, а в выживании падает.
     fn add(&mut self, stack: Stack) {
-        let limit = self.limit(&stack);
-        let hotbar = self.container + HOTBAR_AT;
-        let all = (hotbar..self.slots.len()).chain(self.container..hotbar);
+        let limit = self.rules.max_stack(&stack).min(99);
+        let hotbar = self.layout.hotbar();
+        let all = (hotbar..hotbar + 9).chain(self.layout.main()..hotbar);
         let mut left = Some(stack);
         // сначала в такие же неполные стопки: выбранная ячейка, вторая рука, весь инвентарь
-        for place in [Some(hotbar + self.selected), None]
+        let offhand = (self.layout == Layout::Inventory).then_some(OFFHAND_SLOT);
+        for place in [Some(hotbar + self.selected), offhand]
             .into_iter()
             .chain(all.clone().map(Some))
         {
@@ -392,15 +589,21 @@ impl Menu<'_> {
                 self.slots[slot] = split(&mut left, limit);
             }
         }
+        if !self.creative {
+            self.dropped.extend(left);
+        }
     }
 
     fn throw(&mut self, slot: usize, button: i32) {
+        if !self.may_pickup(slot) {
+            return;
+        }
         let amount = if button == 0 {
             1
         } else {
             count(&self.slots[slot])
         };
-        let Some(mut thrown) = split(&mut self.slots[slot], amount) else {
+        let Some(mut thrown) = self.take(slot, amount) else {
             return;
         };
         self.dropped.push(thrown.clone());
@@ -409,7 +612,7 @@ impl Menu<'_> {
                 .as_ref()
                 .is_some_and(|s| s.item == thrown.item)
             {
-                let Some(next) = split(&mut self.slots[slot], amount) else {
+                let Some(next) = self.take(slot, amount) else {
                     break;
                 };
                 thrown = next;
@@ -423,17 +626,20 @@ impl Menu<'_> {
         let Some(carried) = self.carried.as_ref() else {
             return;
         };
-        if self.slots[slot].is_some() {
+        if self.slots[slot].is_some() && self.may_pickup(slot) {
             return;
         }
         let mut carried = carried.clone();
-        let limit = (self.max_stack)(&carried);
+        let limit = self.rules.max_stack(&carried);
         let len = self.slots.len();
         for pass in 0..2 {
             for i in 0..len {
                 let at = if button == 0 { i } else { len - 1 - i };
                 if carried.count >= limit {
                     break;
+                }
+                if self.is_result(at) || !self.may_pickup(at) {
+                    continue;
                 }
                 let Some(found) = self.slots[at].as_ref() else {
                     continue;
@@ -443,6 +649,9 @@ impl Menu<'_> {
                     continue;
                 }
                 let amount = found.count.min(limit - carried.count);
+                if amount < found.count && !self.may_place(at, found) {
+                    continue;
+                }
                 if let Some(taken) = split(&mut self.slots[at], amount) {
                     carried.count += taken.count;
                 }
@@ -451,10 +660,15 @@ impl Menu<'_> {
         *self.carried = Some(carried);
     }
 
-    /// Один клик. `creative` разрешает копирование средней кнопкой.
-    pub fn click(&mut self, slot: i32, button: i32, input: Input, creative: bool) {
+    /// Один клик.
+    pub fn click(&mut self, slot: i32, button: i32, input: Input) {
+        self.apply(slot, button, input);
+        self.recraft();
+    }
+
+    fn apply(&mut self, slot: i32, button: i32, input: Input) {
         if input == Input::QuickCraft {
-            self.quick_craft(slot, button, creative);
+            self.quick_craft(slot, button);
             return;
         }
         if self.drag.stage != 0 {
@@ -475,6 +689,9 @@ impl Menu<'_> {
                     return;
                 };
                 if input == Input::QuickMove {
+                    if !self.may_pickup(slot) {
+                        return;
+                    }
                     // пока в слоте остается тот же предмет, переносится снова
                     let mut moved = self.quick_move(slot);
                     while let Some(before) = moved {
@@ -495,10 +712,10 @@ impl Menu<'_> {
                     self.swap(slot, button);
                 }
             }
-            Input::Clone if creative && self.carried.is_none() => {
+            Input::Clone if self.creative && self.carried.is_none() => {
                 if let Some(stack) = self.index(slot).and_then(|i| self.slots[i].as_ref()) {
                     *self.carried = Some(Stack {
-                        count: (self.max_stack)(stack),
+                        count: self.rules.max_stack(stack),
                         ..stack.clone()
                     });
                 }
@@ -540,6 +757,47 @@ mod tests {
         Some(stack)
     }
 
+    /// Правила для эталона хранилищ: крафта там нет.
+    struct Plain(HashMap<i32, (i32, bool)>, bool);
+
+    impl Rules for Plain {
+        fn max_stack(&self, stack: &Stack) -> i32 {
+            self.0[&stack.item].0
+        }
+
+        fn accepts(&self, stack: &Stack) -> bool {
+            !self.1 || self.0[&stack.item].1
+        }
+
+        fn equip_slot(&self, _: &Stack) -> Option<usize> {
+            None
+        }
+
+        fn binds(&self, _: &Stack) -> bool {
+            false
+        }
+
+        fn craft(&self, _: &[Option<Stack>], _: usize) -> Option<Stack> {
+            None
+        }
+
+        fn remainder(&self, _: i32) -> Option<Stack> {
+            None
+        }
+
+        fn cooks(&self, _: Cooker, _: &Stack) -> bool {
+            false
+        }
+
+        fn fuel(&self, _: &Stack) -> bool {
+            false
+        }
+
+        fn bucket(&self, _: &Stack) -> bool {
+            false
+        }
+    }
+
     #[test]
     fn clicks_match_vanilla() {
         let golden = include_str!("../tests/golden/menus.txt");
@@ -555,7 +813,6 @@ mod tests {
                 (v[0], (v[1], v[2] == 1))
             })
             .collect();
-        let max_stack = |s: &Stack| palette[&s.item].0;
         let (mut checked, mut failures) = (0, Vec::new());
         for line in lines {
             // `случай вид ячейка | слоты o= c= | щелчок кнопка тип: изменения ; ...`
@@ -576,7 +833,7 @@ mod tests {
                     _ => slots[key.parse::<usize>().unwrap()] = stack(value),
                 }
             }
-            let accepts = |s: &Stack| kind != 2 || palette[&s.item].1;
+            let rules = Plain(palette.clone(), kind == 2);
             let mut drag = Drag::default();
             checked += 1;
             for (step, click) in clicks.split(" ;").filter(|s| !s.is_empty()).enumerate() {
@@ -585,16 +842,16 @@ mod tests {
                 let before = (slots.clone(), offhand.clone(), carried.clone());
                 let mut menu = Menu {
                     slots: &mut slots,
-                    container,
+                    layout: Layout::Storage(container),
                     offhand: &mut offhand,
                     carried: &mut carried,
                     drag: &mut drag,
                     selected,
-                    max_stack: &max_stack,
-                    accepts: &accepts,
+                    creative: true,
+                    rules: &rules,
                     dropped: Vec::new(),
                 };
-                menu.click(what[0], what[1], Input::from_id(what[2]).unwrap(), true);
+                menu.click(what[0], what[1], Input::from_id(what[2]).unwrap());
                 let dropped = std::mem::take(&mut menu.dropped);
                 let mut want = before.clone();
                 let mut want_dropped = Vec::new();

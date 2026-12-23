@@ -1,12 +1,15 @@
-//! Открытые игроками хранилища: сундуки, бочки, шалкеры, раздатчики, воронки. Содержимое лежит в
-//! данных блока-сущности чанка, клики меняют его сразу, а каждому смотрящему уходят отличия от
-//! того, что он уже знает.
+//! Окна игроков: инвентарь, верстак, печи и хранилища (сундуки, бочки, шалкеры, раздатчики,
+//! воронки).
+//! Содержимое хранилищ лежит в данных блока-сущности чанка, клики меняют его сразу, а каждому
+//! смотрящему уходят отличия от того, что он уже знает.
 
 use super::actions::{HOTBAR, OFFHAND, chunk_of_block};
-use super::{Game, Player};
+use super::{Game, Outbox, Player};
+use crate::furnace::{self, Cooker};
 use crate::items::{Items, Stack};
-use crate::menu::{Drag, Input, Menu, PLAYER_SLOTS};
+use crate::menu::{Drag, Input, Layout, Menu, PLAYER_SLOTS};
 use crate::placement::{self, Pos};
+use crate::recipes::Rulebook;
 use column_protocol::clientbound::play;
 use column_protocol::serverbound::{Claim, ContainerClick};
 use column_protocol::text::Text;
@@ -62,18 +65,61 @@ impl Storage {
     }
 }
 
+/// Что показывает окно.
+pub(super) enum Screen {
+    /// Инвентарь самого игрока, номер окна 0.
+    Own,
+    /// Верстак: итог и сетка 3x3 живут, пока окно открыто.
+    Table {
+        pos: [Pos; 1],
+        grid: Vec<Option<Stack>>,
+    },
+    /// Клетки хранилища: у большого сундука две, сначала правая половина.
+    Storage { storage: Storage, blocks: Vec<Pos> },
+    /// Печь и числа ее полосок, известные клиенту.
+    Furnace {
+        pos: [Pos; 1],
+        cooker: Cooker,
+        data: [Option<i16>; 4],
+    },
+}
+
 /// Открытое окно игрока.
 pub(super) struct Window {
     id: i32,
-    storage: Storage,
-    /// Клетки хранилища: у большого сундука две, сначала правая половина.
-    blocks: Vec<Pos>,
+    screen: Screen,
     drag: Drag,
     /// Номер состояния окна, растет с каждым отправленным изменением.
     state: i32,
     /// Что клиент, насколько известно, видит в слотах. `None`: неизвестно, прислать заново.
     known: Vec<Option<Option<Stack>>>,
     known_carried: Option<Option<Stack>>,
+}
+
+impl Window {
+    fn new(id: i32, screen: Screen) -> Self {
+        Self {
+            id,
+            screen,
+            drag: Drag::default(),
+            state: 0,
+            known: Vec::new(),
+            known_carried: None,
+        }
+    }
+
+    pub(super) fn own() -> Self {
+        Self::new(0, Screen::Own)
+    }
+
+    /// Блоки, без которых окно не может оставаться открытым.
+    fn blocks(&self) -> &[Pos] {
+        match &self.screen {
+            Screen::Own => &[],
+            Screen::Table { pos, .. } | Screen::Furnace { pos, .. } => pos,
+            Screen::Storage { blocks, .. } => blocks,
+        }
+    }
 }
 
 /// Совпадает ли то, что клиент считает лежащим в слоте, с тем, что лежит.
@@ -98,17 +144,20 @@ fn next_state(window: &mut Window) -> i32 {
 }
 
 /// Отсылает клиенту то, что в окне разошлось с известным ему.
-fn send_changes(window: &mut Window, player: &Player, items: &[Option<Stack>]) {
-    let slots = items
-        .iter()
-        .chain(&player.inventory[MAIN..MAIN + PLAYER_SLOTS]);
-    for (i, stack) in slots.enumerate() {
+fn send_changes(
+    window: &mut Window,
+    out: &Outbox,
+    carried: &Option<Stack>,
+    slots: &[Option<Stack>],
+) {
+    window.known.resize(slots.len(), None);
+    for (i, stack) in slots.iter().enumerate() {
         if window.known[i].as_ref() == Some(stack) {
             continue;
         }
         let state = next_state(window);
         let wire = stack.as_ref().map(Stack::wire);
-        player.out.packet(play::container_set_slot(
+        out.packet(play::container_set_slot(
             window.id,
             state,
             i as i16,
@@ -116,10 +165,10 @@ fn send_changes(window: &mut Window, player: &Player, items: &[Option<Stack>]) {
         ));
         window.known[i] = Some(stack.clone());
     }
-    if window.known_carried.as_ref() != Some(&player.carried) {
-        let wire = player.carried.as_ref().map(Stack::wire);
-        player.out.packet(play::set_cursor_item(wire.as_ref()));
-        window.known_carried = Some(player.carried.clone());
+    if window.known_carried.as_ref() != Some(carried) {
+        let wire = carried.as_ref().map(Stack::wire);
+        out.packet(play::set_cursor_item(wire.as_ref()));
+        window.known_carried = Some(carried.clone());
     }
 }
 
@@ -155,23 +204,18 @@ pub(super) fn add_to_inventory(table: &Items, player: &mut Player, stack: &Stack
 }
 
 /// Отсылает окно целиком.
-fn send_all(window: &mut Window, player: &Player, items: &[Option<Stack>]) {
-    let slots: Vec<Option<Stack>> = items
-        .iter()
-        .chain(&player.inventory[MAIN..MAIN + PLAYER_SLOTS])
-        .cloned()
-        .collect();
+fn send_all(window: &mut Window, out: &Outbox, carried: &Option<Stack>, slots: Vec<Option<Stack>>) {
     let wire: Vec<_> = slots.iter().map(|s| s.as_ref().map(Stack::wire)).collect();
-    let carried = player.carried.as_ref().map(Stack::wire);
+    let held = carried.as_ref().map(Stack::wire);
     let state = next_state(window);
-    player.out.packet(play::container_set_content(
+    out.packet(play::container_set_content(
         window.id,
         state,
         &wire,
-        carried.as_ref(),
+        held.as_ref(),
     ));
     window.known = slots.into_iter().map(Some).collect();
-    window.known_carried = Some(player.carried.clone());
+    window.known_carried = Some(carried.clone());
 }
 
 /// Слоты одного блока из списка `Items` его данных.
@@ -304,6 +348,125 @@ impl Game<'_> {
         Some(items)
     }
 
+    /// Все слоты окна в порядке ванили. `None`, если чанк хранилища еще не готов.
+    fn shown(&self, player: &Player, screen: &Screen) -> Option<Vec<Option<Stack>>> {
+        let main = &player.inventory[MAIN..MAIN + PLAYER_SLOTS];
+        Some(match screen {
+            Screen::Own => player.inventory.to_vec(),
+            Screen::Table { grid, .. } => grid.iter().chain(main).cloned().collect(),
+            Screen::Storage { storage, blocks } => {
+                let mut slots = self.contents(player, *storage, blocks)?;
+                slots.extend_from_slice(main);
+                slots
+            }
+            Screen::Furnace { pos, .. } => {
+                let found = self.furnace_state(pos[0])?;
+                found.items.iter().chain(main).cloned().collect()
+            }
+        })
+    }
+
+    /// Щелчок по печи. `true`, если он потрачен на нее.
+    pub(super) fn open_furnace(&mut self, id: u64, pos: Pos, service: &ChunkService) -> bool {
+        let Some(player) = self.players.get(&id) else {
+            return false;
+        };
+        let holding =
+            player.inventory[HOTBAR + player.held].is_some() || player.inventory[OFFHAND].is_some();
+        let Some(cooker) = Cooker::of(self.kind_at(pos)) else {
+            return false;
+        };
+        if player.sneaking && holding {
+            return false;
+        }
+        self.close_window(id, service);
+        if !self.watch_furnace(pos) {
+            return true;
+        }
+        let title = self
+            .slots
+            .get(&chunk_of_block(pos))
+            .and_then(|s| s.chunk.as_ref())
+            .and_then(|c| c.full.chunk.block_entity_nbt.get(&pos))
+            .and_then(|nbt| nbt.get("CustomName").cloned())
+            .unwrap_or_else(|| {
+                let key = format!("container.{}", cooker.name());
+                Text::translate(&key, Vec::new()).tag()
+            });
+        let menu = format!("minecraft:{}", cooker.name());
+        let menu = self.shared.registries.id("menu", &menu).unwrap_or(0);
+        let Some(player) = self.players.get_mut(&id) else {
+            return true;
+        };
+        player.windows = player.windows % 100 + 1;
+        let screen = Screen::Furnace {
+            pos: [pos],
+            cooker,
+            data: [None; 4],
+        };
+        let mut window = Window::new(player.windows, screen);
+        player
+            .out
+            .packet(play::open_screen(window.id, menu, &title));
+        let player = &self.players[&id];
+        let Some(slots) = self.shown(player, &window.screen) else {
+            return true;
+        };
+        send_all(&mut window, &player.out, &player.carried, slots);
+        if let Some(player) = self.players.get_mut(&id) {
+            player.window = Some(window);
+        }
+        self.send_furnace_data();
+        true
+    }
+
+    /// Досылает числа полосок всем, кто смотрит в печь.
+    pub(super) fn send_furnace_data(&mut self) {
+        let mut updates = Vec::new();
+        for (&id, player) in &self.players {
+            let Some(Window {
+                screen: Screen::Furnace { pos, .. },
+                ..
+            }) = &player.window
+            else {
+                continue;
+            };
+            if let Some(found) = self.furnace_state(pos[0]) {
+                let values = [found.lit, found.lit_total, found.cooking, found.total];
+                updates.push((id, values.map(|v| v as i16)));
+            }
+        }
+        for (id, values) in updates {
+            let Some(player) = self.players.get_mut(&id) else {
+                continue;
+            };
+            let Some(Window {
+                id: number,
+                screen: Screen::Furnace { data, .. },
+                ..
+            }) = &mut player.window
+            else {
+                continue;
+            };
+            for (i, value) in values.into_iter().enumerate() {
+                if data[i].replace(value) != Some(value) {
+                    player
+                        .out
+                        .packet(play::container_set_data(*number, i as i16, value));
+                }
+            }
+        }
+    }
+
+    /// Смотрит ли кто-нибудь в эту печь.
+    pub(super) fn watched_furnace(&self, pos: Pos) -> bool {
+        self.players.values().any(|p| {
+            p.window.as_ref().is_some_and(|w| {
+                matches!(&w.screen, Screen::Furnace { .. }) && w.blocks().contains(&pos)
+            })
+        })
+    }
+
     /// Записывает содержимое в данные блоков.
     fn store_contents(
         &mut self,
@@ -418,19 +581,17 @@ impl Game<'_> {
             return true;
         };
         player.windows = player.windows % 100 + 1;
-        let mut window = Window {
-            id: player.windows,
+        let screen = Screen::Storage {
             storage,
             blocks: blocks.clone(),
-            drag: Drag::default(),
-            state: 0,
-            known: Vec::new(),
-            known_carried: None,
         };
+        let mut window = Window::new(player.windows, screen);
         player
             .out
             .packet(play::open_screen(window.id, menu, &title));
-        send_all(&mut window, player, &items);
+        let mut slots = items;
+        slots.extend_from_slice(&player.inventory[MAIN..MAIN + PLAYER_SLOTS]);
+        send_all(&mut window, &player.out, &player.carried, slots);
         player.window = Some(window);
         for &p in &blocks {
             self.open_count_changed(storage, p, 1, service);
@@ -438,11 +599,44 @@ impl Game<'_> {
         true
     }
 
+    /// Щелчок по верстаку. `true`, если он потрачен на него.
+    pub(super) fn open_table(&mut self, id: u64, pos: Pos, service: &ChunkService) -> bool {
+        let Some(player) = self.players.get(&id) else {
+            return false;
+        };
+        let holding =
+            player.inventory[HOTBAR + player.held].is_some() || player.inventory[OFFHAND].is_some();
+        if player.sneaking && holding || self.kind_at(pos) != "crafting_table" {
+            return false;
+        }
+        self.close_window(id, service);
+        let title = Text::translate("container.crafting", Vec::new()).tag();
+        let menu = self.shared.registries.id("menu", "minecraft:crafting");
+        let Some(player) = self.players.get_mut(&id) else {
+            return true;
+        };
+        player.windows = player.windows % 100 + 1;
+        let screen = Screen::Table {
+            pos: [pos],
+            grid: vec![None; 10],
+        };
+        let mut window = Window::new(player.windows, screen);
+        player
+            .out
+            .packet(play::open_screen(window.id, menu.unwrap_or(0), &title));
+        let slots = std::iter::repeat_n(None, 10)
+            .chain(player.inventory[MAIN..MAIN + PLAYER_SLOTS].iter().cloned())
+            .collect();
+        send_all(&mut window, &player.out, &player.carried, slots);
+        player.window = Some(window);
+        true
+    }
+
     /// Сколько игроков держат хранилище открытым.
     fn viewers_of(&self, pos: Pos) -> usize {
         self.players
             .values()
-            .filter(|p| p.window.as_ref().is_some_and(|w| w.blocks.contains(&pos)))
+            .filter(|p| p.window.as_ref().is_some_and(|w| w.blocks().contains(&pos)))
             .count()
     }
 
@@ -571,7 +765,51 @@ impl Game<'_> {
         if let Some(carried) = player.carried.take() {
             self.give(id, carried);
         }
-        self.closing.push((window.storage, window.blocks));
+        match window.screen {
+            Screen::Own | Screen::Furnace { .. } => {}
+            Screen::Table { grid, .. } => {
+                for stack in grid.into_iter().skip(1).flatten() {
+                    self.give(id, stack);
+                }
+            }
+            Screen::Storage { storage, blocks } => self.closing.push((storage, blocks)),
+        }
+    }
+
+    /// Все, что лежит в сетках крафта: у ушедшего из игры это падает в мир.
+    pub(super) fn take_crafting(&mut self, id: u64) -> Vec<Stack> {
+        let Some(player) = self.players.get_mut(&id) else {
+            return Vec::new();
+        };
+        let mut found: Vec<Stack> = player.inventory[1..5]
+            .iter_mut()
+            .filter_map(Option::take)
+            .collect();
+        player.inventory[0] = None;
+        if let Some(Window {
+            screen: Screen::Table { grid, .. },
+            ..
+        }) = &mut player.window
+        {
+            found.extend(grid.iter_mut().skip(1).filter_map(Option::take));
+        }
+        found
+    }
+
+    /// Игрок закрыл свой инвентарь: стопка из руки и сетка 2x2 возвращаются на место.
+    fn close_own(&mut self, id: u64) {
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        player.own.drag = Drag::default();
+        let carried = player.carried.take();
+        let grid = self.take_crafting(id);
+        if carried.is_none() && grid.is_empty() {
+            return;
+        }
+        for stack in carried.into_iter().chain(grid) {
+            self.give(id, stack);
+        }
     }
 
     fn finish_closing(&mut self, service: &ChunkService) {
@@ -606,125 +844,185 @@ impl Game<'_> {
     }
 
     /// Весь инвентарь игрока заново.
-    pub(super) fn send_inventory(&self, id: u64) {
-        let Some(player) = self.players.get(&id) else {
+    pub(super) fn send_inventory(&mut self, id: u64) {
+        let Some(player) = self.players.get_mut(&id) else {
             return;
         };
-        let wire: Vec<_> = player
-            .inventory
-            .iter()
-            .map(|s| s.as_ref().map(Stack::wire))
-            .collect();
-        player
-            .out
-            .packet(play::container_set_content(0, 0, &wire, None));
+        let slots = player.inventory.to_vec();
+        send_all(&mut player.own, &player.out, &player.carried, slots);
     }
 
     /// Клиент закрыл окно с этим номером.
     pub(super) fn close_window_by(&mut self, id: u64, number: i32, service: &ChunkService) {
         let player = self.players.get(&id);
-        if player.is_some_and(|p| p.window.as_ref().is_some_and(|w| w.id == number)) {
+        if number == 0 {
+            self.close_own(id);
+        } else if player.is_some_and(|p| p.window.as_ref().is_some_and(|w| w.id == number)) {
             self.close_window(id, service);
         }
     }
 
-    /// Клик по слоту открытого окна.
+    /// Клик по слоту инвентаря или открытого окна.
     pub(super) fn container_click(
         &mut self,
         id: u64,
         click: ContainerClick,
         service: &ChunkService,
     ) {
-        let Some(player) = self.players.get(&id) else {
-            return;
-        };
-        let Some(window) = player.window.as_ref().filter(|w| w.id == click.container) else {
-            return;
-        };
-        let creative = player.creative();
         let Some(input) = Input::from_id(click.input) else {
             return;
         };
-        let (storage, blocks) = (window.storage, window.blocks.clone());
-        let Some(mut items) = self.contents(player, storage, &blocks) else {
-            return;
-        };
-        let container = items.len();
-        let before = items.clone();
-        let table = &self.shared.item_table;
-        let max_stack = |s: &Stack| table.max_stack(s);
-        let accepts =
-            |s: &Stack| storage != Storage::ShulkerBox || table.fits_in_container_items(s.item);
+        let own = click.container == 0;
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
-        let Some(mut window) = player.window.take() else {
+        // окно вынимается на время щелчка
+        let mut window = if own {
+            std::mem::replace(&mut player.own, Window::own())
+        } else {
+            match player.window.take_if(|w| w.id == click.container) {
+                Some(window) => window,
+                None => return,
+            }
+        };
+        let creative = player.creative();
+        if let Screen::Furnace { pos, .. } = &window.screen {
+            self.watch_furnace(pos[0]);
+        }
+        let player = &self.players[&id];
+        let Some(mut slots) = self.shown(player, &window.screen) else {
+            if let Some(player) = self.players.get_mut(&id) {
+                player.window = Some(window);
+            }
             return;
         };
-        let mut slots = std::mem::take(&mut items);
-        slots.extend_from_slice(&player.inventory[MAIN..MAIN + PLAYER_SLOTS]);
+        let (layout, shulker) = match &window.screen {
+            Screen::Own => (Layout::Inventory, false),
+            Screen::Table { .. } => (Layout::Table, false),
+            Screen::Storage { storage, .. } => (
+                Layout::Storage(slots.len() - PLAYER_SLOTS),
+                *storage == Storage::ShulkerBox,
+            ),
+            Screen::Furnace { cooker, .. } => (Layout::Furnace(*cooker), false),
+        };
+        let before = slots.clone();
+        let rules = Rulebook {
+            items: &self.shared.item_table,
+            loot: &self.shared.loot,
+            recipes: &self.shared.recipes,
+            shulker,
+        };
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        // в своем инвентаре вторая рука это слот окна
+        let mut nowhere = None;
+        let offhand = if own {
+            &mut nowhere
+        } else {
+            &mut player.inventory[OFFHAND]
+        };
         let mut menu = Menu {
             slots: &mut slots,
-            container,
-            offhand: &mut player.inventory[OFFHAND],
+            layout,
+            offhand,
             carried: &mut player.carried,
             drag: &mut window.drag,
             selected: player.held,
-            max_stack: &max_stack,
-            accepts: &accepts,
+            creative,
+            rules: &rules,
             dropped: Vec::new(),
         };
-        menu.click(
-            i32::from(click.slot),
-            i32::from(click.button),
-            input,
-            creative,
-        );
+        menu.click(i32::from(click.slot), i32::from(click.button), input);
         let dropped = std::mem::take(&mut menu.dropped);
-        player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(&slots[container..]);
-        slots.truncate(container);
 
         // клиент уже показывает свой вариант: то, в чем он прав, слать не надо
+        window.known.resize(slots.len(), None);
         for (slot, claim) in &click.changed {
             let Ok(slot) = usize::try_from(*slot) else {
                 continue;
             };
-            let actual = match slot.checked_sub(container) {
-                None => slots.get(slot),
-                Some(own) => player.inventory[MAIN..MAIN + PLAYER_SLOTS].get(own),
-            };
-            if let (Some(actual), Some(known)) = (actual, window.known.get_mut(slot)) {
+            if let (Some(actual), Some(known)) = (slots.get(slot), window.known.get_mut(slot)) {
                 *known = matches(claim.as_ref(), actual.as_ref()).then(|| actual.clone());
             }
         }
         window.known_carried = matches(click.carried.as_ref(), player.carried.as_ref())
             .then(|| player.carried.clone());
-        let stale = click.state != window.state;
-        if stale {
-            send_all(&mut window, player, &slots);
-        }
-        player.window = Some(window);
 
-        if storage == Storage::EnderChest {
-            player.ender = slots.clone();
-        } else if slots != before {
-            self.store_contents(storage, &blocks, &slots, service);
+        let mut changed_furnace = None;
+        let changed_storage = match &mut window.screen {
+            Screen::Own => {
+                player.inventory.clone_from_slice(&slots);
+                None
+            }
+            Screen::Table { grid, .. } => {
+                let (kept, main) = slots.split_at(grid.len());
+                player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(main);
+                grid.clone_from_slice(kept);
+                None
+            }
+            Screen::Storage { storage, blocks } => {
+                let size = slots.len() - PLAYER_SLOTS;
+                player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(&slots[size..]);
+                if *storage == Storage::EnderChest {
+                    player.ender = slots[..size].to_vec();
+                    None
+                } else {
+                    (slots[..size] != before[..size])
+                        .then(|| (*storage, blocks.clone(), slots[..size].to_vec()))
+                }
+            }
+            Screen::Furnace { pos, .. } => {
+                let size = furnace::SLOTS;
+                player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(&slots[size..]);
+                changed_furnace = (slots[..size] != before[..size]).then(|| {
+                    // взятый итог забирает и накопленный опыт
+                    let (was, now) = (&before[furnace::RESULT], &slots[furnace::RESULT]);
+                    let count = |s: &Option<Stack>| s.as_ref().map_or(0, |s| s.count);
+                    (pos[0], slots[..size].to_vec(), count(now) < count(was))
+                });
+                None
+            }
+        };
+        if click.state != window.state {
+            send_all(&mut window, &player.out, &player.carried, slots);
+        } else {
+            send_changes(&mut window, &player.out, &player.carried, &slots);
+        }
+        let watched = window.blocks().to_vec();
+        if own {
+            player.own = window;
+        } else {
+            player.window = Some(window);
+        }
+
+        if let Some((storage, blocks, items)) = changed_storage {
+            self.store_contents(storage, &blocks, &items, service);
+        }
+        if let Some((pos, items, taken)) = changed_furnace {
+            if let Some(live) = self.furnaces.get_mut(&pos) {
+                live.furnace.replace(&items, &self.shared.recipes);
+                if taken {
+                    live.furnace.used.clear();
+                }
+            }
+            self.save_furnace(pos, None, service);
         }
         for stack in dropped {
             self.throw(id, stack);
         }
-        self.refresh_windows(&blocks);
+        self.refresh_windows(&watched);
     }
 
     /// Досылает отличия всем, у кого открыто любое из этих блоков.
-    fn refresh_windows(&mut self, blocks: &[Pos]) {
+    pub(super) fn refresh_windows(&mut self, blocks: &[Pos]) {
         let watching: Vec<u64> = self
             .players
             .iter()
             .filter(|(_, p)| {
                 p.window
                     .as_ref()
-                    .is_some_and(|w| w.blocks.iter().any(|b| blocks.contains(b)))
+                    .is_some_and(|w| w.blocks().iter().any(|b| blocks.contains(b)))
             })
             .map(|(&id, _)| id)
             .collect();
@@ -733,17 +1031,15 @@ impl Game<'_> {
             let Some(window) = &player.window else {
                 continue;
             };
-            let Some(items) = self.contents(player, window.storage, &window.blocks) else {
+            let Some(slots) = self.shown(player, &window.screen) else {
                 continue;
             };
             let Some(player) = self.players.get_mut(&id) else {
                 continue;
             };
-            let Some(mut window) = player.window.take() else {
-                continue;
-            };
-            send_changes(&mut window, player, &items);
-            player.window = Some(window);
+            if let Some(window) = &mut player.window {
+                send_changes(window, &player.out, &player.carried, &slots);
+            }
         }
     }
 
@@ -757,9 +1053,14 @@ impl Game<'_> {
             };
             let [x, y, z] = player.position;
             let eye = [x, y + if player.crouching() { 1.27 } else { 1.62 }, z];
-            let intact = window.blocks.iter().all(|&pos| {
-                Storage::of(self.kind_at(pos)) == Some(window.storage)
-                    && distance_to_block(eye, pos) < REACH
+            let intact = window.blocks().iter().all(|&pos| {
+                let kind = self.kind_at(pos);
+                let same = match &window.screen {
+                    Screen::Storage { storage, .. } => Storage::of(kind) == Some(*storage),
+                    Screen::Furnace { cooker, .. } => Cooker::of(kind) == Some(*cooker),
+                    _ => kind == "crafting_table",
+                };
+                same && distance_to_block(eye, pos) < REACH
             });
             if !intact {
                 lost.push((id, window.id));

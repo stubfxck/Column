@@ -24,6 +24,8 @@ pub struct Items {
     /// Что можно съесть или выпить и что защищает как броня.
     meals: Vec<Option<Meal>>,
     guards: Vec<Option<Guard>>,
+    /// Ячейка инвентаря, в которую предмет надевается.
+    equips: Vec<Option<usize>>,
     /// Типы компонентов по номерам.
     components: Vec<String>,
     max_stack_type: i32,
@@ -115,6 +117,7 @@ impl Items {
         let mut max_damage = Vec::with_capacity(names.len());
         let mut meals = Vec::with_capacity(names.len());
         let mut guards = Vec::with_capacity(names.len());
+        let mut equips = Vec::with_capacity(names.len());
         let ids: FxHashMap<String, i32> = names.iter().cloned().zip(0..).collect();
         for name in &names {
             let report = data.report(&format!("minecraft/components/item/{}", path(name)))?;
@@ -129,6 +132,7 @@ impl Items {
             );
             meals.push(meal(components, &ids));
             guards.push(guard(components));
+            equips.push(equip(components));
         }
         let kind = |name| registries.id("data_component_type", name);
         let max_stack_type = kind("minecraft:max_stack_size")?;
@@ -141,6 +145,7 @@ impl Items {
             max_damage,
             meals,
             guards,
+            equips,
             components,
             max_stack_type,
             damage_type,
@@ -154,6 +159,11 @@ impl Items {
 
     pub fn armor(&self, item: i32) -> Option<Guard> {
         *self.guards.get(usize::try_from(item).ok()?)?
+    }
+
+    /// Куда надевается предмет: голова, тело, ноги, ступни или вторая рука.
+    pub fn equip_slot(&self, item: i32) -> Option<usize> {
+        *self.equips.get(usize::try_from(item).ok()?)?
     }
 
     /// Прочность стопки; `None` у вещей, которые не изнашиваются.
@@ -362,6 +372,17 @@ fn meal(components: &Value, ids: &FxHashMap<String, i32>) -> Option<Meal> {
         always: food.is_some_and(|f| f["can_always_eat"].as_bool() == Some(true)),
         ticks: (seconds as f32 * 20.0) as i32,
         remainder: remainder.and_then(|name| ids.get(name).copied()),
+    })
+}
+
+fn equip(components: &Value) -> Option<usize> {
+    Some(match components["minecraft:equippable"]["slot"].as_str()? {
+        "head" => 5,
+        "chest" => 6,
+        "legs" => 7,
+        "feet" => 8,
+        "offhand" => 45,
+        _ => return None,
     })
 }
 

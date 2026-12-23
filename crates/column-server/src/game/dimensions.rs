@@ -233,6 +233,7 @@ impl Dimensions<'_, '_> {
     fn close(&mut self) -> LevelInfo {
         for (game, service) in self.games.iter_mut().zip(self.services) {
             game.settle_falling(service);
+            game.flush_furnaces(None, service);
             game.save_portals();
             service.close();
         }

@@ -188,7 +188,7 @@ final class ClickOracle {
    }
 
    /** Мир подменный: блоки и очереди тиков, без чанков и сущностей. Создается без конструктора. */
-   static final class MockLevel extends net.minecraft.server.level.ServerLevel {
+   static class MockLevel extends net.minecraft.server.level.ServerLevel {
       Map<BlockPos, BlockState> blocks;
       RandomSource mockRandom;
       List<LevelChunkTicks<Block>> queues;
@@ -209,7 +209,7 @@ final class ClickOracle {
       net.minecraft.core.RegistryAccess registries;
       net.minecraft.server.MinecraftServer server;
 
-      private MockLevel() {
+      MockLevel() {
          super(null, null, null, null, null, null, false, 0L, null, false);
       }
 

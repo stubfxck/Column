@@ -210,8 +210,13 @@ impl Game<'_> {
             && in_height(self.dimension, pos)
             && in_reach(player, pos);
         if let Some(face) = face {
-            // хранилище открывается щелчком главной руки, ничего не ставя
-            if valid && !(click.hand == 0 && self.open_storage(id, pos, service)) {
+            // верстак и хранилище открываются щелчком главной руки, ничего не ставя
+            let opened = valid
+                && click.hand == 0
+                && (self.open_table(id, pos, service)
+                    || self.open_furnace(id, pos, service)
+                    || self.open_storage(id, pos, service));
+            if valid && !opened {
                 self.click(id, &click, face, service);
             }
             // Клиент уже нарисовал результат по своему предсказанию: вернуть ему настоящее.

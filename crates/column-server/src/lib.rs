@@ -4,6 +4,7 @@
 mod chunk;
 mod command;
 mod connection;
+mod furnace;
 mod game;
 mod items;
 mod language;
@@ -13,6 +14,7 @@ mod mining;
 mod ops;
 mod placement;
 mod properties;
+mod recipes;
 mod registries;
 mod tracking;
 mod world;
@@ -31,6 +33,7 @@ use column_worldgen::fxhash::FxHashMap;
 use items::Items;
 use loot::Loot;
 use mining::Mining;
+use recipes::Recipes;
 
 use crate::chunk::ChunkEncoder;
 use crate::command::tree::{PARSERS, Tree};
@@ -125,6 +128,7 @@ struct Shared {
     item_table: Items,
     loot: Loot,
     mining: Mining,
+    recipes: Recipes,
     online: AtomicUsize,
     connections: AtomicUsize,
     /// Номера сущностей и перемещений общие на все измерения.
@@ -252,6 +256,7 @@ impl Server {
         let item_table = Items::load(&world.data, &registries)?;
         let loot = Loot::load(&world.data, &registries, &item_table)?;
         let mining = Mining::load(&world.data, &item_table)?;
+        let recipes = Recipes::load(&world.data, &item_table, &registries)?;
         let fail = |e: std::io::Error| format!("{}: {e}", config.address);
         let listener = TcpListener::bind(&config.address).map_err(fail)?;
         let address = listener.local_addr().map_err(fail)?;
@@ -278,6 +283,7 @@ impl Server {
                 item_table,
                 loot,
                 mining,
+                recipes,
                 online: AtomicUsize::new(0),
                 connections: AtomicUsize::new(0),
                 entities: AtomicI32::new(1),

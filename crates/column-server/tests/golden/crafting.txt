@@ -1,0 +1,1500 @@
+2 | 1=green_shulker_box,1 2=yellow_dye,1 | yellow_shulker_box,1 |
+3 | 0=bricks,1 1=bricks,3 2=bricks,1 3=bricks,1 4=bricks,3 5=bricks,1 | brick_wall,6 |
+3 | 0=jungle_slab,1 1=jungle_slab,1 2=bamboo_slab,1 4=bookshelf,3 7=pale_oak_slab,3 | lectern,1 |
+2 | 2=honey_bottle,1 | sugar,3 | 2=glass_bottle,1
+3 | 0=stripped_acacia_log,1 1=stripped_acacia_log,1 2=stripped_acacia_log,1 6=stripped_acacia_log,2 7=stripped_acacia_log,1 8=stripped_acacia_log,1 | acacia_shelf,6 |
+3 | 0=dark_oak_planks,1 1=dark_oak_planks,2 2=dark_oak_planks,1 3=dark_oak_planks,1 4=dark_oak_planks,1 5=dark_oak_planks,1 7=stick,1 | dark_oak_sign,3 |
+2 | 3=bone_meal,1 | white_dye,1 |
+2 | 1=gray_dye,1 3=shulker_box,1 | gray_shulker_box,1 |
+2 | | - |
+2 | 2=black_bundle,1 3=milk_bucket,1 | - |
+3 | 3=sugar,2 5=white_dye,3 8=wheat,1 | - |
+3 | 3=red_nether_bricks,1 4=red_nether_bricks,1 5=red_nether_bricks,1 6=red_nether_bricks,3 7=red_nether_bricks,1 8=red_nether_bricks,2 | red_nether_brick_wall,6 |
+2 | | - |
+2 | 0=lime_wool,1 1=cyan_dye,1 | cyan_wool,1 |
+3 | 0=acacia_planks,1 1=iron_ingot,1 2=oak_planks,2 3=oak_planks,2 4=spruce_planks,1 5=jungle_planks,1 7=pale_oak_planks,3 | shield,1 |
+2 | 0=orange_dye,1 3=red_bed,1 | orange_bed,1 |
+2 | 1=bone_meal,3 2=gold_ingot,1 3=gold_ingot,1 | - |
+2 | 1=chest,1 2=pale_oak_boat,1 | pale_oak_chest_boat,1 |
+2 | 1=leather_leggings,1 3=white_dye,3 | leather_leggings,1,c16383998 |
+3 | 0=gravel,1 1=gravel,3 2=sand,1 3=gravel,3 4=sand,1 5=magenta_dye,1 6=gravel,3 7=wheat,1 8=sand,2 | - |
+3 | 0=stick,1 3=cobblestone,1 | lever,1 |
+2 | 0=bone_meal,1 3=water_bucket,1 | - |
+2 | 0=wheat,1 | - |
+2 | | - |
+3 | 4=acacia_log,1 5=acacia_log,1 7=acacia_log,1 8=acacia_log,1 | acacia_wood,3 |
+3 | 1=iron_sword,1,d21,n 2=shield,1,d283 | - |
+2 | 3=bucket,1 | - |
+2 | | - |
+3 | 1=yellow_wool,2 2=yellow_wool,2 | yellow_carpet,3 |
+3 | 2=waxed_weathered_cut_copper_slab,1 5=waxed_weathered_cut_copper_slab,1 | waxed_weathered_chiseled_copper,1 |
+2 | 1=string,1 3=leather,2 | bundle,1 |
+3 | 4=iron_ingot,1 | iron_nugget,9 |
+3 | 0=magenta_dye,1 1=green_bed,1 | magenta_bed,1 |
+2 | 1=brown_dye,1 3=yellow_bundle,1,n | brown_bundle,1,n |
+2 | 2=peony,1 | pink_dye,2 |
+3 | 0=yellow_dye,1 1=gray_shulker_box,1,n 6=yellow_dye,2 | - |
+3 | 2=light_blue_dye,1 3=white_dye,1 | - |
+2 | 2=wooden_pickaxe,1,d12 3=wooden_pickaxe,1,d35,evanishing_curse:1,n | wooden_pickaxe,1,evanishing_curse:1 |
+2 | 0=bone_meal,1 1=cobblestone,2 2=bucket,1 | - |
+2 | | - |
+3 | 0=glass,2 1=glass,1 2=glass,1 3=glass,1 4=light_gray_dye,3 5=glass,1 6=glass,1 7=glass,1 8=glass,2 | light_gray_stained_glass,8 |
+3 | 3=bone_block,1 | bone_meal,9 |
+3 | 1=waxed_weathered_copper,2 3=waxed_weathered_copper,1 4=blaze_rod,2 5=waxed_weathered_copper,1 7=redstone,1 | waxed_weathered_copper_bulb,4 |
+2 | | - |
+3 | 1=iron_ingot,1 2=gold_ingot,1 5=milk_bucket,1 8=white_dye,2 | - |
+3 | 5=raw_gold_block,1 | raw_gold,9 |
+3 | 3=milk_bucket,1 4=leather_helmet,1,ebinding_curse:1 5=wooden_pickaxe,1 | - |
+2 | 0=cyan_dye,1 3=red_shulker_box,1 | cyan_shulker_box,1 |
+2 | 0=slime_ball,1 2=piston,1 | sticky_piston,1 |
+3 | 1=bucket,1 3=gold_ingot,1 7=wheat,1 | - |
+3 | 1=gold_ingot,1 | gold_nugget,9 |
+3 | 6=gray_dye,1 7=white_bundle,1 | gray_bundle,1 |
+2 | | - |
+2 | 2=magenta_dye,1 3=wolf_armor,1,c1014642 | wolf_armor,1,c7498401 |
+2 | 0=cobblestone,1 1=sugar,3 3=oak_planks,1 | - |
+3 | 0=cyan_wool,1 1=cyan_wool,1 2=egg,1 3=cyan_wool,1 4=cyan_wool,1 5=cyan_wool,1 7=stick,1 | - |
+3 | 1=exposed_copper,2 3=exposed_copper,1 4=blaze_rod,1 5=exposed_copper,2 7=redstone,1 | exposed_copper_bulb,4 |
+2 | 0=breeze_rod,1 | wind_charge,4 |
+2 | | - |
+3 | 2=red_dye,1 5=cobblestone,1 | - |
+3 | 1=oak_planks,3 4=wheat,1 8=egg,1 | - |
+2 | | - |
+3 | 5=black_dye,2 7=white_dye,1 8=white_dye,3 | light_gray_dye,3 |
+3 | 3=milk_bucket,1 6=sunflower,1 | - |
+2 | | - |
+2 | 1=honey_bottle,1 2=wheat,1 3=egg,1 | - |
+3 | 0=leather_chestplate,1 3=gray_dye,1 5=green_dye,1 | leather_chestplate,1,c5465909 |
+3 | 0=orange_dye,1 1=leather_chestplate,1,c768929 7=bone_meal,1 | - |
+3 | 3=gray_wool,1 4=gray_wool,1 5=gray_wool,1 6=oak_planks,1 7=jungle_planks,1 8=mangrove_planks,1 | gray_bed,1 |
+2 | 1=dried_kelp_block,3 | dried_kelp,9 |
+2 | | - |
+3 | 0=paper,1 2=vine,2 | bordure_indented_banner_pattern,1 |
+3 | 1=bone_meal,1 7=cobblestone,1 8=water_bucket,1 | - |
+2 | 1=blue_dye,1 2=purple_bundle,1 | blue_bundle,1 |
+3 | 5=milk_bucket,1 6=honey_bottle,1 | - |
+3 | 1=exposed_copper_trapdoor,1 5=honeycomb,1 | waxed_exposed_copper_trapdoor,1 |
+2 | 0=sugar,3 2=milk_bucket,1 | - |
+3 | 1=pink_dye,1 3=brown_shulker_box,1,n | pink_shulker_box,1,n |
+2 | | - |
+2 | 0=black_dye,1 1=orange_dye,1 2=red_dye,1 3=leather_chestplate,1,c8183596 | leather_chestplate,1,c11173162 |
+3 | 3=blackstone,2 4=blackstone,1 6=blackstone,2 7=blackstone,1 | polished_blackstone,4 |
+3 | 0=warped_planks,1 3=crimson_planks,1 6=stick,1 | wooden_sword,1 |
+2 | 1=leather_chestplate,1,c10218566 2=white_dye,1 3=white_dye,1 | leather_chestplate,1,c14284992 |
+3 | 2=green_shulker_box,1,n 4=green_dye,1 5=green_dye,1 6=green_dye,2 | - |
+2 | | - |
+2 | 1=weathered_copper_lantern,1 2=honeycomb,3 | waxed_weathered_copper_lantern,1 |
+3 | 0=string,1 3=leather,1 | bundle,1 |
+2 | 1=wheat,1 3=oak_planks,2 | - |
+2 | 2=water_bucket,1 3=gold_ingot,1 | - |
+3 | 3=red_dye,1 5=white_dye,1 | pink_dye,2 |
+3 | 1=orange_bed,1 3=magenta_dye,1 | magenta_bed,1 |
+2 | 0=white_dye,1 1=milk_bucket,1 2=sugar,1 | - |
+2 | | - |
+3 | 3=charcoal,1 6=stick,1 | torch,4 |
+3 | 0=weathered_chiseled_copper,1 1=honeycomb,1 | waxed_weathered_chiseled_copper,1 |
+2 | 1=cyan_dye,2 3=light_gray_shulker_box,1,n | cyan_shulker_box,1,n |
+3 | 0=bone_meal,1 1=sugar,1 3=stick,1 8=sugar,1 | - |
+3 | 1=wooden_pickaxe,1,d10,n 2=shield,1,d274 | - |
+3 | 4=sugar,1 8=oak_planks,1 | - |
+3 | 6=wheat,1 | - |
+2 | 0=bone,2 | bone_meal,3 |
+2 | 0=pink_dye,1 1=wheat,1 | - |
+3 | 0=milk_bucket,1 1=milk_bucket,1 2=milk_bucket,1 3=sugar,1 4=brown_egg,3 5=sugar,1 6=wheat,1 7=wheat,1 8=wheat,1 | cake,1 | 0=bucket,1 1=bucket,1 2=bucket,1
+3 | 2=egg,1 3=wheat,2 5=sugar,1 | - |
+2 | 0=oak_planks,1 | oak_button,1 |
+2 | 0=yellow_dye,1 1=blue_dye,1 2=leather_helmet,1 3=black_dye,3 | leather_helmet,1,c9996917 |
+2 | 0=white_wool,2 1=white_wool,1 | white_carpet,3 |
+3 | 0=wooden_pickaxe,1 7=wooden_pickaxe,1,d55,evanishing_curse:1 | wooden_pickaxe,1,evanishing_curse:1 |
+3 | 0=cobblestone,1 1=cobblestone,3 2=cobblestone,1 3=cobblestone,1 5=cobblestone,1 6=cobblestone,1 7=redstone,3 8=cobblestone,1 | dropper,1 |
+2 | 0=leather_horse_armor,1 2=cyan_dye,1 3=green_dye,1 | leather_horse_armor,1,c3837017 |
+2 | | - |
+3 | 4=bow,1 5=bow,1,d301 | bow,1 |
+3 | 5=water_bucket,1 6=red_dye,1 7=honey_bottle,3 | - |
+3 | 0=bamboo_planks,1 1=bamboo_planks,1 2=bamboo_planks,1 3=bamboo_planks,3 4=bamboo_planks,1 5=bamboo_planks,1 7=stick,2 | bamboo_sign,3 |
+2 | 2=stick,1 3=bucket,1 | - |
+2 | | - |
+2 | 1=egg,1 2=white_dye,1 | - |
+3 | 2=blue_dye,2 6=blue_bundle,1 | - |
+2 | 2=egg,1 3=jungle_planks,2 | - |
+2 | | - |
+3 | 1=oak_planks,1 2=white_dye,1 4=milk_bucket,1 | - |
+2 | | - |
+2 | 0=magenta_dye,1 2=magenta_dye,1 3=leather_chestplate,1 | leather_chestplate,1,c13061821 |
+3 | 3=bow,1,d362 7=bow,1,ebinding_curse:1 | bow,1,ebinding_curse:1 |
+3 | 0=leather_helmet,1,d22,ebinding_curse:1 8=leather_helmet,1,d33,ebinding_curse:1 | leather_helmet,1,ebinding_curse:1 |
+3 | 0=copper_ingot,1 4=stick,2 8=stick,1 | copper_spear,1 |
+2 | 1=leather_chestplate,1,c3114928,n 2=red_dye,1 | leather_chestplate,1,c11570857,n |
+2 | 0=wooden_pickaxe,1,d44 3=iron_sword,1,d124,n | - |
+2 | 2=honey_bottle,1 | sugar,3 | 2=glass_bottle,1
+3 | 7=azure_bluet,1 | light_gray_dye,1 |
+2 | 0=waxed_copper_block,1 1=waxed_copper_block,1 2=waxed_copper_block,1 3=waxed_copper_block,1 | waxed_cut_copper,4 |
+2 | 1=white_dye,1 2=egg,1 | - |
+3 | 4=white_dye,2 5=wheat,3 6=milk_bucket,1 | - |
+2 | 2=gold_ingot,1 | gold_nugget,9 |
+3 | 0=sand,1 1=gravel,1 2=gravel,1 3=red_dye,1 4=gravel,1 5=gravel,1 6=sand,1 7=sand,3 8=sand,1 | red_concrete_powder,8 |
+2 | 1=leather_helmet,1,ebinding_curse:1 3=leather_helmet,1,d31,n | leather_helmet,1,ebinding_curse:1 |
+2 | 1=brown_wool,1 3=gray_dye,1 | gray_wool,1 |
+2 | | - |
+3 | 1=wooden_pickaxe,1,d31 5=wooden_pickaxe,1,d37,n | wooden_pickaxe,1,d7 |
+3 | 0=gray_shulker_box,1 5=pink_dye,1 | pink_shulker_box,1 |
+2 | 0=white_dye,3 1=gold_ingot,1 2=oak_planks,1 | - |
+2 | | - |
+2 | 1=wooden_pickaxe,1,d41 2=wooden_pickaxe,1,n | wooden_pickaxe,1 |
+2 | | - |
+3 | 6=brown_shulker_box,1 8=orange_dye,1 | orange_shulker_box,1 |
+2 | 2=iron_ingot,1 3=flint,2 | flint_and_steel,1 |
+2 | | - |
+3 | 4=white_dye,1 7=blue_dye,1 | light_blue_dye,2 |
+3 | 0=bucket,1 5=iron_ingot,1 6=oak_planks,3 7=water_bucket,1 | - |
+3 | 6=dark_oak_planks,1 | dark_oak_button,1 |
+2 | 0=bucket,1 2=weathered_copper_golem_statue,2 | - |
+3 | 0=iron_sword,1,d166,n | - |
+3 | 2=wooden_pickaxe,1,d9,evanishing_curse:1 5=bow,1,d64 | - |
+2 | 0=blackstone,1 1=blackstone,1 2=blackstone,1 3=blackstone,1 | polished_blackstone,4 |
+3 | 0=glass,1 1=glass,1 2=glass,1 3=glass,3 4=lime_dye,1 5=glass,1 6=glass,1 7=glass,1 8=glass,1 | lime_stained_glass,8 |
+3 | 0=diamond,1 1=shaper_armor_trim_smithing_template,1 2=diamond,1 3=diamond,1 4=terracotta,3 5=diamond,1 6=diamond,1 7=diamond,1 8=diamond,1 | shaper_armor_trim_smithing_template,2 |
+2 | | - |
+2 | | - |
+2 | 0=bow,1,d192,evanishing_curse:1 3=bow,1,evanishing_curse:1 | bow,1,evanishing_curse:1 |
+2 | 1=leather_chestplate,1,c15285537,n | - |
+3 | 6=purpur_block,3 7=purpur_block,1 8=purpur_block,2 | purpur_slab,6 |
+3 | 0=leather,1 1=leather,1 2=leather,1 3=leather,1 5=leather,1 6=leather,1 8=leather,3 | leather_leggings,1 |
+2 | | - |
+2 | 3=cocoa_beans,2 | brown_dye,1 |
+3 | 0=wildflowers,1 | yellow_dye,1 |
+2 | 0=yellow_dye,1 1=light_blue_bundle,1 | yellow_bundle,1 |
+3 | 3=birch_planks,1 4=stick,2 5=birch_planks,1 6=birch_planks,1 7=stick,1 | - |
+2 | 0=milk_bucket,1 2=bone_meal,1 | - |
+2 | 2=leather_helmet,1,d37,evanishing_curse:1 3=leather_helmet,1,d44,evanishing_curse:1 | leather_helmet,1,d24,evanishing_curse:1 |
+3 | 0=fishing_rod,1 4=warped_fungus,1 | warped_fungus_on_a_stick,1 |
+3 | 6=purple_wool,1 7=purple_wool,1 | purple_carpet,3 |
+2 | 0=leather_boots,1,c15219402 1=black_dye,1 2=light_blue_dye,3 3=blue_dye,1 | leather_boots,1,c6510499 |
+2 | | - |
+2 | 0=oxidized_copper_bars,1 1=red_dye,1 2=honeycomb,1 | - |
+2 | 1=stripped_jungle_wood,3 | jungle_planks,4 |
+3 | 6=polished_sulfur,3 7=polished_sulfur,2 8=polished_sulfur,1 | polished_sulfur_slab,6 |
+3 | 2=leather_chestplate,1 8=light_blue_dye,1 | leather_chestplate,1,c3847130 |
+2 | 0=oak_planks,1 2=cobblestone,1 3=diorite,3 | - |
+3 | 3=birch_planks,1 5=birch_planks,1 6=birch_planks,3 7=birch_planks,1 8=birch_planks,1 | birch_boat,1 |
+3 | 4=red_bundle,1,n 7=blue_dye,1 | blue_bundle,1,n |
+2 | 0=milk_bucket,1 2=gold_ingot,2 3=white_dye,1 | - |
+3 | 5=leather_helmet,1,d46 6=leather_helmet,1,d25 7=gold_ingot,3 | - |
+3 | 1=stripped_pale_oak_log,2 2=stripped_pale_oak_log,1 4=stripped_pale_oak_log,2 5=stripped_pale_oak_log,1 | stripped_pale_oak_wood,3 |
+3 | 1=water_bucket,1 5=wheat,1 7=bone_meal,1 | - |
+2 | | - |
+2 | | - |
+3 | 0=cobbled_deepslate,1 1=blackstone,2 3=stick,1 6=stick,3 | stone_hoe,1 |
+2 | | - |
+2 | | - |
+2 | 1=oxidized_copper_chest,2 3=honeycomb,3 | waxed_oxidized_copper_chest,1 |
+3 | 0=light_blue_dye,1 8=cyan_wool,1 | light_blue_wool,1 |
+3 | 0=red_dye,1 1=resin_bricks,3 2=resin_bricks,1 | - |
+3 | 0=iron_chain,1 2=iron_chain,1 3=stripped_birch_log,1 4=stripped_birch_log,1 5=stripped_birch_log,2 6=stripped_birch_log,1 7=stripped_birch_log,1 8=stripped_birch_log,1 | birch_hanging_sign,6 |
+2 | 0=raw_copper_block,2 | raw_copper,9 |
+2 | 0=chest,1 3=acacia_boat,1 | acacia_chest_boat,1 |
+3 | 0=disc_fragment_5,1 1=disc_fragment_5,2 2=disc_fragment_5,3 3=disc_fragment_5,2 4=disc_fragment_5,1 5=disc_fragment_5,1 6=disc_fragment_5,1 7=disc_fragment_5,1 8=disc_fragment_5,1 | music_disc_5,1 |
+3 | 2=brown_dye,1 5=white_harness,1 | brown_harness,1 |
+2 | 0=wheat,1 1=cobblestone,1 2=gold_ingot,1 | - |
+2 | 1=honey_bottle,3 3=milk_bucket,1 | - |
+2 | 2=wheat,1 | - |
+3 | 2=iron_ingot,2 3=iron_ingot,1 4=iron_ingot,2 5=iron_ingot,1 6=iron_ingot,1 7=iron_ingot,1 8=iron_ingot,1 | - |
+3 | 0=lime_dye,1 2=light_gray_carpet,2 | lime_carpet,1 |
+2 | | - |
+2 | 0=oxidized_copper_chest,1 1=honeycomb,1 3=oak_planks,3 | - |
+2 | 0=wooden_pickaxe,1,d11,n 3=wooden_pickaxe,1,d12 | wooden_pickaxe,1 |
+3 | 4=lime_dye,1 6=bucket,3 8=white_bundle,1 | - |
+3 | 0=red_dye,3 6=blue_dye,1 | purple_dye,2 |
+2 | 1=egg,1 2=honey_bottle,1 | - |
+2 | 2=bow,1 3=bow,1,d67,evanishing_curse:1 | bow,1,evanishing_curse:1 |
+3 | 1=brown_shulker_box,1,n 6=magenta_dye,2 | magenta_shulker_box,1,n |
+3 | 0=wheat,1 1=wheat,1 2=wheat,1 3=wheat,1 4=wheat,3 5=wheat,3 6=wheat,1 7=wheat,1 8=wheat,1 | hay_block,1 |
+2 | 0=leather_helmet,1,d19 | - |
+3 | 2=orange_tulip,1 3=brown_mushroom,1 4=wheat,2 7=red_mushroom,3 8=bowl,1 | - |
+3 | 1=egg,1 4=honey_bottle,1 5=egg,1 | - |
+2 | 0=sulfur,1 1=sulfur,1 2=sulfur,1 3=sulfur,1 | polished_sulfur,4 |
+2 | 0=lime_carpet,2 1=gray_dye,1 | gray_carpet,1 |
+3 | 0=birch_planks,1 1=birch_planks,2 3=birch_planks,1 4=birch_planks,1 6=birch_planks,1 7=birch_planks,1 | birch_door,3 |
+3 | 2=sugar,2 5=red_dye,1 | - |
+3 | 3=tuff,1 4=tuff,1 5=tuff,1 6=tuff,1 7=tuff,1 8=tuff,1 | tuff_wall,6 |
+3 | 3=oxidized_copper_golem_statue,3 6=honeycomb,1 | waxed_oxidized_copper_golem_statue,1 |
+2 | 2=honeycomb,2 3=copper_grate,1 | waxed_copper_grate,1 |
+3 | 2=paper,1 6=enchanted_golden_apple,1 | mojang_banner_pattern,1 |
+3 | 0=purple_shulker_box,1 3=brown_dye,2 | brown_shulker_box,1 |
+2 | 0=light_gray_dye,1 1=leather_leggings,1 3=light_gray_dye,1 | leather_leggings,1,c10329495 |
+2 | 3=gold_block,1 | gold_ingot,9 |
+2 | 2=copper_block,1 | copper_ingot,9 |
+2 | 0=pink_carpet,1 1=cyan_dye,1 | cyan_carpet,1 |
+3 | 1=leather_boots,1,c14790148,n 8=red_dye,3 | leather_boots,1,c13135381,n |
+3 | 3=popped_chorus_fruit,1 4=popped_chorus_fruit,3 6=popped_chorus_fruit,2 7=popped_chorus_fruit,1 | purpur_block,4 |
+2 | 0=gold_ingot,1 1=iron_sword,1 | - |
+3 | 2=bone_meal,2 8=oak_planks,1 | - |
+3 | 0=iron_sword,1,d88,n 8=iron_sword,1 | iron_sword,1 |
+3 | 3=crimson_planks,1 4=crimson_planks,3 5=crimson_planks,1 6=crimson_planks,3 7=crimson_planks,1 8=crimson_planks,1 | crimson_trapdoor,2 |
+3 | 6=red_dye,1 | - |
+2 | 0=iron_sword,1,d23 1=egg,1 | - |
+2 | 0=sugar,2 | - |
+3 | 0=diamond,1 1=bolt_armor_trim_smithing_template,1 2=diamond,3 3=diamond,1 4=gold_ingot,1 5=diamond,1 6=diamond,1 7=diamond,1 8=diamond,1 | - |
+2 | 0=yellow_dye,1 1=lime_dye,3 2=wolf_armor,1 | wolf_armor,1,c13689394 |
+2 | 3=stripped_cherry_log,1 | cherry_planks,4 |
+3 | 0=stripped_bamboo_block,1 1=stripped_bamboo_block,2 2=stripped_bamboo_block,2 6=stripped_bamboo_block,1 7=stripped_bamboo_block,1 8=stripped_bamboo_block,1 | bamboo_shelf,6 |
+3 | 6=oak_planks,1 7=oak_planks,1 8=cobblestone,1 | - |
+2 | 1=iron_sword,1 2=iron_sword,1,d188,ebinding_curse:1 | iron_sword,1,ebinding_curse:1 |
+2 | | - |
+3 | 0=diamond,1 1=snout_armor_trim_smithing_template,1 2=diamond,1 3=diamond,2 4=blackstone,2 5=diamond,1 6=diamond,1 7=diamond,1 8=diamond,1 | snout_armor_trim_smithing_template,2 |
+3 | 0=iron_sword,1,n 6=iron_sword,1,d207,evanishing_curse:1,n | iron_sword,1,evanishing_curse:1 |
+2 | | - |
+2 | 1=shield,1,d37,ebinding_curse:1,n 2=leather_helmet,1,d21 | - |
+3 | 1=leather_helmet,1,ebinding_curse:1,n 7=leather_helmet,1,d54,ebinding_curse:1 | leather_helmet,1,ebinding_curse:1 |
+3 | 6=purple_dye,1 7=white_bed,1 | purple_bed,1 |
+3 | 1=red_dye,1 | - |
+2 | 1=honey_bottle,1 2=bone_meal,1 3=iron_ingot,1 | - |
+2 | 0=moss_block,1 1=stone_bricks,1 2=iron_ingot,1 | - |
+3 | 4=black_carpet,1 5=honey_bottle,1 6=lime_dye,3 | - |
+3 | 1=light_blue_shulker_box,1 7=magenta_dye,1 | magenta_shulker_box,1 |
+2 | 0=brown_dye,1 1=leather_leggings,1,c10238477,n 2=lime_dye,1 3=brown_dye,1 | leather_leggings,1,c10123304,n |
+2 | 0=shield,1,d292 2=shield,1,d328,ebinding_curse:1 | shield,1,d268,ebinding_curse:1 |
+2 | 2=iron_sword,1,d194 | - |
+2 | 0=leather_boots,1 1=green_dye,1 3=brown_dye,1 | leather_boots,1,c8353320 |
+3 | 0=stripped_acacia_log,1 1=stripped_acacia_log,1 2=stripped_acacia_log,2 6=stripped_acacia_log,1 7=stripped_acacia_log,3 8=stripped_acacia_log,2 | acacia_shelf,6 |
+2 | 1=shield,1,d95,ebinding_curse:1 3=shield,1 | shield,1,ebinding_curse:1 |
+2 | 1=oxeye_daisy,1 | light_gray_dye,1 |
+3 | 0=acacia_planks,1 1=acacia_planks,1 2=acacia_planks,1 3=acacia_planks,1 4=acacia_planks,1 5=acacia_planks,1 7=stick,1 | acacia_sign,3 |
+3 | 6=light_gray_wool,1 7=light_gray_wool,2 | light_gray_carpet,3 |
+3 | 4=leather_helmet,1 6=leather_helmet,1,d33,n | leather_helmet,1 |
+2 | 0=egg,1 2=milk_bucket,1 3=milk_bucket,1 | - |
+2 | 1=water_bucket,1 | - |
+3 | 0=brown_dye,1 6=wolf_armor,1,n 8=cyan_dye,3 | wolf_armor,1,c5934971,n |
+3 | 0=bucket,1 3=bucket,1 | - |
+2 | 1=bamboo,1 3=bamboo,2 | stick,1 |
+2 | 1=pink_dye,1 2=wolf_armor,1,c8012787 | wolf_armor,1,c14055923 |
+3 | 0=sand,1 1=gravel,3 2=sand,1 3=gravel,1 4=sand,2 5=gravel,1 7=gravel,2 8=light_gray_dye,1 | - |
+2 | 0=bow,1,d326 2=bow,1 | bow,1 |
+2 | | - |
+3 | 1=honey_bottle,1 8=stick,1 | - |
+3 | 2=iron_ingot,1 | iron_nugget,9 |
+2 | 0=cobblestone,2 2=vine,2 | mossy_cobblestone,1 |
+2 | | - |
+3 | 1=light_gray_dye,1 3=cyan_dye,1 4=wolf_armor,1,n 5=pink_dye,1 | wolf_armor,1,c10727097,n |
+3 | 1=light_blue_wool,1 2=light_blue_wool,1 | light_blue_carpet,3 |
+3 | 6=milk_bucket,1 7=red_dye,1 | - |
+2 | | - |
+2 | 0=egg,1 | - |
+2 | 1=wooden_pickaxe,1,ebinding_curse:1 2=egg,1 3=wooden_pickaxe,1,d15 | - |
+3 | 8=water_bucket,1 | - |
+2 | 0=pink_petals,3 | pink_dye,1 |
+2 | | - |
+2 | 2=spruce_planks,1 3=spruce_planks,1 | spruce_pressure_plate,1 |
+3 | 0=leather_helmet,1 3=bow,1,d369 | - |
+3 | 0=candle,1 3=blue_dye,1 | blue_candle,1 |
+2 | | - |
+2 | | - |
+2 | 0=black_dye,1 1=leather_leggings,1,c1156183 3=pink_dye,1 | leather_leggings,1,c8426112 |
+3 | 1=exposed_copper_bars,1 3=honeycomb,1 | waxed_exposed_copper_bars,1 |
+3 | 4=copper_golem_statue,3 7=honeycomb,3 | waxed_copper_golem_statue,1 |
+3 | 1=brown_dye,1 2=leather_helmet,1,c11842977 6=white_dye,3 8=pink_dye,1 | leather_helmet,1,c13280927 |
+2 | 0=oxidized_lightning_rod,1 1=honeycomb,1 | waxed_oxidized_lightning_rod,1 |
+2 | 2=wheat,1 | - |
+3 | 2=egg,1 5=brown_dye,1 | - |
+3 | 4=wooden_pickaxe,1,d23,evanishing_curse:1,n 8=wooden_pickaxe,1,evanishing_curse:1,n | wooden_pickaxe,1,evanishing_curse:1 |
+2 | 0=purple_bundle,1,n 2=iron_ingot,1 3=blue_dye,2 | - |
+2 | | - |
+3 | 8=dark_oak_planks,1 | dark_oak_button,1 |
+2 | 3=lily_of_the_valley,1 | white_dye,1 |
+2 | 0=brown_dye,1 2=yellow_shulker_box,1,n | brown_shulker_box,1,n |
+3 | 4=iron_ingot,1 | iron_nugget,9 |
+3 | 3=iron_sword,1,d36,evanishing_curse:1 6=iron_sword,1,d16,evanishing_curse:1 | iron_sword,1,evanishing_curse:1 |
+2 | | - |
+2 | 0=gray_shulker_box,1 1=cyan_dye,1 2=cyan_dye,1 3=cyan_dye,2 | - |
+2 | 0=bowl,1 1=orange_tulip,2 2=brown_mushroom,1 3=red_mushroom,1 | suspicious_stew,1,sweakness:140 |
+3 | 2=lime_dye,1 4=leather_helmet,1 6=purple_dye,1 8=pink_dye,1 | leather_helmet,1,c13672350 |
+3 | 5=oak_planks,1 | oak_button,1 |
+2 | | - |
+2 | 1=purple_dye,1 2=blue_shulker_box,1,n | purple_shulker_box,1,n |
+3 | 2=magenta_dye,3 3=orange_dye,1 5=white_dye,1 7=wolf_armor,1,n | wolf_armor,1,c15375006,n |
+2 | 0=blue_dye,1 1=leather_horse_armor,1 2=light_gray_dye,2 3=magenta_dye,1 | leather_horse_armor,1,c9332911 |
+3 | 3=lime_carpet,1 4=yellow_dye,1 | yellow_carpet,1 |
+3 | 0=bamboo_planks,1 1=stick,1 2=bamboo_planks,1 3=bamboo_planks,1 4=stick,1 5=bamboo_planks,1 | bamboo_fence,3 |
+2 | | - |
+3 | 3=oak_planks,1 4=oak_planks,1 5=oak_planks,1 7=iron_ingot,1 | - |
+3 | 3=shield,1,d4,n 8=shield,1,d228 | shield,1 |
+2 | 0=chest,2 1=spruce_boat,1 | spruce_chest_boat,1 |
+2 | | - |
+3 | 3=resin_bricks,3 4=resin_bricks,1 5=resin_bricks,1 | resin_brick_slab,6 |
+2 | 0=honeycomb,1 1=copper_trapdoor,2 | waxed_copper_trapdoor,1 |
+3 | 0=diorite,1 2=cobblestone,1 | andesite,2 |
+3 | 6=white_dye,1 7=red_shulker_box,1 | white_shulker_box,1 |
+2 | 1=wooden_pickaxe,1 2=bow,1 | - |
+3 | 0=netherite_block,3 | netherite_ingot,9 |
+3 | 3=dark_prismarine,3 4=dark_prismarine,1 5=dark_prismarine,3 | dark_prismarine_slab,6 |
+2 | 0=leather_chestplate,1,c16567086 2=cyan_dye,1 3=magenta_dye,1 | leather_chestplate,1,c13286055 |
+2 | 0=red_mushroom,1 1=brown_mushroom,3 2=bowl,2 | mushroom_stew,1 |
+3 | 0=oak_planks,2 1=milk_bucket,1 6=honey_bottle,1 | - |
+3 | 6=bone_meal,2 7=wheat,1 8=wheat,1 | - |
+2 | | - |
+2 | 2=egg,3 | - |
+3 | 0=stick,1 2=iron_sword,1,d238 5=iron_sword,1,d83,n | - |
+2 | 0=leather_chestplate,1,n 1=purple_dye,1 3=brown_dye,1 | leather_chestplate,1,c10309257,n |
+2 | 3=light_gray_bed,1 | - |
+2 | 0=green_dye,1 2=red_dye,2 3=leather_helmet,1,n | leather_helmet,1,c9854497,n |
+3 | 3=weathered_copper_chest,1 8=honeycomb,2 | waxed_weathered_copper_chest,1 |
+3 | 0=light_gray_dye,1 2=light_gray_dye,1 3=light_gray_dye,2 7=magenta_shulker_box,1 8=light_gray_dye,1 | - |
+3 | 3=iron_sword,1,d10,ebinding_curse:1 7=iron_sword,1,d149,ebinding_curse:1 | iron_sword,1,ebinding_curse:1 |
+2 | 0=red_dye,1 1=pink_dye,1 2=blue_dye,1 | magenta_dye,3 |
+2 | 2=iron_ingot,1 3=oak_planks,1 | - |
+3 | 3=bone_meal,1 5=bucket,2 6=stick,2 | - |
+3 | 2=wooden_pickaxe,1,evanishing_curse:1 7=iron_sword,1 | - |
+3 | 6=shield,1 8=shield,1,d126,evanishing_curse:1 | shield,1,evanishing_curse:1 |
+2 | | - |
+2 | 0=red_dye,3 2=wheat,3 | - |
+3 | 6=honeycomb,2 8=oxidized_chiseled_copper,1 | waxed_oxidized_chiseled_copper,1 |
+3 | 1=red_dye,1 | - |
+2 | | - |
+2 | 0=brown_dye,1 1=brown_dye,1 2=brown_dye,1 3=orange_bundle,1,n | - |
+2 | | - |
+3 | 1=pink_dye,1 3=bundle,1,n 6=pink_dye,1 7=pink_dye,1 | - |
+3 | 8=gold_ingot,1 | gold_nugget,9 |
+3 | 0=blue_dye,1 6=magenta_shulker_box,1 7=blue_dye,3 | - |
+2 | 0=gray_dye,1 2=lime_dye,2 3=leather_horse_armor,1 | leather_horse_armor,1,c6589496 |
+2 | | - |
+3 | 1=orange_dye,1 4=wolf_armor,1,c2132502 | wolf_armor,1,c12695330 |
+2 | | - |
+3 | 2=gold_ingot,2 3=bow,1,evanishing_curse:1 7=bow,1 | - |
+3 | 0=pink_carpet,3 7=orange_dye,1 | orange_carpet,1 |
+2 | 0=iron_ingot,1 1=red_dye,1 3=egg,1 | - |
+2 | | - |
+2 | 0=leather_chestplate,1,c2418970 1=white_dye,1 2=magenta_dye,1 3=cyan_dye,2 | leather_chestplate,1,c9687734 |
+3 | 0=lime_shulker_box,1 5=red_dye,1 | red_shulker_box,1 |
+2 | | - |
+3 | 0=lime_dye,3 2=leather_leggings,1 3=brown_dye,1 | leather_leggings,1,c9872686 |
+2 | | - |
+3 | 0=crying_obsidian,3 1=crying_obsidian,1 2=crying_obsidian,1 3=glowstone,1 4=glowstone,1 5=glowstone,1 6=crying_obsidian,1 7=crying_obsidian,1 8=crying_obsidian,1 | respawn_anchor,1 |
+3 | 0=gold_ingot,1 3=oak_planks,1 4=stick,1 8=stick,1 | - |
+2 | | - |
+2 | | - |
+2 | 1=leather_helmet,1,c14123496 2=magenta_dye,1 3=yellow_dye,1 | leather_helmet,1,c14979492 |
+3 | 2=iron_sword,1,d202 | - |
+3 | 2=stick,2 4=iron_ingot,1 | - |
+3 | 0=brick,1 1=brick,1 3=brick,1 4=brick,1 | bricks,1 |
+2 | 1=blue_bundle,1 2=light_gray_dye,3 | light_gray_bundle,1 |
+3 | 0=iron_chain,1 2=iron_chain,2 3=stripped_crimson_stem,1 4=stripped_crimson_stem,1 5=stripped_crimson_stem,1 6=stripped_crimson_stem,1 7=stripped_crimson_stem,1 8=stripped_crimson_stem,1 | crimson_hanging_sign,6 |
+3 | 2=white_dye,1 5=light_gray_dye,2 8=leather_chestplate,1,c11868607 | leather_chestplate,1,c12948425 |
+3 | 2=milk_bucket,1 3=water_bucket,1 7=gold_ingot,1 | - |
+2 | 1=black_dye,1 3=white_carpet,3 | black_carpet,1 |
+2 | 0=waxed_exposed_copper,1 1=waxed_exposed_copper,3 2=waxed_exposed_copper,3 3=waxed_exposed_copper,1 | waxed_exposed_cut_copper,4 |
+2 | 0=red_shulker_box,1 3=cyan_dye,1 | cyan_shulker_box,1 |
+3 | 1=cobblestone,1 2=iron_sword,1,d75,ebinding_curse:1 8=iron_sword,1,d51 | - |
+3 | 3=iron_sword,1 8=iron_sword,1 | iron_sword,1 |
+2 | 0=honeycomb,1 | - |
+2 | | - |
+3 | 2=bow,1,d343 6=bow,1,evanishing_curse:1 | bow,1,evanishing_curse:1 |
+3 | 0=iron_chain,1 2=iron_chain,1 3=stripped_warped_stem,2 4=stripped_warped_stem,1 5=stripped_warped_stem,1 6=stripped_warped_stem,1 7=stripped_warped_stem,3 8=stripped_warped_stem,1 | warped_hanging_sign,6 |
+2 | 0=wooden_pickaxe,1 1=wooden_pickaxe,1,n | wooden_pickaxe,1 |
+3 | 1=honeycomb,1 7=exposed_copper_grate,2 | waxed_exposed_copper_grate,1 |
+3 | 0=orange_dye,1 1=lime_dye,3 3=leather_horse_armor,1 4=purple_dye,1 | leather_horse_armor,1,c13801827 |
+2 | | - |
+2 | | - |
+3 | 0=glass,1 1=glass,1 2=glass,1 3=glass,2 4=blue_dye,2 5=glass,1 6=glass,1 7=glass,1 8=glass,1 | blue_stained_glass,8 |
+3 | 1=white_dye,3 5=white_dye,1 7=wheat,3 | - |
+3 | 2=wooden_pickaxe,1 6=wooden_pickaxe,1 | wooden_pickaxe,1 |
+3 | 4=copper_block,1 6=honeycomb,1 | waxed_copper_block,1 |
+2 | 1=milk_bucket,1 3=white_dye,2 | - |
+2 | | - |
+3 | 2=wheat,1 6=red_dye,1 7=sugar,1 | - |
+3 | 0=iron_sword,1,ebinding_curse:1,n 6=iron_sword,1,d89,ebinding_curse:1 | iron_sword,1,ebinding_curse:1 |
+2 | 0=leather_helmet,1 2=red_dye,1 3=wooden_pickaxe,1,d27,n | - |
+3 | 0=stick,1 3=string,1 4=stick,2 6=string,3 8=stick,1 | fishing_rod,1 |
+2 | 1=wooden_pickaxe,1,d33 3=wooden_pickaxe,1,d16,evanishing_curse:1,n | wooden_pickaxe,1,evanishing_curse:1 |
+3 | 0=yellow_wool,1 1=yellow_wool,1 2=white_dye,1 3=yellow_wool,1 4=yellow_wool,3 5=yellow_wool,1 7=stick,1 | - |
+3 | 4=leather_horse_armor,1,c1301535 5=pink_dye,1 | leather_horse_armor,1,c11134849 |
+2 | 1=bone_meal,1 2=gold_ingot,1 3=bucket,1 | - |
+2 | | - |
+3 | 5=water_bucket,1 | - |
+3 | 2=sugar,2 3=wheat,1 8=white_dye,1 | - |
+3 | 1=pink_dye,1 5=pink_dye,1 7=pink_dye,1 | - |
+3 | 2=bow,1 3=bow,1,evanishing_curse:1,n | bow,1,evanishing_curse:1 |
+2 | 1=gold_ingot,1 2=iron_ingot,1 3=bucket,2 | - |
+2 | 1=bone_meal,1 2=cobblestone,3 | - |
+3 | 1=gray_shulker_box,1 3=light_blue_dye,1 | light_blue_shulker_box,1 |
+2 | 3=milk_bucket,1 | - |
+2 | 1=gray_dye,1 3=wolf_armor,1,c8279732 | wolf_armor,1,c6443651 |
+3 | 0=blue_dye,1 1=leather_chestplate,1,c983089 3=iron_ingot,2 7=light_blue_dye,1 | - |
+2 | 0=white_dye,3 2=red_dye,1 | pink_dye,2 |
+2 | 2=egg,1 | - |
+2 | | - |
+3 | 2=stick,1 6=milk_bucket,1 8=bucket,1 | - |
+3 | 0=honeycomb,1 6=exposed_copper_bulb,1 | waxed_exposed_copper_bulb,1 |
+2 | 0=oak_planks,1 1=cobblestone,1 | - |
+3 | 5=honeycomb,1 7=oxidized_cut_copper,1 | waxed_oxidized_cut_copper,1 |
+3 | 5=white_tulip,2 | light_gray_dye,1 |
+3 | 1=yellow_dye,2 2=yellow_dye,1 3=yellow_dye,1 6=orange_bundle,1,n | - |
+2 | 0=green_shulker_box,1,n 3=black_dye,1 | black_shulker_box,1,n |
+2 | 3=milk_bucket,1 | - |
+2 | | - |
+3 | 3=candle,1 8=blue_dye,3 | blue_candle,1 |
+2 | 0=bone_meal,1 1=white_dye,2 2=light_gray_dye,1 3=brown_dye,1 | - |
+2 | | - |
+2 | 0=stone,1 | stone_button,1 |
+2 | 0=red_dye,1 1=orange_dye,2 2=white_dye,1 3=wolf_armor,1 | wolf_armor,1,c14848108 |
+3 | 0=white_dye,1 3=oak_planks,1 | - |
+3 | 3=diorite,1 4=diorite,1 5=diorite,1 | diorite_slab,6 |
+2 | 1=bow,1,ebinding_curse:1,n 3=bow,1,d234,n | bow,1,ebinding_curse:1 |
+2 | 0=red_tulip,1 1=bowl,1 2=brown_mushroom,1 3=red_mushroom,1 | suspicious_stew,1,sweakness:140 |
+3 | 0=ice,1 1=ice,1 2=ice,2 3=ice,1 4=ice,1 5=ice,3 6=ice,2 7=ice,1 8=ice,3 | packed_ice,1 |
+3 | 3=cobblestone,2 7=red_dye,2 | - |
+3 | 0=milk_bucket,1 4=water_bucket,1 6=water_bucket,1 | - |
+2 | 1=bone_meal,1 2=iron_ingot,1 3=honey_bottle,1 | - |
+2 | 1=gold_ingot,1 2=cobblestone,3 3=sugar,1 | - |
+3 | 5=mangrove_wood,1 | mangrove_planks,4 |
+3 | 0=crimson_planks,3 1=crimson_planks,1 3=crimson_planks,1 4=crimson_planks,1 6=crimson_planks,1 | - |
+2 | 0=wheat,1 1=oak_planks,1 3=bucket,2 | - |
+2 | 0=cyan_dye,3 | - |
+3 | 4=string,1 7=honeycomb,1 | candle,1 |
+2 | 1=light_blue_dye,1 3=white_carpet,3 | light_blue_carpet,1 |
+2 | 0=shield,1 3=shield,1,ebinding_curse:1 | shield,1,ebinding_curse:1 |
+3 | 1=black_dye,3 8=gray_harness,1 | black_harness,1 |
+3 | 3=magenta_dye,1 4=water_bucket,1 7=leather_boots,1 | - |
+2 | 1=stick,1 2=sugar,2 3=water_bucket,1 | - |
+2 | 2=orange_dye,1 3=cyan_carpet,3 | orange_carpet,1 |
+2 | 0=milk_bucket,1 1=water_bucket,1 | - |
+2 | 0=lime_bundle,1,n 1=light_blue_dye,1 | light_blue_bundle,1,n |
+3 | 3=amethyst_shard,1 4=amethyst_shard,1 6=amethyst_shard,1 7=amethyst_shard,1 | amethyst_block,1 |
+2 | 3=honeycomb,1 | - |
+2 | 1=blue_dye,2 2=leather_chestplate,1,c11712230 | leather_chestplate,1,c7830984 |
+3 | 2=redstone,1 5=stick,1 | redstone_torch,1 |
+3 | 0=gravel,1 1=sand,1 2=sand,1 3=sand,1 4=gravel,1 5=brown_dye,2 6=gravel,1 7=sand,1 8=gravel,1 | brown_concrete_powder,8 |
+3 | 8=stick,1 | - |
+3 | 2=sugar_cane,3 | sugar,1 |
+2 | 1=blue_dye,1 2=white_shulker_box,1,n | blue_shulker_box,1,n |
+2 | 2=wheat,1 | - |
+3 | 2=oak_planks,1 7=lime_dye,1 | - |
+2 | 1=bone_meal,1 | white_dye,1 |
+2 | | - |
+2 | 2=diamond_block,1 | diamond,9 |
+2 | 2=weathered_copper_golem_statue,1 3=honeycomb,1 | waxed_weathered_copper_golem_statue,1 |
+3 | 7=warped_planks,1 | warped_button,1 |
+3 | 2=leather_helmet,1,c9021499 4=egg,3 6=magenta_dye,1 | - |
+2 | 2=red_dye,1 | - |
+3 | 0=stick,1 1=oak_planks,1 3=stick,1 5=iron_ingot,1 | - |
+3 | 3=bone_meal,2 4=gold_ingot,1 7=egg,1 8=sugar,1 | - |
+2 | 0=red_sandstone_slab,1 2=red_sandstone_slab,1 | chiseled_red_sandstone,1 |
+2 | 0=copper_nugget,1 3=paper,1 | name_tag,1 |
+3 | 0=candle,1 1=green_dye,1 | green_candle,1 |
+3 | 2=light_blue_dye,1 6=black_wool,2 | light_blue_wool,1 |
+2 | 0=light_blue_dye,3 1=leather_leggings,1,n 2=green_dye,3 | leather_leggings,1,c5680007,n |
+2 | 2=leather_helmet,1,d16 3=leather_helmet,1,d13,ebinding_curse:1 | leather_helmet,1,ebinding_curse:1 |
+3 | 0=iron_sword,1 1=iron_sword,1,ebinding_curse:1 7=bone_meal,1 | - |
+3 | 6=sugar,1 | - |
+2 | 0=leather_helmet,1,d6 3=leather_helmet,1,d27,evanishing_curse:1 | leather_helmet,1,evanishing_curse:1 |
+2 | 0=orange_dye,3 2=sugar,1 | - |
+2 | | - |
+3 | 0=diamond,1 1=diamond,1 2=diamond,1 3=diamond,1 4=diamond,3 5=diamond,1 6=diamond,1 7=diamond,2 8=diamond,1 | diamond_block,1 |
+3 | 0=weathered_chiseled_copper,1 1=honeycomb,1 | waxed_weathered_chiseled_copper,1 |
+2 | 3=bucket,1 | - |
+2 | | - |
+3 | 6=bucket,1 7=iron_sword,1,evanishing_curse:1 | - |
+3 | 1=stick,2 2=string,2 3=stick,1 5=string,1 7=stick,1 8=string,1 | bow,1 |
+3 | 1=acacia_boat,1 4=chest,1 | acacia_chest_boat,1 |
+3 | 3=oak_planks,1 5=red_dye,2 | - |
+2 | 1=orange_dye,3 2=light_blue_shulker_box,1 | orange_shulker_box,1 |
+3 | 5=beetroot,1 | red_dye,1 |
+3 | 3=leather_horse_armor,1 6=green_dye,1 7=gray_dye,1 | leather_horse_armor,1,c5465909 |
+2 | 2=copper_ingot,2 | copper_nugget,9 |
+2 | 2=leather_boots,1,c4469828 3=purple_dye,1 | leather_boots,1,c6697854 |
+2 | 0=water_bucket,1 | - |
+3 | 1=oak_planks,1 2=milk_bucket,1 7=cobblestone,1 | - |
+3 | 3=cobbled_deepslate,1 4=cobbled_deepslate,1 5=cobbled_deepslate,1 6=honey_bottle,1 7=cobbled_deepslate,1 8=cobbled_deepslate,1 | - |
+3 | 0=glass,3 2=glass,3 4=glass,3 | glass_bottle,3 |
+2 | 0=wooden_pickaxe,1,ebinding_curse:1,n 1=leather_helmet,1,ebinding_curse:1 | - |
+2 | 1=bone_meal,3 | white_dye,1 |
+3 | 0=glass,2 2=glass,1 4=glass,1 | glass_bottle,3 |
+2 | | - |
+2 | | - |
+3 | 6=shield,1,d24,n 8=shield,1,d191 | shield,1 |
+2 | | - |
+2 | 0=cyan_dye,1 1=brown_dye,1 2=brown_dye,1 3=leather_chestplate,1 | leather_chestplate,1,c7965549 |
+2 | 0=iron_sword,1,evanishing_curse:1,n 3=iron_sword,1 | iron_sword,1,evanishing_curse:1 |
+3 | 5=iron_sword,1,d67 6=leather_helmet,1,d43,ebinding_curse:1 | - |
+3 | 0=shulker_shell,2 3=chest,1 6=shulker_shell,3 | shulker_box,1 |
+3 | 2=stick,1 3=wheat,3 7=milk_bucket,1 | - |
+2 | 1=shield,1,d183,evanishing_curse:1 3=shield,1,d125 | shield,1,evanishing_curse:1 |
+2 | 3=polished_blackstone,1 | polished_blackstone_button,1 |
+3 | 0=diorite,1 3=diorite,2 4=diorite,3 6=diorite,1 7=diorite,1 8=diorite,1 | diorite_stairs,4 |
+3 | 4=amethyst_shard,1 6=amethyst_shard,1 7=sculk_sensor,1 | - |
+2 | 0=iron_ingot,3 2=iron_sword,1,d121,ebinding_curse:1 3=iron_sword,1,d202,n | - |
+2 | 2=milk_bucket,1 3=iron_ingot,1 | - |
+3 | 2=deepslate_tiles,1 4=deepslate_tiles,3 5=deepslate_tiles,2 6=deepslate_tiles,1 7=deepslate_tiles,2 8=deepslate_tiles,1 | deepslate_tile_stairs,4 |
+3 | 2=shield,1,d306,evanishing_curse:1 4=shield,1,d25,evanishing_curse:1 | shield,1,evanishing_curse:1 |
+3 | 5=cinnabar_slab,1 8=cinnabar_slab,1 | chiseled_cinnabar,1 |
+2 | 0=orange_dye,1 1=leather_boots,1,c1697943 2=lime_dye,2 3=white_dye,2 | leather_boots,1,c12249477 |
+2 | 0=bone_meal,1 3=milk_bucket,1 | - |
+3 | 0=oxidized_copper_golem_statue,1 3=honeycomb,2 | waxed_oxidized_copper_golem_statue,1 |
+3 | 0=white_dye,1 5=bow,1,ebinding_curse:1 | - |
+2 | 0=leather_helmet,1,c13064111 1=magenta_dye,1 2=black_dye,3 3=pink_dye,1 | leather_helmet,1,c11031438 |
+2 | 0=tuff,1 1=tuff,1 2=tuff,3 3=tuff,3 | polished_tuff,4 |
+2 | 2=polished_blackstone,1 3=polished_blackstone,1 | polished_blackstone_pressure_plate,1 |
+3 | 2=shield,1 5=shield,1,d238 | shield,1 |
+3 | 1=honeycomb,1 3=cobblestone,1 6=cut_copper_stairs,3 | - |
+2 | 0=oak_planks,3 3=cobblestone,3 | - |
+2 | 0=brick,3 1=brick,1 2=brick,1 3=brick,1 | bricks,1 |
+3 | 5=light_blue_dye,1 6=leather_boots,1,c12164751,n 8=yellow_dye,2 | leather_boots,1,c12901286,n |
+3 | 3=closed_eyeblossom,1 | gray_dye,1 |
+2 | 0=yellow_shulker_box,1,n 2=white_dye,1 | white_shulker_box,1,n |
+3 | 0=oxeye_daisy,3 | light_gray_dye,1 |
+3 | 4=leather_helmet,1 7=leather_helmet,1,d23 | leather_helmet,1 |
+2 | 2=bow,1,evanishing_curse:1 3=bow,1 | bow,1,evanishing_curse:1 |
+2 | | - |
+3 | 2=spruce_boat,1 7=chest,1 | spruce_chest_boat,1 |
+3 | 1=light_blue_dye,1 2=gray_dye,1 3=leather_helmet,1 7=yellow_dye,1 | leather_helmet,1,c9746572 |
+3 | 3=lime_dye,1 7=wolf_armor,1,n | wolf_armor,1,c8439583,n |
+2 | 0=bow,1,evanishing_curse:1 1=bow,1 | bow,1,evanishing_curse:1 |
+2 | | - |
+3 | 1=dark_oak_boat,1 4=chest,1 | dark_oak_chest_boat,1 |
+3 | 5=bone_meal,2 8=bucket,1 | - |
+2 | 0=brown_dye,1 1=green_shulker_box,1,n 2=brown_dye,1 3=brown_dye,3 | - |
+2 | 0=iron_sword,1 2=bow,1 | - |
+2 | 1=stick,3 | - |
+2 | 0=sugar,1 2=honey_bottle,1 3=iron_ingot,1 | - |
+3 | 8=oxidized_cut_copper_slab,1 | - |
+2 | 0=iron_ingot,1 1=oxeye_daisy,2 2=bowl,1 3=brown_mushroom,1 | - |
+2 | | - |
+3 | 3=lime_bundle,1 6=yellow_dye,1 | yellow_bundle,1 |
+3 | 5=yellow_harness,1 7=red_dye,1 | red_harness,1 |
+2 | 0=gray_dye,1 1=leather_helmet,1 2=blue_dye,2 3=light_blue_dye,1 | leather_helmet,1,c4156572 |
+3 | 4=iron_sword,1,d228 8=iron_sword,1,ebinding_curse:1 | iron_sword,1,ebinding_curse:1 |
+2 | 2=honey_bottle,1 | sugar,3 | 2=glass_bottle,1
+2 | 0=lime_wool,1 1=lime_wool,1 | lime_carpet,3 |
+3 | 0=waxed_weathered_cut_copper_slab,1 3=waxed_weathered_cut_copper_slab,1 | waxed_weathered_chiseled_copper,1 |
+2 | 0=bow,1 2=bow,1,d324 | bow,1 |
+2 | 2=lime_harness,1 3=magenta_dye,1 | magenta_harness,1 |
+3 | 1=waxed_weathered_cut_copper_slab,1 4=waxed_weathered_cut_copper_slab,3 | waxed_weathered_chiseled_copper,1 |
+3 | 5=string,1 | - |
+2 | 0=shield,1 3=leather_helmet,1,ebinding_curse:1,n | - |
+2 | 0=honey_bottle,2 | sugar,3 | 0=glass_bottle,1
+3 | 0=light_gray_dye,1 8=leather_leggings,1,c3892724 | leather_leggings,1,c7177160 |
+3 | 5=bow,1,d379 6=bow,1 | bow,1 |
+2 | 0=shield,1,d3 3=shield,1,ebinding_curse:1 | shield,1,ebinding_curse:1 |
+3 | 0=stick,1 1=stick,1 2=stick,1 3=stick,1 4=cyan_wool,1 5=stick,3 6=stick,3 7=stick,1 8=stick,1 | painting,1 |
+3 | 3=gold_ingot,1 5=gold_ingot,1 6=gold_ingot,1 8=gold_ingot,1 | golden_boots,1 |
+3 | 0=lapis_lazuli,1 1=lapis_lazuli,1 2=lapis_lazuli,1 3=lapis_lazuli,2 4=lapis_lazuli,1 5=lapis_lazuli,1 6=lapis_lazuli,1 7=lapis_lazuli,1 8=lapis_lazuli,1 | lapis_block,1 |
+3 | 0=copper_ingot,1 4=stick,2 8=stick,1 | copper_spear,1 |
+2 | 1=bow,1,d167,n 2=bow,1 | bow,1 |
+2 | 2=red_dye,1 3=green_bundle,1 | red_bundle,1 |
+3 | 2=copper_ingot,1 5=copper_ingot,1 8=stick,1 | copper_sword,1 |
+3 | 7=pale_oak_wood,1 | pale_oak_planks,4 |
+2 | 0=wheat,1 | - |
+2 | 0=black_dye,1 1=wolf_armor,1,c4127276,n 3=red_dye,1 | wolf_armor,1,c8296757,n |
+2 | 0=purple_carpet,1 2=light_gray_dye,1 | light_gray_carpet,1 |
+3 | 3=shield,1,ebinding_curse:1 4=shield,1,d176 | shield,1,ebinding_curse:1 |
+3 | 0=warped_planks,1 1=warped_planks,2 2=warped_planks,1 4=warped_planks,3 5=warped_planks,1 7=stick,1 | - |
+2 | 0=iron_sword,1,n 3=bow,1,n | - |
+2 | 1=milk_bucket,1 2=cobblestone,1 | - |
+3 | 1=stripped_cherry_log,1 2=stripped_cherry_log,1 4=stripped_cherry_log,2 5=stripped_cherry_log,2 | stripped_cherry_wood,3 |
+3 | 0=magenta_dye,1 5=leather_leggings,1,c4841194 | leather_leggings,1,c9148888 |
+3 | 0=iron_chain,1 2=iron_chain,1 3=stripped_pale_oak_log,1 4=stripped_pale_oak_log,1 5=stripped_pale_oak_log,1 6=stripped_pale_oak_log,1 7=stripped_pale_oak_log,1 8=stripped_pale_oak_log,1 | pale_oak_hanging_sign,6 |
+2 | 1=bow,1,d84,ebinding_curse:1,n 2=bow,1,n | bow,1,ebinding_curse:1 |
+2 | 2=black_dye,1 3=white_dye,1 | gray_dye,2 |
+2 | 1=emerald_block,1 | emerald,9 |
+3 | 0=slime_ball,1 1=slime_ball,3 2=slime_ball,1 3=slime_ball,3 4=slime_ball,1 5=slime_ball,3 6=slime_ball,1 7=slime_ball,2 8=slime_ball,3 | slime_block,1 |
+2 | 1=blue_carpet,1 3=orange_dye,1 | orange_carpet,1 |
+2 | | - |
+3 | 4=white_dye,1 6=blue_bundle,1,n | white_bundle,1,n |
+2 | 0=iron_sword,1,n 1=iron_sword,1,ebinding_curse:1 | iron_sword,1,ebinding_curse:1 |
+2 | 1=iron_sword,1,d246,n 3=bow,1,d47,n | - |
+3 | 4=sulfur,1 5=sulfur,1 7=sulfur,1 8=sulfur,2 | polished_sulfur,4 |
+3 | 0=stripped_jungle_log,2 1=stripped_jungle_log,1 2=stripped_jungle_log,3 6=stripped_jungle_log,2 7=stripped_jungle_log,1 8=stripped_jungle_log,1 | jungle_shelf,6 |
+3 | 0=bone_meal,1 1=red_dye,1 6=bone_meal,1 | - |
+2 | 0=iron_sword,1,ebinding_curse:1 2=iron_sword,1,d25,n | iron_sword,1,ebinding_curse:1 |
+2 | 1=bone_meal,1 2=egg,1 | - |
+2 | | - |
+3 | 3=iron_ingot,1 5=iron_ingot,1 6=iron_ingot,1 8=iron_ingot,1 | iron_boots,1 |
+2 | | - |
+2 | 1=jungle_wood,1 | jungle_planks,4 |
+3 | 5=black_dye,1 7=brown_carpet,1 8=bucket,1 | - |
+3 | 1=purple_dye,1 3=leather_boots,1,c12256517 | leather_boots,1,c12131947 |
+3 | 0=prismarine_shard,1 1=prismarine_shard,3 2=prismarine_shard,1 3=prismarine_shard,1 4=prismarine_shard,1 5=prismarine_shard,3 6=bucket,2 7=prismarine_shard,2 8=prismarine_shard,1 | - |
+2 | 2=red_dye,1 | - |
+2 | 0=gold_ingot,2 2=egg,1 3=gold_ingot,1 | - |
+2 | 0=wooden_pickaxe,1,ebinding_curse:1,n | - |
+3 | 2=brown_dye,1 3=leather_leggings,1 | leather_leggings,1,c8606770 |
+2 | | - |
+2 | 1=iron_ingot,1 2=stick,1 | - |
+2 | 2=wooden_pickaxe,1 3=wooden_pickaxe,1,d39,ebinding_curse:1 | wooden_pickaxe,1,ebinding_curse:1 |
+3 | 3=green_dye,2 6=purple_dye,2 7=leather_helmet,1,c7183826 8=egg,1 | - |
+3 | 0=stripped_warped_stem,1 1=stripped_warped_stem,2 2=stripped_warped_stem,1 6=stripped_warped_stem,1 7=stripped_warped_stem,1 8=stripped_warped_stem,1 | warped_shelf,6 |
+3 | 0=shield,1,d33,n 1=iron_sword,1,d99,n | - |
+2 | | - |
+2 | 0=milk_bucket,1 2=egg,1 3=bucket,1 | - |
+3 | 1=green_dye,1 5=lime_wool,1 | green_wool,1 |
+3 | 0=glass,1 1=glass,1 2=glass,1 3=glass,1 4=red_dye,1 5=glass,2 6=glass,2 7=glass,1 8=glass,1 | red_stained_glass,8 |
+2 | 1=egg,2 3=bone_meal,1 | - |
+2 | 0=red_mushroom,1 1=open_eyeblossom,1 2=bowl,2 3=brown_mushroom,1 | suspicious_stew,1,sblindness:220 |
+3 | 0=iron_sword,1,d167 7=iron_sword,1,evanishing_curse:1,n | iron_sword,1,evanishing_curse:1 |
+3 | 0=milk_bucket,1 1=bucket,1 3=sugar,1 | - |
+2 | 1=charcoal,1 3=stick,3 | torch,4 |
+3 | 4=white_dye,2 | - |
+3 | 0=andesite,1 1=andesite,1 2=andesite,1 3=andesite,3 4=andesite,1 5=andesite,1 | andesite_wall,6 |
+2 | | - |
+2 | 1=purple_dye,1 3=blue_harness,1 | purple_harness,1 |
+2 | 0=weathered_copper,1 1=weathered_copper,2 2=weathered_copper,1 3=weathered_copper,1 | weathered_cut_copper,4 |
+2 | 0=popped_chorus_fruit,1 2=popped_chorus_fruit,1 3=popped_chorus_fruit,3 | - |
+3 | 6=acacia_planks,1 7=acacia_planks,1 | acacia_pressure_plate,1 |
+3 | 0=glass,1 1=glass,1 2=glass,1 3=stick,1 4=purple_dye,1 5=glass,1 6=glass,1 7=glass,3 8=glass,1 | - |
+2 | 2=yellow_dye,1 3=blue_wool,3 | yellow_wool,1 |
+3 | 1=honeycomb,1 3=oxidized_copper,1 | waxed_oxidized_copper,1 |
+3 | 0=copper_golem_statue,1 3=honeycomb,1 | waxed_copper_golem_statue,1 |
+2 | 1=red_dye,1 3=light_gray_bundle,1 | red_bundle,1 |
+3 | 1=cut_copper_slab,1 4=honeycomb,1 | waxed_cut_copper_slab,1 |
+2 | 1=water_bucket,1 2=sugar,1 | - |
+2 | 2=leather_boots,1 3=light_blue_dye,1 | leather_boots,1,c3847130 |
+3 | 0=gold_ingot,1 1=host_armor_trim_smithing_template,1 2=diamond,1 3=diamond,2 4=terracotta,1 5=diamond,1 6=diamond,1 7=diamond,1 8=diamond,1 | - |
+2 | 1=wooden_pickaxe,1,d49 3=wooden_pickaxe,1,d51 | wooden_pickaxe,1,d39 |
+2 | 0=black_shulker_box,1,n 1=cyan_dye,1 | cyan_shulker_box,1,n |
+3 | 0=bucket,3 4=egg,3 | - |
+3 | 2=diamond,3 5=stick,1 8=stick,1 | diamond_shovel,1 |
+3 | 0=purple_dye,1 2=purple_dye,3 4=wolf_armor,1,c11194248 5=black_dye,1 | wolf_armor,1,c8740760 |
+3 | 1=copper_block,1 2=copper_block,1 4=copper_block,1 5=copper_block,1 | cut_copper,4 |
+2 | 0=blue_dye,1 2=light_blue_shulker_box,1,n | blue_shulker_box,1,n |
+2 | 0=copper_chain,2 1=honeycomb,1 | waxed_copper_chain,1 |
+3 | 0=bamboo_planks,2 1=bamboo_planks,2 2=bamboo_planks,2 3=bamboo_planks,1 4=bamboo_planks,2 5=bamboo_planks,1 | bamboo_trapdoor,2 |
+2 | 0=bow,1,d339,evanishing_curse:1 1=bow,1,d371 | bow,1,d307,evanishing_curse:1 |
+2 | 1=bucket,1 2=egg,1 | - |
+3 | 1=leather_chestplate,1,n 4=lime_dye,1 | leather_chestplate,1,c8439583,n |
+3 | 2=iron_sword,1,n 3=iron_sword,1,d137 | iron_sword,1 |
+3 | 0=resin_bricks,1 1=bucket,1 2=resin_bricks,1 3=resin_bricks,3 4=resin_bricks,2 5=resin_bricks,1 | - |
+2 | 3=honey_bottle,1 | sugar,3 | 3=glass_bottle,1
+2 | 2=yellow_dye,3 3=cyan_bed,1 | yellow_bed,1 |
+3 | 0=water_bucket,1 2=wheat,1 7=sugar,1 | - |
+2 | 1=bow,1,d241,evanishing_curse:1,n 2=bow,1 3=white_dye,1 | - |
+2 | 0=oxidized_copper_bars,1 3=honeycomb,1 | waxed_oxidized_copper_bars,1 |
+2 | 0=orange_shulker_box,1 1=pink_dye,1 | pink_shulker_box,1 |
+3 | 4=packed_mud,1 6=packed_mud,1 7=packed_mud,1 | - |
+3 | 3=minecart,1 7=chest,1 | chest_minecart,1 |
+3 | 5=oak_planks,1 7=milk_bucket,1 8=honey_bottle,1 | - |
+2 | 1=milk_bucket,1 3=sugar,1 | - |
+2 | 2=sugar,1 | - |
+3 | 5=wheat,3 | - |
+3 | 5=orange_dye,1 7=leather_helmet,1 | leather_helmet,1,c16351261 |
+3 | 2=shield,1,d147,evanishing_curse:1 8=shield,1,d256 | shield,1,d51,evanishing_curse:1 |
+2 | | - |
+2 | 0=orange_dye,2 2=brown_shulker_box,1 | orange_shulker_box,1 |
+3 | 0=iron_ingot,2 1=stick,3 2=iron_ingot,1 3=iron_ingot,1 4=redstone_torch,1 5=iron_ingot,1 6=iron_ingot,2 7=stick,1 8=iron_ingot,1 | activator_rail,6 |
+3 | 2=wheat,1 3=wheat,2 5=egg,1 | - |
+2 | 0=stick,1 1=leather,1 2=paper,3 3=paper,2 | - |
+2 | 1=shield,1,n 3=leather_helmet,1,d53,n | - |
+2 | 1=fishing_rod,1 2=warped_fungus,1 | warped_fungus_on_a_stick,1 |
+3 | 1=quartz_block,1 2=quartz_block,1 4=quartz_block,1 5=quartz_block,3 | quartz_bricks,4 |
+3 | 7=honey_bottle,2 | sugar,3 | 7=glass_bottle,1
+2 | 0=honey_bottle,1 | sugar,3 | 0=glass_bottle,1
+2 | 0=slime_ball,1 2=piston,1 | sticky_piston,1 |
+3 | 3=bucket,3 6=cinnabar_bricks,1 7=cinnabar_bricks,1 8=cinnabar_bricks,1 | - |
+3 | 1=orange_dye,1 2=brown_wool,3 | orange_wool,1 |
+2 | 0=iron_sword,1 2=iron_sword,1,d25 | iron_sword,1 |
+3 | 1=gray_bundle,1 2=pink_dye,1 | pink_bundle,1 |
+3 | 2=sugar,3 | - |
+2 | 1=leather_horse_armor,1 3=magenta_dye,1 | leather_horse_armor,1,c13061821 |
+2 | 2=bow,1 | - |
+3 | 1=magenta_harness,1 4=water_bucket,1 5=lime_dye,1 | - |
+3 | 0=feather,1 1=ink_sac,1 8=book,1 | writable_book,1 |
+3 | 2=oxidized_copper_chest,1 3=honeycomb,1 | waxed_oxidized_copper_chest,1 |
+3 | 5=cactus_flower,1 | pink_dye,1 |
+2 | 1=milk_bucket,1 | - |
+3 | 4=wheat,1 5=bone_meal,1 | - |
+3 | 2=cobblestone,3 | - |
+2 | 1=milk_bucket,1 | - |
+2 | 3=gold_ingot,1 | gold_nugget,9 |
+2 | 0=purple_dye,1 1=wolf_armor,1,n 2=green_dye,3 3=blue_dye,1 | wolf_armor,1,c8086943,n |
+2 | 2=white_dye,2 | - |
+3 | 2=gold_ingot,1 4=water_bucket,1 | - |
+3 | 1=shield,1,d12,evanishing_curse:1 7=leather_helmet,1,d39 | - |
+2 | | - |
+3 | 3=leather_horse_armor,1,c5943582 7=white_dye,1 | leather_horse_armor,1,c11131022 |
+3 | 2=smooth_red_sandstone,1 4=smooth_red_sandstone,3 5=smooth_red_sandstone,1 6=smooth_red_sandstone,2 7=smooth_red_sandstone,2 8=smooth_red_sandstone,1 | smooth_red_sandstone_stairs,4 |
+3 | 1=exposed_copper,1 3=exposed_copper,1 5=exposed_copper,1 7=exposed_copper,1 | exposed_copper_grate,4 |
+3 | 1=oak_planks,2 | oak_button,1 |
+2 | | - |
+2 | 2=water_bucket,1 3=honey_bottle,1 | - |
+3 | 2=candle,2 3=brown_dye,1 | brown_candle,1 |
+3 | 6=acacia_planks,1 7=acacia_planks,1 8=acacia_planks,2 | acacia_slab,6 |
+2 | 0=brown_dye,3 3=bone_meal,1 | - |
+3 | 7=copper_block,1 | copper_ingot,9 |
+3 | 3=honeycomb,1 4=exposed_copper_trapdoor,2 | waxed_exposed_copper_trapdoor,1 |
+3 | 3=shield,1 8=shield,1 | shield,1 |
+2 | 0=blue_shulker_box,1 3=blue_dye,3 | - |
+3 | 2=iron_ingot,1 5=iron_ingot,1 8=stick,2 | iron_sword,1 |
+3 | 0=iron_ingot,1 2=iron_ingot,2 3=iron_ingot,1 4=stone_pressure_plate,1 5=iron_ingot,2 6=iron_ingot,1 7=redstone,1 8=iron_ingot,1 | detector_rail,6 |
+2 | | - |
+2 | 1=bow,1,d310,evanishing_curse:1 2=bow,1 | bow,1,evanishing_curse:1 |
+3 | 0=sulfur,1 1=sulfur,1 2=sulfur,1 | sulfur_slab,6 |
+3 | 1=amethyst_shard,1 3=amethyst_shard,1 4=glass,1 5=amethyst_shard,3 7=amethyst_shard,2 | tinted_glass,2 |
+3 | 2=white_carpet,3 6=blue_dye,1 | blue_carpet,1 |
+2 | 0=white_dye,1 1=light_blue_wool,1 | white_wool,1 |
+2 | 0=cyan_dye,1 1=wolf_armor,1 | wolf_armor,1,c1481884 |
+3 | 7=wooden_pickaxe,1,n 8=wooden_pickaxe,1,d6,n | wooden_pickaxe,1 |
+3 | 1=water_bucket,1 2=wheat,1 | - |
+2 | 0=pink_carpet,1 3=light_blue_dye,1 | light_blue_carpet,1 |
+2 | 0=stick,1 1=stick,1 3=red_dye,2 | - |
+2 | | - |
+2 | 2=wooden_pickaxe,1,d18,n 3=wooden_pickaxe,1,evanishing_curse:1 | wooden_pickaxe,1,evanishing_curse:1 |
+3 | 1=bow,1,d292,ebinding_curse:1,n 3=wooden_pickaxe,1,d17,ebinding_curse:1 | - |
+2 | 2=oak_planks,1 | oak_button,1 |
+2 | 0=sugar,3 1=white_dye,1 2=honey_bottle,1 | - |
+3 | 2=amethyst_shard,1 5=gold_ingot,1 8=copper_ingot,1 | - |
+3 | 6=shield,1,n 8=shield,1 | shield,1 |
+3 | 4=stone,3 5=stone,1 6=stone,1 7=stone,1 8=stone,1 | - |
+2 | | - |
+2 | 0=leather_helmet,1,evanishing_curse:1 2=leather_helmet,1,d49,n | leather_helmet,1,evanishing_curse:1 |
+2 | 2=cocoa_beans,1 | brown_dye,1 |
+3 | 0=sugar,2 2=egg,1 4=gold_ingot,1 6=bone_meal,1 | - |
+3 | 2=red_mushroom,1 4=cornflower,3 5=bowl,1 7=brown_mushroom,1 | suspicious_stew,1,sjump_boost:100 |
+2 | 1=end_stone,1 2=end_stone,2 3=end_stone,2 | - |
+3 | 0=wolf_armor,1,c14307375 2=magenta_dye,1 8=magenta_dye,1 | wolf_armor,1,c13454989 |
+3 | 2=smooth_quartz,1 4=smooth_quartz,1 5=smooth_quartz,3 6=smooth_quartz,1 7=smooth_quartz,1 8=smooth_quartz,3 | smooth_quartz_stairs,4 |
+2 | | - |
+3 | 5=oak_planks,1 7=oak_planks,3 8=red_dye,2 | - |
+3 | 4=cobblestone,1 | - |
+3 | 4=quartz_block,3 7=quartz_block,1 | quartz_pillar,2 |
+2 | | - |
+2 | 0=resin_brick,3 2=resin_brick,1 3=resin_brick,1 | - |
+2 | 0=wooden_pickaxe,1,d52,n 2=wooden_pickaxe,1,d32 | wooden_pickaxe,1,d23 |
+3 | 3=waxed_exposed_copper,1 5=waxed_exposed_copper,1 7=waxed_exposed_copper,1 | - |
+3 | 0=copper_ingot,1 1=copper_ingot,1 2=copper_ingot,1 4=stick,1 7=stick,1 | copper_pickaxe,1 |
+2 | 1=leather_helmet,1,ebinding_curse:1 2=leather_helmet,1,d12,n | leather_helmet,1,ebinding_curse:1 |
+2 | 0=red_dye,2 1=wolf_armor,1,c7486182 2=pink_dye,2 3=orange_dye,1 | wolf_armor,1,c14707077 |
+3 | 0=shield,1 3=leather_helmet,1,d38 | - |
+3 | 2=bow,1 6=bow,1,ebinding_curse:1 | bow,1,ebinding_curse:1 |
+2 | | - |
+2 | 1=quartz,1 2=quartz,1 3=quartz,1 | - |
+2 | | - |
+3 | 8=red_dye,3 | - |
+2 | 1=white_dye,1 2=green_dye,1 3=white_dye,1 | - |
+3 | 3=tuff_brick_slab,1 6=tuff_brick_slab,2 | chiseled_tuff_bricks,1 |
+2 | 2=milk_bucket,1 | - |
+3 | 0=copper_ingot,1 1=copper_ingot,1 3=copper_ingot,1 4=copper_ingot,1 6=copper_ingot,1 7=copper_ingot,2 | copper_door,3 |
+3 | 1=amethyst_shard,1 3=amethyst_shard,3 4=glass,1 5=amethyst_shard,1 7=amethyst_shard,1 | tinted_glass,2 |
+3 | 4=chest,1 7=pale_oak_boat,1 | pale_oak_chest_boat,1 |
+2 | 1=white_dye,1 2=sugar,1 | - |
+2 | 0=lime_dye,3 1=black_dye,1 3=leather_helmet,1 | leather_helmet,1,c5207072 |
+3 | 3=bowl,3 5=red_mushroom,1 8=brown_mushroom,1 | mushroom_stew,1 |
+3 | 3=brown_mushroom,3 5=red_mushroom,1 6=bowl,1 7=golden_dandelion,1 | suspicious_stew,1,ssaturation:7 |
+2 | | - |
+2 | 0=light_gray_dye,1 1=pink_dye,3 2=orange_dye,1 3=leather_chestplate,1 | leather_chestplate,1,c14191988 |
+3 | 0=acacia_planks,1 1=stick,1 2=acacia_planks,1 3=acacia_planks,3 4=stick,1 5=acacia_planks,1 | acacia_fence,3 |
+3 | 0=sugar,1 2=oak_planks,1 3=oak_planks,1 | - |
+2 | 1=white_shulker_box,1,n | - |
+3 | 0=glass_pane,1 1=glass_pane,1 2=glass_pane,1 3=glass_pane,3 4=yellow_dye,1 5=glass_pane,2 6=glass_pane,1 7=glass_pane,1 8=glass_pane,1 | yellow_stained_glass_pane,8 |
+3 | 8=stripped_acacia_log,3 | acacia_planks,4 |
+2 | 0=leather_leggings,1,c15554246 1=gray_dye,3 2=magenta_dye,1 3=red_dye,1 | leather_leggings,1,c11356544 |
+2 | | - |
+2 | | - |
+2 | 1=red_dye,1 3=light_blue_wool,1 | red_wool,1 |
+3 | 2=sugar,2 | - |
+3 | 2=leather_helmet,1,d30,n 6=leather_helmet,1 | leather_helmet,1 |
+2 | 2=cobblestone,1 3=leather_helmet,1 | - |
+3 | 7=white_dye,1 | - |
+3 | 0=mud,1 3=mangrove_roots,3 | muddy_mangrove_roots,1 |
+3 | 0=light_blue_dye,1 7=leather_horse_armor,1 | leather_horse_armor,1,c3847130 |
+3 | 1=orange_dye,1 2=purple_dye,1 6=purple_dye,1 8=leather_chestplate,1 | leather_chestplate,1,c13457820 |
+2 | 2=iron_block,2 | iron_ingot,9 |
+3 | 2=bow,1 3=bow,1,evanishing_curse:1 | bow,1,evanishing_curse:1 |
+3 | 2=oak_planks,1 7=cobblestone,3 | - |
+2 | 0=water_bucket,1 1=egg,1 2=wheat,1 | - |
+2 | 0=iron_ingot,3 1=red_dye,2 | - |
+3 | 3=bone_meal,1 5=bone_meal,3 | - |
+2 | 0=wheat,1 1=red_dye,1 2=egg,1 3=bucket,1 | - |
+3 | 0=water_bucket,1 5=honey_bottle,2 | - |
+3 | 3=pale_oak_planks,1 4=pale_oak_planks,2 5=pale_oak_planks,1 | pale_oak_slab,6 |
+2 | 0=red_dye,1 1=light_blue_carpet,1 | red_carpet,1 |
+3 | 0=gold_ingot,1 | gold_nugget,9 |
+3 | 1=pink_dye,1 7=black_shulker_box,1 | pink_shulker_box,1 |
+2 | 0=waxed_copper_block,1 1=waxed_copper_block,1 2=waxed_copper_block,1 3=waxed_copper_block,1 | waxed_cut_copper,4 |
+2 | 0=gray_dye,1 1=light_blue_dye,1 2=leather_boots,1 | leather_boots,1,c4227478 |
+3 | 0=gold_ingot,1 1=gold_ingot,1 2=gold_ingot,2 3=gold_ingot,1 5=gold_ingot,1 6=gold_ingot,1 8=gold_ingot,1 | golden_leggings,1 |
+3 | 0=stick,1 1=stone_slab,3 2=stick,1 3=bamboo_planks,1 5=cherry_planks,3 | grindstone,1 |
+2 | | - |
+2 | 0=bone_meal,1 2=stick,1 3=red_dye,2 | - |
+3 | 0=diamond,1 2=diamond,1 3=diamond,3 4=diamond,1 5=diamond,1 7=diamond,1 8=diamond,1 | - |
+2 | | - |
+2 | 0=blaze_powder,1 2=gunpowder,1 3=charcoal,1 | fire_charge,3 |
+2 | 2=cobblestone,1 | - |
+2 | 2=wheat,1 3=honey_bottle,1 | - |
+3 | 2=light_blue_shulker_box,1,n 3=yellow_dye,2 5=yellow_dye,2 6=yellow_dye,1 | - |
+3 | 1=gold_nugget,1 5=paper,1 7=bucket,1 | - |
+2 | 3=milk_bucket,1 | - |
+2 | 1=sugar,2 | - |
+3 | 4=white_dye,3 8=iron_sword,1,d74,evanishing_curse:1 | - |
+3 | 1=shield,1 8=shield,1,d249 | shield,1 |
+3 | 3=wooden_pickaxe,1,d56,evanishing_curse:1 4=wooden_pickaxe,1,d4 | wooden_pickaxe,1,evanishing_curse:1 |
+2 | 1=wheat,1 | - |
+2 | 0=shield,1 1=shield,1,d65 | shield,1 |
+3 | 0=diamond,1 1=bolt_armor_trim_smithing_template,1 2=diamond,1 3=diamond,1 4=copper_block,3 5=diamond,1 6=diamond,1 7=diamond,1 8=diamond,1 | bolt_armor_trim_smithing_template,2 |
+3 | 3=chiseled_red_sandstone,1 4=red_sandstone,2 5=chiseled_red_sandstone,1 | red_sandstone_slab,6 |
+2 | | - |
+2 | | - |
+2 | 1=stripped_bamboo_block,1 | bamboo_planks,2 |
+3 | 0=glass_pane,1 1=glass_pane,1 2=glass_pane,1 3=glass_pane,1 4=pink_dye,1 5=glass_pane,1 6=glass_pane,2 7=glass_pane,1 8=glass_pane,1 | pink_stained_glass_pane,8 |
+3 | 5=weathered_chiseled_copper,1 6=honeycomb,1 | waxed_weathered_chiseled_copper,1 |
+3 | 1=red_dye,1 3=brown_dye,1 6=red_dye,2 8=leather_horse_armor,1,n | leather_horse_armor,1,c10566186,n |
+2 | 1=milk_bucket,1 | - |
+3 | 0=honey_bottle,1 7=red_dye,2 8=bone_meal,1 | - |
+3 | 0=leather_helmet,1,ebinding_curse:1,n 3=leather_helmet,1 | leather_helmet,1,ebinding_curse:1 |
+2 | 0=pink_dye,3 1=cyan_dye,1 3=leather_boots,1 | leather_boots,1,c10597319 |
+3 | 0=iron_chain,3 2=iron_chain,1 3=stripped_oak_log,1 4=stripped_oak_log,2 5=stripped_oak_log,1 6=stripped_oak_log,1 7=stripped_oak_log,2 8=stripped_oak_log,3 | oak_hanging_sign,6 |
+3 | 0=bone_meal,1 2=bone_meal,1 7=honey_bottle,3 | - |
+2 | | - |
+2 | | - |
+2 | | - |
+3 | 0=glass,1 1=glass,1 2=glass,1 3=glass,2 4=lime_dye,1 5=glass,1 6=glass,1 7=glass,3 8=glass,1 | lime_stained_glass,8 |
+3 | 4=oxeye_daisy,1 5=paper,1 | flower_banner_pattern,1 |
+3 | 2=wolf_armor,1,c11934733,n 3=black_dye,1 | wolf_armor,1,c7019543,n |
+2 | 0=netherite_block,1 | netherite_ingot,9 |
+3 | 1=green_wool,3 2=green_wool,1 | green_carpet,3 |
+3 | 4=blue_orchid,1 | light_blue_dye,1 |
+2 | 1=exposed_copper_door,1 3=honeycomb,1 | waxed_exposed_copper_door,1 |
+2 | | - |
+2 | 0=red_dye,1 1=wolf_armor,1,n 2=lime_dye,3 3=black_dye,1 | wolf_armor,1,c8941353,n |
+3 | 3=shield,1,evanishing_curse:1 7=shield,1,d218 | shield,1,evanishing_curse:1 |
+3 | 0=leather_helmet,1,n 4=leather_helmet,1 | leather_helmet,1 |
+3 | 3=red_dye,3 5=red_dye,1 6=cobblestone,1 | - |
+2 | | - |
+3 | 0=iron_chain,1 2=iron_chain,1 3=stripped_spruce_log,1 4=stripped_spruce_log,1 5=stripped_spruce_log,1 6=stripped_spruce_log,1 7=stripped_spruce_log,1 8=stripped_spruce_log,1 | spruce_hanging_sign,6 |
+3 | 0=iron_chain,1 2=iron_chain,1 3=stripped_warped_stem,1 4=stripped_warped_stem,3 5=stripped_warped_stem,1 6=stripped_warped_stem,1 7=stripped_warped_stem,2 8=stripped_warped_stem,1 | warped_hanging_sign,6 |
+3 | 1=fishing_rod,1 5=warped_fungus,1 | warped_fungus_on_a_stick,1 |
+2 | 0=blue_wool,1 1=blue_wool,2 | blue_carpet,3 |
+2 | | - |
+2 | 1=leather_helmet,1 3=leather_helmet,1,d24,ebinding_curse:1,n | leather_helmet,1,ebinding_curse:1 |
+3 | 7=iron_ingot,1 8=milk_bucket,1 | - |
+3 | 0=honey_bottle,1 1=bone_meal,1 6=gold_ingot,2 8=bone_meal,3 | - |
+2 | 0=milk_bucket,1 1=gold_ingot,1 3=milk_bucket,1 | - |
+2 | 0=egg,1 | - |
+3 | 3=jungle_log,1 | jungle_planks,4 |
+3 | 3=cobblestone,1 8=bone_meal,3 | - |
+2 | | - |
+2 | 1=exposed_copper_trapdoor,1 3=honeycomb,1 | waxed_exposed_copper_trapdoor,1 |
+3 | 2=warped_planks,2 4=honey_bottle,1 5=warped_planks,1 6=warped_planks,1 7=warped_planks,1 8=warped_planks,1 | - |
+2 | 0=honey_bottle,1 3=bone_meal,1 | - |
+2 | 2=light_gray_dye,1 3=lime_harness,1 | light_gray_harness,1 |
+3 | 0=vine,2 7=paper,1 | bordure_indented_banner_pattern,1 |
+3 | 1=white_bundle,1,n 6=purple_dye,3 | purple_bundle,1,n |
+3 | 1=lime_dye,1 8=wolf_armor,1 | wolf_armor,1,c8439583 |
+3 | 4=chest,1 7=oak_boat,1 | oak_chest_boat,1 |
+2 | 1=gold_ingot,1 3=water_bucket,1 | - |
+2 | 1=stripped_acacia_wood,1 | acacia_planks,4 |
+3 | 4=exposed_copper_grate,3 7=honeycomb,1 | waxed_exposed_copper_grate,1 |
+2 | 1=blue_dye,1 2=leather_leggings,1,c891765,n | leather_leggings,1,c2653858,n |
+2 | 1=magenta_dye,1 3=white_bundle,1 | magenta_bundle,1 |
+3 | 4=stripped_oak_log,1 5=stripped_oak_log,2 7=stripped_oak_log,3 8=stripped_oak_log,2 | stripped_oak_wood,3 |
+2 | 0=purple_dye,1 1=lime_dye,1 2=leather_horse_armor,1 3=white_dye,1 | leather_horse_armor,1,c13947074 |
+3 | 1=bow,1,d48 2=bow,1,evanishing_curse:1 | bow,1,evanishing_curse:1 |
+3 | 3=gold_ingot,3 5=egg,1 | - |
+2 | | - |
+2 | 0=iron_ingot,1 1=bucket,3 3=sugar,3 | - |
+3 | 3=quartz_slab,1 6=quartz_slab,2 | chiseled_quartz_block,1 |
+2 | | - |
+2 | 0=pink_bed,1 2=white_dye,1 | white_bed,1 |
+2 | 2=leather_helmet,1 3=leather_helmet,1,d22 | leather_helmet,1 |
+2 | | - |
+3 | 1=gravel,2 2=dirt,1 4=dirt,1 5=gravel,1 | coarse_dirt,4 |
+3 | 1=gold_ingot,3 3=sugar,2 7=bone_meal,1 | - |
+2 | 0=nether_wart,1 1=nether_brick,1 2=nether_brick,1 3=nether_wart,1 | red_nether_bricks,1 |
+3 | 0=cobblestone,1 | - |
+3 | 1=oak_planks,1 5=wheat,1 6=red_dye,1 | - |
+2 | | - |
+2 | 0=stick,1 | - |
+3 | 0=copper_ingot,2 2=copper_ingot,1 3=copper_ingot,1 4=copper_ingot,2 5=copper_ingot,1 6=copper_ingot,1 7=copper_ingot,2 8=copper_ingot,1 | copper_chestplate,1 |
+3 | 0=black_stained_glass,1 1=black_stained_glass,1 2=black_stained_glass,1 3=black_stained_glass,1 4=black_stained_glass,1 5=black_stained_glass,1 | black_stained_glass_pane,16 |
+2 | 2=wheat,1 | - |
+2 | 1=sugar,1 | - |
+3 | 2=lime_shulker_box,1 4=brown_dye,1 | brown_shulker_box,1 |
+3 | 1=brown_carpet,1 6=magenta_dye,1 | magenta_carpet,1 |
+3 | 0=orange_dye,1 1=black_dye,1 2=orange_dye,1 6=wolf_armor,1 | wolf_armor,1,c11624478 |
+2 | 1=green_harness,1 3=yellow_dye,1 | yellow_harness,1 |
+2 | 3=bamboo_planks,3 | bamboo_button,1 |
+3 | 3=red_dye,1 | - |
+3 | 0=honeycomb,1 5=exposed_copper_door,1 | waxed_exposed_copper_door,1 |
+2 | 0=red_dye,1 1=red_dye,1 3=bone_meal,1 | - |
+2 | 1=wooden_pickaxe,1,ebinding_curse:1,n 2=wooden_pickaxe,1 | wooden_pickaxe,1,ebinding_curse:1 |
+2 | | - |
+3 | 1=oxidized_cut_copper_slab,1 3=honeycomb,1 | waxed_oxidized_cut_copper_slab,1 |
+3 | 6=egg,1 8=milk_bucket,1 | - |
+3 | 2=diamond,1 5=stick,1 8=stick,1 | diamond_shovel,1 |
+2 | | - |
+3 | 4=bone_meal,3 7=oak_planks,1 | - |
+3 | 0=mangrove_planks,1 1=stick,3 2=mangrove_planks,3 3=mangrove_planks,1 4=water_bucket,1 5=mangrove_planks,3 | - |
+3 | 0=green_wool,1 1=white_dye,3 | white_wool,1 |
+3 | 1=bowl,1 6=red_mushroom,3 7=brown_mushroom,1 | mushroom_stew,1 |
+2 | 2=copper_bulb,1 3=honeycomb,1 | waxed_copper_bulb,1 |
+3 | 3=red_dye,3 7=white_dye,1 | pink_dye,2 |
+3 | 4=shield,1,evanishing_curse:1 6=shield,1,evanishing_curse:1 | shield,1,evanishing_curse:1 |
+3 | 7=pink_tulip,1 | pink_dye,1 |
+2 | | - |
+2 | 0=cobbled_deepslate,1 1=cobbled_deepslate,2 2=cobbled_deepslate,2 3=cobbled_deepslate,2 | polished_deepslate,4 |
+3 | 6=waxed_weathered_cut_copper,2 7=waxed_weathered_cut_copper,2 8=waxed_weathered_cut_copper,1 | waxed_weathered_cut_copper_slab,6 |
+2 | 0=black_dye,1 1=leather_boots,1,c12414032,n 3=magenta_dye,1 | leather_boots,1,c9193316,n |
+2 | 0=paper,1 1=oxeye_daisy,1 | flower_banner_pattern,1 |
+3 | 2=black_shulker_box,1,n 3=light_blue_dye,1 | light_blue_shulker_box,1,n |
+3 | 7=poppy,1 | red_dye,1 |
+2 | 0=bowl,3 1=red_tulip,1 2=brown_mushroom,1 3=red_mushroom,1 | suspicious_stew,1,sweakness:140 |
+2 | 0=bow,1,d179 1=bow,1,ebinding_curse:1 | bow,1,ebinding_curse:1 |
+2 | 1=oak_wood,3 | oak_planks,4 |
+2 | 2=leather_helmet,1,ebinding_curse:1 3=leather_helmet,1,d19 | leather_helmet,1,ebinding_curse:1 |
+3 | 2=lime_dye,1 7=leather_boots,1,n | leather_boots,1,c8439583,n |
+2 | | - |
+2 | 2=oak_planks,2 3=white_dye,1 | - |
+3 | 0=stripped_oak_log,1 1=stripped_oak_log,1 2=stripped_oak_log,2 6=stripped_oak_log,1 7=stripped_oak_log,1 8=stripped_oak_log,3 | oak_shelf,6 |
+3 | 2=shield,1 6=shield,1,d41,ebinding_curse:1 | shield,1,ebinding_curse:1 |
+3 | 0=water_bucket,1 3=stick,1 7=red_dye,1 | - |
+3 | 2=shield,1,ebinding_curse:1 7=iron_sword,1 | - |
+2 | 0=dark_oak_log,1 1=dark_oak_log,1 2=dark_oak_log,1 3=dark_oak_log,2 | dark_oak_wood,3 |
+2 | 0=red_dye,1 2=wheat,1 | - |
+3 | 1=pointed_dripstone,3 2=pointed_dripstone,1 4=pointed_dripstone,2 5=pointed_dripstone,3 | dripstone_block,1 |
+2 | 1=black_bundle,1 3=black_dye,2 | - |
+2 | 1=iron_ingot,1 3=stick,1 | - |
+2 | 1=bamboo_block,3 | bamboo_planks,2 |
+2 | 2=white_dye,1 3=white_dye,2 | - |
+3 | 0=cooked_rabbit,1 3=baked_potato,2 4=carrot,1 5=brown_mushroom,1 | - |
+3 | 0=honey_bottle,1 4=bucket,2 5=bucket,1 8=wheat,1 | - |
+2 | 0=water_bucket,1 | - |
+2 | 0=oak_planks,1 | oak_button,1 |
+3 | 1=shield,1 8=shield,1 | shield,1 |
+2 | 0=bone_meal,1 2=stick,3 3=wheat,2 | - |
+2 | 1=bow,1,d210,n 3=bow,1,d36 | bow,1 |
+3 | 0=bone_meal,2 2=bucket,1 3=egg,1 4=honey_bottle,1 | - |
+3 | 3=purple_dye,2 7=leather_leggings,1,c14756664 | leather_leggings,1,c13382535 |
+2 | 2=oak_planks,1 3=milk_bucket,1 | - |
+2 | 1=sugar,1 | - |
+3 | 5=yellow_harness,1 7=cyan_dye,1 | cyan_harness,1 |
+3 | 0=leather,1 1=leather,1 2=leather,1 3=glass,1 4=white_wool,2 5=glass,1 | white_harness,1 |
+2 | 1=cobblestone,1 2=stick,1 3=egg,1 | - |
+2 | 0=honey_bottle,1 1=wheat,3 | - |
+2 | 2=iron_sword,1,ebinding_curse:1 3=iron_sword,1,ebinding_curse:1,n | iron_sword,1,ebinding_curse:1 |
+3 | 6=magenta_dye,1 8=red_shulker_box,1,n | magenta_shulker_box,1,n |
+3 | 7=bone_meal,1 | white_dye,1 |
+2 | 0=polished_blackstone,1 1=polished_blackstone,3 2=polished_blackstone,1 3=polished_blackstone,2 | polished_blackstone_bricks,4 |
+2 | | - |
+3 | 0=diamond,1 1=silence_armor_trim_smithing_template,1 2=diamond,1 3=diamond,2 4=cobbled_deepslate,1 5=diamond,2 6=diamond,3 7=diamond,1 8=diamond,1 | silence_armor_trim_smithing_template,2 |
+3 | 0=white_dye,1 7=cyan_wool,1 | white_wool,1 |
+3 | 0=wheat,1 2=bone_meal,1 5=honey_bottle,3 | - |
+3 | 6=acacia_planks,1 7=acacia_planks,1 | acacia_pressure_plate,1 |
+2 | | - |
+2 | 2=stick,1 | - |
+3 | 8=milk_bucket,1 | - |
+2 | 1=dandelion,1 | yellow_dye,1 |
+2 | 0=blue_dye,1 1=yellow_dye,1 2=green_dye,1 3=leather_chestplate,1 | leather_chestplate,1,c11974256 |
+2 | | - |
+3 | 2=stick,3 7=milk_bucket,1 | - |
+3 | 2=light_gray_dye,1 5=gray_shulker_box,1,n | light_gray_shulker_box,1,n |
+3 | 1=red_shulker_box,1 8=cyan_dye,1 | cyan_shulker_box,1 |
+2 | 0=bow,1,evanishing_curse:1 2=bow,1,d254 | bow,1,evanishing_curse:1 |
+2 | 2=bow,1 3=bow,1,evanishing_curse:1 | bow,1,evanishing_curse:1 |
+3 | 0=red_dye,1 4=sugar,1 | - |
+2 | 0=white_dye,1 | - |
+2 | | - |
+3 | 0=light_gray_wool,3 1=light_gray_wool,2 2=light_gray_wool,1 3=light_gray_wool,1 4=light_gray_wool,1 5=light_gray_wool,1 7=stick,1 | light_gray_banner,1 |
+2 | 1=red_tulip,1 | red_dye,1 |
+2 | 2=leather_helmet,1,evanishing_curse:1,n | - |
+2 | 1=gray_dye,3 | - |
+3 | 1=cobblestone,1 2=paper,1 3=creeper_head,1 | - |
+3 | 1=gold_ingot,1 6=bone_meal,1 7=egg,1 | - |
+3 | 2=shield,1,d1 7=shield,1,d313,ebinding_curse:1 | shield,1,ebinding_curse:1 |
+2 | 3=red_dye,1 | - |
+3 | 3=black_wool,1 4=black_wool,1 5=black_wool,1 6=dark_oak_planks,1 7=mangrove_planks,1 8=acacia_planks,1 | black_bed,1 |
+3 | 0=polished_diorite,1 3=polished_diorite,1 4=polished_diorite,1 6=polished_diorite,1 7=polished_diorite,1 8=polished_diorite,1 | polished_diorite_stairs,4 |
+3 | 0=iron_sword,1,d182 4=iron_sword,1,d94 | iron_sword,1,d14 |
+2 | | - |
+2 | | - |
+3 | 3=sugar,1 5=white_dye,1 | - |
+3 | 0=stone,1 1=stone,1 3=stone,2 4=stone,1 | stone_bricks,4 |
+3 | 1=light_gray_bed,1 8=yellow_dye,1 | yellow_bed,1 |
+2 | 0=gold_ingot,1 1=bone_meal,2 | - |
+2 | 1=bone_meal,1 | white_dye,1 |
+2 | 2=leather_leggings,1,n 3=pink_dye,1 | leather_leggings,1,c15961002,n |
+3 | 8=water_bucket,1 | - |
+2 | | - |
+2 | 1=map,1 2=filled_map,1 | filled_map,2 |
+2 | 0=leather_leggings,1 1=green_dye,1 2=gray_dye,1 3=pink_dye,1 | leather_leggings,1,c9796964 |
+3 | 5=green_dye,3 7=black_carpet,2 | green_carpet,1 |
+3 | 0=gray_stained_glass,1 1=gray_stained_glass,3 2=gray_stained_glass,1 3=gray_stained_glass,1 4=gray_stained_glass,1 5=gray_stained_glass,1 | gray_stained_glass_pane,16 |
+2 | 1=bucket,3 | - |
+2 | 0=wooden_pickaxe,1,d23,evanishing_curse:1 1=wooden_pickaxe,1,evanishing_curse:1 | wooden_pickaxe,1,evanishing_curse:1 |
+2 | 0=crimson_stem,1 1=crimson_stem,1 2=sugar,1 3=crimson_stem,1 | - |
+3 | 0=ghast_tear,1 1=ghast_tear,1 2=ghast_tear,1 3=ghast_tear,1 4=soul_sand,1 5=ghast_tear,1 6=ghast_tear,1 7=ghast_tear,1 8=ghast_tear,1 | dried_ghast,1 |
+2 | | - |
+2 | | - |
+3 | 0=wither_skeleton_skull,1 5=paper,1 | skull_banner_pattern,1 |
+2 | 1=oxidized_copper_golem_statue,1 2=honeycomb,3 | waxed_oxidized_copper_golem_statue,1 |
+2 | 0=lime_dye,1 1=blue_bundle,1 | lime_bundle,1 |
+3 | 0=white_shulker_box,1 2=red_dye,1 5=red_dye,2 6=red_dye,2 7=red_dye,1 | - |
+3 | 0=lime_shulker_box,1,n 3=green_dye,1 | green_shulker_box,1,n |
+3 | 7=stick,2 | - |
+3 | 2=polished_cinnabar,3 4=polished_cinnabar,1 5=polished_cinnabar,1 6=polished_cinnabar,3 7=polished_cinnabar,1 8=polished_cinnabar,1 | polished_cinnabar_stairs,4 |
+2 | | - |
+2 | | - |
+3 | 2=amethyst_shard,2 5=copper_ingot,3 8=copper_ingot,3 | spyglass,1 |
+2 | 1=wheat,1 2=cobblestone,1 | - |
+2 | 1=blaze_rod,1 | blaze_powder,2 |
+2 | 0=iron_ingot,3 1=iron_ingot,1 | heavy_weighted_pressure_plate,1 |
+2 | | - |
+3 | 0=white_dye,1 1=milk_bucket,1 3=egg,1 8=water_bucket,1 | - |
+3 | 4=clay_ball,1 5=clay_ball,1 7=clay_ball,1 8=clay_ball,1 | clay,1 |
+2 | 3=milk_bucket,1 | - |
+2 | 1=brown_dye,3 2=gray_harness,1 | brown_harness,1 |
+3 | 0=wooden_pickaxe,1,d39,evanishing_curse:1 7=bow,1 | - |
+2 | 0=orange_bundle,1,n 2=purple_dye,1 3=purple_dye,1 | - |
+3 | 1=stick,1 5=stick,1 | - |
+3 | 0=stripped_spruce_log,3 1=stripped_spruce_log,2 3=stripped_spruce_log,3 4=stripped_spruce_log,1 8=honey_bottle,1 | - |
+2 | 0=pink_dye,1 3=wolf_armor,1,c8945466,n | wolf_armor,1,c12420466,n |
+3 | 1=leather_helmet,1,d30 3=leather_helmet,1 | leather_helmet,1 |
+3 | 4=oak_log,1 5=oak_log,1 7=oak_log,2 8=gold_ingot,1 | - |
+2 | | - |
+2 | 0=leather_helmet,1,c4469789 1=yellow_dye,1 2=red_dye,1 3=white_dye,3 | leather_helmet,1,c12357472 |
+3 | 0=polished_deepslate,1 1=polished_deepslate,3 3=polished_deepslate,1 4=polished_deepslate,1 | deepslate_bricks,4 |
+2 | 2=oak_planks,1 | oak_button,1 |
+2 | 2=gold_ingot,3 | gold_nugget,9 |
+2 | 0=light_gray_dye,1 1=light_blue_wool,2 | light_gray_wool,1 |
+3 | 4=red_dye,1 5=egg,3 6=bucket,1 8=cobblestone,1 | - |
+2 | 2=mangrove_boat,1 3=chest,1 | mangrove_chest_boat,1 |
+2 | 1=light_gray_bundle,1,n 2=light_blue_dye,1 | light_blue_bundle,1,n |
+3 | 0=blue_dye,2 1=yellow_dye,1 6=orange_dye,1 8=leather_leggings,1 | leather_leggings,1,c14722151 |
+3 | 1=stick,1 3=yellow_dye,1 | - |
+3 | 4=leather_helmet,1,d5,n 5=leather_helmet,1,d13 | leather_helmet,1 |
+2 | 2=cherry_planks,1 3=cherry_planks,1 | cherry_pressure_plate,1 |
+2 | 0=white_dye,2 1=cobblestone,1 | - |
+3 | 0=cobblestone,1 3=mangrove_planks,1 5=mangrove_planks,1 6=mangrove_planks,1 7=mangrove_planks,1 8=mangrove_planks,3 | - |
+3 | 2=polished_blackstone,1 4=polished_blackstone,3 5=polished_blackstone,1 6=polished_blackstone,1 7=polished_blackstone,1 8=polished_blackstone,1 | polished_blackstone_stairs,4 |
+2 | | - |
+2 | 1=wheat,1 3=wheat,1 | - |
+2 | | - |
+3 | 1=honey_bottle,1 5=egg,1 7=iron_ingot,1 | - |
+3 | 5=green_shulker_box,1 7=pink_dye,1 | pink_shulker_box,1 |
+3 | 4=water_bucket,1 | - |
+2 | 1=leather_helmet,1,evanishing_curse:1 2=leather_helmet,1,d16 | leather_helmet,1,evanishing_curse:1 |
+3 | 0=egg,1 2=gold_ingot,3 5=oak_planks,3 | - |
+3 | 0=warped_planks,1 1=warped_planks,1 2=warped_planks,1 3=warped_planks,2 4=warped_planks,1 5=warped_planks,1 7=stick,3 | warped_sign,3 |
+3 | 0=pink_dye,1 3=cyan_bundle,1 6=pink_dye,1 | - |
+2 | | - |
+2 | 2=iron_sword,1,d151,evanishing_curse:1,n 3=iron_sword,1,d54 | iron_sword,1,evanishing_curse:1 |
+2 | 0=wooden_pickaxe,1,ebinding_curse:1 3=wooden_pickaxe,1 | wooden_pickaxe,1,ebinding_curse:1 |
+3 | 4=pink_dye,3 7=brown_shulker_box,1 | pink_shulker_box,1 |
+3 | 1=wooden_pickaxe,1,d33,n 5=wooden_pickaxe,1,ebinding_curse:1 | wooden_pickaxe,1,ebinding_curse:1 |
+2 | 1=blaze_rod,2 3=popped_chorus_fruit,1 | end_rod,4 |
+3 | 1=fishing_rod,1 5=warped_fungus,1 | warped_fungus_on_a_stick,1 |
+2 | | - |
+2 | 2=iron_sword,1,d40 3=wooden_pickaxe,1,d55 | - |
+3 | 0=oxidized_lightning_rod,1 2=honeycomb,2 | waxed_oxidized_lightning_rod,1 |
+3 | 0=glass,3 1=glass,2 2=glass,1 3=glass,1 4=green_dye,2 5=glass,1 6=glass,2 7=glass,1 8=glass,1 | green_stained_glass,8 |
+3 | 3=pale_oak_log,1 4=pale_oak_log,1 6=pale_oak_log,1 7=pale_oak_log,1 | pale_oak_wood,3 |
+2 | 2=pink_carpet,1 3=white_dye,1 | white_carpet,1 |
+2 | 0=lightning_rod,2 3=honeycomb,1 | waxed_lightning_rod,1 |
+2 | 0=sandstone,1 1=sandstone,1 2=sandstone,1 3=sandstone,1 | cut_sandstone,4 |
+3 | 0=glass_pane,3 1=glass_pane,1 2=glass_pane,1 3=glass_pane,2 4=magenta_dye,2 5=glass_pane,3 6=glass_pane,3 7=glass_pane,1 8=glass_pane,2 | magenta_stained_glass_pane,8 |
+2 | 1=light_blue_dye,1 3=magenta_bundle,1,n | light_blue_bundle,1,n |
+2 | 1=orange_dye,1 2=wolf_armor,1,c14718753,n 3=light_blue_dye,1 | wolf_armor,1,c15123833,n |
+3 | 4=brown_dye,1 8=wolf_armor,1 | wolf_armor,1,c8606770 |
+3 | 2=bamboo_raft,1 3=chest,1 | bamboo_chest_raft,1 |
+3 | 1=stripped_oak_log,1 2=stripped_oak_log,1 4=stripped_oak_log,1 5=stripped_oak_log,3 | stripped_oak_wood,3 |
+2 | | - |
+2 | 0=white_dye,2 1=light_blue_dye,1 2=leather_horse_armor,1,c6166084 | leather_horse_armor,1,c9150397 |
+2 | 2=gold_ingot,1 3=water_bucket,1 | - |
+3 | 5=redstone,1 8=stick,1 | redstone_torch,1 |
+3 | 2=honey_bottle,1 4=water_bucket,1 8=honey_bottle,1 | - |
+2 | | - |
+2 | 0=honeycomb,1 2=copper_chest,1 | waxed_copper_chest,1 |
+3 | 2=shield,1,d306 3=sugar,1 5=shield,1,d223,n | - |
+3 | 3=bone_meal,1 5=oak_planks,1 | - |
+3 | 0=white_stained_glass,1 1=white_stained_glass,3 2=white_stained_glass,1 3=white_stained_glass,1 4=white_stained_glass,1 5=white_stained_glass,1 | white_stained_glass_pane,16 |
+2 | 0=blue_dye,1 1=magenta_dye,1 2=blue_dye,3 3=leather_boots,1,c3812668 | leather_boots,1,c6242709 |
+2 | | - |
+3 | 5=bow,1,d200 8=bow,1,d51,evanishing_curse:1 | bow,1,evanishing_curse:1 |
+3 | 0=sulfur,1 1=sulfur,1 2=sulfur,1 3=sulfur,1 4=sulfur,1 5=sulfur,1 6=sulfur,1 7=sulfur,1 8=sulfur,1 | potent_sulfur,1 |
+2 | | - |
+2 | 3=stick,1 | - |
+3 | 2=oak_planks,1 3=water_bucket,1 4=stick,1 5=bucket,1 | - |
+3 | 0=sugar,2 2=red_dye,1 | - |
+2 | 0=white_dye,1 3=green_dye,1 | lime_dye,2 |
+3 | 3=wheat,1 4=oak_planks,1 6=sugar,1 7=stick,2 | - |
+3 | 1=yellow_dye,1 3=light_gray_shulker_box,1 | yellow_shulker_box,1 |
+2 | 0=leather_helmet,1,n 3=lime_dye,3 | leather_helmet,1,c8439583,n |
+2 | 0=bow,1,d272 2=bow,1,d197,n | bow,1,d66 |
+2 | | - |
+2 | 3=egg,1 | - |
+3 | 0=oak_planks,1 1=oak_planks,1 2=oak_planks,1 7=milk_bucket,1 | - |
+3 | 1=stripped_dark_oak_log,1 2=stripped_dark_oak_log,1 4=stripped_dark_oak_log,2 5=stripped_dark_oak_log,1 | stripped_dark_oak_wood,3 |
+2 | 1=leather_horse_armor,1,c8846031 | - |
+3 | 4=honeycomb,1 6=weathered_cut_copper,1 | waxed_weathered_cut_copper,1 |
+3 | 0=rose_bush,2 | red_dye,2 |
+2 | 0=blue_shulker_box,1,n 1=white_dye,1 2=white_dye,1 3=white_dye,1 | - |
+3 | 5=brown_dye,3 6=leather_boots,1 7=cyan_dye,1 8=white_dye,1 | leather_boots,1,c9614503 |
+2 | | - |
+2 | 0=iron_sword,1 1=iron_sword,1,d150 | iron_sword,1 |
+3 | 0=ice,1 1=ice,3 2=ice,2 3=ice,1 4=ice,1 5=ice,1 6=ice,1 7=ice,1 8=ice,1 | packed_ice,1 |
+2 | | - |
+2 | 0=iron_ingot,1 2=red_dye,1 | - |
+3 | 0=green_dye,2 1=purple_shulker_box,1 2=green_dye,1 | - |
+3 | 3=shield,1,evanishing_curse:1,n 5=shield,1,d166 | shield,1,evanishing_curse:1 |
+3 | 6=red_nether_bricks,1 7=red_nether_bricks,1 8=red_nether_bricks,1 | red_nether_brick_slab,6 |
+3 | 0=bone_meal,1 1=oak_planks,1 3=egg,1 | - |
+2 | | - |
+2 | 0=wooden_pickaxe,1 2=wooden_pickaxe,1 | wooden_pickaxe,1 |
+3 | 4=blue_egg,1 6=sugar,1 7=pumpkin,2 | pumpkin_pie,1 |
+2 | | - |
+2 | 1=vine,1 2=honey_bottle,2 | - |
+3 | 1=bucket,1 | - |
+3 | 7=sunflower,1 | yellow_dye,2 |
+2 | | - |
+2 | | - |
+3 | 1=egg,2 | - |
+3 | 1=stick,1 2=red_dye,3 8=cobblestone,2 | - |
+2 | 0=egg,1 1=stick,1 | - |
+2 | | - |
+2 | 1=oxeye_daisy,3 3=paper,2 | flower_banner_pattern,1 |
+3 | 6=shield,1,n 7=bow,1,n | - |
+3 | 8=sugar,1 | - |
+2 | | - |
+2 | 2=stripped_mangrove_wood,1 | mangrove_planks,4 |
+3 | 3=iron_sword,1 8=iron_sword,1,d153,evanishing_curse:1 | iron_sword,1,evanishing_curse:1 |
+3 | 2=white_dye,1 3=green_dye,2 5=green_dye,1 | - |
+3 | 4=brown_dye,1 8=lime_bundle,1,n | brown_bundle,1,n |
+2 | 0=light_gray_dye,1 1=leather_leggings,1 2=black_dye,3 3=cyan_dye,1 | leather_leggings,1,c4551538 |
+2 | 1=oxidized_copper_trapdoor,2 2=honeycomb,1 | waxed_oxidized_copper_trapdoor,1 |
+2 | 2=pale_oak_boat,1 3=chest,1 | pale_oak_chest_boat,1 |
+3 | 3=copper_block,1 4=copper_block,1 6=copper_block,1 7=copper_block,1 | cut_copper,4 |
+2 | 0=bow,1,d186 2=bow,1,n | bow,1 |
+2 | 3=red_bundle,1,n | - |
+2 | 0=gold_ingot,1 2=sugar,3 3=milk_bucket,1 | - |
+3 | 0=cherry_planks,1 3=cherry_planks,1 4=cherry_planks,1 6=cherry_planks,1 7=cherry_planks,2 8=cherry_planks,1 | cherry_stairs,4 |
+3 | 1=weathered_copper,1 3=weathered_copper,1 5=weathered_copper,1 7=weathered_copper,1 | weathered_copper_grate,4 |
+2 | 0=leather_helmet,1 2=leather_helmet,1,ebinding_curse:1,n | leather_helmet,1,ebinding_curse:1 |
+2 | 1=iron_sword,1,d195 2=white_dye,1 3=iron_sword,1,evanishing_curse:1 | - |
+2 | 0=cyan_dye,1 2=white_dye,2 | - |
+3 | 3=wheat,1 7=sugar,1 | - |
+3 | 0=sand,1 1=brown_dye,1 2=sand,1 3=sand,1 4=gravel,1 5=gravel,1 6=sand,1 7=gravel,1 8=gravel,3 | brown_concrete_powder,8 |
+2 | 0=wooden_pickaxe,1,evanishing_curse:1 1=wooden_pickaxe,1,evanishing_curse:1 | wooden_pickaxe,1,evanishing_curse:1 |
+3 | 2=brown_dye,1 4=magenta_dye,2 5=leather_chestplate,1 6=purple_dye,1 | leather_chestplate,1,c11226523 |
+3 | 2=gold_ingot,1 4=stick,1 6=stick,1 | golden_spear,1 |
+2 | 1=water_bucket,1 2=oak_planks,1 3=oak_planks,1 | - |
+3 | 2=egg,1 5=stick,1 8=egg,1 | - |
+3 | 8=white_dye,1 | - |
+3 | 0=cherry_planks,3 1=cherry_planks,1 2=cherry_planks,1 | cherry_slab,6 |
+3 | 5=red_dye,1 | - |
+2 | 1=honey_bottle,3 3=iron_ingot,3 | - |
+2 | 0=wheat,1 3=shield,1 | - |
+3 | 0=stripped_bamboo_block,1 2=stripped_bamboo_block,2 6=stripped_bamboo_block,1 7=stripped_bamboo_block,1 8=stripped_bamboo_block,1 | - |
+2 | 0=polished_tuff,2 1=polished_tuff,1 2=polished_tuff,1 3=polished_tuff,1 | tuff_bricks,4 |
+2 | | - |
+2 | 1=bucket,3 | - |
+3 | 6=red_dye,1 8=iron_ingot,1 | - |
+3 | 5=honeycomb,3 7=oxidized_chiseled_copper,1 | waxed_oxidized_chiseled_copper,1 |
+3 | 0=cobblestone,1 2=honey_bottle,1 | - |
+2 | 0=red_dye,1 1=magenta_dye,1 2=brown_dye,1 3=red_dye,2 | - |
+2 | 1=shield,1 3=shield,1 | shield,1 |
+3 | 0=dandelion,1 1=red_mushroom,1 3=bowl,1 6=brown_mushroom,1 | suspicious_stew,1,ssaturation:7 |
+2 | 0=leather_helmet,1 2=leather_helmet,1,d34,ebinding_curse:1,n 3=red_dye,1 | - |
+3 | 3=honey_bottle,1 5=iron_ingot,1 6=iron_ingot,3 | - |
+3 | 0=purple_wool,3 1=purple_wool,1 | purple_carpet,3 |
+2 | 2=iron_ingot,1 3=water_bucket,1 | - |
+2 | | - |
+3 | 6=moss_block,1 7=moss_block,1 | moss_carpet,3 |
+2 | 0=oxeye_daisy,2 1=red_mushroom,1 2=wheat,1 3=brown_mushroom,1 | - |
+2 | 0=pale_oak_log,1 1=pale_oak_log,1 2=pale_oak_log,1 3=pale_oak_log,1 | pale_oak_wood,3 |
+3 | 4=red_dye,1 6=water_bucket,1 | - |
+3 | 0=brown_dye,1 4=black_shulker_box,1 7=brown_dye,1 | - |
+2 | | - |
+2 | 0=wooden_pickaxe,1,d49,evanishing_curse:1,n 2=wooden_pickaxe,1,d25 | wooden_pickaxe,1,d13,evanishing_curse:1 |
+3 | 1=brown_bundle,1 2=purple_dye,1 | purple_bundle,1 |
+3 | 4=milk_bucket,1 6=oak_planks,1 | - |
+2 | 0=green_dye,1 1=light_gray_dye,1 2=pink_dye,1 3=leather_boots,1,n | leather_boots,1,c11441529,n |
+2 | | - |
+3 | 0=prismarine,1 1=prismarine,2 2=prismarine,1 3=prismarine,1 4=prismarine,1 5=prismarine,1 | prismarine_wall,6 |
+3 | 0=glass,1 1=glass,1 2=glass,1 3=glass,2 4=purple_dye,1 5=glass,1 6=glass,1 7=glass,1 8=glass,1 | purple_stained_glass,8 |
+3 | 4=ink_sac,3 | black_dye,1 |
+2 | | - |
+2 | | - |
+3 | 1=stick,1 | - |
+3 | 3=red_mushroom,1 5=bowl,1 6=torchflower,3 7=brown_mushroom,3 | suspicious_stew,1,snight_vision:100 |
+2 | 0=oak_planks,1 1=milk_bucket,1 | - |
+2 | 2=exposed_copper_chest,1 3=honeycomb,2 | waxed_exposed_copper_chest,1 |
+2 | 1=orange_dye,2 3=brown_wool,1 | orange_wool,1 |
+2 | 2=water_bucket,1 | - |
+3 | 1=stick,2 5=egg,1 6=oak_planks,3 | - |
+3 | 2=stick,1 4=iron_ingot,1 5=water_bucket,1 8=gold_ingot,1 | - |
+2 | | - |
+3 | 0=gray_dye,1 1=brown_dye,1 2=leather_chestplate,1,c6408797 3=light_gray_dye,1 | leather_chestplate,1,c8228711 |
+3 | 3=iron_sword,1,ebinding_curse:1 5=wooden_pickaxe,1,d44,n 7=milk_bucket,1 | - |
+3 | 3=weathered_cut_copper_slab,1 6=weathered_cut_copper_slab,1 | weathered_chiseled_copper,1 |
+2 | | - |
+2 | | - |
+2 | 1=water_bucket,1 2=milk_bucket,1 3=wheat,2 | - |
+3 | 3=cinnabar,1 4=cinnabar,2 | - |
+3 | 2=oak_planks,1 | oak_button,1 |
+2 | | - |
+3 | 1=bone_meal,1 5=milk_bucket,1 6=honey_bottle,2 | - |
+3 | 0=leather_boots,1,c15021109 3=purple_dye,1 7=blue_dye,1 | leather_boots,1,c12733624 |
+2 | 0=red_dye,1 | - |
+3 | 0=shield,1,ebinding_curse:1 3=shield,1,d19,ebinding_curse:1,n | shield,1,ebinding_curse:1 |
+3 | 3=dark_oak_planks,2 5=dark_oak_planks,2 6=dark_oak_planks,1 7=dark_oak_planks,1 8=dark_oak_planks,1 | dark_oak_boat,1 |
+3 | 1=wheat,1 3=bucket,1 4=stick,2 | - |
+2 | 0=jungle_log,1 1=jungle_log,1 2=jungle_log,1 3=jungle_log,2 | jungle_wood,3 |
+2 | | - |
+2 | | - |
+3 | 0=terracotta,1 1=terracotta,1 2=terracotta,1 3=terracotta,1 4=red_dye,1 5=terracotta,2 6=terracotta,2 7=terracotta,1 8=terracotta,3 | red_terracotta,8 |
+3 | 5=bucket,1 6=sugar,3 | - |
+2 | 0=lime_dye,1 3=cyan_carpet,1 | lime_carpet,1 |
+2 | | - |
+3 | 1=sulfur,2 2=sulfur,1 3=milk_bucket,1 4=sulfur,2 5=sulfur,1 | - |
+3 | 1=poppy,2 | red_dye,1 |
+2 | 3=wheat,1 | - |
+2 | 0=honey_bottle,1 1=sugar,1 3=white_dye,1 | - |
+2 | 3=bamboo_planks,3 | bamboo_button,1 |
+3 | 0=red_bundle,1 2=orange_dye,1 | orange_bundle,1 |
+3 | 3=honey_bottle,1 4=milk_bucket,1 5=iron_ingot,1 7=red_dye,1 | - |
+3 | 2=cornflower,1 | blue_dye,1 |
+2 | 0=stick,1 1=milk_bucket,1 3=sugar,1 | - |
+3 | 4=cobblestone,1 5=sugar,3 | - |
+3 | 5=leather_helmet,1,c10419219 8=brown_dye,1 | leather_helmet,1,c10796838 |
+3 | 1=iron_sword,1,d235 2=iron_sword,1,d138,n | iron_sword,1,d111 |
+2 | 0=water_bucket,1 1=stick,1 2=gold_ingot,1 | - |
+2 | | - |
+3 | 1=wooden_pickaxe,1,d30 3=leather_helmet,1 | - |
+3 | 3=leather_boots,1,c11555080,n 6=bucket,2 | - |
+2 | 0=bowl,1 1=brown_mushroom,1 2=wither_rose,1 3=red_mushroom,1 | suspicious_stew,1,swither:140 |
+2 | 1=leather_helmet,1 2=wooden_pickaxe,1 | - |
+3 | 2=light_blue_dye,2 3=black_dye,1 7=cyan_dye,1 8=leather_boots,1,c4919078 | leather_boots,1,c3237496 |
+3 | 0=stripped_pale_oak_log,1 1=stripped_pale_oak_log,1 2=stripped_pale_oak_log,1 6=stripped_pale_oak_log,1 7=stripped_pale_oak_log,1 8=stripped_pale_oak_log,2 | pale_oak_shelf,6 |
+2 | 2=leather_helmet,1,d17 3=leather_helmet,1 | leather_helmet,1 |
+3 | 3=polished_cinnabar,3 4=polished_cinnabar,3 5=polished_cinnabar,1 6=polished_cinnabar,1 7=polished_cinnabar,1 8=polished_cinnabar,1 | polished_cinnabar_wall,6 |
+3 | 0=leather,1 1=leather,1 2=leather,1 3=glass,3 4=light_blue_wool,1 5=glass,2 | light_blue_harness,1 |
+2 | 1=oak_planks,1 2=milk_bucket,1 | - |
+2 | 0=bucket,1 2=water_bucket,1 | - |
+2 | 0=string,3 1=string,1 2=pale_oak_planks,3 3=acacia_planks,1 | loom,1 |
+2 | 1=pink_shulker_box,1 2=egg,1 | - |
+3 | 0=spruce_planks,2 1=stick,2 2=spruce_planks,1 3=spruce_planks,1 4=stick,1 5=spruce_planks,1 | spruce_fence,3 |
+3 | 0=lime_dye,1 1=white_wool,3 | lime_wool,1 |
+2 | 0=milk_bucket,1 2=magenta_harness,1 3=blue_dye,1 | - |
+3 | 2=gray_dye,1 | - |
+3 | 1=magenta_bundle,1 8=orange_dye,3 | orange_bundle,1 |
+3 | 5=closed_eyeblossom,1 | gray_dye,1 |
+3 | 3=stick,3 4=bamboo_planks,1 5=stick,1 6=stick,1 7=bamboo_planks,1 8=stick,1 | bamboo_fence_gate,1 |
+2 | | - |
+2 | 0=red_tulip,1 1=oak_planks,1 2=bowl,1 3=brown_mushroom,2 | - |
+3 | 3=white_dye,1 4=yellow_shulker_box,1 | white_shulker_box,1 |
+3 | 2=red_dye,1 4=red_dye,1 | - |
+2 | | - |
+3 | 5=cobblestone,1 6=sugar,1 | - |
+2 | 0=white_dye,1 1=white_dye,1 2=bucket,1 3=bone_meal,1 | - |
+2 | 1=stick,3 2=wheat,1 | - |
+3 | 0=bow,1,d110 4=bow,1,d373 | bow,1,d80 |
+2 | | - |
+2 | 0=leather_boots,1,c4968188 1=purple_dye,2 2=green_dye,1 3=light_gray_dye,1 | leather_boots,1,c8887987 |
+3 | 0=dark_prismarine,2 3=dark_prismarine,1 4=dark_prismarine,1 6=dark_prismarine,1 7=dark_prismarine,1 8=dark_prismarine,1 | dark_prismarine_stairs,4 |
+3 | 4=red_dye,1 | - |
+2 | 2=exposed_chiseled_copper,3 3=honeycomb,3 | waxed_exposed_chiseled_copper,1 |
+3 | 0=leather_helmet,1,evanishing_curse:1 8=leather_helmet,1 | leather_helmet,1,evanishing_curse:1 |
+3 | 3=spruce_planks,1 4=spruce_planks,1 5=spruce_planks,1 6=spruce_planks,2 7=spruce_planks,1 8=spruce_planks,1 | spruce_trapdoor,2 |
+3 | 2=stick,1 3=bone_meal,1 7=water_bucket,1 8=bone_meal,1 | - |
+2 | | - |
+3 | 4=oak_planks,1 6=red_dye,1 | - |
+3 | 3=pink_wool,1 4=pink_wool,1 5=pink_wool,1 6=birch_planks,1 7=egg,1 8=bamboo_planks,1 | - |
+2 | | - |
+2 | 0=bone_meal,1 1=red_dye,2 2=egg,1 3=egg,1 | - |
+2 | | - |
+2 | 0=gray_bed,1 1=lime_dye,1 | lime_bed,1 |
+3 | 0=leather_helmet,1 2=purple_dye,1 3=blue_dye,1 7=blue_dye,1 | leather_helmet,1,c5586606 |
+2 | 0=brown_dye,1 1=cyan_carpet,1 2=gold_ingot,2 | - |
+2 | 1=cocoa_beans,1 | brown_dye,1 |
+3 | 0=brown_dye,1 1=brown_dye,1 3=orange_shulker_box,1 7=brown_dye,1 8=brown_dye,1 | - |
+3 | 1=pink_dye,1 7=leather_chestplate,1 | leather_chestplate,1,c15961002 |
+3 | 5=shulker_box,1,n 6=pink_dye,1 | pink_shulker_box,1,n |
+2 | 1=leather_horse_armor,1 3=blue_dye,3 | leather_horse_armor,1,c3949738 |
+2 | | - |
+2 | | - |
+3 | 5=red_dye,1 6=cobblestone,1 | - |
+2 | 1=iron_sword,1,ebinding_curse:1 2=iron_sword,1,d107 | iron_sword,1,ebinding_curse:1 |
+2 | 0=bow,1,d184 1=bow,1,d38,n 3=bucket,2 | - |
+2 | 0=bucket,1 1=milk_bucket,1 3=oak_planks,2 | - |
+2 | | - |
+3 | 1=bone_meal,1 8=cobblestone,1 | - |
+3 | 2=moss_block,1 8=cobblestone,1 | mossy_cobblestone,1 |
+2 | 2=sugar,1 | - |
+2 | 0=bucket,1 1=stick,1 3=stick,1 | - |
+3 | 0=packed_ice,1 1=packed_ice,1 2=packed_ice,1 3=packed_ice,1 4=packed_ice,1 5=packed_ice,1 6=packed_ice,1 7=packed_ice,1 8=packed_ice,1 | blue_ice,1 |
+3 | 7=gold_block,1 | gold_ingot,9 |
+2 | 0=iron_sword,1,d214 1=iron_sword,1,d86,n | iron_sword,1,d38 |
+3 | 3=blackstone,1 4=blackstone,1 6=blackstone,3 7=blackstone,1 8=blackstone,1 | - |
+3 | 4=bow,1,d12,n 7=wooden_pickaxe,1,evanishing_curse:1,n 8=iron_ingot,1 | - |
+2 | 0=bone_meal,3 1=stick,2 2=water_bucket,1 3=cobblestone,2 | - |
+2 | 2=red_dye,3 | - |
+3 | 0=glass,1 1=glass,1 2=glass,1 3=glass,1 4=ender_eye,1 5=glass,1 6=glass,2 7=ghast_tear,1 8=glass,1 | end_crystal,1 |
+3 | 6=red_dye,1 | - |
+3 | 5=bamboo_block,1 | bamboo_planks,2 |
+2 | 0=orange_dye,1 1=light_gray_bundle,1,n | orange_bundle,1,n |
+3 | 6=water_bucket,1 | - |
+3 | 4=bow,1,ebinding_curse:1,n 6=wooden_pickaxe,1 | - |
+2 | 0=leather_horse_armor,1 2=blue_dye,1 3=magenta_dye,1 | leather_horse_armor,1,c8670136 |
+2 | 2=milk_bucket,1 3=honey_bottle,2 | - |
+2 | | - |
+3 | 3=orange_stained_glass,1 4=orange_stained_glass,1 5=orange_stained_glass,1 6=orange_stained_glass,2 7=orange_stained_glass,1 8=orange_stained_glass,1 | orange_stained_glass_pane,16 |
+3 | 1=oxidized_copper,1 3=oxidized_copper,1 5=oxidized_copper,1 | - |
+3 | 0=diamond,1 1=tide_armor_trim_smithing_template,1 2=diamond,1 3=diamond,1 4=prismarine,1 5=diamond,1 6=diamond,3 7=diamond,2 8=diamond,1 | tide_armor_trim_smithing_template,2 |
+2 | 0=stick,1 1=brown_dye,2 2=brown_dye,1 3=brown_bundle,1 | - |
+2 | 1=black_dye,1 2=leather_chestplate,1,c8950105 3=light_gray_dye,1 | leather_chestplate,1,c7106396 |
+3 | 3=cobblestone,1 4=honey_bottle,1 6=white_dye,1 7=milk_bucket,1 | - |
+3 | 1=gold_ingot,1 3=acacia_planks,1 4=acacia_planks,3 5=acacia_planks,1 6=acacia_planks,1 7=acacia_planks,3 8=acacia_planks,2 | - |
+2 | | - |
+2 | 0=bucket,1 | - |
+2 | 2=cobblestone,1 3=water_bucket,1 | - |
+3 | 0=ender_pearl,1 8=blaze_powder,1 | ender_eye,1 |
+3 | 1=honey_bottle,1 2=iron_ingot,1 3=gold_ingot,3 | - |
+2 | | - |
+2 | 2=blue_dye,1 3=black_shulker_box,1 | blue_shulker_box,1 |
+3 | 4=bone_meal,1 5=gold_ingot,1 | - |
+3 | 3=sugar,2 | - |
+2 | | - |
+2 | | - |
+3 | 1=copper_ingot,3 4=copper_ingot,1 7=copper_ingot,3 | lightning_rod,1 |
+2 | 0=oak_planks,1 3=white_dye,3 | - |
+2 | 0=shield,1,d196 1=shield,1,d250,evanishing_curse:1 | shield,1,d94,evanishing_curse:1 |
+3 | 2=chest,1 8=dark_oak_boat,1 | dark_oak_chest_boat,1 |
+3 | 3=pale_oak_planks,2 4=pale_oak_planks,1 5=pale_oak_planks,1 | pale_oak_slab,6 |
+3 | 0=granite,1 1=granite,1 2=granite,1 3=granite,1 4=granite,1 5=granite,1 | granite_wall,6 |
+3 | 1=egg,1 4=sugar,2 | - |
+2 | 0=green_dye,1 2=white_dye,1 | lime_dye,2 |
+3 | 1=iron_sword,1 6=leather_helmet,1 | - |
+3 | 2=red_dye,2 4=magenta_bundle,1,n | red_bundle,1,n |
+2 | 2=bucket,2 | - |
+2 | 0=egg,1 2=sugar,1 | - |
+3 | 0=cinnabar,1 3=cinnabar,2 4=cinnabar,1 6=cinnabar,3 7=cinnabar,1 8=cinnabar,1 | cinnabar_stairs,4 |
+2 | | - |
+3 | 0=polished_blackstone_bricks,1 3=polished_blackstone_bricks,1 4=polished_blackstone_bricks,1 6=polished_blackstone_bricks,1 7=polished_blackstone_bricks,1 8=polished_blackstone_bricks,2 | polished_blackstone_brick_stairs,4 |
+3 | 2=waxed_oxidized_cut_copper,1 4=waxed_oxidized_cut_copper,1 5=waxed_oxidized_cut_copper,1 6=waxed_oxidized_cut_copper,1 7=waxed_oxidized_cut_copper,1 8=waxed_oxidized_cut_copper,1 | waxed_oxidized_cut_copper_stairs,4 |
+2 | | - |
+3 | 4=black_dye,1 8=leather_leggings,1,n | leather_leggings,1,c1908001,n |
+3 | 0=jungle_planks,1 3=stick,1 6=stick,3 | wooden_shovel,1 |
+2 | 0=lime_wool,2 1=light_gray_dye,3 | light_gray_wool,1 |
+2 | 1=bone_meal,1 | white_dye,1 |
+2 | 0=quartz_block,1 1=quartz_block,1 2=quartz_block,3 3=quartz_block,1 | quartz_bricks,4 |
+2 | | - |
+3 | 1=brown_mushroom,1 2=red_tulip,1 3=red_mushroom,1 7=bowl,1 | suspicious_stew,1,sweakness:140 |
+3 | 2=bone_meal,1 | white_dye,1 |
+2 | 1=red_dye,3 2=blue_dye,1 | purple_dye,2 |
+3 | 0=diamond,1 1=snout_armor_trim_smithing_template,1 2=diamond,1 3=diamond,1 4=blackstone,1 5=diamond,2 6=diamond,3 7=diamond,1 8=diamond,1 | snout_armor_trim_smithing_template,2 |
+3 | 1=red_dye,1 6=bone_meal,1 7=honey_bottle,1 | - |
+2 | | - |
+2 | 2=polished_blackstone,2 3=polished_blackstone,1 | polished_blackstone_pressure_plate,1 |
+3 | 7=stick,1 | - |
+3 | 1=flint,1 3=bone_meal,3 4=stick,2 7=feather,1 | - |
+2 | 0=wooden_pickaxe,1,d58 1=wooden_pickaxe,1,d35 | wooden_pickaxe,1,d32 |
+2 | 0=dried_kelp_block,3 | dried_kelp,9 |
+3 | 0=warped_planks,1 1=warped_planks,1 2=warped_planks,1 3=warped_planks,1 4=warped_planks,3 5=warped_planks,1 | warped_trapdoor,2 |
+3 | 1=white_dye,1 2=cyan_carpet,1 | white_carpet,1 |
+3 | 0=yellow_dye,1 6=leather_boots,1,c16368794,n | leather_boots,1,c16502379,n |
+2 | | - |
+2 | 3=leather_chestplate,1,c10492705,n | - |
+3 | 2=light_blue_dye,1 4=light_blue_dye,3 7=white_bundle,1 | - |
+3 | 1=bone_meal,1 3=sugar,1 5=white_dye,3 | - |
+2 | 1=bow,1,n 3=leather_helmet,1 | - |
+2 | 0=bucket,3 2=egg,1 | - |
+2 | | - |
+3 | 3=acacia_planks,2 4=oak_planks,1 6=acacia_planks,1 7=crimson_planks,1 | crafting_table,1 |
+3 | 1=iron_sword,1,evanishing_curse:1 7=iron_sword,1,d229,evanishing_curse:1 | iron_sword,1,evanishing_curse:1 |
+3 | 0=glass,1 1=glass,1 2=glass,1 3=glass,1 4=stick,1 5=glass,3 6=glass,1 7=glass,1 8=glass,1 | - |
+2 | | - |
+3 | 0=pink_petals,1 | pink_dye,1 |
+3 | 0=blue_orchid,2 3=stick,3 | - |
+3 | 1=blue_dye,1 3=blue_dye,1 4=red_shulker_box,1 8=blue_dye,1 | - |
+2 | 1=black_shulker_box,1 2=white_dye,2 | white_shulker_box,1 |
+2 | 0=wheat,1 1=bone_meal,1 2=water_bucket,1 | - |
+3 | 2=lime_dye,1 6=leather_horse_armor,1,c3165126,n 8=gray_dye,2 | leather_horse_armor,1,c7315340,n |
+3 | 0=iron_ingot,1 1=stick,1 2=iron_ingot,1 3=iron_ingot,1 4=redstone_torch,1 5=iron_ingot,3 6=iron_ingot,1 7=stick,1 8=iron_ingot,1 | activator_rail,6 |
+3 | 1=light_blue_carpet,2 7=gray_dye,2 | gray_carpet,1 |
+2 | 1=wheat,1 2=iron_sword,1,d158 3=bow,1,d309,evanishing_curse:1 | - |
+2 | 0=wolf_armor,1,c15865157,n 2=orange_dye,1 | wolf_armor,1,c16075313,n |
+3 | 1=jungle_log,1 2=jungle_log,1 4=jungle_log,2 5=jungle_log,3 | jungle_wood,3 |
+2 | 0=blue_dye,1 1=blue_dye,1 2=brown_bundle,1 | - |
+2 | 0=lime_wool,1 1=lime_wool,1 | lime_carpet,3 |
+3 | 1=honeycomb,1 5=weathered_copper_trapdoor,1 | waxed_weathered_copper_trapdoor,1 |
+2 | | - |
+2 | 0=red_mushroom,1 1=azure_bluet,1 2=bowl,1 3=brown_mushroom,1 | suspicious_stew,1,sblindness:220 |
+2 | 1=bone_meal,2 | white_dye,1 |
+2 | 2=yellow_dye,1 3=gray_bed,1 | yellow_bed,1 |
+3 | 3=gray_dye,2 5=gray_dye,1 6=gray_dye,2 7=yellow_shulker_box,1 | - |
+3 | 2=sugar,1 5=red_dye,1 | - |
+2 | 0=wooden_pickaxe,1,d27,n 2=wooden_pickaxe,1,d35,n | wooden_pickaxe,1,d1 |
+3 | 0=bone_meal,3 3=gold_ingot,1 5=egg,1 | - |
+3 | 6=yellow_bed,1 8=pink_dye,1 | pink_bed,1 |
+3 | 2=leather_helmet,1,evanishing_curse:1,n 8=iron_sword,1,n | - |
+2 | | - |
+2 | 0=milk_bucket,1 2=iron_sword,1,n 3=bow,1,d305 | - |
+2 | 0=stick,1 2=oak_planks,1 | - |
+3 | 1=waxed_weathered_copper,1 3=waxed_weathered_copper,1 5=waxed_weathered_copper,3 7=waxed_weathered_copper,1 | waxed_weathered_copper_grate,4 |
+3 | 0=mud_bricks,1 1=mud_bricks,2 2=mud_bricks,1 3=mud_bricks,1 4=mud_bricks,3 5=mud_bricks,1 | mud_brick_wall,6 |
+2 | | - |
+3 | 4=polished_blackstone_slab,1 7=polished_blackstone_slab,1 | chiseled_polished_blackstone,1 |
+3 | 4=honeycomb,1 7=exposed_copper_bars,1 | waxed_exposed_copper_bars,1 |
+2 | 0=honeycomb,2 | - |
+3 | 5=pumpkin,1 | pumpkin_seeds,4 |
+2 | | - |
+2 | 0=cyan_dye,1 1=purple_dye,2 2=pink_dye,1 3=wolf_armor,1 | wolf_armor,1,c10060738 |
+3 | 2=tuff,1 4=tuff,2 5=tuff,1 6=tuff,1 7=tuff,1 8=tuff,1 | tuff_stairs,4 |
+3 | 0=shield,1,ebinding_curse:1 4=shield,1,ebinding_curse:1,n | shield,1,ebinding_curse:1 |
+2 | | - |
+2 | 0=black_dye,2 1=pink_dye,1 2=white_dye,3 3=leather_chestplate,1 | leather_chestplate,1,c11636891 |
+3 | 0=cinnabar,2 1=cinnabar,1 3=cinnabar,1 4=cinnabar,1 | polished_cinnabar,4 |
+3 | 3=bucket,1 | - |
+2 | | - |
+2 | | - |
+3 | 3=stone_bricks,1 4=stone_bricks,1 5=stone_bricks,1 6=stone_bricks,1 7=stone_bricks,3 8=stone_bricks,1 | stone_brick_wall,6 |
+2 | | - |
+2 | | - |
+2 | 3=sugar,1 | - |
+2 | 1=bone_meal,1 2=bone_meal,1 | - |
+3 | 1=copper_door,1 5=honeycomb,1 | waxed_copper_door,1 |
+3 | 2=iron_sword,1 5=iron_sword,1,evanishing_curse:1 | iron_sword,1,evanishing_curse:1 |
+2 | 0=wolf_armor,1,c9725654 1=blue_dye,1 3=lime_dye,1 | wolf_armor,1,c10333634 |
+2 | 3=bamboo,3 | - |
+3 | 7=cobblestone,1 | - |
+2 | | - |
+3 | 3=black_wool,1 4=black_wool,1 5=black_wool,1 6=birch_planks,3 7=bamboo_planks,1 8=oak_planks,1 | black_bed,1 |
+3 | 0=diamond,2 1=diamond,3 2=diamond,1 3=diamond,1 5=diamond,3 6=diamond,1 8=diamond,2 | diamond_leggings,1 |
+2 | | - |
+2 | | - |
+3 | 2=open_eyeblossom,1 | orange_dye,1 |
+2 | 1=iron_ingot,1 | iron_nugget,9 |
+2 | 0=honeycomb,2 3=oxidized_copper_bars,1 | waxed_oxidized_copper_bars,1 |
+2 | 1=candle,1 | - |
+3 | 0=iron_ingot,2 3=stick,2 6=spruce_planks,1 | tripwire_hook,2 |
+3 | 2=oak_planks,2 5=sulfur_slab,1 | - |
+3 | 3=leather_helmet,1,d12 4=leather_helmet,1,d3 | leather_helmet,1 |
+2 | 0=jungle_boat,1 3=chest,1 | jungle_chest_boat,1 |
+2 | 2=pumpkin,1 | pumpkin_seeds,4 |
+3 | 4=white_dye,1 8=leather_helmet,1,c640149 | leather_helmet,1,c8511945 |
+2 | 0=magenta_dye,1 2=red_shulker_box,1,n | magenta_shulker_box,1,n |
+2 | 2=bow,1,n 3=bow,1 | bow,1 |
+3 | 3=yellow_harness,1 7=white_dye,2 | white_harness,1 |
+2 | | - |
+2 | 3=gold_ingot,1 | gold_nugget,9 |
+2 | 2=wheat,1 3=oak_planks,1 | - |
+3 | 0=honey_bottle,1 5=wheat,2 | - |
+3 | 1=leather_leggings,1 3=orange_dye,2 5=orange_dye,1 8=lime_dye,2 | leather_leggings,1,c15247392 |
+3 | 0=terracotta,1 1=terracotta,1 3=terracotta,1 4=orange_dye,2 5=terracotta,1 6=terracotta,2 7=terracotta,1 8=terracotta,3 | - |
+2 | 0=egg,1 1=stick,1 | - |
+2 | 1=iron_ingot,1 3=gray_dye,1 | - |
+3 | 0=leather_leggings,1 4=lime_dye,2 5=green_dye,1 6=orange_dye,1 | leather_leggings,1,c12498464 |
+3 | 0=bricks,1 1=bricks,1 2=bricks,1 | brick_slab,6 |
+2 | 0=weathered_lightning_rod,2 3=honeycomb,1 | waxed_weathered_lightning_rod,1 |
+2 | | - |
+3 | 2=white_dye,1 | - |
+3 | 0=iron_ingot,1 2=iron_ingot,1 3=iron_ingot,1 4=iron_ingot,1 5=iron_ingot,1 6=iron_ingot,1 7=iron_ingot,1 8=iron_ingot,1 | iron_chestplate,1 |
+3 | 7=red_dye,3 | - |
+2 | | - |
+2 | | - |
+3 | 0=warped_planks,1 1=mangrove_planks,1 2=jungle_planks,2 3=cobblestone,2 4=iron_ingot,3 5=cobblestone,1 6=cobblestone,1 7=redstone,1 8=cobblestone,1 | piston,1 |
+3 | 3=acacia_boat,1 6=chest,1 | acacia_chest_boat,1 |
+2 | 0=black_dye,1 3=white_dye,1 | gray_dye,2 |
+2 | 0=honey_bottle,1 | sugar,3 | 0=glass_bottle,1
+2 | 0=iron_ingot,1 | iron_nugget,9 |
+3 | 4=paper,1 8=creeper_head,2 | creeper_banner_pattern,1 |
+3 | 3=mangrove_planks,1 | mangrove_button,1 |
+2 | 0=light_gray_dye,1 1=magenta_dye,1 2=leather_leggings,1 3=pink_dye,1 | leather_leggings,1,c13073578 |
+2 | 1=oak_planks,2 2=oak_planks,1 3=honey_bottle,1 | - |
+3 | 0=gray_dye,1 2=gray_dye,1 3=gray_dye,1 6=blue_shulker_box,1 7=gray_dye,1 | - |

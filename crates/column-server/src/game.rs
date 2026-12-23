@@ -9,6 +9,7 @@ mod dimensions;
 mod drops;
 mod entities;
 mod falling;
+mod furnaces;
 pub(crate) mod health;
 mod spawn;
 pub(crate) mod survival;
@@ -113,7 +114,9 @@ struct Player {
     keep_alive_pending: Option<i64>,
     /// Инвентарь в номерах `InventoryMenu`.
     inventory: [Option<Stack>; 46],
-    /// Открытое окно хранилища, стопка в руке при нем и номер последнего окна.
+    /// Инвентарь как окно, открытое окно хранилища или верстака, стопка в руке и номер последнего
+    /// окна.
+    own: containers::Window,
     window: Option<containers::Window>,
     carried: Option<Stack>,
     windows: i32,
@@ -168,6 +171,8 @@ pub struct Game<'a> {
     dirty: Vec<ChunkPos>,
     /// Чанки, которым, возможно, пора пройти постобработку.
     unfinished: Vec<ChunkPos>,
+    /// Печи под присмотром тика.
+    furnaces: FxHashMap<Pos, furnaces::Live>,
     spawn: [f64; 3],
     spawn_angle: (f32, f32),
     game_time: i64,
@@ -215,6 +220,7 @@ impl<'a> Game<'a> {
             players: BTreeMap::new(),
             slots: HashMap::default(),
             unfinished: Vec::new(),
+            furnaces: FxHashMap::default(),
             requested: HashSet::default(),
             dirty: Vec::new(),
             spawn: [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
@@ -319,6 +325,7 @@ impl<'a> Game<'a> {
             service.unload(UNLOAD_GRACE);
         }
         if self.game_time % AUTOSAVE_EVERY == 0 {
+            self.flush_furnaces(None, service);
             self.autosaving = true;
         }
         if self.autosaving {
@@ -344,6 +351,8 @@ impl<'a> Game<'a> {
         self.run_random_ticks(service);
         self.run_falling(service);
         self.tick_drops();
+        self.tick_furnaces(service);
+        self.send_furnace_data();
         self.check_windows(service);
         self.sync_requests(service);
         for chunk in service.poll() {
@@ -412,6 +421,7 @@ impl<'a> Game<'a> {
             }
         }
         if !release.is_empty() {
+            self.flush_furnaces(Some(&release), service);
             service.release(&release);
         }
         if !request.is_empty() {
@@ -427,6 +437,7 @@ impl<'a> Game<'a> {
         if slot.chunk.is_none() {
             slot.chunk = Some(Arc::new(CachedChunk::new(full, self.dimension)));
         }
+        self.wake_furnaces(pos);
         // этот чанк мог замкнуть окно соседа
         self.unfinished.extend(around(pos));
         if finished(&self.slots, pos) {
@@ -615,6 +626,7 @@ impl<'a> Game<'a> {
             keep_alive_at: Instant::now(),
             keep_alive_pending: None,
             inventory: std::array::from_fn(|_| None),
+            own: containers::Window::own(),
             window: None,
             carried: None,
             windows: 0,
@@ -684,14 +696,16 @@ impl<'a> Game<'a> {
         out.packet(play::set_chunk_cache_center(center.0, center.1));
 
         self.players.insert(joined.id, player);
+        self.send_inventory(joined.id);
         self.focus_changed = true;
         self.update_view(joined.id);
     }
 
     fn leave(&mut self, id: u64) {
-        // стопка в руке у ушедшего падает в мир
-        if let Some(carried) = self.players.get_mut(&id).and_then(|p| p.carried.take()) {
-            self.throw(id, carried);
+        // стопка в руке и сетки крафта у ушедшего падают в мир
+        let carried = self.players.get_mut(&id).and_then(|p| p.carried.take());
+        for stack in carried.into_iter().chain(self.take_crafting(id)) {
+            self.throw(id, stack);
         }
         self.drop_window(id);
         let Some(player) = self.players.remove(&id) else {

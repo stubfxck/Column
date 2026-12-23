@@ -637,6 +637,19 @@ public class Oracle {
          MenuOracle.run(out, Integer.parseInt(System.getenv().getOrDefault("CASES", "3000")));
          return;
       }
+      if ("crafting".equals(System.getenv("ORACLE_ONLY"))) {
+         Path golden = dir.resolve("../../../column-server/tests/golden").normalize();
+         CraftOracle.run(golden.resolve("crafting.txt"), golden.resolve("craft_menus.txt"),
+               Integer.parseInt(System.getenv().getOrDefault("CASES", "1500")));
+         return;
+      }
+      if ("furnace".equals(System.getenv("ORACLE_ONLY"))) {
+         Path golden = dir.resolve("../../../column-server/tests/golden").normalize();
+         FurnaceOracle.run(golden.resolve("furnace_ticks.txt"), golden.resolve("furnace_menus.txt"),
+               Integer.parseInt(System.getenv().getOrDefault("CASES", "1500")));
+         BlockFlagsDump.fuel(Path.of(args[1], "fuel.txt"));
+         return;
+      }
       if ("commands".equals(System.getenv("ORACLE_ONLY"))) {
          Path golden = dir.resolve("../../../column-server/tests/golden/commands.txt").normalize();
          Path out = System.getenv("OUT") == null ? golden : Path.of(System.getenv("OUT"));

@@ -8,7 +8,9 @@ use std::fmt::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use column_storage::{ChunkFormat, ClockData, LevelInfo, WeatherData, WorldDir, WorldStore};
+use column_storage::{
+    ChunkFormat, ClockData, LevelInfo, RuleValue, WeatherData, WorldDir, WorldStore,
+};
 use column_worldgen::biome_source::MultiNoiseBiomes;
 use column_worldgen::carver::Carvers;
 use column_worldgen::data::DataDir;
@@ -279,6 +281,7 @@ fn unloading_and_restart_keep_the_world() {
         game_time: 100,
         clocks: [ClockData::at(200), ClockData::at(7)],
         weather: Default::default(),
+        difficulty: 2,
     };
     world.save_level(&info).unwrap();
     // порталы в файлах POI, их тоже читает проверка кодом ванили
@@ -420,6 +423,7 @@ fn level_info_survives_and_world_is_locked() {
             raining: true,
             thundering: false,
         },
+        difficulty: 1,
     };
     world.save_level(&info).unwrap();
     assert!(WorldDir::open(&path).is_err(), "мир открыт дважды");
@@ -429,5 +433,14 @@ fn level_info_survives_and_world_is_locked() {
     info.game_time = 9999;
     world.save_level(&info).unwrap();
     assert_eq!(world.level().unwrap(), Some(info));
+
+    assert_eq!(world.game_rules().unwrap(), Vec::new());
+    let keep = ("minecraft:keep_inventory", RuleValue::Flag(true));
+    let speed = ("minecraft:random_tick_speed", RuleValue::Number(7));
+    world.save_game_rules([keep]).unwrap();
+    // то, чего нет в новом списке, остается в файле
+    world.save_game_rules([speed]).unwrap();
+    let owned = |(name, value): (&str, RuleValue)| (name.to_string(), value);
+    assert_eq!(world.game_rules().unwrap(), vec![owned(keep), owned(speed)]);
     std::fs::remove_dir_all(&path).unwrap();
 }

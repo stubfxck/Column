@@ -7,6 +7,8 @@ use column_protocol::wire::Writer;
 use super::ParseError;
 use super::args::{self, Context, Kind};
 use super::reader::Reader;
+use crate::game::health::DIFFICULTIES;
+use crate::rules::{self, RULES};
 
 /// Кто может пользоваться узлом (`Commands.LEVEL_*`).
 const EVERYONE: u8 = 0;
@@ -176,6 +178,30 @@ fn weather() -> Spec {
 }
 
 /// Команды, которые сервер умеет, в порядке регистрации ванили.
+/// Каждое правило есть под коротким именем и под именем с пространством имен.
+fn gamerule() -> Spec {
+    let mut command = literal("gamerule").requires(GAMEMASTERS);
+    for info in RULES {
+        let kind = match info.kind {
+            rules::Kind::Flag => Kind::Bool,
+            rules::Kind::Number { min, max } => Kind::Int { min, max },
+        };
+        for name in [info.name, info.id] {
+            let value = argument("value", kind.clone()).runs();
+            command = command.then(literal(name).runs().then(value));
+        }
+    }
+    command
+}
+
+fn difficulty() -> Spec {
+    let mut command = literal("difficulty").requires(GAMEMASTERS).runs();
+    for name in DIFFICULTIES {
+        command = command.then(literal(name).runs());
+    }
+    command
+}
+
 fn commands() -> Vec<Spec> {
     let message = |name| argument(name, Kind::Message).runs();
     let player = |name| argument(name, PLAYERS);
@@ -194,6 +220,7 @@ fn commands() -> Vec<Spec> {
             .then(argument("pos", Kind::BlockPos).then(block))
     };
     vec![
+        difficulty(),
         literal("me").then(message("action")),
         fill(),
         literal("gamemode").requires(GAMEMASTERS).then(
@@ -201,6 +228,7 @@ fn commands() -> Vec<Spec> {
                 .runs()
                 .then(argument("target", PLAYERS).runs()),
         ),
+        gamerule(),
         literal("help")
             .runs()
             .then(argument("command", Kind::Greedy).runs()),
@@ -631,12 +659,24 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
         Kind::BlockState => "minecraft:block_state",
         Kind::BlockPredicate => "minecraft:block_predicate",
         Kind::GameMode => "minecraft:gamemode",
+        Kind::Bool => "brigadier:bool",
+        &Kind::Int { min, max } => {
+            let (low, high) = (min != i32::MIN, max != i32::MAX);
+            w.u8(u8::from(low) | u8::from(high) << 1);
+            if low {
+                w.i32(min);
+            }
+            if high {
+                w.i32(max);
+            }
+            "brigadier:integer"
+        }
     };
     (name, w.into_vec())
 }
 
 /// Все имена разборщиков, которые встречаются в дереве.
-pub const PARSERS: [&str; 15] = [
+pub const PARSERS: [&str; 17] = [
     "brigadier:string",
     "brigadier:float",
     "minecraft:message",
@@ -652,4 +692,6 @@ pub const PARSERS: [&str; 15] = [
     "minecraft:block_state",
     "minecraft:block_predicate",
     "minecraft:gamemode",
+    "brigadier:bool",
+    "brigadier:integer",
 ];

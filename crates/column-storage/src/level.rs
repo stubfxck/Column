@@ -16,6 +16,7 @@ use crate::{DATA_VERSION, Result};
 const SETTINGS: &str = "data/minecraft/world_gen_settings.dat";
 const CLOCKS: &str = "data/minecraft/world_clocks.dat";
 const WEATHER: &str = "data/minecraft/weather.dat";
+const GAME_RULES: &str = "data/minecraft/game_rules.dat";
 const LEVEL: &str = "level.dat";
 
 /// Что сервер помнит о мире между запусками.
@@ -29,7 +30,11 @@ pub struct LevelInfo {
     /// Часы в порядке [`CLOCK_NAMES`].
     pub clocks: [ClockData; 2],
     pub weather: WeatherData,
+    /// Сложность номером, как в пакете. При запуске берется из настроек сервера.
+    pub difficulty: u8,
 }
+
+const DIFFICULTIES: [&str; 4] = ["peaceful", "easy", "normal", "hard"];
 
 /// Часы мира, какие есть у ванили.
 pub const CLOCK_NAMES: [&str; 2] = ["minecraft:overworld", "minecraft:the_end"];
@@ -114,6 +119,13 @@ impl WeatherData {
 }
 
 /// Открытая папка мира; пока значение живо, другой сервер ее не откроет.
+/// Значение правила игры, как оно лежит в `game_rules.dat`: байт у да/нет, число у остальных.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleValue {
+    Flag(bool),
+    Number(i32),
+}
+
 pub struct WorldDir {
     root: PathBuf,
     _lock: File,
@@ -348,10 +360,52 @@ impl WorldDir {
             weather: WeatherData::from_nbt(
                 self.read(WEATHER)?.as_ref().and_then(|w| w.get("data")),
             ),
+            difficulty: data
+                .and_then(|d| d.get("difficulty_settings"))
+                .and_then(|d| d.get("difficulty"))
+                .and_then(|d| match d {
+                    Tag::String(name) => DIFFICULTIES.iter().position(|&n| n == name),
+                    _ => None,
+                })
+                .map_or(2, |at| at as u8),
         }))
     }
 
     /// Записывает сведения о мире. Настройки генерации пишутся только один раз.
+    /// Правила игры, записанные в мире.
+    pub fn game_rules(&self) -> Result<Vec<(String, RuleValue)>> {
+        let saved = self.read(GAME_RULES)?;
+        Ok(fields(saved.as_ref().and_then(|s| s.get("data")))
+            .into_iter()
+            .filter_map(|(name, tag)| match tag {
+                Tag::Byte(v) => Some((name, RuleValue::Flag(v != 0))),
+                Tag::Int(v) => Some((name, RuleValue::Number(v))),
+                _ => None,
+            })
+            .collect())
+    }
+
+    /// Записывает правила; то, чего нет в списке, в файле остается.
+    pub fn save_game_rules<'a>(
+        &self,
+        rules: impl IntoIterator<Item = (&'a str, RuleValue)>,
+    ) -> Result<()> {
+        let saved = self.read(GAME_RULES)?;
+        let mut all = fields(saved.as_ref().and_then(|s| s.get("data")));
+        for (name, value) in rules {
+            let tag = match value {
+                RuleValue::Flag(on) => Tag::Byte(i8::from(on)),
+                RuleValue::Number(v) => Tag::Int(v),
+            };
+            set(&mut all, name, tag);
+        }
+        let file = compound(vec![
+            ("DataVersion", Tag::Int(DATA_VERSION)),
+            ("data", Tag::Compound(all)),
+        ]);
+        self.write(GAME_RULES, &file)
+    }
+
     pub fn save_level(&self, info: &LevelInfo) -> Result<()> {
         let versioned = |data: Tag| {
             compound(vec![
@@ -417,12 +471,16 @@ impl WorldDir {
         set_default(&mut data, "allowCommands", Tag::Byte(1));
         set_default(&mut data, "initialized", Tag::Byte(1));
         set_default(&mut data, "WasModded", Tag::Byte(0));
-        let difficulty = compound(vec![
-            ("difficulty", text("normal")),
-            ("hardcore", Tag::Byte(0)),
-            ("locked", Tag::Byte(0)),
-        ]);
-        set_default(&mut data, "difficulty_settings", difficulty);
+        let saved = data
+            .iter()
+            .find(|(n, _)| n == "difficulty_settings")
+            .map(|(_, tag)| tag);
+        let mut difficulty = fields(saved);
+        let name = DIFFICULTIES[usize::from(info.difficulty).min(3)];
+        set(&mut difficulty, "difficulty", text(name));
+        set_default(&mut difficulty, "hardcore", Tag::Byte(0));
+        set_default(&mut difficulty, "locked", Tag::Byte(0));
+        set(&mut data, "difficulty_settings", Tag::Compound(difficulty));
         let packs = compound(vec![
             ("Enabled", Tag::List(vec![text("vanilla")])),
             ("Disabled", Tag::List(Vec::new())),

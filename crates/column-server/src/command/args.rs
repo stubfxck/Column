@@ -28,6 +28,9 @@ pub enum Kind {
     BlockState,
     BlockPredicate,
     GameMode,
+    Bool,
+    /// `IntegerArgumentType` с границами.
+    Int { min: i32, max: i32 },
 }
 
 /// Что нужно разборщикам кроме самой строки.
@@ -62,6 +65,8 @@ pub fn parse(kind: &Kind, r: &mut Reader, context: &Context) -> Parsed<Value> {
             Value::Text(name)
         }
         Kind::Location => Value::Text(r.identifier()?),
+        Kind::Bool => Value::Bool(boolean(r)?),
+        &Kind::Int { min, max } => Value::Int(integer(r, min, max)?),
         Kind::Vec3 => Value::Coords(position(r)?),
         Kind::BlockPos => Value::Coords(block_pos(r)?),
         Kind::Rotation => {
@@ -260,6 +265,38 @@ fn ticks(r: &mut Reader, least: i32) -> Parsed<i32> {
         return Err(ParseError::with(key, args, r.cursor()));
     }
     Ok(ticks)
+}
+
+/// `StringReader.readBoolean`.
+fn boolean(r: &mut Reader) -> Parsed<bool> {
+    let start = r.cursor();
+    match r.string()?.as_str() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        "" => Err(r.error("parsing.bool.expected")),
+        other => Err(ParseError::with(
+            "parsing.bool.invalid",
+            vec![other.to_string().into()],
+            start,
+        )),
+    }
+}
+
+/// `IntegerArgumentType` с границами.
+fn integer(r: &mut Reader, min: i32, max: i32) -> Parsed<i32> {
+    let start = r.cursor();
+    let value = r.int()?;
+    let out = |key: &str, limit: i32| {
+        let args: Vec<Text> = vec![limit.to_string().into(), value.to_string().into()];
+        Err(ParseError::with(key, args, start))
+    };
+    if value < min {
+        return out("argument.integer.low", min);
+    }
+    if value > max {
+        return out("argument.integer.big", max);
+    }
+    Ok(value)
 }
 
 /// `FloatArgumentType` с границами.

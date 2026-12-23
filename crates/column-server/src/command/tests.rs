@@ -108,6 +108,7 @@ fn value(data: &BlockData, step: &Step) -> Option<String> {
             format!("{:.4} {:.4}", yaw.value as f32, pitch.value as f32)
         }
         Value::Int(v) => v.to_string(),
+        Value::Bool(on) => on.to_string(),
         Value::Float(v) => format!("{v:.6}"),
         Value::Text(t) => t.clone(),
         Value::Anchor(eyes) => if *eyes { "eyes" } else { "feet" }.to_string(),
@@ -136,6 +137,33 @@ fn failure(level: u8, input: &str, error: &ParseError) -> String {
     )
 }
 
+/// Порядок правил у `/gamerule` в ванили берется из таблицы по хешам объектов и ничего не значит,
+/// поэтому строки с ними сравниваются без учета порядка.
+fn settle<S: AsRef<str>>(lines: &[S]) -> Vec<String> {
+    const LIST: &str = "gamerule (";
+    let mut lines: Vec<String> = lines
+        .iter()
+        .map(|line| {
+            let line = line.as_ref();
+            let Some(start) = line.find(LIST).map(|at| at + LIST.len()) else {
+                return line.to_string();
+            };
+            let end = start + line[start..].find(')').expect("перечень закрыт");
+            let mut names: Vec<&str> = line[start..end].split('|').collect();
+            names.sort_unstable();
+            format!("{}{}{}", &line[..start], names.join("|"), &line[end..])
+        })
+        .collect();
+    let mut from = 0;
+    while from < lines.len() {
+        let rules = |line: &&String| line.contains("\tgamerule ");
+        let run = lines[from..].iter().take_while(rules).count();
+        lines[from..from + run].sort();
+        from += run.max(1);
+    }
+    lines
+}
+
 #[test]
 fn matches_the_vanilla_dispatcher() {
     let golden = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/commands.txt");
@@ -158,7 +186,8 @@ fn matches_the_vanilla_dispatcher() {
             .copied()
             .filter(|l| l.starts_with(&prefix))
             .collect();
-        assert_eq!(tree.dump(level), expected, "дерево уровня {level}");
+        let got = settle(&tree.dump(level));
+        assert_eq!(got, settle(&expected), "дерево уровня {level}");
 
         let prefix = format!("help\t{level}\t");
         let expected: Vec<&str> = lines
@@ -183,7 +212,7 @@ fn matches_the_vanilla_dispatcher() {
                 None => got.push(format!("{command}\t?")),
             }
         }
-        assert_eq!(got, expected, "help уровня {level}");
+        assert_eq!(settle(&got), settle(&expected), "help уровня {level}");
     }
 
     let mut wrong = Vec::new();

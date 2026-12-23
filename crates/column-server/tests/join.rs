@@ -282,6 +282,9 @@ struct World {
     deaths: Vec<String>,
     damaged: Vec<(i32, i32)>,
     respawned: usize,
+    /// Значения правил из окна их настройки и последняя присланная сложность.
+    rules: BTreeMap<String, String>,
+    difficulty: i32,
     /// Трещины на чужих блоках: место и стадия.
     cracks: Vec<((i32, i32, i32), u8)>,
     /// Открытое окно хранилища: номер и вид из реестра `menu`.
@@ -445,6 +448,12 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 }
             }
             cb::GAME_EVENT => world.game_events.push((r.u8().unwrap(), r.f32().unwrap())),
+            cb::CHANGE_DIFFICULTY => world.difficulty = r.varint().unwrap(),
+            cb::GAME_RULE_VALUES => {
+                world.rules = (0..r.varint().unwrap())
+                    .map(|_| (r.string(256).unwrap(), r.string(256).unwrap()))
+                    .collect();
+            }
             cb::SET_HEALTH => {
                 world.health = r.f32().unwrap();
                 world.food = r.varint().unwrap();
@@ -727,6 +736,8 @@ fn new_world() -> World {
         deaths: Vec::new(),
         damaged: Vec::new(),
         respawned: 0,
+        rules: BTreeMap::new(),
+        difficulty: -1,
         cracks: Vec::new(),
         screen: None,
         window_state: 0,
@@ -1079,7 +1090,7 @@ fn client_joins_loads_chunks_moves_and_chats() {
         seed: Some(12345),
         view_distance: 8,
         // чанки сравниваются после перезапуска, случайные тики меняли бы их по дороге
-        random_tick_speed: 0,
+        random_tick_speed: Some(0),
         motd: "проверка".into(),
         ..Config::default()
     };
@@ -1445,7 +1456,7 @@ fn random_ticks_run_on_the_server() {
         view_distance: VIEW,
         simulation_distance: 2,
         // намного чаще ванильных трех, чтобы не ждать минуту
-        random_tick_speed: 400,
+        random_tick_speed: Some(400),
         ..Config::default()
     })
     .unwrap();
@@ -1525,7 +1536,7 @@ fn portals_lead_to_the_nether_and_back() {
         world_dir: Some(world_dir.clone()),
         seed: Some(12345),
         view_distance: VIEW,
-        random_tick_speed: 0,
+        random_tick_speed: Some(0),
         ..Config::default()
     })
     .unwrap();
@@ -1685,7 +1696,7 @@ fn commands_run_from_chat_and_console() {
         seed: Some(12345),
         view_distance: VIEW,
         simulation_distance: 2,
-        random_tick_speed: 0,
+        random_tick_speed: Some(0),
         ..Config::default()
     })
     .unwrap();
@@ -1825,7 +1836,7 @@ fn end_portals_lead_to_the_end_and_back() {
         seed: Some(12345),
         view_distance: VIEW,
         simulation_distance: 2,
-        random_tick_speed: 0,
+        random_tick_speed: Some(0),
         ..Config::default()
     })
     .unwrap();
@@ -1970,7 +1981,7 @@ fn wheel_picks_blocks_and_switcher_changes_mode() {
         seed: Some(12345),
         view_distance: VIEW,
         simulation_distance: 2,
-        random_tick_speed: 0,
+        random_tick_speed: Some(0),
         ..Config::default()
     })
     .unwrap();
@@ -2045,7 +2056,7 @@ fn dropped_items_go_through_hoppers_into_pots_and_jukeboxes() {
         seed: Some(12345),
         view_distance: VIEW,
         simulation_distance: 2,
-        random_tick_speed: 0,
+        random_tick_speed: Some(0),
         ..Config::default()
     })
     .unwrap();
@@ -2179,7 +2190,7 @@ fn containers_keep_items_and_show_them_to_everyone() {
         seed: Some(12345),
         view_distance: VIEW,
         simulation_distance: 2,
-        random_tick_speed: 0,
+        random_tick_speed: Some(0),
         ..Config::default()
     };
     let registry = |name: &str, entry: &str| {
@@ -2420,7 +2431,7 @@ fn thrown_and_spilled_items_lie_on_the_ground_until_picked_up() {
         seed: Some(12345),
         view_distance: VIEW,
         simulation_distance: 2,
-        random_tick_speed: 0,
+        random_tick_speed: Some(0),
         ..Config::default()
     })
     .unwrap();
@@ -2633,7 +2644,7 @@ fn survival_players_mine_with_tools_and_spend_what_they_place() {
         seed: Some(12345),
         view_distance: VIEW,
         simulation_distance: 2,
-        random_tick_speed: 0,
+        random_tick_speed: Some(0),
         ..Config::default()
     })
     .unwrap();
@@ -2777,7 +2788,7 @@ fn players_get_hurt_eat_die_and_come_back() {
         seed: Some(12345),
         view_distance: VIEW,
         simulation_distance: 2,
-        random_tick_speed: 0,
+        random_tick_speed: Some(0),
         ..Config::default()
     })
     .unwrap();
@@ -2905,7 +2916,7 @@ fn players_craft_in_their_inventory_and_at_a_table() {
         seed: Some(12345),
         view_distance: VIEW,
         simulation_distance: 2,
-        random_tick_speed: 0,
+        random_tick_speed: Some(0),
         ..Config::default()
     })
     .unwrap();
@@ -3240,7 +3251,7 @@ fn furnaces_smelt_and_keep_burning_after_a_restart() {
         seed: Some(12345),
         view_distance: VIEW,
         simulation_distance: 2,
-        random_tick_speed: 0,
+        random_tick_speed: Some(0),
         ..Config::default()
     };
     let start = || {
@@ -3400,7 +3411,7 @@ fn players_come_back_where_they_left_with_their_things() {
             seed: Some(12345),
             view_distance: VIEW,
             simulation_distance: 2,
-            random_tick_speed: 0,
+            random_tick_speed: Some(0),
             ..Config::default()
         })
         .unwrap();
@@ -3566,7 +3577,7 @@ fn a_bed_skips_the_night_and_keeps_the_spawn_point() {
         seed: Some(12345),
         view_distance: VIEW,
         simulation_distance: 2,
-        random_tick_speed: 0,
+        random_tick_speed: Some(0),
         ..Config::default()
     })
     .unwrap();
@@ -3723,7 +3734,7 @@ fn pistons_push_blocks_and_tell_clients() {
         seed: Some(12345),
         view_distance: VIEW,
         simulation_distance: 2,
-        random_tick_speed: 0,
+        random_tick_speed: Some(0),
         ..Config::default()
     })
     .unwrap();
@@ -3819,7 +3830,7 @@ fn tnt_explodes_hurts_and_leaves_drops() {
         seed: Some(12345),
         view_distance: VIEW,
         simulation_distance: 2,
-        random_tick_speed: 0,
+        random_tick_speed: Some(0),
         ..Config::default()
     })
     .unwrap();
@@ -4133,4 +4144,106 @@ fn flight_latency() {
     drop(bot);
     stopper.stop();
     running.join().unwrap().unwrap();
+}
+
+#[test]
+fn game_rules_change_the_world() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("column-rules-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        seed: Some(12345),
+        view_distance: VIEW,
+        simulation_distance: 2,
+        world_dir: Some(dir.clone()),
+        ..Config::default()
+    })
+    .unwrap();
+    let address = server.address();
+    let console = server.console();
+    let running = std::thread::spawn(move || server.run());
+
+    let mut bot = Bot::join(address, "Ruler");
+    bot.expect(ids::play_cb::LOGIN);
+    let mut world = new_world();
+    play_until(&mut bot, &mut world, |w| {
+        w.loaded.len() == visible((0, 0)).len()
+    });
+    assert!(console.run("op Ruler"));
+    answer(
+        &mut bot,
+        &mut world,
+        "chat.type.admin(Server, commands.op.success(Ruler))",
+    );
+
+    command(&mut bot, "gamerule keep_inventory");
+    let said = answer(&mut bot, &mut world, "commands.gamerule.query");
+    assert_eq!(said, "commands.gamerule.query(keep_inventory, false)");
+    command(&mut bot, "gamerule minecraft:keep_inventory true");
+    let said = answer(&mut bot, &mut world, "commands.gamerule.set");
+    assert_eq!(said, "commands.gamerule.set(keep_inventory, true)");
+
+    command(&mut bot, "difficulty hard");
+    answer(&mut bot, &mut world, "commands.difficulty.success(options.difficulty.hard)");
+    play_until(&mut bot, &mut world, |w| w.difficulty == 3);
+    command(&mut bot, "difficulty hard");
+    answer(&mut bot, &mut world, "commands.difficulty.failure(options.difficulty.hard)");
+
+    // окно правил у клиента: сначала правка, потом просьба прислать значения
+    let mut w = Writer::packet(ids::play_sb::SET_GAME_RULE);
+    w.varint(2);
+    for (name, value) in [("random_tick_speed", "12"), ("advance_time", "false")] {
+        w.string(&format!("minecraft:{name}"));
+        w.string(value);
+    }
+    bot.send(w);
+    answer(
+        &mut bot,
+        &mut world,
+        "commands.gamerule.set(random_tick_speed, 12)",
+    );
+    let mut w = Writer::packet(ids::play_sb::CLIENT_COMMAND);
+    w.varint(2);
+    bot.send(w);
+    play_until(&mut bot, &mut world, |w| !w.rules.is_empty());
+    assert_eq!(world.rules["minecraft:advance_time"], "false");
+    assert_eq!(world.rules["minecraft:keep_inventory"], "true");
+
+    let stone = ids_from_reports(data_dir).stone_item;
+    hold(&mut bot, stone);
+    command(&mut bot, "kill");
+    play_until(&mut bot, &mut world, |w| {
+        !w.deaths.is_empty() && w.health == 0.0
+    });
+    let mut w = Writer::packet(ids::play_sb::CLIENT_COMMAND);
+    w.varint(0);
+    bot.send(w);
+    play_until(&mut bot, &mut world, |w| {
+        w.respawned == 1 && w.health == 20.0
+    });
+    assert_eq!(world.inventory[36], Some((stone, 1)));
+    assert!(world.items.is_empty());
+
+    assert!(console.run("stop"));
+    running.join().unwrap().unwrap();
+
+    let saved = column_storage::WorldDir::open(&dir).unwrap();
+    let rules = saved.game_rules().unwrap();
+    let rule = |name: &str| {
+        let id = format!("minecraft:{name}");
+        rules.iter().find(|r| r.0 == id).map(|r| r.1)
+    };
+    use column_storage::RuleValue::{Flag, Number};
+    assert_eq!(rule("keep_inventory"), Some(Flag(true)));
+    assert_eq!(rule("random_tick_speed"), Some(Number(12)));
+    assert_eq!(rule("advance_time"), Some(Flag(false)));
+    assert_eq!(saved.level().unwrap().unwrap().difficulty, 3);
+    drop(saved);
+    let _ = std::fs::remove_dir_all(&dir);
 }

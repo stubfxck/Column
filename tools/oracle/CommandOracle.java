@@ -43,7 +43,7 @@ import net.minecraft.world.flag.FeatureFlags;
 final class CommandOracle {
    /** Команды, которые умеет сервер, в порядке регистрации. */
    private static final List<String> COMMANDS = List.of(
-      "me", "fill", "gamemode", "help", "kick", "kill", "list", "msg", "tell", "w", "say", "seed", "setblock",
+      "difficulty", "me", "fill", "gamemode", "gamerule", "help", "kick", "kill", "list", "msg", "tell", "w", "say", "seed", "setblock",
       "setworldspawn", "teleport", "tp", "time", "weather", "deop", "op", "save-all", "stop");
 
    private static final String[] NAMES = {
@@ -65,6 +65,10 @@ final class CommandOracle {
    };
    private static final String[] LOCATIONS = {
       "noon", "day", "night", "midnight", "minecraft:noon", "wake_up_from_sleep", "nothing", "a:b:c", "UP"
+   };
+   private static final String[] FLAGS = {"true", "false", "TRUE", "1", "yes", "\"true\"", "'false'", "tru"};
+   private static final String[] INTEGERS = {
+      "0", "1", "-1", "-2", "3", "8", "9", "128", "100000", "2147483647", "2147483648", "1.5", "abc", "--1"
    };
    private static final String[] BLOCKS = {
       "stone", "minecraft:stone", "air", "oak_log", "oak_log[axis=x]", "oak_log[axis=q]", "oak_log[x=1]",
@@ -148,7 +152,8 @@ final class CommandOracle {
          "time of the_end", "time of the_end query", "time query", "tp Steve", "teleport Steve 1 2 3",
          "teleport Steve 1 2 3 facing", "fill 1 2 3 4 5 6 stone", "fill 1 2 3 4 5 6 stone replace",
          "setblock 1 2 3 stone", "weather rain", "msg Steve", "tell Steve hi", "nothing", "time junk",
-         "setworldspawn 1 2 3", "list uuids", "help help", "gamemode creative", "gamemode spectator Steve"));
+         "setworldspawn 1 2 3", "list uuids", "difficulty easy", "gamerule keep_inventory",
+         "gamerule minecraft:random_tick_speed", "help help", "gamemode creative", "gamemode spectator Steve"));
       for (String command : asked) {
          var parsed = dispatcher.parse(command, source);
          if (parsed.getContext().getNodes().isEmpty()) {
@@ -218,6 +223,8 @@ final class CommandOracle {
             case "IdentifierArgument" -> out.append(pick(random, LOCATIONS));
             case "BlockStateArgument", "BlockPredicateArgument" -> out.append(pick(random, BLOCKS));
             case "GameModeArgument" -> out.append(pick(random, MODES));
+            case "BoolArgumentType" -> out.append(pick(random, FLAGS));
+            case "IntegerArgumentType" -> out.append(pick(random, INTEGERS));
             case "EntityAnchorArgument" -> out.append(random.nextInt(4) == 0 ? "knees" : random.nextBoolean() ? "eyes" : "feet");
             default -> {
                out.append(pick(random, WORDS));
@@ -285,7 +292,7 @@ final class CommandOracle {
          }
          return String.format(Locale.ROOT, "%.4f %.4f %.4f", position.x, position.y, position.z);
       }
-      if (value instanceof Integer || value instanceof String) {
+      if (value instanceof Integer || value instanceof String || value instanceof Boolean) {
          return value.toString();
       }
       if (value instanceof Float number) {

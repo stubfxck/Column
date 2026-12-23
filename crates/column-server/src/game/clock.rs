@@ -79,9 +79,14 @@ pub fn advance(clock: &mut ClockData) {
     clock.total_ticks += full as i64;
 }
 
-/// Часы, как их получает клиент: стоящие идут с нулевой скоростью.
-pub fn network(id: i32, clock: &ClockData) -> (i32, i64, f32, f32) {
-    let rate = if clock.paused { 0.0 } else { clock.rate };
+/// Часы, как их получает клиент: стоящие идут с нулевой скоростью. `advancing` это правило
+/// `advance_time`.
+pub fn network(id: i32, clock: &ClockData, advancing: bool) -> (i32, i64, f32, f32) {
+    let rate = if clock.paused || !advancing {
+        0.0
+    } else {
+        clock.rate
+    };
     (id, clock.total_ticks, clock.partial_tick, rate)
 }
 

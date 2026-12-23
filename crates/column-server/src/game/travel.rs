@@ -11,9 +11,11 @@ use column_worldgen::features::level::Heightmap;
 use column_worldgen::service::{ChunkPos, ChunkService};
 
 use super::sleeping::Respawn;
+use super::survival::{CREATIVE, SPECTATOR};
 use super::{Game, Player, around, chunk_of, entities, hold, playerdata, survival, unhold};
 use crate::placement::{self, Pos, Rectangle};
 use crate::tracking::Tracker;
+use crate::rules::Rule;
 
 /// `getDimensionChangingDelay` игрока: столько тиков вне портала, прежде чем он снова сработает.
 const COOLDOWN: i32 = 10;
@@ -161,6 +163,28 @@ impl Game<'_> {
             })
     }
 
+    /// Копит время в портале Нижнего мира (`PortalProcessor`); `true`, когда его хватает.
+    fn charge_portal(&mut self, id: u64, touched: Option<&Touched>) -> bool {
+        let Some(player) = self.players.get_mut(&id) else {
+            return false;
+        };
+        if !matches!(touched, Some(Touched::Nether(_))) {
+            player.portal_time = (player.portal_time - 4).max(0);
+            return false;
+        }
+        let immortal = matches!(player.game_mode, CREATIVE | SPECTATOR);
+        let needed = self.shared.rules.get(if immortal {
+            Rule::NetherPortalCreativeDelay
+        } else {
+            Rule::NetherPortalDefaultDelay
+        });
+        if player.portal_cooldown > 0 {
+            return false;
+        }
+        player.portal_time += 1;
+        player.portal_time > needed
+    }
+
     /// Раз в тик: кто из игроков уходит через портал.
     pub(super) fn portal_entries(&mut self) -> Vec<Journey> {
         let from = self.dimension.index();
@@ -170,8 +194,11 @@ impl Game<'_> {
                 entered.push((id, self.touched_portal(player)));
             }
         }
+        let allowed = self.shared.rules.on(Rule::AllowNetherPortals)
+            || from == Dimension::NETHER.index();
         let mut journeys = Vec::new();
         for (id, touched) in entered {
+            let charged = self.charge_portal(id, touched.as_ref());
             // первый выход из Края идет через титры, задержка портала ему не помеха
             let ending =
                 matches!(touched, Some(Touched::End)) && self.dimension.id == Dimension::END.id;
@@ -182,6 +209,10 @@ impl Game<'_> {
             let journey = touched
                 .as_ref()
                 .filter(|_| self.players[&id].portal_cooldown == 0)
+                .filter(|touched| match touched {
+                    Touched::Nether(_) => charged && allowed,
+                    Touched::End => true,
+                })
                 .map(|touched| match *touched {
                     Touched::Nether(entry) => self.journey(id, from, entry),
                     Touched::End => self.end_journey(id, from),
@@ -190,7 +221,8 @@ impl Game<'_> {
                 continue;
             };
             // стоящий в портале после прибытия не уходит обратно, пока не выйдет из него
-            player.portal_cooldown = if touched.is_some() && journey.is_none() {
+            let settled = touched.is_some() && journey.is_none() && player.portal_cooldown > 0;
+            player.portal_cooldown = if settled {
                 COOLDOWN
             } else {
                 (player.portal_cooldown - 1).max(0)
@@ -532,7 +564,7 @@ impl Game<'_> {
 
         let out = &player.out;
         out.packet(play::respawn(&self.spawn_info(player.game_mode), keep));
-        let difficulty = self.shared.config.difficulty;
+        let difficulty = self.shared.difficulty();
         out.packet(play::change_difficulty(i32::from(difficulty), false));
         let level = self.permission(player.uuid);
         out.packet(play::entity_event(player.entity_id, 24 + level));

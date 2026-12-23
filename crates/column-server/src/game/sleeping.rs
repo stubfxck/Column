@@ -17,6 +17,7 @@ use super::survival::SPECTATOR;
 use super::tnt::Boom;
 use super::{Game, entities};
 use crate::placement::{self, Pos};
+use crate::rules::Rule;
 
 /// Сколько тиков надо пролежать, чтобы ночь можно было пропустить.
 const DEEP_SLEEP: u32 = 100;
@@ -55,12 +56,12 @@ pub(super) struct Sleepers {
 }
 
 /// Взрыв кровати и якоря там, где они не работают.
-fn bad_respawn(pos: Pos, flooded: Option<Pos>) -> Boom {
+fn bad_respawn(pos: Pos, flooded: Option<Pos>, decay: bool) -> Boom {
     Boom {
         center: [pos.0, pos.1, pos.2].map(|v| f64::from(v) + 0.5),
         radius: 5.0,
         fire: true,
-        decay: true,
+        decay,
         cause: Cause::BadRespawn,
         flooded,
     }
@@ -107,7 +108,8 @@ impl Game<'_> {
         if self.dimension.index() != Dimension::OVERWORLD.index() {
             // ноги уберутся сами вслед за изголовьем
             self.remove_block(head, service);
-            self.explode(&bad_respawn(head, None), service);
+            let decay = self.shared.rules.on(Rule::BlockExplosionDropDecay);
+            self.explode(&bad_respawn(head, None, decay), service);
         } else if data.reg.property(state, "occupied") == Some("true") {
             self.overlay(id, "block.minecraft.bed.occupied");
         } else {
@@ -294,8 +296,9 @@ impl Game<'_> {
                 deep += u32::from(player.sleep.bed.is_some() && player.sleep.counter >= DEEP_SLEEP);
             }
         }
-        // правило `players_sleeping_percentage` по умолчанию 100: нужны все
-        let needed = status.active.max(1);
+        // `SleepStatus.sleepersNeeded`
+        let percentage = self.shared.rules.get(Rule::SleepingPercentage);
+        let needed = (status.active as f32 * percentage as f32 / 100.0).ceil().max(1.0) as u32;
         let asleep: Vec<u64> = self
             .players
             .iter()
@@ -312,10 +315,10 @@ impl Game<'_> {
             }
             status.sleeping = 0;
             self.sleepers = status;
-            if self.weather.raining() {
+            if self.shared.rules.on(Rule::AdvanceWeather) && self.weather.raining() {
                 self.weather.reset();
             }
-        } else {
+        } else if percentage <= 100 {
             self.announce_sleepers(status, needed);
         }
 
@@ -468,7 +471,8 @@ impl Game<'_> {
         if self.dimension.index() != Dimension::NETHER.index() {
             self.remove_block(pos, service);
             let flooded = self.anchor_flooded(pos).then_some(pos);
-            self.explode(&bad_respawn(pos, flooded), service);
+            let decay = self.shared.rules.on(Rule::BlockExplosionDropDecay);
+            self.explode(&bad_respawn(pos, flooded, decay), service);
             return true;
         }
         let respawn = Respawn {

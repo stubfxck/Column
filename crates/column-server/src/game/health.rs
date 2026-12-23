@@ -13,6 +13,7 @@ use super::actions::HOTBAR;
 use super::survival::{CREATIVE, SPECTATOR};
 use crate::items::Stack;
 use crate::placement::Pos;
+use crate::rules::Rule;
 
 pub(crate) const PEACEFUL: u8 = 0;
 const NORMAL: u8 = 2;
@@ -252,8 +253,9 @@ impl Vitals {
         self.health = (self.health + amount).min(MAX_HEALTH);
     }
 
-    /// Расход еды и лечение за тик; `true`, если пора получить урон от голода.
-    fn hunger(&mut self, difficulty: u8) -> bool {
+    /// Расход еды и лечение за тик; `true`, если пора получить урон от голода. `regenerates` это
+    /// правило `natural_health_regeneration`.
+    fn hunger(&mut self, difficulty: u8, regenerates: bool) -> bool {
         if self.exhaustion > 4.0 {
             self.exhaustion -= 4.0;
             if self.saturation > 0.0 {
@@ -262,7 +264,7 @@ impl Vitals {
                 self.food = (self.food - 1).max(0);
             }
         }
-        let hurt = self.health < MAX_HEALTH;
+        let hurt = regenerates && self.health < MAX_HEALTH;
         if self.saturation > 0.0 && hurt && self.food >= MAX_FOOD {
             self.food_timer += 1;
             if self.food_timer >= 10 {
@@ -359,7 +361,14 @@ struct Surroundings {
 impl Game<'_> {
     /// Уязвим ли игрок сейчас (`Player.isInvulnerableTo`).
     fn vulnerable(&self, id: u64, cause: Cause) -> bool {
-        self.players.get(&id).is_some_and(|p| {
+        let rules = &self.shared.rules;
+        let allowed = match cause {
+            Cause::Drown => rules.on(Rule::DrowningDamage),
+            _ if cause.is_fall() => rules.on(Rule::FallDamage),
+            _ if cause.is_fire() => rules.on(Rule::FireDamage),
+            _ => true,
+        };
+        allowed && self.players.get(&id).is_some_and(|p| {
             let immortal = matches!(p.game_mode, CREATIVE | SPECTATOR);
             p.vitals.alive()
                 && !p.won
@@ -506,7 +515,12 @@ impl Game<'_> {
             let link = Text::translate("chat.square_brackets", vec![link]);
             parts.push(link.linked(&DESIGN_BUG));
         }
-        let message = Text::translate(key, parts);
+        let shown = self.shared.rules.on(Rule::ShowDeathMessages);
+        let message = if shown {
+            Text::translate(key, parts)
+        } else {
+            Text::literal("")
+        };
         let entity = player.entity_id;
         player
             .out
@@ -514,19 +528,27 @@ impl Game<'_> {
         let carried = player.carried.take();
         // итог крафта не вещь: он появляется из сетки
         player.inventory[0] = None;
-        let spilled: Vec<Stack> = player
-            .inventory
-            .iter_mut()
-            .filter_map(Option::take)
-            .chain(carried)
-            .collect();
+        let mut spilled: Vec<Stack> = Vec::new();
+        if !self.shared.rules.on(Rule::KeepInventory) {
+            let loot = &self.shared.loot;
+            // проклятые утратой исчезают вместе с хозяином
+            let vanishes = |stack: &Stack| {
+                let curse = "minecraft:vanishing_curse";
+                loot.enchantments(stack).iter().any(|(name, _)| name == curse)
+            };
+            spilled.extend(player.inventory.iter_mut().filter_map(Option::take));
+            spilled.retain(|stack| !vanishes(stack));
+        }
+        spilled.extend(carried);
         for stack in spilled {
             self.scatter(id, stack);
         }
         self.send_inventory(id);
         let fallen = play::entity_event(entity, DEATH_EVENT);
         self.send_to_watchers(id, &fallen);
-        self.announce(&message);
+        if shown {
+            self.announce(&message);
+        }
         self.report_vitals(id);
     }
 
@@ -720,17 +742,18 @@ impl Game<'_> {
     }
 
     fn starve(&mut self, id: u64, service: &ChunkService) {
-        let difficulty = self.shared.config.difficulty;
+        let difficulty = self.shared.difficulty();
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
         if !player.vitals.alive() {
             return;
         }
-        if difficulty == PEACEFUL {
+        let regenerates = self.shared.rules.on(Rule::NaturalHealthRegeneration);
+        if difficulty == PEACEFUL && regenerates {
             player.vitals.pamper();
         }
-        if player.vitals.hunger(difficulty) {
+        if player.vitals.hunger(difficulty, regenerates) {
             self.hurt(id, Cause::Starve, 1.0, service);
         }
     }
@@ -968,7 +991,7 @@ mod tests {
             ..Vitals::default()
         };
         for _ in 0..10 {
-            assert!(!vitals.hunger(NORMAL));
+            assert!(!vitals.hunger(NORMAL, true));
         }
         assert_eq!(vitals.health, 10.0 + 5.0 / 6.0);
         let mut starving = Vitals {
@@ -977,10 +1000,10 @@ mod tests {
             health: 2.0,
             ..Vitals::default()
         };
-        let hits = (0..160).filter(|_| starving.hunger(NORMAL)).count();
+        let hits = (0..160).filter(|_| starving.hunger(NORMAL, true)).count();
         assert_eq!(hits, 2);
         starving.health = 1.0;
-        assert_eq!((0..160).filter(|_| starving.hunger(NORMAL)).count(), 0);
+        assert_eq!((0..160).filter(|_| starving.hunger(NORMAL, true)).count(), 0);
     }
 
     #[test]

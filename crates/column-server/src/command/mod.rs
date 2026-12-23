@@ -12,6 +12,8 @@ use column_protocol::text::{Content, Text};
 use column_worldgen::blocks::StateId;
 use column_worldgen::jmath::{mth_cos, mth_sin};
 
+use crate::game::health::DIFFICULTIES;
+use crate::rules::{RULES, Rule};
 use args::Context;
 use tree::{Step, Tree};
 
@@ -32,6 +34,7 @@ pub enum Value {
     /// `true` у глаз, `false` у ног.
     Anchor(bool),
     GameMode(u8),
+    Bool(bool),
     Block(BlockInput),
     Filter(BlockFilter),
 }
@@ -68,6 +71,10 @@ pub enum Command {
     Kick(Selector, Option<Message>),
     Stop,
     SaveAll,
+    /// Без значения правило только называется.
+    GameRule(Rule, Option<i32>),
+    /// Без номера сложность только называется.
+    Difficulty(Option<u8>),
     Op(Selector),
     Deop(Selector),
     SetBlock {
@@ -371,6 +378,25 @@ fn build(name: &str, path: &[Step]) -> Command {
         },
         "seed" => Command::Seed,
         "stop" => Command::Stop,
+        "gamerule" => {
+            // имя правила стоит вторым, с пространством имен или без него
+            let asked = path[1].name;
+            let rule = RULES
+                .iter()
+                .find(|info| info.name == asked || info.id == asked)
+                .expect(ARGUMENT)
+                .rule;
+            let value = match find(path, "value") {
+                Some(&Value::Bool(on)) => Some(i32::from(on)),
+                Some(&Value::Int(v)) => Some(v),
+                _ => None,
+            };
+            Command::GameRule(rule, value)
+        }
+        "difficulty" => {
+            let level = DIFFICULTIES.iter().position(|d| has(path, d));
+            Command::Difficulty(level.map(|d| d as u8))
+        }
         "save-all" => Command::SaveAll,
         "me" => Command::Me(message(path, "action").expect(ARGUMENT)),
         "say" => Command::Say(message(path, "message").expect(ARGUMENT)),

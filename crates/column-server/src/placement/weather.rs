@@ -8,9 +8,6 @@ use column_worldgen::random::Random;
 use super::update::replace;
 use super::{Pos, at, get, same_block, set};
 
-/// Правило `max_snow_accumulation_height`: сколько слоев снега наметает.
-const SNOW_HEIGHT: i32 = 1;
-
 /// Один выбор колонки случайными тиками: верхний блок под открытым небом и клетка над ним.
 pub fn precipitation(
     data: &BlockData,
@@ -34,7 +31,7 @@ pub fn precipitation(
     if !view.raining() {
         return;
     }
-    if SNOW_HEIGHT > 0
+    if view.rules().snow_layers > 0
         && data.climates.precipitation(&biome, top, sea) == Precipitation::Snow
         && lit_dark(view, top)
         && climate::snowable(view, top)
@@ -75,7 +72,7 @@ fn snow(data: &BlockData, view: &mut impl BlockView, pos: Pos, random: &mut impl
         return;
     }
     let layers = level_of(data, state, "layers");
-    if layers < SNOW_HEIGHT.min(8) {
+    if layers < view.rules().snow_layers.min(8) {
         let grown = set(data, state, "layers", &(layers + 1).to_string());
         replace(data, view, pos, grown, random);
     }

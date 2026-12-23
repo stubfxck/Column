@@ -716,7 +716,7 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
     }
 
     fn vine(&mut self, state: StateId, pos: Pos) {
-        if self.random.next_int_bounded(4) != 0 {
+        if !self.view.rules().vines_spread || self.random.next_int_bounded(4) != 0 {
             return;
         }
         let d = self.any_direction();

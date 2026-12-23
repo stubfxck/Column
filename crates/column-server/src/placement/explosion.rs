@@ -176,7 +176,7 @@ pub(super) fn powered_tnt(
     pos: Pos,
     random: &mut impl Random,
 ) {
-    if signal::has_neighbor_signal(data, view, pos) {
+    if view.rules().tnt_explodes && signal::has_neighbor_signal(data, view, pos) {
         view.prime_tnt(primed(pos, random));
         replace(data, view, pos, data.air, random);
     }
@@ -189,7 +189,7 @@ pub fn light_tnt(
     pos: Pos,
     random: &mut impl Random,
 ) -> bool {
-    if kind(data, at(view, pos)) != "tnt" {
+    if kind(data, at(view, pos)) != "tnt" || !view.rules().tnt_explodes {
         return false;
     }
     view.prime_tnt(primed(pos, random));

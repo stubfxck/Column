@@ -19,6 +19,7 @@ use super::{AUTOSAVE_EVERY, Game, playerdata, spawn};
 use crate::connection::{Event, Joined};
 use crate::profile::{self, Lap};
 use crate::{Saved, Shared};
+use crate::rules::Rule;
 
 const TICK: Duration = Duration::from_millis(50);
 
@@ -141,6 +142,7 @@ impl Dimensions<'_, '_> {
         }
         self.settle();
         self.run_commands();
+        self.run_rule_requests();
         self.respawn();
     }
 
@@ -242,8 +244,10 @@ impl Dimensions<'_, '_> {
     fn tick(&mut self) {
         let shared = self.shared;
         let mut lap = Lap::start(shared.pulse.as_deref());
-        for clock in &mut self.clocks {
-            clock::advance(clock);
+        if shared.rules.on(Rule::AdvanceTime) {
+            for clock in &mut self.clocks {
+                clock::advance(clock);
+            }
         }
         for game in &mut self.games {
             game.clocks = self.clocks;
@@ -264,7 +268,9 @@ impl Dimensions<'_, '_> {
 
     /// Ночь проспана: общие часы переходят к утру (`moveToTimeMarker`).
     fn skip_night(&mut self) {
-        if !std::mem::take(&mut self.games[0].night_skipped) {
+        if !std::mem::take(&mut self.games[0].night_skipped)
+            || !self.shared.rules.on(Rule::AdvanceTime)
+        {
             return;
         }
         let clock = self.games[0].clock_index();
@@ -314,10 +320,12 @@ impl Dimensions<'_, '_> {
 
     /// Сведения о мире и порталы; чанки пишутся порциями самими измерениями.
     pub(super) fn save(&mut self) {
-        if let Some(saved) = self.saved
-            && let Err(e) = saved.dir.save_level(&self.games[0].level())
-        {
-            eprintln!("сведения о мире не сохранены: {e}");
+        if let Some(saved) = self.saved {
+            let level = saved.dir.save_level(&self.games[0].level());
+            if let Err(e) = level.and_then(|()| saved.dir.save_game_rules(self.shared.rules.saved()))
+            {
+                eprintln!("сведения о мире не сохранены: {e}");
+            }
         }
         for game in &mut self.games {
             game.save_portals();

@@ -172,7 +172,13 @@ impl<V: BlockView, R: Random> Flow<'_, V, R> {
             }
         }
         // вода между двумя источниками на твердом или на источнике сама становится источником
-        if sources >= 2 && !self.lava {
+        let rules = self.view.rules();
+        let converts = if self.lava {
+            rules.lava_conversion
+        } else {
+            rules.water_conversion
+        };
+        if sources >= 2 && converts {
             let below = self.state(offset(pos, DOWN));
             if self.data.has(below, flag::SOLID) || self.is_source(below) {
                 return Some(Fluid::source(self.lava));

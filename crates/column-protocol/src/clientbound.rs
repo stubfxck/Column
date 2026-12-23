@@ -443,6 +443,21 @@ pub mod play {
     pub const CHANGE_GAME_MODE: u8 = 3;
     /// Событие игры 4: конец игры, клиент показывает титры.
     pub const WIN_GAME: u8 = 4;
+    /// Событие игры 11: возрождаться без экрана смерти (значение 1) или с ним.
+    pub const IMMEDIATE_RESPAWN: u8 = 11;
+    /// Событие игры 12: крафтить только открытые рецепты.
+    pub const LIMITED_CRAFTING: u8 = 12;
+
+    /// Значения всех правил для окна их настройки: имя и значение строкой.
+    pub fn game_rule_values<'a>(rules: impl ExactSizeIterator<Item = (&'a str, String)>) -> Vec<u8> {
+        let mut w = Writer::packet(id::GAME_RULE_VALUES);
+        w.varint(rules.len() as i32);
+        for (name, value) in rules {
+            w.string(name);
+            w.string(&value);
+        }
+        w.into_vec()
+    }
 
     pub fn game_event(event: u8, value: f32) -> Vec<u8> {
         let mut w = Writer::packet(id::GAME_EVENT);

@@ -19,13 +19,13 @@ use crate::command::{
     SetMode, Sky, Teleport, TimeAction,
 };
 use crate::connection::offline_uuid;
+use crate::game::health::DIFFICULTIES;
 use crate::placement::{self, Pos};
+use crate::rules::{RULES, Rule};
 
 /// Ошибка команды, ее видит только вызвавший.
 type Outcome = Result<(), Text>;
 
-/// Сколько блоков `/fill` меняет за раз (`max_block_modifications`).
-const FILL_LIMIT: i64 = 32_768;
 /// Высота глаз стоящего игрока над ногами.
 const EYE_HEIGHT: f64 = 1.62;
 
@@ -160,18 +160,25 @@ impl Dimensions<'_, '_> {
             Ok(command) => self.perform(source, command, &context),
             Err(e) => {
                 for part in e.report(line) {
-                    self.tell(source, part);
+                    self.send(source, part);
                 }
                 Ok(())
             }
         };
         if let Err(message) = outcome {
-            self.tell(source, Text::literal("").append(message).colored("red"));
+            self.send(source, Text::literal("").append(message).colored("red"));
         }
     }
 
-    /// Сообщение вызвавшему.
+    /// Ответ вызвавшему (`sendSuccess`): игроку не идет при выключенном `send_command_feedback`.
     fn tell(&self, source: &Source, text: Text) {
+        if source.player.is_none() || self.shared.rules.on(Rule::SendCommandFeedback) {
+            self.send(source, text);
+        }
+    }
+
+    /// Сообщение вызвавшему, что бы ни стояло в правилах: ошибки.
+    fn send(&self, source: &Source, text: Text) {
         match source.player {
             Some(id) => {
                 let packet = play::system_chat(&text, false);
@@ -195,15 +202,18 @@ impl Dimensions<'_, '_> {
         .colored("gray")
         .italic();
         self.tell(source, text);
-        let packet = play::system_chat(&admin, false);
-        for game in &self.games {
-            for (&id, player) in &game.players {
-                if Some(id) != source.player && game.permission(player.uuid) > 0 {
-                    player.out.packet(packet.clone());
+        let rules = &self.shared.rules;
+        if rules.on(Rule::SendCommandFeedback) {
+            let packet = play::system_chat(&admin, false);
+            for game in &self.games {
+                for (&id, player) in &game.players {
+                    if Some(id) != source.player && game.permission(player.uuid) > 0 {
+                        player.out.packet(packet.clone());
+                    }
                 }
             }
         }
-        if source.player.is_some() {
+        if source.player.is_some() && rules.on(Rule::LogAdminCommands) {
             println!("{}", self.shared.language.render(&admin));
         }
     }
@@ -318,6 +328,8 @@ impl Dimensions<'_, '_> {
             Command::Teleport(teleport) => self.teleport(source, teleport)?,
             Command::Time { clock, action } => self.time(source, clock, action)?,
             Command::Weather(sky, duration) => self.weather(source, sky, duration),
+            Command::GameRule(rule, value) => self.game_rule(source, rule, value),
+            Command::Difficulty(level) => self.difficulty(source, level)?,
             Command::GameMode(mode, targets) => self.game_mode(source, mode, targets)?,
             Command::Kill(targets) => self.kill(source, targets)?,
             Command::Kick(targets, reason) => {
@@ -384,6 +396,119 @@ impl Dimensions<'_, '_> {
                 self.set_world_spawn(source, pos, rotation)?;
             }
         }
+        Ok(())
+    }
+
+    fn game_rule(&mut self, source: &Source, rule: Rule, value: Option<i32>) {
+        let name = rule.info().name;
+        let Some(value) = value else {
+            let value = rule.show(self.shared.rules.get(rule));
+            let args = vec![name.into(), value.into()];
+            self.tell(source, translate("commands.gamerule.query", args));
+            return;
+        };
+        self.set_rule(rule, value);
+        let args = vec![name.into(), rule.show(value).into()];
+        self.report(source, translate("commands.gamerule.set", args));
+    }
+
+    /// Окно правил игры у операторов (`handleSetGameRule`, `sendGameRuleValues`).
+    pub(super) fn run_rule_requests(&mut self) {
+        let mut queued = Vec::new();
+        for game in &mut self.games {
+            queued.append(&mut game.rule_requests);
+        }
+        for (id, wanted) in queued {
+            let Some(source) = self.player_source(id) else {
+                continue;
+            };
+            if source.level < 2 {
+                continue;
+            }
+            if wanted.is_empty() {
+                let rules = &self.shared.rules;
+                let values = RULES
+                    .iter()
+                    .map(|info| (info.id, info.rule.show(rules.get(info.rule))));
+                self.send_packet(id, play::game_rule_values(values));
+            }
+            for (name, text) in wanted {
+                let rule = Rule::by_id(&name);
+                let Some((rule, value)) = rule.and_then(|r| Some((r, r.read(&text)?))) else {
+                    continue;
+                };
+                self.set_rule(rule, value);
+                let args = vec![rule.info().name.into(), rule.show(value).into()];
+                let packet = play::system_chat(&translate("commands.gamerule.set", args), false);
+                for game in &self.games {
+                    for player in game.players.values() {
+                        if game.permission(player.uuid) > 0 {
+                            player.out.packet(packet.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn send_packet(&self, id: u64, packet: Vec<u8>) {
+        if let Some(player) = self.games.iter().find_map(|g| g.players.get(&id)) {
+            player.out.packet(packet);
+        }
+    }
+
+    /// Меняет правило и сообщает клиентам то, что им положено знать (`onGameRuleChanged`).
+    pub(super) fn set_rule(&mut self, rule: Rule, value: i32) {
+        self.shared.rules.set(rule, value);
+        let on = value != 0;
+        match rule {
+            Rule::ReducedDebugInfo => {
+                for game in &self.games {
+                    for player in game.players.values() {
+                        let event = if on { 22 } else { 23 };
+                        player.out.packet(play::entity_event(player.entity_id, event));
+                    }
+                }
+            }
+            Rule::LimitedCrafting | Rule::ImmediateRespawn => {
+                let event = if rule == Rule::LimitedCrafting {
+                    play::LIMITED_CRAFTING
+                } else {
+                    play::IMMEDIATE_RESPAWN
+                };
+                let level = if on { 1.0 } else { 0.0 };
+                for game in &self.games {
+                    game.broadcast(&play::game_event(event, level));
+                }
+            }
+            Rule::AdvanceTime => {
+                for clock in 0..self.clocks.len() {
+                    self.set_clock(clock);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn difficulty(&mut self, source: &Source, level: Option<u8>) -> Outcome {
+        let current = self.shared.difficulty();
+        let name = |level: u8| {
+            let key = format!("options.difficulty.{}", DIFFICULTIES[usize::from(level)]);
+            translate(&key, Vec::new())
+        };
+        let Some(level) = level else {
+            self.tell(source, translate("commands.difficulty.query", vec![name(current)]));
+            return Ok(());
+        };
+        if level == current {
+            return Err(translate("commands.difficulty.failure", vec![name(level)]));
+        }
+        self.shared.difficulty.store(level, Ordering::Relaxed);
+        let packet = play::change_difficulty(i32::from(level), false);
+        for game in &self.games {
+            game.broadcast(&packet);
+        }
+        self.report(source, translate("commands.difficulty.success", vec![name(level)]));
         Ok(())
     }
 
@@ -583,7 +708,8 @@ impl Dimensions<'_, '_> {
         let data = self.clocks[clock];
         for game in &mut self.games {
             game.clocks = self.clocks;
-            let sent = super::clock::network(game.clock_id(clock), &data);
+            let advancing = self.shared.rules.on(Rule::AdvanceTime);
+            let sent = super::clock::network(game.clock_id(clock), &data, advancing);
             game.broadcast(&play::set_time(game.game_time, &[sent]));
         }
     }
@@ -942,8 +1068,9 @@ impl Game<'_> {
         let area = span(low.0, high.0)
             .saturating_mul(span(low.1, high.1))
             .saturating_mul(span(low.2, high.2));
-        if area > FILL_LIMIT {
-            let args = vec![number(FILL_LIMIT), number(area)];
+        let limit = i64::from(self.shared.rules.get(Rule::MaxBlockModifications));
+        if area > limit {
+            let args = vec![number(limit), number(area)];
             return Err(translate("commands.fill.toobig", args));
         }
         // правки идут по чанку за раз: столько служба отдает на изменение

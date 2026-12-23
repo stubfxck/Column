@@ -23,6 +23,7 @@ use crate::chunk::CachedChunk;
 use crate::items::{Items, Stack};
 use crate::placement::{self, Bucket, Effect, Eyes, Pos, Poured, Ticked, Tool, Tooled};
 use crate::profile;
+use crate::rules::Rule;
 
 /// Дальность действия в творческом режиме с запасом, как проверяет ваниль.
 const REACH: f64 = 4.5 + 1.0;
@@ -817,7 +818,7 @@ impl Game<'_> {
 
     /// Случайные тики (`ServerChunkCache.tickChunks`) чанков в пределах дальности симуляции.
     pub(super) fn run_random_ticks(&mut self, service: &ChunkService) {
-        let speed = self.shared.config.random_tick_speed;
+        let speed = self.shared.rules.get(Rule::RandomTickSpeed) as u32;
         let range = self.shared.config.simulation_distance;
         let mut chunks: Vec<ChunkPos> = self
             .tick_centers()

@@ -8,7 +8,7 @@ mod region;
 mod store;
 
 pub use chunk::ChunkFormat;
-pub use level::{CLOCK_NAMES, ClockData, LevelInfo, WeatherData, WorldDir};
+pub use level::{CLOCK_NAMES, ClockData, LevelInfo, RuleValue, WeatherData, WorldDir};
 pub use poi::{load_portals, save_portals};
 pub use store::WorldStore;
 

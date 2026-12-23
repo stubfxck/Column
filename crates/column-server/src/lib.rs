@@ -18,13 +18,14 @@ mod placement;
 mod profile;
 mod properties;
 mod recipes;
+mod rules;
 mod registries;
 mod tracking;
 mod world;
 
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -46,6 +47,7 @@ use crate::language::Language;
 use crate::ops::Ops;
 use crate::placement::BlockItem;
 use crate::registries::Registries;
+use crate::rules::{Rule, Rules};
 use crate::world::World;
 
 pub use column_protocol::GAME_VERSION;
@@ -75,7 +77,7 @@ pub struct Config {
     /// еще на чанк дальше.
     pub simulation_distance: i32,
     /// Случайных тиков на секцию чанка за тик (правило `randomTickSpeed`).
-    pub random_tick_speed: u32,
+    pub random_tick_speed: Option<u32>,
     pub max_players: u32,
     pub motd: String,
     /// Печатать долгие тики, ожидание чанков и время генерации (`--profile`).
@@ -102,7 +104,7 @@ impl Default for Config {
             view_distance: 10,
             lookahead: 5,
             simulation_distance: 10,
-            random_tick_speed: 3,
+            random_tick_speed: None,
             max_players: 20,
             game_mode: game::survival::CREATIVE,
             difficulty: 1,
@@ -118,6 +120,8 @@ impl Default for Config {
 /// Общее для всех потоков.
 struct Shared {
     config: Config,
+    rules: Rules,
+    difficulty: AtomicU8,
     world: World,
     registries: Registries,
     encoder: ChunkEncoder,
@@ -155,6 +159,10 @@ struct Shared {
 }
 
 impl Shared {
+    fn difficulty(&self) -> u8 {
+        self.difficulty.load(Ordering::Relaxed)
+    }
+
     fn entity_id(&self) -> i32 {
         self.entities.fetch_add(1, Ordering::Relaxed)
     }
@@ -235,9 +243,17 @@ impl Server {
             game_time: 0,
             clocks: [ClockData::at(1000), ClockData::at(0)],
             weather: Default::default(),
+            difficulty: config.difficulty,
         });
         if let Some(given) = config.seed.filter(|&s| s != level.seed) {
             eprintln!("зерно {given} не применяется: у мира свое {}", level.seed);
+        }
+        let rules = match &dir {
+            Some(dir) => Rules::load(&dir.game_rules()?),
+            None => Rules::default(),
+        };
+        if let Some(speed) = config.random_tick_speed {
+            rules.set(Rule::RandomTickSpeed, speed as i32);
         }
         let world = World::load(data, level.seed)?;
         let registries = Registries::load(&world.data)?;
@@ -246,6 +262,7 @@ impl Server {
                 // Зерно нового мира записывается сразу, чтобы пережить и аварийную остановку.
                 if known.is_none() {
                     dir.save_level(&level)?;
+                    dir.save_game_rules(rules.saved())?;
                 }
                 let stores = Dimension::ALL
                     .into_iter()
@@ -300,6 +317,8 @@ impl Server {
             listener,
             address,
             shared: Arc::new(Shared {
+                difficulty: AtomicU8::new(config.difficulty),
+                rules,
                 config,
                 world,
                 registries,
@@ -380,6 +399,7 @@ impl Server {
         let _ = accept.join();
         if let Some(saved) = &self.saved {
             saved.dir.save_level(&level)?;
+            saved.dir.save_game_rules(self.shared.rules.saved())?;
             let lost: usize = saved.stores.iter().map(WorldStore::close).sum();
             if lost > 0 {
                 return Err(format!("не записано чанков: {lost}"));

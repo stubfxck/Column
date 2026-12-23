@@ -46,6 +46,8 @@ use crate::connection::{Joined, Outbox};
 use crate::items::Stack;
 use crate::placement::{self, Pos};
 use crate::profile::{self, Lap, Meter};
+use crate::rules::Rule;
+use column_worldgen::features::level::BlockRules;
 use crate::tracking::Tracker;
 use crate::{Saved, Shared};
 
@@ -184,6 +186,8 @@ struct Player {
     sent: entities::Sent,
     /// Сколько тиков портал еще не действует и ждет ли игрок перехода.
     portal_cooldown: i32,
+    /// Сколько тиков игрок набрал в портале Нижнего мира.
+    portal_time: i32,
     travelling: bool,
     /// Клиент показывает титры после Края: игрока в мире нет, пока он не вернется.
     won: bool,
@@ -310,6 +314,10 @@ pub struct Game<'a> {
     outgoing: Vec<Vec<u8>>,
     /// Команды игроков, исполняет их общий цикл: они касаются всех измерений.
     commands: Vec<(u64, String)>,
+    /// Запросы окна правил игры: кто и что просит изменить; пустой список это просьба прислать.
+    rule_requests: Vec<(u64, Vec<(String, String)>)>,
+    /// Правила блоков, уже отданные службе чанков.
+    applied_rules: BlockRules,
     /// Досмотревшие титры, их забирает Верхний мир.
     respawns: Vec<u64>,
     /// Сколько здесь людей и сколько из них спит.
@@ -361,6 +369,8 @@ impl<'a> Game<'a> {
             cell_seed: seed_now() as i32,
             outgoing: Vec::new(),
             commands: Vec::new(),
+            rule_requests: Vec::new(),
+            applied_rules: BlockRules::default(),
             respawns: Vec::new(),
             sleepers: Default::default(),
             night_skipped: false,
@@ -385,6 +395,19 @@ impl<'a> Game<'a> {
     /// Какие из общих часов идут в этом измерении: у Края свои, остальные смотрят на Верхний мир.
     fn clock_index(&self) -> usize {
         usize::from(self.dimension.index() == Dimension::END.index())
+    }
+
+    /// Правила игры, от которых зависят блоки.
+    fn block_rules(&self) -> BlockRules {
+        let rules = &self.shared.rules;
+        BlockRules {
+            fire_radius: rules.get(Rule::FireSpreadRadius),
+            water_conversion: rules.on(Rule::WaterSourceConversion),
+            lava_conversion: rules.on(Rule::LavaSourceConversion),
+            vines_spread: rules.on(Rule::SpreadVines),
+            snow_layers: rules.get(Rule::MaxSnowAccumulationHeight),
+            tnt_explodes: rules.on(Rule::TntExplodes),
+        }
     }
 
     fn day_time(&self) -> i64 {
@@ -439,6 +462,7 @@ impl<'a> Game<'a> {
             game_time: self.game_time,
             clocks: self.clocks,
             weather: self.weather.data,
+            difficulty: self.shared.difficulty(),
         }
     }
 
@@ -465,13 +489,19 @@ impl<'a> Game<'a> {
         let shared = self.shared;
         let mut lap = Lap::start(shared.pulse.as_deref());
         if self.dimension.weather {
-            for packet in self.weather.advance(&mut self.random) {
+            let running = shared.rules.on(Rule::AdvanceWeather);
+            for packet in self.weather.advance(&mut self.random, running) {
                 self.broadcast(&packet);
             }
             let (rain, thunder) = self.weather.levels();
             service.set_weather(rain, thunder);
         }
         lap.mark("погода");
+        let rules = self.block_rules();
+        if rules != self.applied_rules {
+            service.set_block_rules(rules);
+            self.applied_rules = rules;
+        }
         self.game_time += 1;
         service.set_time(self.game_time);
         service.set_day_time(self.day_time());
@@ -747,7 +777,10 @@ impl<'a> Game<'a> {
     /// Все часы разом, для вошедшего в измерение.
     fn time_packet(&self) -> Vec<u8> {
         let clocks: [_; 2] =
-            std::array::from_fn(|i| clock::network(self.clock_id(i), &self.clocks[i]));
+            std::array::from_fn(|i| {
+                let advancing = self.shared.rules.on(Rule::AdvanceTime);
+                clock::network(self.clock_id(i), &self.clocks[i], advancing)
+            });
         play::set_time(self.game_time, &clocks)
     }
 
@@ -876,6 +909,7 @@ impl<'a> Game<'a> {
                 joined.settings.main_hand,
             ),
             portal_cooldown: 0,
+            portal_time: 0,
             travelling: false,
             won: false,
             seen_credits: false,
@@ -899,14 +933,14 @@ impl<'a> Game<'a> {
             max_players: config.max_players as i32,
             view_distance: view,
             simulation_distance: config.simulation_distance,
-            reduced_debug_info: false,
-            show_death_screen: true,
-            limited_crafting: false,
+            reduced_debug_info: self.shared.rules.on(Rule::ReducedDebugInfo),
+            show_death_screen: !self.shared.rules.on(Rule::ImmediateRespawn),
+            limited_crafting: self.shared.rules.on(Rule::LimitedCrafting),
             spawn: self.spawn_info(mode),
             online_mode: false,
             enforces_secure_chat: false,
         }));
-        let difficulty = self.shared.config.difficulty;
+        let difficulty = self.shared.difficulty();
         out.packet(play::change_difficulty(i32::from(difficulty), false));
         let abilities = survival::abilities(mode, player.flying);
         out.packet(play::player_abilities(abilities, 0.05, 0.1));
@@ -1093,6 +1127,12 @@ impl<'a> Game<'a> {
                 self.announce(&Text::translate("chat.type.text", args));
             }
             Play::Command(command) => self.commands.push((id, command)),
+            // правила общие для измерений, ими занимается общий цикл
+            Play::GameRuleValues => self.rule_requests.push((id, Vec::new())),
+            Play::SetGameRules(rules) if !rules.is_empty() => {
+                self.rule_requests.push((id, rules));
+            }
+            Play::SetGameRules(_) => {}
             Play::Respawn => {
                 if player.won || !player.vitals.alive() {
                     self.respawns.push(id);

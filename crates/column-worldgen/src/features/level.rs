@@ -941,6 +941,32 @@ pub struct Updates {
 
 /// Блоки вокруг позиции для правил блоков (`updateShape`, `canSurvive`): область генерации или
 /// готовые чанки сервера.
+/// То из правил игры, что меняет поведение самих блоков.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlockRules {
+    /// `fire_spread_radius_around_player`; -1 значит без ограничения.
+    pub fire_radius: i32,
+    pub water_conversion: bool,
+    pub lava_conversion: bool,
+    pub vines_spread: bool,
+    /// `max_snow_accumulation_height`.
+    pub snow_layers: i32,
+    pub tnt_explodes: bool,
+}
+
+impl Default for BlockRules {
+    fn default() -> Self {
+        Self {
+            fire_radius: 128,
+            water_conversion: true,
+            lava_conversion: false,
+            vines_spread: true,
+            snow_layers: 1,
+            tnt_explodes: true,
+        }
+    }
+}
+
 pub trait BlockView {
     fn data(&self) -> &BlockData;
     fn updates(&mut self) -> &mut Updates;
@@ -1086,6 +1112,10 @@ pub trait BlockView {
             .find(|&y| map.matches(self.get(x, y, z), data))
             .map_or(-64, |y| y + 1)
     }
+    fn rules(&self) -> BlockRules {
+        BlockRules::default()
+    }
+
     /// `canSpreadFireAround`: огонь расходится только вблизи игроков.
     fn fire_spreads(&self, _pos: (i32, i32, i32)) -> bool {
         true

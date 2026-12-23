@@ -187,6 +187,10 @@ pub enum Play {
     Command(String),
     /// Кнопка возрождения и конец титров.
     Respawn,
+    /// Оператор открыл окно правил игры.
+    GameRuleValues,
+    /// Правила из этого окна: имя и значение строкой.
+    SetGameRules(Vec<(String, String)>),
     Action(PlayerAction),
     UseItemOn(UseItemOn),
     UseItem(UseItem),
@@ -322,11 +326,24 @@ pub fn play(packet: &[u8]) -> Result<Play> {
         sb::CHAT => Play::Chat(r.string(256)?),
         // подписи сообщений в командах не проверяются, нужна сама строка
         sb::CHAT_COMMAND | sb::CHAT_COMMAND_SIGNED => Play::Command(r.string(32767)?),
-        // `PERFORM_RESPAWN`, прочие действия статистики и правил нам не нужны
+        // `PERFORM_RESPAWN` и `REQUEST_GAMERULE_VALUES`; статистики пока нет
         sb::CLIENT_COMMAND => match r.varint()? {
             0 => Play::Respawn,
+            2 => Play::GameRuleValues,
             _ => Play::Other(sb::CLIENT_COMMAND),
         },
+        sb::SET_GAME_RULE => {
+            let count = r.varint()?;
+            // правил в игре немного, длинный список это мусор
+            if !(0..=256).contains(&count) {
+                return Ok(Play::Other(sb::SET_GAME_RULE));
+            }
+            let mut rules = Vec::new();
+            for _ in 0..count {
+                rules.push((r.string(32767)?, r.string(32767)?));
+            }
+            Play::SetGameRules(rules)
+        }
         sb::PLAYER_ACTION => Play::Action(PlayerAction {
             action: r.varint()?,
             position: r.position()?,

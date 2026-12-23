@@ -19,6 +19,7 @@ use super::{Game, chunk_of};
 use crate::items::Stack;
 use crate::loot::{Broken, Held};
 use crate::placement::{self, Pos};
+use crate::rules::Rule;
 
 /// Половина ширины и высота предмета (`EntityType.ITEM`).
 const HALF: f64 = 0.125;
@@ -364,6 +365,9 @@ impl Game<'_> {
 
     /// `Block.popResource`: вещь появляется в клетке со случайным сдвигом.
     pub(super) fn pop_resource(&mut self, pos: Pos, stack: Stack) {
+        if !self.shared.rules.on(Rule::BlockDrops) {
+            return;
+        }
         let mut side = |spread: f64| (self.random.next_double() * 2.0 - 1.0) * spread;
         let position = [
             f64::from(pos.0) + 0.5 + side(0.25),
@@ -376,6 +380,9 @@ impl Game<'_> {
 
     /// `Entity.spawnAtLocation`: сам блок предметом, с паузой перед подбором.
     pub(super) fn drop_as_item(&mut self, position: [f64; 3], state: StateId) {
+        if !self.shared.rules.on(Rule::EntityDrops) {
+            return;
+        }
         let name = self.shared.world.blocks.reg.name(state);
         let Some(item) = self.shared.item_table.id(name) else {
             return;

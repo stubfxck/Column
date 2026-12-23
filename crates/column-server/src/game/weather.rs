@@ -52,10 +52,12 @@ impl Weather {
     }
 
     /// Один тик погоды; возвращает пакеты для всех игроков.
-    pub fn advance(&mut self, random: &mut impl Random) -> Vec<Vec<u8>> {
+    /// `running` это правило `advance_weather`: без него счетчики стоят, а уровни доезжают.
+    pub fn advance(&mut self, random: &mut impl Random, running: bool) -> Vec<Vec<u8>> {
         let was_raining = self.raining();
         let data = &mut self.data;
-        if data.clear_weather_time > 0 {
+        if !running {
+        } else if data.clear_weather_time > 0 {
             // ясная погода по команде: дождь и гроза кончаются на следующем тике после нее
             data.clear_weather_time -= 1;
             data.thunder_time = i32::from(!data.thundering);
@@ -146,13 +148,13 @@ mod tests {
         let mut random = LegacyRandom::new(1);
         let start = play::game_event(START_RAINING, 0.0);
         let started = (1..=100)
-            .find(|_| weather.advance(&mut random).contains(&start))
+            .find(|_| weather.advance(&mut random, true).contains(&start))
             .unwrap();
         // уровень растет на 0,01 за тик; двадцать таких шагов во float дают чуть больше 0,2
         assert_eq!(started, 20);
         assert!(weather.data.raining && weather.data.rain_time >= 12_000 - 100);
         for _ in 0..200 {
-            weather.advance(&mut random);
+            weather.advance(&mut random, true);
         }
         assert_eq!(weather.levels(), (1.0, 0.0));
         // вошедшему под дождь говорят о нем и об уровнях
@@ -161,7 +163,7 @@ mod tests {
         weather.data.clear_weather_time = 100;
         let stop = play::game_event(STOP_RAINING, 0.0);
         let stopped = (1..=100)
-            .find(|_| weather.advance(&mut random).contains(&stop))
+            .find(|_| weather.advance(&mut random, true).contains(&stop))
             .unwrap();
         // вниз от единицы те же шаги проходят порог на тик позже
         assert_eq!(stopped, 81);

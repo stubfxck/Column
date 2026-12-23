@@ -70,7 +70,7 @@ fn parse(args: Vec<String>) -> Result<Config, String> {
                 config.simulation_distance = number(value()?, 2, 32)? as i32;
             }
             "--random-tick-speed" => {
-                config.random_tick_speed = number(value()?, 0, 4096)? as u32;
+                config.random_tick_speed = Some(number(value()?, 0, 4096)? as u32);
             }
             "--max-players" => config.max_players = number(value()?, 1, 10_000)? as u32,
             "--threads" => config.threads = number(value()?, 1, 1024)? as usize,

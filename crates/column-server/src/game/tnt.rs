@@ -15,6 +15,7 @@ use crate::items::{Items, Stack};
 use crate::loot::Broken;
 use crate::placement::{self, Pos};
 use crate::registries::Registries;
+use crate::rules::Rule;
 
 /// Дальность, с которой виден динамит (`clientTrackingRange` 10 чанков).
 const RANGE: f64 = 160.0;
@@ -109,6 +110,9 @@ struct Target {
 impl Game<'_> {
     /// Из взведенного динамита делает сущность; шипение слышно вокруг.
     pub(super) fn spawn_tnt(&mut self, primed: Primed) {
+        if !self.shared.rules.on(Rule::TntExplodes) {
+            return;
+        }
         let uuid = (self.random.next_long() as u64 as u128) << 64
             | u128::from(self.random.next_long() as u64);
         if primed.hiss {
@@ -151,11 +155,13 @@ impl Game<'_> {
                     center: [x, y + SIZE * 0.0625, z],
                     radius: POWER,
                     fire: false,
-                    decay: false,
+                    decay: self.shared.rules.on(Rule::TntExplosionDropDecay),
                     cause: Cause::Explosion,
                     flooded: None,
                 };
-                self.explode(&boom, service);
+                if self.shared.rules.on(Rule::TntExplodes) {
+                    self.explode(&boom, service);
+                }
                 continue;
             }
             if lit.fuse % INTERVAL == 0 {
@@ -418,7 +424,7 @@ impl Game<'_> {
 
     /// Урон взрыва растет и падает со сложностью (`scaling: always`).
     fn scaled(&self, damage: f32) -> f32 {
-        match self.shared.config.difficulty {
+        match self.shared.difficulty() {
             0 => 0.0,
             1 => (damage / 2.0 + 1.0).min(damage),
             3 => damage * 3.0 / 2.0,

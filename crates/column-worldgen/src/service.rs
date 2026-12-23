@@ -32,8 +32,8 @@ use crate::dimension::Dimension;
 use crate::features::growth;
 use crate::features::level::Heightmap;
 use crate::features::level::{
-    BlockData, BlockEvent, BlockView, ChunkData, FeatureLevel, Live, Moving, MovingList, Primed,
-    ShapeRules, Sound, Toggles, Updates, flag,
+    BlockData, BlockEvent, BlockRules, BlockView, ChunkData, FeatureLevel, Live, Moving,
+    MovingList, Primed, ShapeRules, Sound, Toggles, Updates, flag,
 };
 use crate::features::providers::Vertical;
 use crate::fxhash::{FxHashMap, FxHashSet};
@@ -222,6 +222,8 @@ struct State {
     day_time: i64,
     /// Уровни дождя и грозы для правок (`BlockView::weather`).
     weather: (f32, f32),
+    /// Правила игры, от которых зависят блоки.
+    rules: BlockRules,
     /// Задачи, взятые потоками и еще не законченные.
     running: usize,
     /// Новые задачи не выдаются: служба закрывается.
@@ -851,6 +853,7 @@ pub struct EditView<'d> {
     players: Option<Vec<[f64; 3]>>,
     /// Уровни дождя и грозы.
     weather: (f32, f32),
+    rules: BlockRules,
     /// Зерно размытия границ биомов.
     zoom_seed: i64,
     updates: Updates,
@@ -867,9 +870,6 @@ pub struct EditView<'d> {
     writable: [Option<bool>; 9],
     cells: &'d FxHashMap<ChunkPos, Cell>,
 }
-
-/// Дальность распространения огня от игрока (`fire_spread_radius_around_player`).
-const FIRE_RADIUS: f64 = 128.0;
 
 impl EditView<'_> {
     /// Ограничивает распространение огня окрестностью игроков.
@@ -994,14 +994,23 @@ impl BlockView for EditView<'_> {
         })
     }
 
+    fn rules(&self) -> BlockRules {
+        self.rules
+    }
+
     fn fire_spreads(&self, pos: (i32, i32, i32)) -> bool {
         let Some(players) = &self.players else {
             return true;
         };
         let corner = [pos.0, pos.1, pos.2].map(f64::from);
+        let radius = self.rules.fire_radius;
+        if radius == -1 {
+            return true;
+        }
+        let reach = f64::from(radius) * f64::from(radius);
         players.iter().any(|p| {
             let distance: f64 = (0..3).map(|i| (p[i] - corner[i]).powi(2)).sum();
-            distance < FIRE_RADIUS * FIRE_RADIUS
+            distance < reach
         })
     }
 
@@ -1380,7 +1389,7 @@ impl Session<'_, '_> {
     pub fn edit<R>(&mut self, center: ChunkPos, f: impl FnOnce(&mut EditView) -> R) -> Option<R> {
         let window = self.st.window(center)?;
         let around = footprint(center.0, center.1);
-        let (day_time, weather) = (self.st.day_time, self.st.weather);
+        let (day_time, weather, rules) = (self.st.day_time, self.st.weather, self.st.rules);
         let State {
             ticks,
             fluids,
@@ -1425,6 +1434,7 @@ impl Session<'_, '_> {
             cells,
             players: None,
             weather,
+            rules,
             zoom_seed: service.zoom_seed,
         };
         let result = f(&mut view);
@@ -1741,6 +1751,11 @@ impl ChunkService<'_> {
     /// Уровни дождя и грозы для следующих правок.
     pub fn set_weather(&self, rain: f32, thunder: f32) {
         self.shared.lock().weather = (rain, thunder);
+    }
+
+    /// Правила игры для следующих правок.
+    pub fn set_block_rules(&self, rules: BlockRules) {
+        self.shared.lock().rules = rules;
     }
 
     /// Клетки случайных тиков (`ServerLevel.tickChunk`) в каждом чанке из `chunks` с готовыми

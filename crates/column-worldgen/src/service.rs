@@ -213,6 +213,12 @@ impl State {
         }));
     }
 
+    /// Срочность первой задачи в очереди: расстояние, вид и номер.
+    fn head(&self) -> Option<(u32, Kind, u64)> {
+        let first = self.ready.peek().filter(|_| !self.closing);
+        first.map(|Reverse(r)| (r.distance, r.kind, r.seq))
+    }
+
     fn take_seq(&mut self) -> u64 {
         self.next_seq += 1;
         self.next_seq
@@ -899,13 +905,38 @@ impl State {
     }
 }
 
+/// Пробуждение потоков: у служб одного пула оно общее.
 #[derive(Default)]
+struct Signal {
+    /// Растет с каждой новой работой.
+    epoch: Mutex<u64>,
+    changed: Condvar,
+}
+
+impl Signal {
+    fn epoch(&self) -> u64 {
+        *self.epoch.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn raise(&self) {
+        *self.epoch.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        self.changed.notify_all();
+    }
+
+    /// Спит, пока номер не уйдет дальше `seen`.
+    fn wait_after(&self, seen: u64) {
+        let guard = self.epoch.lock().unwrap_or_else(PoisonError::into_inner);
+        let woken = self.changed.wait_while(guard, |epoch| *epoch == seen);
+        drop(woken.unwrap_or_else(PoisonError::into_inner));
+    }
+}
+
 struct Shared {
     state: Mutex<State>,
-    /// Появилась готовая задача или пора выходить.
-    work: Condvar,
     /// Появился готовый чанк или кончилась работа.
     done: Condvar,
+    /// Появилась готовая задача или пора выходить.
+    work: Arc<Signal>,
 }
 
 impl Shared {
@@ -915,24 +946,28 @@ impl Shared {
 }
 
 /// Останавливает потоки, когда работа с службой закончена (в том числе паникой).
-struct StopOnDrop<'a>(&'a Shared);
+struct StopOnDrop<'a>(&'a [Shared]);
 
 impl Drop for StopOnDrop<'_> {
     fn drop(&mut self) {
-        self.0.lock().shutdown = true;
-        self.0.work.notify_all();
+        for shared in self.0 {
+            shared.lock().shutdown = true;
+            shared.work.raise();
+        }
     }
 }
 
 /// Паника потока не должна оставить вызывающего ждать чанк, которого не будет.
-struct FailOnPanic<'a>(&'a Shared);
+struct FailOnPanic<'a, 'p, 'b>(&'a [Lane<'p, 'b>]);
 
-impl Drop for FailOnPanic<'_> {
+impl Drop for FailOnPanic<'_, '_, '_> {
     fn drop(&mut self) {
         if std::thread::panicking() {
-            self.0.lock().failed = true;
-            self.0.work.notify_all();
-            self.0.done.notify_all();
+            for lane in self.0 {
+                lane.shared.lock().failed = true;
+                lane.shared.work.raise();
+                lane.shared.done.notify_all();
+            }
         }
     }
 }
@@ -958,7 +993,7 @@ impl ChunkService<'_> {
             st.add_ticket(p);
         }
         drop(st);
-        self.shared.work.notify_all();
+        self.shared.work.raise();
         self.shared.done.notify_all();
     }
 
@@ -970,7 +1005,7 @@ impl ChunkService<'_> {
             st.drop_ticket(p);
         }
         drop(st);
-        self.shared.work.notify_all();
+        self.shared.work.raise();
         self.shared.done.notify_all();
     }
 
@@ -1340,40 +1375,95 @@ impl Pipeline<'_> {
         store: Option<&dyn ChunkStore>,
         f: impl FnOnce(&ChunkService) -> R,
     ) -> R {
-        let shared = Shared::default();
-        std::thread::scope(|scope| {
-            let _stop = StopOnDrop(&shared);
-            for _ in 0..threads.max(1) {
-                scope.spawn(|| worker(self, &shared, store));
-            }
-            f(&ChunkService {
-                shared: &shared,
-                store,
-                blocks: self.blocks,
-                min_y: self.vert.min_y,
-                zoom_seed: obfuscate_seed(self.seed),
-                dimension: self.dimension,
-            })
-        })
+        serve_together(threads, [(self, store)], |[service]| f(service))
     }
 }
 
-fn worker(pipeline: &Pipeline, shared: &Shared, store: Option<&dyn ChunkStore>) {
-    let _fail = FailOnPanic(shared);
-    let generator = pipeline.generator();
-    loop {
-        let job = {
-            let mut st = shared.lock();
-            loop {
-                if st.shutdown || st.failed {
-                    return;
-                }
-                if let Some(job) = st.pop() {
-                    break job;
-                }
-                st = shared.work.wait(st).unwrap_or_else(PoisonError::into_inner);
+/// Несколько служб на общих `threads` потоках, например по одной на измерение: поток берет самую
+/// срочную задачу из всех, так что простаивающее измерение не держит своих потоков.
+pub fn serve_together<const N: usize, R>(
+    threads: usize,
+    sources: [(&Pipeline, Option<&dyn ChunkStore>); N],
+    f: impl FnOnce([&ChunkService; N]) -> R,
+) -> R {
+    let work = Arc::new(Signal::default());
+    let shared: [Shared; N] = std::array::from_fn(|_| Shared {
+        state: Mutex::default(),
+        done: Condvar::new(),
+        work: work.clone(),
+    });
+    let lanes: [Lane; N] = std::array::from_fn(|at| Lane {
+        pipeline: sources[at].0,
+        shared: &shared[at],
+        store: sources[at].1,
+    });
+    let lanes = &lanes;
+    std::thread::scope(|scope| {
+        let _stop = StopOnDrop(&shared);
+        for _ in 0..threads.max(1) {
+            scope.spawn(|| worker(lanes, &work));
+        }
+        let services: [ChunkService; N] = std::array::from_fn(|at| {
+            let pipeline = lanes[at].pipeline;
+            ChunkService {
+                shared: lanes[at].shared,
+                store: lanes[at].store,
+                blocks: pipeline.blocks,
+                min_y: pipeline.vert.min_y,
+                zoom_seed: obfuscate_seed(pipeline.seed),
+                dimension: pipeline.dimension,
             }
-        };
+        });
+        f(services.each_ref())
+    })
+}
+
+/// Одна служба в пуле: что строить, где ее очередь и откуда читать сохраненное.
+struct Lane<'p, 'a> {
+    pipeline: &'p Pipeline<'a>,
+    shared: &'p Shared,
+    store: Option<&'p dyn ChunkStore>,
+}
+
+/// Самая срочная задача из всех служб и номер ее службы; `None`, когда пора выходить.
+fn next_job(lanes: &[Lane], work: &Signal) -> Option<(usize, Job)> {
+    loop {
+        // номер читается до осмотра очередей: добавленное после него разбудит снова
+        let seen = work.epoch();
+        let mut best = None;
+        for (at, lane) in lanes.iter().enumerate() {
+            let st = lane.shared.lock();
+            if st.shutdown || st.failed {
+                return None;
+            }
+            if let Some(head) = st.head()
+                && best.is_none_or(|(first, _)| head < first)
+            {
+                best = Some((head, at));
+            }
+        }
+        match best {
+            Some((_, at)) => {
+                if let Some(job) = lanes[at].shared.lock().pop() {
+                    return Some((at, job));
+                }
+            }
+            None => work.wait_after(seen),
+        }
+    }
+}
+
+fn worker(lanes: &[Lane], work: &Signal) {
+    let _fail = FailOnPanic(lanes);
+    // у каждого потока свои кэши структур на каждую службу
+    let mut generators: Vec<_> = lanes.iter().map(|_| None).collect();
+    while let Some((at, job)) = next_job(lanes, work) {
+        let Lane {
+            pipeline,
+            shared,
+            store,
+        } = lanes[at];
+        let generator = generators[at].get_or_insert_with(|| pipeline.generator());
         let st = match job {
             Job::Pre((x, z)) => {
                 let loaded = store.and_then(|s| s.load((x, z)));
@@ -1407,9 +1497,10 @@ fn worker(pipeline: &Pipeline, shared: &Shared, store: Option<&dyn ChunkStore>) 
         let more = st.ready.len();
         let progress = !st.full.is_empty() || st.outstanding == 0 || st.closing;
         drop(st);
-        // Одну из новых задач возьмет этот же поток, остальных надо разбудить.
-        if more > 1 {
-            shared.work.notify_all();
+        // Одну из новых задач возьмет этот же поток, остальных надо разбудить. Когда служб
+        // несколько, он может уйти в чужую, поэтому будят и ради одной.
+        if more > 1 || more == 1 && lanes.len() > 1 {
+            work.raise();
         }
         if progress {
             shared.done.notify_all();

@@ -13,7 +13,7 @@ use column_worldgen::features::level::BlockData;
 use column_worldgen::features::providers::Vertical;
 use column_worldgen::noise_chunk::WorldNoise;
 use column_worldgen::pipeline::Pipeline;
-use column_worldgen::service::{ChunkPos, FullChunk};
+use column_worldgen::service::{ChunkPos, FullChunk, serve_together};
 use column_worldgen::structure::world::StructureWorld;
 use column_worldgen::surface::SurfaceWorld;
 
@@ -222,6 +222,31 @@ fn chunks_near_players_come_first() {
         let rest = service.wait_idle();
         assert!(rest.iter().any(|c| c.pos == (0, 0)));
     });
+}
+
+#[test]
+fn services_sharing_threads_do_not_mix() {
+    let Some(f) = Fixture::new() else {
+        return;
+    };
+    let pipeline = f.pipeline();
+    let wanted = [area(0, 0, 3), area(40, -30, 2)];
+    for threads in [1, 8] {
+        let lanes = [(&pipeline, None), (&pipeline, None)];
+        serve_together(threads, lanes, |services| {
+            for (service, chunks) in services.iter().zip(&wanted) {
+                service.request(chunks);
+            }
+            for (service, chunks) in services.iter().zip(&wanted) {
+                let got = by_pos(service.wait_idle());
+                assert_eq!(got.len(), chunks.len());
+                let sequential = pipeline.generate_sequential(&service.commit_order());
+                for (pos, c) in &got {
+                    assert!(c.chunk.blocks == sequential[pos].blocks, "блоки {pos:?}");
+                }
+            }
+        });
+    }
 }
 
 /// Пропускная способность и задержка службы на квадрате `SIDE^2` чанков вокруг игрока

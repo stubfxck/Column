@@ -11,7 +11,7 @@ use column_protocol::text::Text;
 use column_storage::{ClockData, LevelInfo};
 use column_worldgen::dimension::Dimension;
 use column_worldgen::nbt::Tag;
-use column_worldgen::service::{ChunkService, ChunkStore};
+use column_worldgen::service::{ChunkService, ChunkStore, serve_together};
 
 use super::clock;
 use super::travel::Journey;
@@ -287,30 +287,30 @@ pub fn run(
 ) -> LevelInfo {
     let [overworld, nether, end] = Dimension::ALL.map(|d| shared.world.pipeline(d));
     let store = |at: usize| saved.map(|s| &s.stores[at] as &dyn ChunkStore);
-    let threads = shared.config.threads;
-    overworld.serve_stored(threads, store(0), |overworld| {
-        nether.serve_stored(threads, store(1), |nether| {
-            end.serve_stored(threads, store(2), |end| {
-                let services = [overworld, nether, end];
-                let (x, y, z) = level
-                    .spawn
-                    .unwrap_or_else(|| spawn::initial(shared, overworld));
-                let games = std::array::from_fn(|at| {
-                    let dimension = Dimension::ALL[at];
-                    Game::new(shared, dimension, saved, &level, (x, y, z))
-                });
-                let mut dimensions = Dimensions {
-                    shared,
-                    saved,
-                    services,
-                    games,
-                    clocks: level.clocks,
-                    journeys: Vec::new(),
-                    stopping: false,
-                };
-                dimensions.run(events);
-                dimensions.close()
-            })
-        })
+    let lanes = [
+        (&overworld, store(0)),
+        (&nether, store(1)),
+        (&end, store(2)),
+    ];
+    serve_together(shared.config.threads, lanes, |services| {
+        let [overworld, ..] = services;
+        let (x, y, z) = level
+            .spawn
+            .unwrap_or_else(|| spawn::initial(shared, overworld));
+        let games = std::array::from_fn(|at| {
+            let dimension = Dimension::ALL[at];
+            Game::new(shared, dimension, saved, &level, (x, y, z))
+        });
+        let mut dimensions = Dimensions {
+            shared,
+            saved,
+            services,
+            games,
+            clocks: level.clocks,
+            journeys: Vec::new(),
+            stopping: false,
+        };
+        dimensions.run(events);
+        dimensions.close()
     })
 }

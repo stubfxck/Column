@@ -597,6 +597,8 @@ impl Game<'_> {
 
     /// Следит за порталами по изменениям блоков.
     pub(super) fn note_block(&mut self, pos: Pos, state: StateId) {
+        let hopper = placement::kind(&self.shared.world.blocks, state) == "hopper";
+        self.note_hopper(pos, hopper);
         if placement::is_portal(&self.shared.world.blocks, state) {
             if self.portals.insert(pos) {
                 self.changed_portals.insert((pos.0 >> 4, pos.2 >> 4));

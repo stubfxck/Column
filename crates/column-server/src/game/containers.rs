@@ -274,7 +274,7 @@ pub(super) fn read_items(table: &Items, nbt: Option<&Tag>, size: usize) -> Vec<O
 }
 
 /// Записывает слоты блока в `Items`, остальные его данные не трогает.
-fn write_items(table: &Items, view: &mut EditView, pos: Pos, items: &[Option<Stack>]) {
+pub(super) fn write_items(table: &Items, view: &mut EditView, pos: Pos, items: &[Option<Stack>]) {
     let stacks = items.iter().enumerate();
     let list = stacks
         .filter_map(|(i, s)| Some(table.write(i, s.as_ref()?)))
@@ -310,7 +310,7 @@ impl Game<'_> {
     }
 
     /// Две половины большого сундука, сначала правая, или один блок (`ChestBlock.combine`).
-    fn chest_halves(&self, pos: Pos) -> Vec<Pos> {
+    pub(super) fn chest_halves(&self, pos: Pos) -> Vec<Pos> {
         let half = self.property_at(pos, "type");
         if half != "left" && half != "right" {
             return vec![pos];
@@ -534,7 +534,7 @@ impl Game<'_> {
     }
 
     /// `unpackLootTable`: добыча постройки раскладывается при первом открытии.
-    fn unpack_loot(&mut self, pos: Pos, size: usize, service: &ChunkService) {
+    pub(super) fn unpack_loot(&mut self, pos: Pos, size: usize, service: &ChunkService) {
         let pending = self
             .slots
             .get(&chunk_of_block(pos))

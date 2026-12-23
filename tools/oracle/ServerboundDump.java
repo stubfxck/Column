@@ -72,6 +72,8 @@ final class ServerboundDump {
          new Named("container_click", new ServerboundContainerClickPacket(3, 5, (short) 12, (byte) 1, ContainerInput.QUICK_CRAFT, changed(),
             HashedStack.create(named(), component -> 12345))),
          new Named("container_close", new ServerboundContainerClosePacket(3)),
+         new Named("change_game_mode", new net.minecraft.network.protocol.game.ServerboundChangeGameModePacket(net.minecraft.world.level.GameType.SPECTATOR)),
+         new Named("pick_item_from_block", new net.minecraft.network.protocol.game.ServerboundPickItemFromBlockPacket(low, true)),
       };
       for (Named named : packets) {
          ByteBuf buf = Unpooled.buffer();

@@ -166,6 +166,13 @@ pub enum Play {
         rotation: Option<(f32, f32)>,
         flags: u8,
     },
+    /// F3+F4: выбранный в переключателе режим.
+    ChangeGameMode(i32),
+    /// Колесико по блоку; `include_data` при зажатом Ctrl.
+    PickBlock {
+        position: (i32, i32, i32),
+        include_data: bool,
+    },
     /// Взмах рукой: 0 главной, 1 второй.
     Swing(i32),
     /// `ServerboundPlayerCommandPacket.Action`: 1 начал бежать, 2 перестал.
@@ -361,6 +368,11 @@ pub fn play(packet: &[u8]) -> Result<Play> {
         },
         sb::PLAYER_INPUT => Play::PlayerInput(r.u8()?),
         sb::SWING => Play::Swing(r.varint()?),
+        sb::CHANGE_GAME_MODE => Play::ChangeGameMode(r.varint()?),
+        sb::PICK_ITEM_FROM_BLOCK => Play::PickBlock {
+            position: r.position()?,
+            include_data: r.bool()?,
+        },
         sb::PLAYER_ABILITIES => Play::Abilities {
             flying: r.u8()? & 2 != 0,
         },

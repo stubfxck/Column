@@ -246,7 +246,7 @@ fn same_block(data: &BlockData, a: StateId, b: StateId) -> bool {
     data.reg.block_index_of(a) == data.reg.block_index_of(b)
 }
 
-fn tagged(data: &BlockData, tag: &str, state: StateId) -> bool {
+pub(crate) fn tagged(data: &BlockData, tag: &str, state: StateId) -> bool {
     data.tag(tag).is_ok_and(|t| t[state as usize])
 }
 
@@ -342,6 +342,26 @@ fn carry(data: &BlockData, from: StateId, to: StateId) -> StateId {
             Some(value) => set(data, state, &p.name, value),
             None => state,
         })
+}
+
+/// Что берет колесико мыши по каждому состоянию блока (из `derived/pick_items.txt`).
+pub fn pick_items(
+    data: &DataDir,
+    item_id: impl Fn(&str) -> Result<i32>,
+) -> Result<FxHashMap<StateId, i32>> {
+    let mut items = FxHashMap::default();
+    for line in data.derived("pick_items")?.lines() {
+        let fail = || format!("pick_items.txt: {line}");
+        let fields: Vec<&str> = line.split(' ').collect();
+        let [first, last, name] = fields[..] else {
+            return Err(fail());
+        };
+        let first: StateId = first.parse().map_err(|_| fail())?;
+        let last: StateId = last.parse().map_err(|_| fail())?;
+        let item = item_id(name)?;
+        items.extend((first..=last).map(|state| (state, item)));
+    }
+    Ok(items)
 }
 
 /// Что ставит предмет (из `derived/block_items.txt`).

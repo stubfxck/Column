@@ -17,6 +17,7 @@ use super::clock;
 use super::travel::Journey;
 use super::{AUTOSAVE_EVERY, Game, playerdata, spawn};
 use crate::connection::{Event, Joined};
+use crate::profile::{self, Lap};
 use crate::{Saved, Shared};
 
 const TICK: Duration = Duration::from_millis(50);
@@ -41,7 +42,13 @@ impl Dimensions<'_, '_> {
         for (game, service) in self.games.iter().zip(self.services) {
             game.start(service);
         }
+        let profiling = self.shared.pulse.is_some();
+        if let Some(pulse) = &self.shared.pulse {
+            pulse.beat("старт");
+        }
         let mut next = Instant::now() + TICK;
+        let mut summary = Instant::now() + profile::SUMMARY;
+        let mut late = Duration::ZERO;
         while !self.stopping {
             loop {
                 let now = Instant::now();
@@ -50,16 +57,64 @@ impl Dimensions<'_, '_> {
                 }
                 match events.recv_timeout(next - now) {
                     Ok(Event::Shutdown) | Err(RecvTimeoutError::Disconnected) => return,
-                    Ok(event) => self.handle(event),
+                    Ok(event) => {
+                        let what = match &event {
+                            Event::Join(_) => "вход игрока",
+                            Event::Play(..) => "пакет игрока",
+                            Event::Left(_) => "выход игрока",
+                            Event::Console(_) => "команда консоли",
+                            Event::Shutdown => "остановка",
+                        };
+                        let started = Instant::now();
+                        self.handle(event);
+                        let spent = started.elapsed();
+                        if profiling && spent >= profile::SLOW {
+                            let spent = spent.as_secs_f64() * 1000.0;
+                            eprintln!("[профиль] {what}: {spent:.1} мс");
+                        }
+                    }
                     Err(RecvTimeoutError::Timeout) => break,
                 }
             }
+            late = late.max(Instant::now().saturating_duration_since(next));
             self.tick();
             next += TICK;
+            if profiling && Instant::now() >= summary {
+                self.print_summary(std::mem::take(&mut late));
+                summary = Instant::now() + profile::SUMMARY;
+            }
             // После долгой задержки пропущенные тики не догоняются.
             if Instant::now() > next + TICK * 10 {
                 next = Instant::now();
             }
+        }
+    }
+
+    /// Сводка замеров за прошедшие секунды; пустой сервер молчит.
+    fn print_summary(&mut self, late: Duration) {
+        let mut lines = Vec::new();
+        for (game, service) in self.games.iter_mut().zip(self.services) {
+            let load = service.take_load();
+            lines.extend(game.meter.summary(game.dimension.id, &load));
+        }
+        let mut clients = Vec::new();
+        for game in &self.games {
+            clients.extend(game.players.values().map(|p| {
+                let (waiting, rate) = p.tracker.backlog();
+                format!("{}: не отправлено {waiting}, берет {rate:.1} в тик", p.name)
+            }));
+        }
+        if clients.is_empty() && lines.is_empty() {
+            return;
+        }
+        eprintln!(
+            "[профиль] память {} МБ, тик начинался позже срока до {:.0} мс; {}",
+            profile::resident_mb().unwrap_or(0),
+            late.as_secs_f64() * 1000.0,
+            clients.join("; "),
+        );
+        for line in lines {
+            eprintln!("{line}");
         }
     }
 
@@ -185,6 +240,8 @@ impl Dimensions<'_, '_> {
     }
 
     fn tick(&mut self) {
+        let shared = self.shared;
+        let mut lap = Lap::start(shared.pulse.as_deref());
         for clock in &mut self.clocks {
             clock::advance(clock);
         }
@@ -192,12 +249,17 @@ impl Dimensions<'_, '_> {
             game.clocks = self.clocks;
         }
         self.tick_games();
+        lap.mark("измерения");
         self.skip_night();
         self.settle();
+        lap.mark("рассылка");
         self.travel();
+        lap.mark("порталы");
         if self.games[0].game_time() % AUTOSAVE_EVERY == 0 {
             self.save();
+            lap.mark("сохранение");
         }
+        lap.finish(|| "тик сервера".into());
     }
 
     /// Ночь проспана: общие часы переходят к утру (`moveToTimeMarker`).

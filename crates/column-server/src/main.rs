@@ -15,6 +15,7 @@ const USAGE: &str = "column [параметры]
   --max-players N       сколько игроков пускать (20)
   --threads N           потоки генерации (по числу ядер)
   --motd ТЕКСТ          строка в списке серверов
+  --profile             печатать долгие тики, ожидание чанков и время генерации
 
 Команды вводятся в консоли с чертой или без, список по help.
 stop или Ctrl+C останавливает сервер и сохраняет мир.";
@@ -72,6 +73,7 @@ fn parse(args: Vec<String>) -> Result<Config, String> {
             "--max-players" => config.max_players = number(value()?, 1, 10_000)? as u32,
             "--threads" => config.threads = number(value()?, 1, 1024)? as usize,
             "--motd" => config.motd = value()?,
+            "--profile" => config.profile = true,
             _ => return Err(format!("неизвестный параметр {name}")),
         }
     }

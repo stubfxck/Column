@@ -24,6 +24,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashSet};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use crate::biome_source::{obfuscate_seed, zoom_quart};
 use crate::blocks::StateId;
@@ -143,8 +144,42 @@ enum Job {
     Light(ChunkPos, Vec<Arc<ChunkData>>),
 }
 
+/// Сколько заняли задачи одного вида.
+#[derive(Clone, Copy, Default)]
+pub struct JobTime {
+    pub count: u32,
+    pub total: Duration,
+    pub worst: Duration,
+}
+
+impl JobTime {
+    fn add(&mut self, time: Duration) {
+        self.count += 1;
+        self.total += time;
+        self.worst = self.worst.max(time);
+    }
+}
+
+/// Виды задач в [`Load::jobs`].
+const READ: usize = 0;
+const TERRAIN: usize = 1;
+const DECORATE: usize = 2;
+const LIGHT: usize = 3;
+const COMMIT: usize = 4;
+
+/// Загрузка службы для замеров: очередь и время задач с прошлого опроса.
+#[derive(Clone, Copy, Default)]
+pub struct Load {
+    /// Чтение с диска, рельеф, декорации, свет и запись результата под замком.
+    pub jobs: [JobTime; 5],
+    pub queued: usize,
+    pub running: usize,
+    pub outstanding: usize,
+}
+
 #[derive(Default)]
 struct State {
+    jobs: [JobTime; 5],
     cells: FxHashMap<ChunkPos, Cell>,
     ready: BinaryHeap<Reverse<Ready>>,
     focus: Vec<ChunkPos>,
@@ -1657,6 +1692,17 @@ impl ChunkService<'_> {
         fluids.collect(max, |c| ticking(c) && lit_around(cells, c))
     }
 
+    /// Очередь и время задач с прошлого опроса.
+    pub fn take_load(&self) -> Load {
+        let mut st = self.shared.lock();
+        Load {
+            jobs: std::mem::take(&mut st.jobs),
+            queued: st.ready.len(),
+            running: st.running,
+            outstanding: st.outstanding,
+        }
+    }
+
     /// Забирает готовые чанки, не дожидаясь остальных.
     pub fn poll(&self) -> Vec<FullChunk> {
         self.take(|_| false)
@@ -1797,35 +1843,47 @@ fn worker(lanes: &[Lane], work: &Signal) {
             store,
         } = lanes[at];
         let generator = generators[at].get_or_insert_with(|| pipeline.generator());
-        let st = match job {
+        let started = Instant::now();
+        // задача занимает замок только на запись результата: ее время идет отдельной строкой
+        let commit = |kind: usize, apply: &mut dyn FnMut(&mut State)| {
+            let spent = started.elapsed();
+            let mut st = shared.lock();
+            let locked = Instant::now();
+            apply(&mut st);
+            st.jobs[kind].add(spent);
+            st.jobs[COMMIT].add(locked.elapsed());
+            st
+        };
+        let mut st = match job {
             Job::Pre((x, z)) => {
                 let loaded = store.and_then(|s| s.load((x, z)));
                 let fresh = loaded.is_none();
-                let got = loaded.unwrap_or_else(|| StoredChunk {
+                let kind = if fresh { TERRAIN } else { READ };
+                let mut got = Some(loaded.unwrap_or_else(|| StoredChunk {
                     chunk: pipeline.pre_features_with(generator.as_ref(), x, z),
                     decorated: false,
                     light: None,
-                });
-                let mut st = shared.lock();
-                st.finish_pre((x, z), got, fresh);
-                st
+                }));
+                commit(kind, &mut |st| {
+                    let got = got.take().expect("один раз");
+                    st.finish_pre((x, z), got, fresh);
+                })
             }
             Job::Decorate(c, chunks) => {
-                let chunks = pipeline.decorate(generator.as_ref(), c, chunks);
-                let mut st = shared.lock();
-                st.finish_decorate(c, chunks);
-                st
+                let mut chunks = Some(pipeline.decorate(generator.as_ref(), c, chunks));
+                commit(DECORATE, &mut |st| {
+                    st.finish_decorate(c, chunks.take().expect("один раз"));
+                })
             }
             Job::Light(p, chunks) => {
                 let region = pipeline.gather_light(chunks.iter().map(|c| &**c));
                 drop(chunks);
-                let light = pipeline.light(&region);
-                let mut st = shared.lock();
-                st.finish_light(p, light);
-                st
+                let mut light = Some(pipeline.light(&region));
+                commit(LIGHT, &mut |st| {
+                    st.finish_light(p, light.take().expect("один раз"));
+                })
             }
         };
-        let mut st = st;
         st.running -= 1;
         let more = st.ready.len();
         let progress = !st.full.is_empty() || st.outstanding == 0 || st.closing;

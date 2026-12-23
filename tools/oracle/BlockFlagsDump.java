@@ -183,6 +183,7 @@ final class BlockFlagsDump {
       Files.writeString(file.resolveSibling("light_shapes.txt"), String.join("\n", lightShapes.keySet()) + "\n");
       blockEntities(file.resolveSibling("block_entities.txt"));
       blockItems(file.resolveSibling("block_items.txt"));
+      pickItems(file.resolveSibling("pick_items.txt"));
       lootTables(file.resolveSibling("loot_tables.txt"));
       mining(file.resolveSibling("mining.txt"));
       sounds(file.resolveSibling("sounds.txt"));
@@ -387,6 +388,36 @@ final class BlockFlagsDump {
             }
          }
          out.append('\n');
+      }
+      Files.writeString(file, out.toString());
+   }
+
+   /**
+    * Что берет колесико мыши (`getCloneItemStack`): строки `первое_состояние последнее предмет`.
+    * Уровень пустой: блок-сущности ваниль читает только ради узоров и данных.
+    */
+   private static void pickItems(Path file) throws IOException {
+      var items = net.minecraft.core.registries.BuiltInRegistries.ITEM;
+      var registries = StructureOracle.registries();
+      var level = (net.minecraft.world.level.LevelReader) java.lang.reflect.Proxy.newProxyInstance(
+            net.minecraft.world.level.LevelReader.class.getClassLoader(),
+            new Class<?>[]{net.minecraft.world.level.LevelReader.class},
+            (proxy, method, args) -> method.getName().equals("registryAccess") ? registries : null);
+      StringBuilder out = new StringBuilder();
+      String last = null;
+      int first = 0;
+      int count = Block.BLOCK_STATE_REGISTRY.size();
+      for (int id = 0; id <= count; id++) {
+         String name = null;
+         if (id < count) {
+            var stack = Block.BLOCK_STATE_REGISTRY.byId(id).getCloneItemStack(level, BlockPos.ZERO, false);
+            if (!stack.isEmpty()) name = items.getKey(stack.getItem()).toString();
+         }
+         if (!java.util.Objects.equals(name, last)) {
+            if (last != null) out.append(first).append(' ').append(id - 1).append(' ').append(last).append('\n');
+            first = id;
+            last = name;
+         }
       }
       Files.writeString(file, out.toString());
    }

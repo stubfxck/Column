@@ -33,6 +33,7 @@ pub struct Items {
     max_stack_type: i32,
     damage_type: i32,
     unbreakable_type: i32,
+    enchantments_type: i32,
 }
 
 /// То, что едят или пьют (`Consumable` и `FoodProperties`).
@@ -146,6 +147,7 @@ impl Items {
         let max_stack_type = kind("minecraft:max_stack_size")?;
         let damage_type = kind("minecraft:damage")?;
         let unbreakable_type = kind("minecraft:unbreakable")?;
+        let enchantments_type = kind("minecraft:enchantments")?;
         Ok(Self {
             names,
             ids,
@@ -158,7 +160,20 @@ impl Items {
             max_stack_type,
             damage_type,
             unbreakable_type,
+            enchantments_type,
         })
+    }
+
+    /// Наложены ли чары (`ItemStack.isEnchanted`).
+    pub fn enchanted(&self, stack: &Stack) -> bool {
+        let added = stack.components.added.iter();
+        added
+            .filter(|c| c.0 == self.enchantments_type)
+            .any(|c| c.1.first().is_some_and(|&count| count > 0))
+            || stack
+                .saved
+                .as_deref()
+                .is_some_and(|c| c.get("minecraft:enchantments").is_some())
     }
 
     pub fn meal(&self, item: i32) -> Option<Meal> {

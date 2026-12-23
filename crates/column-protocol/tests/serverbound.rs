@@ -46,6 +46,15 @@ fn vanilla_packets_parse() {
     assert_eq!(action.action, 6);
 
     assert!(matches!(parse("set_carried_item"), Play::SetCarriedItem(7)));
+    assert!(matches!(parse("change_game_mode"), Play::ChangeGameMode(3)));
+    let Play::PickBlock {
+        position,
+        include_data,
+    } = parse("pick_item_from_block")
+    else {
+        panic!("pick_item_from_block");
+    };
+    assert_eq!((position, include_data), ((15, -64, -16), true));
     let Play::UseItem(used) = parse("use_item") else {
         panic!("use_item");
     };

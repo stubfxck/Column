@@ -18,7 +18,7 @@ use super::containers::{BLOCKS_SOURCE, add_to_inventory};
 use super::survival::{ADVENTURE, CREATIVE, SPECTATOR};
 use super::{Game, Player, near, ticking};
 use crate::chunk::CachedChunk;
-use crate::items::Stack;
+use crate::items::{Items, Stack};
 use crate::placement::{self, Bucket, Effect, Eyes, Pos, Poured, Ticked, Tool, Tooled};
 
 /// Дальность действия в творческом режиме с запасом, как проверяет ваниль.
@@ -124,7 +124,80 @@ fn in_reach(player: &Player, pos: Pos) -> bool {
     distance < reach * reach
 }
 
+/// `ServerGamePacketListenerImpl.tryPickItem`: лежащий у игрока предмет берется в руку, а в
+/// творческом недостающий появляется.
+fn pick(
+    table: &Items,
+    inventory: &mut [Option<Stack>],
+    held: &mut usize,
+    stack: Stack,
+    creative: bool,
+) {
+    // порядок ячеек `Inventory.items`: пояс, потом остальное
+    let order = || (HOTBAR..HOTBAR + 9).chain(MAIN..HOTBAR);
+    let found = order().find(|&s| inventory[s].as_ref().is_some_and(|h| h.same(&stack)));
+    if let Some(slot) = found
+        && slot >= HOTBAR
+    {
+        *held = slot - HOTBAR;
+        return;
+    }
+    if found.is_none() && !creative {
+        return;
+    }
+    // ячейка пояса: пустая начиная с выбранной, иначе без чар, иначе выбранная
+    let start = *held;
+    let around = || (0..9).map(move |n| HOTBAR + (start + n) % 9);
+    let hand = around()
+        .find(|&s| inventory[s].is_none())
+        .or_else(|| around().find(|&s| inventory[s].as_ref().is_some_and(|h| !table.enchanted(h))))
+        .unwrap_or(HOTBAR + start);
+    *held = hand - HOTBAR;
+    match found {
+        Some(slot) => inventory.swap(hand, slot),
+        None => {
+            if inventory[hand].is_some()
+                && let Some(free) = order().find(|&s| inventory[s].is_none())
+            {
+                inventory[free] = inventory[hand].take();
+            }
+            inventory[hand] = Some(stack);
+        }
+    }
+}
+
 impl Game<'_> {
+    /// Колесико по блоку.
+    pub(super) fn pick_block(&mut self, id: u64, pos: Pos) {
+        let state = self.block(pos);
+        let Some(&item) = self.shared.pick_items.get(&state) else {
+            return;
+        };
+        let dimension = self.dimension;
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        if player.won
+            || !player.vitals.alive()
+            || !in_height(dimension, pos)
+            || !in_reach(player, pos)
+        {
+            return;
+        }
+        let creative = player.creative();
+        let table = &self.shared.item_table;
+        let stack = Stack::new(item, 1);
+        pick(
+            table,
+            &mut player.inventory,
+            &mut player.held,
+            stack,
+            creative,
+        );
+        player.out.packet(play::set_held_slot(player.held as i32));
+        self.send_inventory(id);
+    }
+
     pub(super) fn dig(&mut self, id: u64, action: PlayerAction, service: &ChunkService) {
         // клавиши выброса и смены рук приходят тем же пакетом, клиент сделал это сам
         let watching = self

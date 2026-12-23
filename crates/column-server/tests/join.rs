@@ -316,6 +316,8 @@ struct World {
     blasts: Vec<(f32, i32, bool)>,
     /// Износ вещей в тех же ячейках.
     worn: Vec<i32>,
+    /// Ячейка пояса, которую выбрал сервер.
+    held: Option<i32>,
 }
 
 /// Читает пакеты игры, отвечая на них как клиент, пока `done` не станет истинным.
@@ -570,6 +572,7 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 }
             }
             cb::SET_CURSOR_ITEM => world.cursor = read_stack(&mut r),
+            cb::SET_HELD_SLOT => world.held = Some(r.varint().unwrap()),
             cb::CONTAINER_CLOSE => {
                 world.closed.push(r.varint().unwrap());
                 world.screen = None;
@@ -719,6 +722,7 @@ fn new_world() -> World {
         taken: Vec::new(),
         inventory: Vec::new(),
         worn: Vec::new(),
+        held: None,
     }
 }
 
@@ -1930,6 +1934,81 @@ fn close_screen(bot: &mut Bot, world: &mut World) {
     let mut w = Writer::packet(ids::play_sb::CONTAINER_CLOSE);
     w.varint(world.screen.take().expect("окно открыто").0);
     bot.send(w);
+}
+
+#[test]
+fn wheel_picks_blocks_and_switcher_changes_mode() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        seed: Some(12345),
+        view_distance: VIEW,
+        simulation_distance: 2,
+        random_tick_speed: 0,
+        ..Config::default()
+    })
+    .unwrap();
+    let address = server.address();
+    let stopper = server.stopper();
+    let console = server.console();
+    let running = std::thread::spawn(move || server.run());
+    let ids_ = ids_from_reports(data_dir);
+
+    let mut bot = Bot::join(address, "Picker");
+    bot.expect(ids::play_cb::LOGIN);
+    let mut world = new_world();
+    play_until(&mut bot, &mut world, |w| {
+        w.loaded.len() == visible((0, 0)).len()
+    });
+    assert!(console.run("op Picker"));
+    answer(&mut bot, &mut world, "chat.type.admin");
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    let (dirt, stone) = ((x + 2, y, z), (x + 2, y, z - 1));
+    let line = format!("setblock {} {y} {z} dirt", dirt.0);
+    done(&mut bot, &mut world, &line, "commands.setblock.success");
+    let line = format!("setblock {} {y} {} stone", stone.0, stone.2);
+    done(&mut bot, &mut world, &line, "commands.setblock.success");
+
+    let pick = |bot: &mut Bot, (x, y, z): (i32, i32, i32)| {
+        let mut w = Writer::packet(ids::play_sb::PICK_ITEM_FROM_BLOCK);
+        w.position(x, y, z);
+        w.u8(0);
+        bot.send(w);
+    };
+    put(&mut bot, 36, ids_.stone_item);
+    // земли у игрока нет: в творческом она появляется в следующей пустой ячейке пояса
+    pick(&mut bot, dirt);
+    play_until(&mut bot, &mut world, |w| {
+        w.held == Some(1) && w.inventory.get(37) == Some(&Some((ids_.dirt_item, 1)))
+    });
+    // камень уже в поясе: сервер только переключает на него
+    pick(&mut bot, stone);
+    play_until(&mut bot, &mut world, |w| w.held == Some(0));
+
+    // переключатель F3+F4 работает как команда gamemode
+    let switch = |bot: &mut Bot, mode: i32| {
+        let mut w = Writer::packet(ids::play_sb::CHANGE_GAME_MODE);
+        w.varint(mode);
+        bot.send(w);
+    };
+    switch(&mut bot, 3);
+    answer(&mut bot, &mut world, "commands.gamemode.success.self");
+    assert!(world.game_events.contains(&(3, 3.0)));
+    switch(&mut bot, 0);
+    answer(&mut bot, &mut world, "commands.gamemode.success.self");
+
+    // в выживании берется только то, что уже есть
+    pick(&mut bot, dirt);
+    play_until(&mut bot, &mut world, |w| w.held == Some(1));
+
+    drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
 }
 
 #[test]

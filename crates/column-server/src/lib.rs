@@ -7,6 +7,7 @@ mod command;
 mod connection;
 mod furnace;
 mod game;
+mod hopper;
 mod items;
 mod language;
 mod loot;
@@ -14,6 +15,7 @@ mod menu;
 mod mining;
 mod ops;
 mod placement;
+mod profile;
 mod properties;
 mod recipes;
 mod registries;
@@ -74,6 +76,8 @@ pub struct Config {
     pub random_tick_speed: u32,
     pub max_players: u32,
     pub motd: String,
+    /// Печатать долгие тики, ожидание чанков и время генерации (`--profile`).
+    pub profile: bool,
     /// Режим новых игроков по номеру ванили: выживание 0, творческий 1.
     pub game_mode: u8,
     /// Сложность по номеру ванили: мирная 0, легкая 1, обычная 2, сложная 3.
@@ -100,6 +104,7 @@ impl Default for Config {
             game_mode: game::survival::CREATIVE,
             difficulty: 1,
             motd: "Column".into(),
+            profile: false,
             threads: std::thread::available_parallelism().map_or(1, usize::from),
             compression: 256,
             ops_file: None,
@@ -115,6 +120,7 @@ struct Shared {
     encoder: ChunkEncoder,
     /// Предметы, ставящие блоки, по номерам.
     items: FxHashMap<i32, BlockItem>,
+    pick_items: FxHashMap<column_worldgen::blocks::StateId, i32>,
     /// Дерево команд и пакет с ним для каждого уровня прав.
     commands: Tree,
     command_packets: [Vec<u8>; 5],
@@ -134,6 +140,8 @@ struct Shared {
     mining: Mining,
     recipes: Recipes,
     online: AtomicUsize,
+    /// Отметки тика для замеров, если они включены.
+    pulse: Option<Arc<profile::Pulse>>,
     connections: AtomicUsize,
     /// Номера сущностей и перемещений общие на все измерения.
     entities: AtomicI32,
@@ -244,6 +252,7 @@ impl Server {
         let items = placement::block_items(&world.data, &world.blocks, |name| {
             registries.id("item", name)
         })?;
+        let pick_items = placement::pick_items(&world.data, |name| registries.id("item", name))?;
         let commands = Tree::new();
         let parsers = PARSERS
             .iter()
@@ -267,6 +276,7 @@ impl Server {
         let loot = Loot::load(&world.data, &registries, &item_table)?;
         let mining = Mining::load(&world.data, &item_table)?;
         let recipes = Recipes::load(&world.data, &item_table, &registries)?;
+        let pulse = config.profile.then(profile::Pulse::watched);
         let fail = |e: std::io::Error| format!("{}: {e}", config.address);
         let listener = TcpListener::bind(&config.address).map_err(fail)?;
         let address = listener.local_addr().map_err(fail)?;
@@ -282,6 +292,7 @@ impl Server {
                 registries,
                 encoder,
                 items,
+                pick_items,
                 commands,
                 command_packets,
                 ops,
@@ -297,6 +308,7 @@ impl Server {
                 mining,
                 recipes,
                 online: AtomicUsize::new(0),
+                pulse,
                 connections: AtomicUsize::new(0),
                 entities: AtomicI32::new(1),
                 teleports: AtomicI32::new(1),

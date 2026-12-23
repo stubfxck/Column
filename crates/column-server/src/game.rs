@@ -12,6 +12,7 @@ mod entities;
 mod falling;
 mod furnaces;
 pub(crate) mod health;
+mod hoppers;
 mod playerdata;
 mod sleeping;
 mod spawn;
@@ -43,6 +44,7 @@ use crate::chunk::CachedChunk;
 use crate::connection::{Joined, Outbox};
 use crate::items::Stack;
 use crate::placement::{self, Pos};
+use crate::profile::{Lap, Meter};
 use crate::tracking::Tracker;
 use crate::{Saved, Shared};
 
@@ -204,6 +206,8 @@ pub struct Game<'a> {
     tnt: BTreeMap<i32, tnt::Lit>,
     /// Предметы на земле по номерам сущностей.
     drops: BTreeMap<i32, drops::Dropped>,
+    hoppers: hoppers::Hoppers,
+    meter: Meter,
     focus_changed: bool,
     saved: Option<&'a Saved>,
     /// Идет автосохранение: еще остались измененные чанки.
@@ -257,6 +261,8 @@ impl<'a> Game<'a> {
             falling: Vec::new(),
             tnt: BTreeMap::new(),
             drops: BTreeMap::new(),
+            hoppers: Default::default(),
+            meter: Meter::default(),
             focus_changed: false,
             saved,
             autosaving: false,
@@ -365,6 +371,8 @@ impl<'a> Game<'a> {
     }
 
     fn tick(&mut self, service: &ChunkService) {
+        let shared = self.shared;
+        let mut lap = Lap::start(shared.pulse.as_deref());
         if self.dimension.weather {
             for packet in self.weather.advance(&mut self.random) {
                 self.broadcast(&packet);
@@ -372,30 +380,51 @@ impl<'a> Game<'a> {
             let (rain, thunder) = self.weather.levels();
             service.set_weather(rain, thunder);
         }
+        lap.mark("погода");
         self.game_time += 1;
         service.set_time(self.game_time);
         service.set_day_time(self.day_time());
         self.tick_digging(service);
+        lap.mark("копание");
         self.tick_vitals(service);
+        lap.mark("здоровье");
         self.run_block_ticks(service);
+        lap.mark("тики блоков");
         self.run_fluid_ticks(service);
+        lap.mark("тики жидкостей");
         self.run_random_ticks(service);
+        lap.mark("случайные тики");
         self.run_block_events(service);
+        lap.mark("события блоков");
         self.run_falling(service);
+        lap.mark("падающие блоки");
         self.run_tnt(service);
+        lap.mark("динамит");
         self.tick_drops();
+        lap.mark("предметы");
         self.run_moving_blocks(service);
+        lap.mark("поршни");
+        self.tick_hoppers(service);
+        lap.mark("воронки");
         self.tick_furnaces(service);
+        lap.mark("печи");
         self.tick_campfires(service);
+        lap.mark("костры");
         self.tick_sleep(service);
+        lap.mark("сон");
         self.send_furnace_data();
         self.check_windows(service);
+        lap.mark("окна");
         self.sync_requests(service);
+        lap.mark("запросы чанков");
         for chunk in service.poll() {
             self.chunk_ready(chunk);
         }
+        lap.mark("приход чанков");
         self.post_process(service);
+        lap.mark("доводка чанков");
         self.keep_world(service);
+        lap.mark("сохранение");
 
         let now = Instant::now();
         let mut silent = Vec::new();
@@ -432,7 +461,12 @@ impl<'a> Game<'a> {
         for id in silent {
             self.kick(id, "Истекло время ожидания ответа", service);
         }
+        lap.mark("рассылка");
         self.sync_players();
+        lap.mark("видимость игроков");
+        let (time, dimension) = (self.game_time, self.dimension.id);
+        let spent = lap.finish(|| format!("тик {time}, {dimension}"));
+        self.meter.tick(spent);
     }
 
     /// Сообщает службе генерации, какие чанки стали нужны и ненужны, и где стоят игроки.
@@ -447,17 +481,20 @@ impl<'a> Game<'a> {
         for pos in std::mem::take(&mut self.dirty) {
             if self.slots.get(&pos).is_some_and(|s| s.users > 0) {
                 if self.requested.insert(pos) {
+                    self.meter.requested(pos);
                     request.push(pos);
                 }
             } else {
                 self.slots.remove(&pos);
                 if self.requested.remove(&pos) {
+                    self.meter.released(pos);
                     release.push(pos);
                 }
             }
         }
         if !release.is_empty() {
             self.flush_furnaces(Some(&release), service);
+            self.forget_hoppers(&release);
             self.flush_campfires(Some(&release), service);
             service.release(&release);
         }
@@ -468,6 +505,7 @@ impl<'a> Game<'a> {
 
     fn chunk_ready(&mut self, full: FullChunk) {
         let pos = full.pos;
+        self.meter.arrived(pos);
         let Some(slot) = self.slots.get_mut(&pos) else {
             return;
         };
@@ -475,6 +513,7 @@ impl<'a> Game<'a> {
             slot.chunk = Some(Arc::new(CachedChunk::new(full, self.dimension)));
         }
         self.wake_furnaces(pos);
+        self.wake_hoppers(pos);
         self.wake_campfires(pos);
         // этот чанк мог замкнуть окно соседа
         self.unfinished.extend(around(pos));
@@ -956,6 +995,19 @@ impl<'a> Game<'a> {
                 self.send_to_watchers(id, &play::animate(entity, action));
             }
             Play::PlayerLoaded => player.vitals.loading = 0,
+            Play::PickBlock { position, .. } => self.pick_block(id, position),
+            // переключатель F3+F4: то же, что команда gamemode, включая сообщения
+            Play::ChangeGameMode(mode) => {
+                let uuid = player.uuid;
+                let name = usize::try_from(mode)
+                    .ok()
+                    .and_then(|m| survival::MODES.get(m));
+                if let Some(name) = name
+                    && self.permission(uuid) >= 2
+                {
+                    self.commands.push((id, format!("gamemode {name}")));
+                }
+            }
             Play::PlayerCommand(_) | Play::TickEnd | Play::Other(_) => {}
         }
     }

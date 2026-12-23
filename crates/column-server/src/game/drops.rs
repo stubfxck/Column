@@ -64,6 +64,15 @@ impl Dropped {
         self.stack.item
     }
 
+    pub(super) fn stack(&self) -> &Stack {
+        &self.stack
+    }
+
+    /// Часть стопки забрали.
+    pub(super) fn set_count(&mut self, count: i32) {
+        self.stack.count = count;
+    }
+
     pub(super) fn bounds(&self) -> ([f64; 3], [f64; 3]) {
         bounds(self.position)
     }

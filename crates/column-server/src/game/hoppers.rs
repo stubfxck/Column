@@ -1,0 +1,353 @@
+//! Воронки в мире: кто из них тикает и откуда берутся ящики. Паузы живут здесь, предметы в
+//! данных блоков.
+
+use super::Game;
+use super::actions::chunk_of_block;
+use super::containers::{Storage, read_items, write_items};
+use super::furnaces::same;
+use crate::furnace::Cooker;
+use crate::hopper::{self, Bin, Kind, Rules, Yard};
+use crate::items::{Items, Stack};
+use crate::placement::{self, DOWN, Pos, UP};
+use column_worldgen::features::level::flag;
+use column_worldgen::features::survival::DIRECTIONS;
+use column_worldgen::nbt::Tag;
+use column_worldgen::service::{ChunkPos, ChunkService};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+/// Воронка, что уже тикала.
+struct Watched {
+    cooldown: i32,
+    ticked: i64,
+    /// Данные блока, из которых прочитаны слоты.
+    nbt: Option<Arc<Tag>>,
+    slots: Vec<Option<Stack>>,
+}
+
+#[derive(Default)]
+pub(super) struct Hoppers {
+    /// В порядке появления: в нем они и тикают.
+    order: Vec<Pos>,
+    known: HashSet<Pos>,
+    watched: HashMap<Pos, Watched>,
+}
+
+impl Hoppers {
+    fn add(&mut self, pos: Pos) {
+        if self.known.insert(pos) {
+            self.order.push(pos);
+        }
+    }
+
+    fn remove(&mut self, pos: Pos) {
+        if self.known.remove(&pos) {
+            self.order.retain(|&p| p != pos);
+            self.watched.remove(&pos);
+        }
+    }
+}
+
+/// Мир глазами одной воронки.
+struct World<'g, 'a, 's, 'c> {
+    game: &'g mut Game<'a>,
+    service: &'s ChunkService<'c>,
+}
+
+impl Rules for World<'_, '_, '_, '_> {
+    fn items(&self) -> &Items {
+        &self.game.shared.item_table
+    }
+
+    fn is_fuel(&self, item: i32) -> bool {
+        self.game.shared.recipes.is_fuel(item)
+    }
+
+    fn is_bucket(&self, item: i32) -> bool {
+        item == self.game.shared.recipes.bucket
+    }
+
+    fn is_water_bucket(&self, item: i32) -> bool {
+        item == self.game.shared.recipes.water_bucket
+    }
+
+    fn is_shulker_box(&self, item: i32) -> bool {
+        self.items().name(item).ends_with("shulker_box")
+    }
+}
+
+impl Yard for World<'_, '_, '_, '_> {
+    fn bin(&mut self, pos: Pos) -> Option<Bin> {
+        if let Some(cooker) = Cooker::of(self.game.kind_at(pos)) {
+            let furnace = self.game.furnace_state(pos)?;
+            debug_assert_eq!(furnace.cooker, cooker);
+            return Some(Bin::new(Kind::Furnace, furnace.items.to_vec()));
+        }
+        let storage = Storage::of(self.game.kind_at(pos))?;
+        match storage {
+            Storage::EnderChest => None,
+            Storage::Hopper => self.game.hopper_bin(pos, self.service),
+            _ => {
+                let blocks = self.game.storage_blocks(storage, pos);
+                let slots = self.game.storage_slots(storage, &blocks, self.service)?;
+                let kind = if storage == Storage::ShulkerBox {
+                    Kind::Shulker
+                } else {
+                    Kind::Plain
+                };
+                Some(Bin::new(kind, slots))
+            }
+        }
+    }
+
+    fn store(&mut self, pos: Pos, bin: Bin) {
+        if bin.kind == Kind::Furnace {
+            self.game.fill_furnace(pos, &bin.slots, self.service);
+            return;
+        }
+        match Storage::of(self.game.kind_at(pos)) {
+            Some(Storage::Hopper) => self.game.keep_hopper(pos, bin, self.service),
+            Some(storage) => {
+                let blocks = self.game.storage_blocks(storage, pos);
+                self.game
+                    .write_storage(storage, &blocks, &bin.slots, None, self.service);
+            }
+            None => {}
+        }
+    }
+
+    fn gather(&mut self, pos: Pos, hopper: &mut Bin) -> bool {
+        let data = &self.game.shared.world.blocks;
+        let above = self.game.block(placement::offset(pos, UP));
+        if data.has(above, flag::FULL_COLLISION)
+            && !placement::tagged(data, "minecraft:does_not_block_hoppers", above)
+        {
+            return false;
+        }
+        // `getSuckAabb`: от чаши воронки до верха клетки над ней
+        let [x, y, z] = [pos.0, pos.1, pos.2].map(f64::from);
+        let (low, high) = ([x, y + 11.0 / 16.0, z], [x + 1.0, y + 2.0, z + 1.0]);
+        let inside =
+            |(min, max): ([f64; 3], [f64; 3])| (0..3).all(|a| min[a] < high[a] && max[a] > low[a]);
+        let near: Vec<i32> = self
+            .game
+            .drops
+            .iter()
+            .filter(|(_, drop)| inside(drop.bounds()))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in near {
+            let Some(stack) = self.game.drops.get(&id).map(|d| d.stack().clone()) else {
+                continue;
+            };
+            match hopper::insert(self, hopper, stack, None, None) {
+                None => {
+                    if let Some(gone) = self.game.drops.remove(&id) {
+                        self.game.forget_drop(id, &gone);
+                    }
+                    return true;
+                }
+                Some(left) => {
+                    if let Some(drop) = self.game.drops.get_mut(&id) {
+                        drop.set_count(left.count);
+                    }
+                }
+            }
+        }
+        false
+    }
+}
+
+impl Game<'_> {
+    /// Блоки одного хранилища: у большого сундука два.
+    pub(super) fn storage_blocks(&self, storage: Storage, pos: Pos) -> Vec<Pos> {
+        if storage == Storage::Chest {
+            self.chest_halves(pos)
+        } else {
+            vec![pos]
+        }
+    }
+
+    /// Слоты хранилища для автоматики; добыча построек раскладывается при первом касании.
+    pub(super) fn storage_slots(
+        &mut self,
+        storage: Storage,
+        blocks: &[Pos],
+        service: &ChunkService,
+    ) -> Option<Vec<Option<Stack>>> {
+        let mut slots = Vec::with_capacity(blocks.len() * storage.size());
+        for &at in blocks {
+            self.unpack_loot(at, storage.size(), service);
+            let nbt = self.block_entity_at(at)?;
+            let table = &self.shared.item_table;
+            slots.extend(read_items(table, nbt.as_deref(), storage.size()));
+        }
+        Some(slots)
+    }
+
+    /// Записывает слоты хранилища; `cooldown` пишется в данные воронки.
+    pub(super) fn write_storage(
+        &mut self,
+        storage: Storage,
+        blocks: &[Pos],
+        slots: &[Option<Stack>],
+        cooldown: Option<i32>,
+        service: &ChunkService,
+    ) {
+        let shared = self.shared;
+        let random = &mut self.random;
+        let result = service.edit(chunk_of_block(blocks[0]), |view| {
+            for (&at, part) in blocks.iter().zip(slots.chunks(storage.size())) {
+                write_items(&shared.item_table, view, at, part);
+                if let Some(cooldown) = cooldown {
+                    let mut fields = match view.block_entity(at).as_deref() {
+                        Some(Tag::Compound(fields)) => fields.clone(),
+                        _ => Vec::new(),
+                    };
+                    fields.retain(|(name, _)| name != "TransferCooldown");
+                    fields.push(("TransferCooldown".to_string(), Tag::Int(cooldown)));
+                    view.set_block_entity(at, Arc::new(Tag::Compound(fields)));
+                }
+                placement::contents_changed(&shared.world.blocks, view, at, random);
+            }
+        });
+        if let Some(((), edited)) = result {
+            self.publish(edited);
+            self.refresh_windows(blocks);
+        }
+    }
+
+    /// Кладет в печь то, что принесла воронка.
+    fn fill_furnace(&mut self, pos: Pos, slots: &[Option<Stack>], service: &ChunkService) {
+        if !self.watch_furnace(pos) {
+            return;
+        }
+        let shared = self.shared;
+        if let Some(live) = self.furnaces.get_mut(&pos) {
+            live.furnace.replace(slots, &shared.recipes);
+        }
+        self.save_furnace(pos, None, service);
+        self.refresh_windows(&[pos]);
+    }
+
+    /// Воронка на этом месте; `None`, если ее чанк не готов.
+    fn hopper_bin(&mut self, pos: Pos, service: &ChunkService) -> Option<Bin> {
+        self.hoppers.add(pos);
+        self.unpack_loot(pos, Storage::Hopper.size(), service);
+        let nbt = self.block_entity_at(pos)?;
+        let table = &self.shared.item_table;
+        let size = Storage::Hopper.size();
+        let watched = self.hoppers.watched.entry(pos).or_insert_with(|| {
+            let cooldown = nbt.as_deref().and_then(|n| n.get("TransferCooldown"));
+            Watched {
+                cooldown: cooldown.and_then(Tag::as_int).unwrap_or(-1),
+                ticked: 0,
+                nbt: nbt.clone(),
+                slots: read_items(table, nbt.as_deref(), size),
+            }
+        });
+        if !same(&watched.nbt, &nbt) {
+            watched.slots = read_items(table, nbt.as_deref(), size);
+            watched.nbt = nbt;
+        }
+        let mut bin = Bin::new(Kind::Hopper, watched.slots.clone());
+        bin.cooldown = watched.cooldown;
+        bin.ticked = watched.ticked;
+        Some(bin)
+    }
+
+    /// Запоминает паузу воронки и записывает слоты, если они сменились.
+    fn keep_hopper(&mut self, pos: Pos, bin: Bin, service: &ChunkService) {
+        let Some(watched) = self.hoppers.watched.get_mut(&pos) else {
+            return;
+        };
+        watched.cooldown = bin.cooldown;
+        watched.ticked = bin.ticked;
+        if watched.slots == bin.slots {
+            return;
+        }
+        let storage = Storage::Hopper;
+        self.write_storage(storage, &[pos], &bin.slots, Some(bin.cooldown), service);
+        let nbt = self.block_entity_at(pos).flatten();
+        if let Some(watched) = self.hoppers.watched.get_mut(&pos) {
+            watched.slots = bin.slots;
+            watched.nbt = nbt;
+        }
+    }
+
+    pub(super) fn tick_hoppers(&mut self, service: &ChunkService) {
+        for pos in self.hoppers.order.clone() {
+            if !super::ticking(&self.slots, chunk_of_block(pos)) {
+                continue;
+            }
+            let state = self.block(pos);
+            let reg = &self.shared.world.blocks.reg;
+            if self.kind_at(pos) != "hopper" {
+                continue;
+            }
+            let facing = match reg.property(state, "facing") {
+                Some("north") => DIRECTIONS[2],
+                Some("south") => DIRECTIONS[3],
+                Some("west") => DIRECTIONS[4],
+                Some("east") => DIRECTIONS[5],
+                _ => DOWN,
+            };
+            let enabled = reg.property(state, "enabled") == Some("true");
+            let Some(mut bin) = self.hopper_bin(pos, service) else {
+                continue;
+            };
+            let now = self.game_time;
+            let mut world = World {
+                game: self,
+                service,
+            };
+            hopper::tick(&mut world, pos, facing, enabled, &mut bin, now);
+            self.keep_hopper(pos, bin, service);
+        }
+    }
+
+    /// Блок сменился: воронки учитываются по месту.
+    pub(super) fn note_hopper(&mut self, pos: Pos, hopper: bool) {
+        if hopper {
+            self.hoppers.add(pos);
+        } else {
+            self.hoppers.remove(pos);
+        }
+    }
+
+    /// Воронки загруженного чанка начинают тикать.
+    pub(super) fn wake_hoppers(&mut self, chunk: ChunkPos) {
+        let Some(cached) = self.slots.get(&chunk).and_then(|s| s.chunk.clone()) else {
+            return;
+        };
+        let reg = &self.shared.world.blocks.reg;
+        let Some(index) = reg.block_index("minecraft:hopper") else {
+            return;
+        };
+        let info = reg.block(index);
+        let first = info.first_state;
+        let states = first..first + info.state_count as u16;
+        let min_y = self.dimension.vert.min_y;
+        for (cell, state) in cached.full.chunk.blocks.iter().enumerate() {
+            if states.contains(state) {
+                let x = chunk.0 * 16 + (cell & 15) as i32;
+                let z = chunk.1 * 16 + ((cell >> 4) & 15) as i32;
+                self.hoppers.add((x, min_y + (cell >> 8) as i32, z));
+            }
+        }
+    }
+
+    /// Воронки выгруженных чанков забываются.
+    pub(super) fn forget_hoppers(&mut self, chunks: &[ChunkPos]) {
+        let gone: Vec<Pos> = self
+            .hoppers
+            .order
+            .iter()
+            .copied()
+            .filter(|&pos| chunks.contains(&chunk_of_block(pos)))
+            .collect();
+        for pos in gone {
+            self.hoppers.remove(pos);
+        }
+    }
+}

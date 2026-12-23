@@ -43,7 +43,7 @@ import net.minecraft.world.flag.FeatureFlags;
 final class CommandOracle {
    /** Команды, которые умеет сервер, в порядке регистрации. */
    private static final List<String> COMMANDS = List.of(
-      "me", "fill", "help", "kick", "list", "msg", "tell", "w", "say", "seed", "setblock",
+      "me", "fill", "gamemode", "help", "kick", "kill", "list", "msg", "tell", "w", "say", "seed", "setblock",
       "setworldspawn", "teleport", "tp", "time", "weather", "deop", "op", "save-all", "stop");
 
    private static final String[] NAMES = {
@@ -54,6 +54,7 @@ final class CommandOracle {
       "0", "1", "-1", "100", "64", "-30.5", "2.0", ".5", "~", "~1", "~-2.5", "~0.5", "^", "^1", "^-2",
       "1e3", "--1", "x", "~x", "1.2.3", "99999999999"
    };
+   private static final String[] MODES = {"survival", "creative", "adventure", "spectator", "Creative", "s", "1", "hardcore", "@a"};
    private static final String[] TIMES = {
       "0", "1", "10t", "5s", "1d", "0.5d", "-1", "-5s", "3x", "day", "1.5", "2147483647"
    };
@@ -147,7 +148,7 @@ final class CommandOracle {
          "time of the_end", "time of the_end query", "time query", "tp Steve", "teleport Steve 1 2 3",
          "teleport Steve 1 2 3 facing", "fill 1 2 3 4 5 6 stone", "fill 1 2 3 4 5 6 stone replace",
          "setblock 1 2 3 stone", "weather rain", "msg Steve", "tell Steve hi", "nothing", "time junk",
-         "setworldspawn 1 2 3", "list uuids", "help help"));
+         "setworldspawn 1 2 3", "list uuids", "help help", "gamemode creative", "gamemode spectator Steve"));
       for (String command : asked) {
          var parsed = dispatcher.parse(command, source);
          if (parsed.getContext().getNodes().isEmpty()) {
@@ -216,6 +217,7 @@ final class CommandOracle {
             case "ResourceArgument" -> out.append(pick(random, RESOURCES));
             case "IdentifierArgument" -> out.append(pick(random, LOCATIONS));
             case "BlockStateArgument", "BlockPredicateArgument" -> out.append(pick(random, BLOCKS));
+            case "GameModeArgument" -> out.append(pick(random, MODES));
             case "EntityAnchorArgument" -> out.append(random.nextInt(4) == 0 ? "knees" : random.nextBoolean() ? "eyes" : "feet");
             default -> {
                out.append(pick(random, WORDS));
@@ -300,6 +302,9 @@ final class CommandOracle {
       }
       if (value instanceof net.minecraft.commands.arguments.EntityAnchorArgument.Anchor anchor) {
          return anchor.name().toLowerCase(Locale.ROOT);
+      }
+      if (value instanceof net.minecraft.world.level.GameType mode) {
+         return mode.getName();
       }
       // селекторы, фильтры и сообщения сверяются только разбором
       return "*";

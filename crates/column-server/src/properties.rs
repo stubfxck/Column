@@ -2,6 +2,8 @@
 //! что-то значат для Column, остальные ключи читаются и пропускаются.
 
 use crate::Config;
+use crate::game::health::DIFFICULTIES;
+use crate::game::survival::MODES;
 
 /// Пары `ключ=значение` по правилам `java.util.Properties`: комментарии, экранирование, перенос
 /// строки обратной чертой.
@@ -84,6 +86,7 @@ impl Config {
         let mut ip = None;
         let mut port = None;
         let mut offline = false;
+        let mut warnings = Vec::new();
         for (key, value) in parse(text) {
             let number = || {
                 let parsed = value.trim().parse::<i64>();
@@ -94,6 +97,14 @@ impl Config {
                 "online-mode" => offline = value.trim().eq_ignore_ascii_case("false"),
                 "server-port" => port = Some(number()?.clamp(0, 65535)),
                 "motd" => self.motd = value.clone(),
+                "gamemode" => match MODES.iter().position(|&m| m == value.as_str()) {
+                    Some(mode) => self.game_mode = mode as u8,
+                    None => warnings.push(format!("gamemode: неизвестный режим {value}")),
+                },
+                "difficulty" => match DIFFICULTIES.iter().position(|&d| d == value.as_str()) {
+                    Some(difficulty) => self.difficulty = difficulty as u8,
+                    None => warnings.push(format!("difficulty: неизвестная сложность {value}")),
+                },
                 "max-players" => self.max_players = number()?.clamp(0, i64::from(i32::MAX)) as u32,
                 "view-distance" => self.view_distance = number()?.clamp(2, 32) as i32,
                 "simulation-distance" => {
@@ -109,7 +120,6 @@ impl Config {
                 _ => {}
             }
         }
-        let mut warnings = Vec::new();
         if ip.is_some() || port.is_some() {
             let port = port.unwrap_or(25565);
             let ip = match ip.filter(|ip| !ip.is_empty()) {

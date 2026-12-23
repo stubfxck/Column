@@ -110,12 +110,13 @@ impl Dimensions<'_, '_> {
             self.settle();
         }
         let id = joined.id;
-        let others: Vec<(u128, String)> = self.games.iter().flat_map(Game::roster).collect();
+        let others: Vec<_> = self.games.iter().flat_map(Game::roster).collect();
         self.games[0].join(joined, &others);
         let Some((uuid, name)) = self.games[0].identity(id) else {
             return;
         };
-        let entry = play::player_info_add(&[Game::info(uuid, &name)]);
+        let mode = self.shared.config.game_mode;
+        let entry = play::player_info_add(&[Game::info(uuid, &name, mode)]);
         for game in &self.games {
             game.broadcast_except(id, &entry);
         }

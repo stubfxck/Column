@@ -9,6 +9,7 @@ use column_protocol::item::{ItemStack, Patch};
 use column_worldgen::data::DataDir;
 use column_worldgen::fxhash::FxHashMap;
 use column_worldgen::nbt::Tag;
+use serde_json::Value;
 use std::sync::Arc;
 
 const OWN: &str = "column:components";
@@ -18,9 +19,39 @@ pub struct Items {
     names: Vec<String>,
     ids: FxHashMap<String, i32>,
     max_stack: Vec<i32>,
+    /// Прочность вещей, которые изнашиваются.
+    max_damage: Vec<Option<i32>>,
+    /// Что можно съесть или выпить и что защищает как броня.
+    meals: Vec<Option<Meal>>,
+    guards: Vec<Option<Guard>>,
     /// Типы компонентов по номерам.
     components: Vec<String>,
     max_stack_type: i32,
+    damage_type: i32,
+    unbreakable_type: i32,
+}
+
+/// То, что едят или пьют (`Consumable` и `FoodProperties`).
+#[derive(Clone, Copy)]
+pub struct Meal {
+    /// Сытость и насыщение; у питья без еды их нет.
+    pub food: Option<(i32, f32)>,
+    /// Едят и сытыми.
+    pub always: bool,
+    pub ticks: i32,
+    /// Что остается в руке: миска, пузырек.
+    pub remainder: Option<i32>,
+}
+
+/// Защита брони из `attribute_modifiers`.
+#[derive(Clone, Copy)]
+pub struct Guard {
+    /// Ячейка инвентаря, в которой броня действует.
+    pub slot: usize,
+    pub armor: f32,
+    pub toughness: f32,
+    /// Изнашивается ли от ударов.
+    pub wears: bool,
 }
 
 /// Непустая стопка.
@@ -80,25 +111,101 @@ impl Items {
     pub fn load(data: &DataDir, registries: &Registries) -> Result<Self, String> {
         let names = by_id(registries, "item");
         let components = by_id(registries, "data_component_type");
-        let max_stack = names
-            .iter()
-            .map(|name| {
-                let report = data.report(&format!("minecraft/components/item/{}", path(name)))?;
-                report["components"]["minecraft:max_stack_size"]
+        let mut max_stack = Vec::with_capacity(names.len());
+        let mut max_damage = Vec::with_capacity(names.len());
+        let mut meals = Vec::with_capacity(names.len());
+        let mut guards = Vec::with_capacity(names.len());
+        let ids: FxHashMap<String, i32> = names.iter().cloned().zip(0..).collect();
+        for name in &names {
+            let report = data.report(&format!("minecraft/components/item/{}", path(name)))?;
+            let components = &report["components"];
+            let stack = components["minecraft:max_stack_size"].as_i64();
+            max_stack
+                .push(stack.ok_or_else(|| format!("у предмета {name} нет max_stack_size"))? as i32);
+            max_damage.push(
+                components["minecraft:max_damage"]
                     .as_i64()
-                    .map(|n| n as i32)
-                    .ok_or_else(|| format!("у предмета {name} нет max_stack_size"))
-            })
-            .collect::<Result<_, String>>()?;
-        let ids = names.iter().cloned().zip(0..).collect();
-        let max_stack_type = registries.id("data_component_type", "minecraft:max_stack_size")?;
+                    .map(|n| n as i32),
+            );
+            meals.push(meal(components, &ids));
+            guards.push(guard(components));
+        }
+        let kind = |name| registries.id("data_component_type", name);
+        let max_stack_type = kind("minecraft:max_stack_size")?;
+        let damage_type = kind("minecraft:damage")?;
+        let unbreakable_type = kind("minecraft:unbreakable")?;
         Ok(Self {
             names,
             ids,
             max_stack,
+            max_damage,
+            meals,
+            guards,
             components,
             max_stack_type,
+            damage_type,
+            unbreakable_type,
         })
+    }
+
+    pub fn meal(&self, item: i32) -> Option<Meal> {
+        *self.meals.get(usize::try_from(item).ok()?)?
+    }
+
+    pub fn armor(&self, item: i32) -> Option<Guard> {
+        *self.guards.get(usize::try_from(item).ok()?)?
+    }
+
+    /// Прочность стопки; `None` у вещей, которые не изнашиваются.
+    pub fn durability(&self, stack: &Stack) -> Option<i32> {
+        let saved = stack.saved.as_deref();
+        if stack
+            .components
+            .added
+            .iter()
+            .any(|c| c.0 == self.unbreakable_type)
+            || saved.is_some_and(|c| c.get("minecraft:unbreakable").is_some())
+        {
+            return None;
+        }
+        let index = usize::try_from(stack.item).ok()?;
+        *self.max_damage.get(index)?
+    }
+
+    /// Износ стопки (компонент `damage`).
+    pub fn damage(&self, stack: &Stack) -> i32 {
+        let added = stack.components.added.iter();
+        if let Some((_, value)) = added.clone().find(|c| c.0 == self.damage_type) {
+            return column_protocol::wire::Reader::new(value)
+                .varint()
+                .unwrap_or(0);
+        }
+        let saved = stack
+            .saved
+            .as_deref()
+            .and_then(|c| c.get("minecraft:damage"));
+        saved.and_then(Tag::as_int).unwrap_or(0)
+    }
+
+    pub fn set_damage(&self, stack: &mut Stack, damage: i32) {
+        let patch = &mut stack.components;
+        patch.added.retain(|c| c.0 != self.damage_type);
+        patch.removed.retain(|&c| c != self.damage_type);
+        if damage > 0 {
+            let mut w = column_protocol::wire::Writer::new();
+            w.varint(damage);
+            patch.added.push((self.damage_type, w.into_vec()));
+            patch.added.sort_by_key(|c| c.0);
+        }
+        let mut fields = match stack.saved.as_deref() {
+            Some(Tag::Compound(fields)) => fields.clone(),
+            _ => Vec::new(),
+        };
+        fields.retain(|f| f.0 != "minecraft:damage");
+        if damage > 0 {
+            fields.push(("minecraft:damage".to_string(), Tag::Int(damage)));
+        }
+        stack.saved = (!fields.is_empty()).then(|| Arc::new(Tag::Compound(fields)));
     }
 
     pub fn id(&self, name: &str) -> Option<i32> {
@@ -240,4 +347,44 @@ impl Items {
         patch.removed.sort_unstable();
         patch
     }
+}
+
+fn meal(components: &Value, ids: &FxHashMap<String, i32>) -> Option<Meal> {
+    let consumable = components.get("minecraft:consumable")?;
+    let seconds = consumable["consume_seconds"].as_f64().unwrap_or(1.6);
+    let food = components.get("minecraft:food");
+    let remainder = components["minecraft:use_remainder"]["id"].as_str();
+    Some(Meal {
+        food: food.and_then(|f| {
+            let nutrition = f["nutrition"].as_i64()? as i32;
+            Some((nutrition, f["saturation"].as_f64()? as f32))
+        }),
+        always: food.is_some_and(|f| f["can_always_eat"].as_bool() == Some(true)),
+        ticks: (seconds as f32 * 20.0) as i32,
+        remainder: remainder.and_then(|name| ids.get(name).copied()),
+    })
+}
+
+fn guard(components: &Value) -> Option<Guard> {
+    let slots = ["head", "chest", "legs", "feet"];
+    let mut found: Option<Guard> = None;
+    for modifier in components["minecraft:attribute_modifiers"].as_array()? {
+        let Some(at) = slots.iter().position(|&s| modifier["slot"] == s) else {
+            continue;
+        };
+        let amount = modifier["amount"].as_f64().unwrap_or(0.0) as f32;
+        let guard = found.get_or_insert(Guard {
+            slot: 5 + at,
+            armor: 0.0,
+            toughness: 0.0,
+            wears: components["minecraft:equippable"]["damage_on_hurt"] != false
+                && components.get("minecraft:max_damage").is_some(),
+        });
+        match modifier["type"].as_str() {
+            Some("minecraft:armor") => guard.armor += amount,
+            Some("minecraft:armor_toughness") => guard.toughness += amount,
+            _ => {}
+        }
+    }
+    found
 }

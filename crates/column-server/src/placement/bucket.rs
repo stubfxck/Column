@@ -10,9 +10,6 @@ use super::ray::{clip, view_vector};
 use super::update::{crumble, replace, survives};
 use super::{Pos, at, destroy, get, kind, offset, set};
 
-/// Дальность щелчка по блоку в творческом режиме.
-const REACH: f64 = 5.0;
-
 /// Что в ведре у игрока.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Bucket {
@@ -44,6 +41,8 @@ pub struct Eyes {
     pub yaw: f32,
     pub pitch: f32,
     pub sneaking: bool,
+    /// Дальность руки: в творческом 5, иначе 4.5.
+    pub reach: f64,
 }
 
 /// Щелчок ведром в воздух или по блоку: что под взглядом, решает луч. `None`, если ничего не
@@ -57,7 +56,7 @@ pub fn use_bucket(
 ) -> Option<Poured> {
     let look = view_vector(eyes.yaw, eyes.pitch);
     let from = eyes.position;
-    let to = std::array::from_fn(|i| from[i] + look[i] * REACH);
+    let to = std::array::from_fn(|i| from[i] + look[i] * eyes.reach);
     let hit = clip(data, view, from, to, bucket == Bucket::Empty)?;
     if bucket == Bucket::Empty {
         return pick_up(data, view, hit.pos, random).map(Poured::Filled);

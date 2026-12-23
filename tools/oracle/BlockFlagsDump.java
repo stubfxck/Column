@@ -142,6 +142,7 @@ final class BlockFlagsDump {
          }
          if (state.propagatesSkylightDown()) f |= 1L << 56;
          if (state.ignitedByLava()) f |= 1L << 57;
+         if (state.isSuffocating(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) f |= 1L << 58;
          sb.append(String.format("%x%n", f));
          // Свет: затухание и грани окклюзии (в клетках 1/16) для состояний, где форма учитывается.
          {

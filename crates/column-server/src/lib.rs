@@ -9,6 +9,7 @@ mod items;
 mod language;
 mod loot;
 mod menu;
+mod mining;
 mod ops;
 mod placement;
 mod properties;
@@ -29,6 +30,7 @@ use column_worldgen::dimension::Dimension;
 use column_worldgen::fxhash::FxHashMap;
 use items::Items;
 use loot::Loot;
+use mining::Mining;
 
 use crate::chunk::ChunkEncoder;
 use crate::command::tree::{PARSERS, Tree};
@@ -68,6 +70,10 @@ pub struct Config {
     pub random_tick_speed: u32,
     pub max_players: u32,
     pub motd: String,
+    /// Режим новых игроков по номеру ванили: выживание 0, творческий 1.
+    pub game_mode: u8,
+    /// Сложность по номеру ванили: мирная 0, легкая 1, обычная 2, сложная 3.
+    pub difficulty: u8,
     /// Потоки генерации.
     pub threads: usize,
     /// Пакеты не короче этого сжимаются.
@@ -87,6 +93,8 @@ impl Default for Config {
             simulation_distance: 10,
             random_tick_speed: 3,
             max_players: 20,
+            game_mode: game::survival::CREATIVE,
+            difficulty: 1,
             motd: "Column".into(),
             threads: std::thread::available_parallelism().map_or(1, usize::from),
             compression: 256,
@@ -116,6 +124,7 @@ struct Shared {
     /// Имена и стопки предметов.
     item_table: Items,
     loot: Loot,
+    mining: Mining,
     online: AtomicUsize,
     connections: AtomicUsize,
     /// Номера сущностей и перемещений общие на все измерения.
@@ -242,6 +251,7 @@ impl Server {
         let item_type = registries.id("entity_type", "minecraft:item")?;
         let item_table = Items::load(&world.data, &registries)?;
         let loot = Loot::load(&world.data, &registries, &item_table)?;
+        let mining = Mining::load(&world.data, &item_table)?;
         let fail = |e: std::io::Error| format!("{}: {e}", config.address);
         let listener = TcpListener::bind(&config.address).map_err(fail)?;
         let address = listener.local_addr().map_err(fail)?;
@@ -267,6 +277,7 @@ impl Server {
                 item_type,
                 item_table,
                 loot,
+                mining,
                 online: AtomicUsize::new(0),
                 connections: AtomicUsize::new(0),
                 entities: AtomicI32::new(1),

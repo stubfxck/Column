@@ -10,7 +10,7 @@ use column_worldgen::dimension::Dimension;
 use column_worldgen::features::level::Heightmap;
 use column_worldgen::service::{ChunkPos, ChunkService};
 
-use super::{CREATIVE_ABILITIES, Game, Player, around, chunk_of, entities, hold, unhold};
+use super::{Game, Player, around, chunk_of, entities, hold, survival, unhold};
 use crate::items::Stack;
 use crate::placement::{self, Pos, Rectangle};
 use crate::tracking::Tracker;
@@ -420,8 +420,14 @@ impl Game<'_> {
         }
     }
 
-    /// Конец титров (`PlayerList.respawn`): игрок возвращается в точку появления.
+    /// Конец титров или возрождение после смерти (`PlayerList.respawn`): игрок возвращается в
+    /// точку появления.
     pub(super) fn homecoming(&mut self, id: u64, mut player: Player) {
+        // после смерти все начинается заново, после титров сохраняются свойства
+        let keep = u8::from(player.vitals.alive());
+        if !player.vitals.alive() {
+            player.vitals = Default::default();
+        }
         player.won = false;
         let (yaw, pitch) = self.spawn_angle;
         let exit = Exit {
@@ -429,7 +435,7 @@ impl Game<'_> {
             facing: Facing::Set(yaw, pitch),
         };
         // `KEEP_ATTRIBUTE_MODIFIERS`
-        self.settle_in(id, player, exit, 1);
+        self.settle_in(id, player, exit, keep);
     }
 
     fn settle_in(&mut self, id: u64, mut player: Player, exit: Exit, keep: u8) {
@@ -444,13 +450,16 @@ impl Game<'_> {
         player.travelling = false;
         player.portal_cooldown = COOLDOWN;
         player.on_ground = false;
+        player.vitals.fall = 0.0;
+        player.vitals.forget_sent();
         player.tracker = Tracker::default();
         player.watchers = BTreeSet::new();
         player.sent = entities::Sent::new(player.position, player.skin_parts, player.main_hand);
 
         let out = &player.out;
-        out.packet(play::respawn(&self.spawn_info(), keep));
-        out.packet(play::change_difficulty(2, false));
+        out.packet(play::respawn(&self.spawn_info(player.game_mode), keep));
+        let difficulty = self.shared.config.difficulty;
+        out.packet(play::change_difficulty(i32::from(difficulty), false));
         let level = self.permission(player.uuid);
         out.packet(play::entity_event(player.entity_id, 24 + level));
         let (yaw, pitch) = player.rotation;
@@ -462,7 +471,8 @@ impl Game<'_> {
             pitch,
             0,
         ));
-        out.packet(play::player_abilities(CREATIVE_ABILITIES, 0.05, 0.1));
+        let abilities = survival::abilities(player.game_mode, player.flying);
+        out.packet(play::player_abilities(abilities, 0.05, 0.1));
         self.send_level_info(&player);
         let inventory: Vec<_> = player
             .inventory

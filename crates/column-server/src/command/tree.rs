@@ -196,12 +196,21 @@ fn commands() -> Vec<Spec> {
     vec![
         literal("me").then(message("action")),
         fill(),
+        literal("gamemode").requires(GAMEMASTERS).then(
+            argument("gamemode", Kind::GameMode)
+                .runs()
+                .then(argument("target", PLAYERS).runs()),
+        ),
         literal("help")
             .runs()
             .then(argument("command", Kind::Greedy).runs()),
         literal("kick")
             .requires(ADMINS)
             .then(player("targets").runs().then(message("reason"))),
+        literal("kill")
+            .requires(GAMEMASTERS)
+            .runs()
+            .then(argument("targets", ENTITIES).runs()),
         literal("list").runs().then(literal("uuids").runs()),
         literal("msg").then(player("targets").then(message("message"))),
         literal("tell").redirect("msg"),
@@ -621,12 +630,13 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
         Kind::Anchor => "minecraft:entity_anchor",
         Kind::BlockState => "minecraft:block_state",
         Kind::BlockPredicate => "minecraft:block_predicate",
+        Kind::GameMode => "minecraft:gamemode",
     };
     (name, w.into_vec())
 }
 
 /// Все имена разборщиков, которые встречаются в дереве.
-pub const PARSERS: [&str; 14] = [
+pub const PARSERS: [&str; 15] = [
     "brigadier:string",
     "brigadier:float",
     "minecraft:message",
@@ -641,4 +651,5 @@ pub const PARSERS: [&str; 14] = [
     "minecraft:entity_anchor",
     "minecraft:block_state",
     "minecraft:block_predicate",
+    "minecraft:gamemode",
 ];

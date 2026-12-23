@@ -1,0 +1,949 @@
+//! Здоровье, голод, воздух и огонь игрока, урон и смерть
+//! (`LivingEntity`, `Player`, `ServerPlayer`, `FoodData`).
+
+use column_protocol::clientbound::play::{self, EntityData};
+use column_protocol::text::Text;
+use column_worldgen::features::level::flag;
+use column_worldgen::fluid::Fluid;
+use column_worldgen::random::Random;
+
+use super::Game;
+use super::actions::HOTBAR;
+use super::survival::{CREATIVE, SPECTATOR};
+use crate::items::Stack;
+use crate::placement::Pos;
+
+pub(crate) const PEACEFUL: u8 = 0;
+const NORMAL: u8 = 2;
+const HARD: u8 = 3;
+/// Имена сложностей по номерам.
+pub(crate) const DIFFICULTIES: [&str; 4] = ["peaceful", "easy", "normal", "hard"];
+
+const MAX_HEALTH: f32 = 20.0;
+const MAX_FOOD: i32 = 20;
+const MAX_AIR: i32 = 300;
+/// Столько тиков после удара слабые удары не проходят.
+const INVULNERABLE: i32 = 20;
+/// Огонь берет игрока не сразу (`getFireImmuneTicks`).
+const FIRE_GRACE: i32 = 20;
+/// Клиент после входа мир еще грузит: столько тиков он неуязвим, если не доложит раньше.
+pub(super) const LOADING: i32 = 60;
+/// Ячейки брони: голова, грудь, ноги, ступни.
+const ARMOR: std::ops::RangeInclusive<usize> = 5..=8;
+const HALF_WIDTH: f64 = 0.3;
+/// С такой высоты смерть считают падением, а не ударом.
+const DEADLY_FALL: f64 = 5.0;
+const SAFE_FALL: f64 = 3.0;
+/// Через столько тиков без урона прежние удары в сообщении о смерти не учитываются.
+const COMBAT_FORGOTTEN: i64 = 100;
+/// Событие сущности: смерть.
+const DEATH_EVENT: u8 = 3;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Cause {
+    Fall,
+    Stalagmite,
+    Drown,
+    Lava,
+    InFire,
+    Campfire,
+    OnFire,
+    HotFloor,
+    Cactus,
+    BerryBush,
+    InWall,
+    OutOfWorld,
+    Starve,
+    Kill,
+}
+
+impl Cause {
+    /// Имя в реестре `damage_type`.
+    fn kind(self) -> &'static str {
+        match self {
+            Self::Fall => "minecraft:fall",
+            Self::Stalagmite => "minecraft:stalagmite",
+            Self::Drown => "minecraft:drown",
+            Self::Lava => "minecraft:lava",
+            Self::InFire => "minecraft:in_fire",
+            Self::Campfire => "minecraft:campfire",
+            Self::OnFire => "minecraft:on_fire",
+            Self::HotFloor => "minecraft:hot_floor",
+            Self::Cactus => "minecraft:cactus",
+            Self::BerryBush => "minecraft:sweet_berry_bush",
+            Self::InWall => "minecraft:in_wall",
+            Self::OutOfWorld => "minecraft:out_of_world",
+            Self::Starve => "minecraft:starve",
+            Self::Kill => "minecraft:generic_kill",
+        }
+    }
+
+    /// `message_id` типа урона.
+    fn message(self) -> &'static str {
+        match self {
+            Self::Fall => "fall",
+            Self::Stalagmite => "stalagmite",
+            Self::Drown => "drown",
+            Self::Lava => "lava",
+            Self::InFire | Self::Campfire => "inFire",
+            Self::OnFire => "onFire",
+            Self::HotFloor => "hotFloor",
+            Self::Cactus => "cactus",
+            Self::BerryBush => "sweetBerryBush",
+            Self::InWall => "inWall",
+            Self::OutOfWorld => "outOfWorld",
+            Self::Starve => "starve",
+            Self::Kill => "genericKill",
+        }
+    }
+
+    fn exhaustion(self) -> f32 {
+        match self {
+            Self::Lava
+            | Self::InFire
+            | Self::Campfire
+            | Self::HotFloor
+            | Self::Cactus
+            | Self::BerryBush => 0.1,
+            _ => 0.0,
+        }
+    }
+
+    fn bypasses_armor(self) -> bool {
+        matches!(
+            self,
+            Self::OnFire
+                | Self::InWall
+                | Self::Drown
+                | Self::Starve
+                | Self::Fall
+                | Self::Stalagmite
+                | Self::OutOfWorld
+                | Self::Kill
+        )
+    }
+
+    fn bypasses_invulnerability(self) -> bool {
+        matches!(self, Self::OutOfWorld | Self::Kill)
+    }
+
+    fn is_fall(self) -> bool {
+        matches!(self, Self::Fall | Self::Stalagmite)
+    }
+
+    fn is_fire(self) -> bool {
+        matches!(
+            self,
+            Self::Lava | Self::InFire | Self::Campfire | Self::OnFire | Self::HotFloor
+        )
+    }
+}
+
+/// Еда во рту: из какой ячейки, что именно и сколько тиков осталось.
+#[derive(Clone, Copy)]
+pub(super) struct Eating {
+    pub slot: usize,
+    pub item: i32,
+    pub left: i32,
+}
+
+pub(super) struct Vitals {
+    pub health: f32,
+    pub food: i32,
+    pub saturation: f32,
+    pub exhaustion: f32,
+    food_timer: i32,
+    pub air: i32,
+    pub fire: i32,
+    invulnerable: i32,
+    last_hurt: f32,
+    /// Пролетено вниз без опоры.
+    pub fall: f64,
+    /// Где был на прошлом тике.
+    last: [f64; 3],
+    age: u32,
+    /// Недавние удары: причина и высота падения на тот миг.
+    log: Vec<(Cause, f64)>,
+    hit_at: i64,
+    pub eating: Option<Eating>,
+    /// Тиков до конца загрузки мира клиентом.
+    pub loading: i32,
+    /// Сколько тиков прошло со смерти; `None` у живого.
+    pub dead: Option<u32>,
+    /// Что клиент знает о здоровье, еде и пустоте насыщения.
+    sent: Option<(f32, i32, bool)>,
+    /// Что клиент знает о своем воздухе и о том, горит ли он.
+    sent_air: (i32, bool),
+}
+
+impl Default for Vitals {
+    fn default() -> Self {
+        Self {
+            health: MAX_HEALTH,
+            food: MAX_FOOD,
+            saturation: 5.0,
+            exhaustion: 0.0,
+            food_timer: 0,
+            air: MAX_AIR,
+            fire: -FIRE_GRACE,
+            invulnerable: 0,
+            last_hurt: 0.0,
+            fall: 0.0,
+            last: [0.0; 3],
+            age: 0,
+            log: Vec::new(),
+            hit_at: 0,
+            eating: None,
+            loading: LOADING,
+            dead: None,
+            sent: None,
+            sent_air: (MAX_AIR, false),
+        }
+    }
+}
+
+impl Vitals {
+    pub(super) fn alive(&self) -> bool {
+        self.dead.is_none()
+    }
+
+    pub(super) fn on_fire(&self) -> bool {
+        self.fire > 0 && self.alive()
+    }
+
+    /// Клиенту пора прислать здоровье заново.
+    pub(super) fn forget_sent(&mut self) {
+        self.sent = None;
+    }
+
+    pub(super) fn needs_food(&self) -> bool {
+        self.food < MAX_FOOD
+    }
+
+    pub(super) fn exhaust(&mut self, amount: f32) {
+        self.exhaustion = (self.exhaustion + amount).min(40.0);
+    }
+
+    /// `FoodData.add`: насыщение не выше сытости.
+    pub(super) fn eat(&mut self, nutrition: i32, saturation: f32) {
+        self.food = (self.food + nutrition).clamp(0, MAX_FOOD);
+        self.saturation = (self.saturation + saturation).clamp(0.0, self.food as f32);
+    }
+
+    fn heal(&mut self, amount: f32) {
+        self.health = (self.health + amount).min(MAX_HEALTH);
+    }
+
+    /// Расход еды и лечение за тик; `true`, если пора получить урон от голода.
+    fn hunger(&mut self, difficulty: u8) -> bool {
+        if self.exhaustion > 4.0 {
+            self.exhaustion -= 4.0;
+            if self.saturation > 0.0 {
+                self.saturation = (self.saturation - 1.0).max(0.0);
+            } else if difficulty != PEACEFUL {
+                self.food = (self.food - 1).max(0);
+            }
+        }
+        let hurt = self.health < MAX_HEALTH;
+        if self.saturation > 0.0 && hurt && self.food >= MAX_FOOD {
+            self.food_timer += 1;
+            if self.food_timer >= 10 {
+                let spent = self.saturation.min(6.0);
+                self.heal(spent / 6.0);
+                self.exhaust(spent);
+                self.food_timer = 0;
+            }
+        } else if self.food >= 18 && hurt {
+            self.food_timer += 1;
+            if self.food_timer >= 80 {
+                self.heal(1.0);
+                self.exhaust(6.0);
+                self.food_timer = 0;
+            }
+        } else if self.food <= 0 {
+            self.food_timer += 1;
+            if self.food_timer >= 80 {
+                self.food_timer = 0;
+                return self.health > 10.0
+                    || difficulty == HARD
+                    || self.health > 1.0 && difficulty == NORMAL;
+            }
+        } else {
+            self.food_timer = 0;
+        }
+        false
+    }
+
+    /// Мирная сложность сама возвращает здоровье и сытость.
+    fn pamper(&mut self) {
+        self.age += 1;
+        if self.age.is_multiple_of(20) {
+            self.heal(1.0);
+            if self.saturation < 20.0 {
+                self.saturation += 1.0;
+            }
+        }
+        if self.age.is_multiple_of(10) && self.needs_food() {
+            self.food += 1;
+        }
+    }
+
+    /// Ключ сообщения о смерти (`CombatTracker.getDeathMessage`).
+    fn epitaph(&self, cause: Cause) -> String {
+        if cause != Cause::Fall {
+            return format!("death.attack.{}", cause.message());
+        }
+        // самое высокое падение и то, что было перед ним
+        let mut highest = 0.0;
+        let mut before = None;
+        for (i, &(hit, fall)) in self.log.iter().enumerate() {
+            if hit.is_fall() && fall > highest {
+                highest = fall;
+                before = Some(self.log[i.saturating_sub(1)].0);
+            }
+        }
+        match before {
+            Some(push) if highest > DEADLY_FALL && push.is_fall() => {
+                "death.fell.accident.generic".into()
+            }
+            Some(_) if highest > DEADLY_FALL => "death.fell.killer".into(),
+            _ => "death.attack.fall".into(),
+        }
+    }
+}
+
+/// `CombatRules.getDamageAfterAbsorb`.
+fn after_armor(damage: f32, armor: f32, toughness: f32) -> f32 {
+    let weakening = 2.0 + toughness / 4.0;
+    let armor = (armor - damage / weakening).clamp(armor * 0.2, 20.0);
+    damage * (1.0 - armor / 25.0)
+}
+
+/// `CombatRules.getDamageAfterMagicAbsorb`.
+fn after_protection(damage: f32, protection: f32) -> f32 {
+    damage * (1.0 - protection.clamp(0.0, 20.0) / 25.0)
+}
+
+/// Что вокруг тела игрока.
+#[derive(Default)]
+struct Surroundings {
+    water: bool,
+    lava: bool,
+    /// Урон огня и костра в клетках тела.
+    fire: Option<f32>,
+    campfire: Option<f32>,
+    cactus: bool,
+    bush: bool,
+    suffocating: bool,
+    hot_floor: bool,
+}
+
+impl Game<'_> {
+    /// Уязвим ли игрок сейчас (`Player.isInvulnerableTo`).
+    fn vulnerable(&self, id: u64, cause: Cause) -> bool {
+        self.players.get(&id).is_some_and(|p| {
+            let immortal = matches!(p.game_mode, CREATIVE | SPECTATOR);
+            p.vitals.alive()
+                && !p.won
+                && (cause.bypasses_invulnerability() || !immortal && p.vitals.loading == 0)
+        })
+    }
+
+    /// `hurtServer`: урон с учетом передышки после прошлого удара; `true`, если он прошел.
+    pub(super) fn hurt(&mut self, id: u64, cause: Cause, amount: f32) -> bool {
+        if !self.vulnerable(id, cause) {
+            return false;
+        }
+        let Some(player) = self.players.get_mut(&id) else {
+            return false;
+        };
+        let vitals = &mut player.vitals;
+        let amount = amount.max(0.0);
+        let fresh = vitals.invulnerable <= INVULNERABLE / 2;
+        let amount = if fresh {
+            vitals.last_hurt = amount;
+            vitals.invulnerable = INVULNERABLE;
+            amount
+        } else {
+            if amount <= vitals.last_hurt {
+                return false;
+            }
+            let more = amount - vitals.last_hurt;
+            vitals.last_hurt = amount;
+            more
+        };
+        self.wound(id, cause, amount);
+        if fresh {
+            self.show_damage(id, cause);
+        }
+        if self
+            .players
+            .get(&id)
+            .is_some_and(|p| p.vitals.health <= 0.0)
+        {
+            self.die(id, cause);
+        }
+        true
+    }
+
+    /// `actuallyHurt`: броня и зачарования смягчают удар, остаток отнимает здоровье.
+    fn wound(&mut self, id: u64, cause: Cause, mut amount: f32) {
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        let shared = self.shared;
+        let mut armor = 0.0;
+        let mut toughness = 0.0;
+        let mut protection = 0;
+        let mut worn = Vec::new();
+        for slot in ARMOR {
+            let Some(stack) = &player.inventory[slot] else {
+                continue;
+            };
+            if let Some(guard) = shared.item_table.armor(stack.item)
+                && guard.slot == slot
+            {
+                armor += guard.armor;
+                toughness += guard.toughness;
+                if guard.wears {
+                    worn.push(slot);
+                }
+            }
+            for (name, level) in shared.loot.enchantments(stack) {
+                protection += match name.as_str() {
+                    "minecraft:protection" if !cause.bypasses_invulnerability() => level,
+                    "minecraft:fire_protection" if cause.is_fire() => level * 2,
+                    "minecraft:feather_falling" if cause.is_fall() => level * 3,
+                    _ => 0,
+                };
+            }
+        }
+        if !cause.bypasses_armor() {
+            let lost = (amount / 4.0).max(1.0) as i32;
+            for slot in worn {
+                self.wear(id, slot, lost);
+            }
+            amount = after_armor(amount, armor, toughness);
+        }
+        if cause != Cause::Starve {
+            amount = after_protection(amount, protection as f32);
+        }
+        if amount == 0.0 {
+            return;
+        }
+        let now = self.game_time;
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        let vitals = &mut player.vitals;
+        vitals.exhaust(cause.exhaustion());
+        if now - vitals.hit_at > COMBAT_FORGOTTEN {
+            vitals.log.clear();
+        }
+        vitals.hit_at = now;
+        vitals.log.push((cause, vitals.fall));
+        vitals.health = (vitals.health - amount).max(0.0);
+    }
+
+    /// Вспышка и звук боли у самого игрока и у зрителей.
+    fn show_damage(&self, id: u64, cause: Cause) {
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        let Ok(kind) = self.shared.registries.id("damage_type", cause.kind()) else {
+            return;
+        };
+        let packet = play::damage_event(player.entity_id, kind);
+        player.out.packet(packet.clone());
+        self.send_to_watchers(id, &packet);
+    }
+
+    /// `ServerPlayer.die`: сообщение, вещи на землю, экран смерти.
+    fn die(&mut self, id: u64, cause: Cause) {
+        // открытое окно закрывается раньше, чтобы вещи из него тоже выпали
+        self.drop_window(id);
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        player.vitals.dead = Some(0);
+        player.vitals.health = 0.0;
+        player.vitals.fire = -FIRE_GRACE;
+        player.vitals.eating = None;
+        player.digging = Default::default();
+        let key = player.vitals.epitaph(cause);
+        let message = Text::translate(key, vec![player.name.clone().into()]);
+        let entity = player.entity_id;
+        player
+            .out
+            .packet(play::player_combat_kill(entity, &message));
+        let carried = player.carried.take();
+        let spilled: Vec<Stack> = player
+            .inventory
+            .iter_mut()
+            .filter_map(Option::take)
+            .chain(carried)
+            .collect();
+        for stack in spilled {
+            self.scatter(id, stack);
+        }
+        self.send_inventory(id);
+        let fallen = play::entity_event(entity, DEATH_EVENT);
+        self.send_to_watchers(id, &fallen);
+        self.announce(&message);
+        self.report_vitals(id);
+    }
+
+    /// Вода, лава, огонь и колючки вокруг тела.
+    fn surroundings(&self, id: u64) -> Surroundings {
+        let mut around = Surroundings::default();
+        let Some(player) = self.players.get(&id) else {
+            return around;
+        };
+        let blocks = &self.shared.world.blocks;
+        let [x, y, z] = player.position;
+        let height = if player.crouching() { 1.5 } else { 1.8 };
+        let cell = |v: f64| v.floor() as i32;
+        let span = |low: f64, high: f64| cell(low + 0.001)..=cell(high - 0.001);
+        for cx in span(x - HALF_WIDTH, x + HALF_WIDTH) {
+            for cz in span(z - HALF_WIDTH, z + HALF_WIDTH) {
+                for cy in span(y, y + height) {
+                    let state = self.block((cx, cy, cz));
+                    if let Some(fluid) = Fluid::of(blocks, state) {
+                        let above = Fluid::of(blocks, self.block((cx, cy + 1, cz)));
+                        let level = if above.is_some_and(|a| a.lava == fluid.lava) {
+                            1.0
+                        } else {
+                            f64::from(f32::from(fluid.amount) / 9.0)
+                        };
+                        if f64::from(cy) + level > y + 0.001 {
+                            around.lava |= fluid.lava;
+                            around.water |= !fluid.lava;
+                        }
+                    }
+                    let lit = || blocks.reg.property(state, "lit") == Some("true");
+                    match blocks.reg.name(state) {
+                        "minecraft:fire" => around.fire = around.fire.or(Some(1.0)),
+                        "minecraft:soul_fire" => around.fire = Some(2.0),
+                        "minecraft:campfire" if lit() => {
+                            around.campfire = around.campfire.or(Some(1.0));
+                        }
+                        "minecraft:soul_campfire" if lit() => around.campfire = Some(2.0),
+                        "minecraft:cactus" => around.cactus = true,
+                        "minecraft:sweet_berry_bush" => {
+                            around.bush |= blocks.reg.property(state, "age") != Some("0");
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if player.on_ground && !player.sneaking {
+            let under = self.block((cell(x), cell(y - 0.2), cell(z)));
+            around.hot_floor = blocks.reg.name(under) == "minecraft:magma_block";
+        }
+        let eyes = y + if player.crouching() { 1.27 } else { 1.62 };
+        let reach = 0.8 * HALF_WIDTH;
+        for cx in cell(x - reach)..=cell(x + reach) {
+            for cz in cell(z - reach)..=cell(z + reach) {
+                let state = self.block((cx, cell(eyes), cz));
+                around.suffocating |= blocks.flags(state) & flag::SUFFOCATING != 0;
+            }
+        }
+        around
+    }
+
+    /// Раз в тик для каждого живого игрока: воздух, огонь, колючки, голод и еда.
+    pub(super) fn tick_vitals(&mut self) {
+        let ids: Vec<u64> = self.players.keys().copied().collect();
+        for id in ids {
+            let Some(player) = self.players.get_mut(&id) else {
+                continue;
+            };
+            if let Some(since) = &mut player.vitals.dead {
+                *since += 1;
+                continue;
+            }
+            if player.won || player.teleport.is_some() {
+                continue;
+            }
+            let vitals = &mut player.vitals;
+            vitals.loading = (vitals.loading - 1).max(0);
+            vitals.invulnerable = (vitals.invulnerable - 1).max(0);
+            if player.game_mode != SPECTATOR {
+                self.breathe(id);
+                self.burn(id);
+                self.starve(id);
+                self.chew(id);
+            }
+            self.fall_out(id);
+            self.report_vitals(id);
+        }
+    }
+
+    fn breathe(&mut self, id: u64) {
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        let [x, y, z] = player.position;
+        let eyes = y + if player.crouching() { 1.27 } else { 1.62 };
+        let at = (x.floor() as i32, eyes.floor() as i32, z.floor() as i32);
+        let under_water = self.eyes_in_water(player)
+            && self.shared.world.blocks.reg.name(self.block(at)) != "minecraft:bubble_column";
+        let respiration = player.inventory[*ARMOR.start()].as_ref().map_or(0, |s| {
+            let all = self.shared.loot.enchantments(s);
+            all.iter()
+                .find(|e| e.0 == "minecraft:respiration")
+                .map_or(0, |e| e.1)
+        });
+        let saved = respiration > 0 && {
+            let kept = f64::from(respiration + 1);
+            self.random.next_double() >= 1.0 / kept
+        };
+        let immortal = player.game_mode == CREATIVE;
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        let vitals = &mut player.vitals;
+        if under_water && !immortal {
+            if !saved {
+                vitals.air -= 1;
+            }
+            if vitals.air <= -20 {
+                vitals.air = 0;
+                self.hurt(id, Cause::Drown, 2.0);
+            }
+        } else if vitals.air < MAX_AIR {
+            vitals.air = (vitals.air + 4).min(MAX_AIR);
+        }
+    }
+
+    /// Огонь на игроке и все, что жжет и колет его из клеток вокруг.
+    fn burn(&mut self, id: u64) {
+        let around = self.surroundings(id);
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        let creative = player.game_mode == CREATIVE;
+        let at = player.position;
+        let vitals = &mut player.vitals;
+        // куст колет только идущих
+        let moved =
+            (at[0] - vitals.last[0]).abs() >= 0.003 || (at[2] - vitals.last[2]).abs() >= 0.003;
+        vitals.last = at;
+        if creative {
+            vitals.fire = -FIRE_GRACE;
+        } else if vitals.fire > 0 {
+            let flare = vitals.fire % 20 == 0 && !around.lava;
+            vitals.fire -= 1;
+            if flare {
+                self.hurt(id, Cause::OnFire, 1.0);
+            }
+        }
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        let vitals = &mut player.vitals;
+        let touched = around.lava || around.fire.is_some();
+        if around.water {
+            vitals.fire = vitals.fire.min(0);
+        } else if around.lava && !creative {
+            vitals.fire = vitals.fire.max(15 * 20);
+        } else if around.fire.is_some() && !creative {
+            if vitals.fire < 0 {
+                vitals.fire += 1;
+            } else {
+                vitals.fire += self.random.next_int_between_inclusive(1, 2);
+            }
+            if vitals.fire >= 0 {
+                vitals.fire = vitals.fire.max(8 * 20);
+            }
+        }
+        if !touched && vitals.fire <= 0 {
+            vitals.fire = -FIRE_GRACE;
+        }
+        let contacts = [
+            around.lava.then_some((Cause::Lava, 4.0)),
+            around.fire.map(|d| (Cause::InFire, d)),
+            around.campfire.map(|d| (Cause::Campfire, d)),
+            around.cactus.then_some((Cause::Cactus, 1.0)),
+            (around.bush && moved).then_some((Cause::BerryBush, 1.0)),
+            around.hot_floor.then_some((Cause::HotFloor, 1.0)),
+            around.suffocating.then_some((Cause::InWall, 1.0)),
+        ];
+        for (cause, amount) in contacts.into_iter().flatten() {
+            self.hurt(id, cause, amount);
+        }
+    }
+
+    fn starve(&mut self, id: u64) {
+        let difficulty = self.shared.config.difficulty;
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        if !player.vitals.alive() {
+            return;
+        }
+        if difficulty == PEACEFUL {
+            player.vitals.pamper();
+        }
+        if player.vitals.hunger(difficulty) {
+            self.hurt(id, Cause::Starve, 1.0);
+        }
+    }
+
+    /// Ниже мира на 64 блока начинается пустота.
+    fn fall_out(&mut self, id: u64) {
+        let floor = f64::from(self.dimension.vert.min_y - 64);
+        if self.players.get(&id).is_some_and(|p| p.position[1] < floor) {
+            self.hurt(id, Cause::OutOfWorld, 4.0);
+        }
+    }
+
+    pub(super) fn report_vitals(&mut self, id: u64) {
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        let flags = super::entities::flags(player);
+        let vitals = &mut player.vitals;
+        let now = (vitals.health, vitals.food, vitals.saturation == 0.0);
+        if vitals.sent != Some(now) {
+            vitals.sent = Some(now);
+            player
+                .out
+                .packet(play::set_health(now.0, now.1, vitals.saturation));
+        }
+        let now = (vitals.air, vitals.on_fire());
+        if vitals.sent_air != now {
+            vitals.sent_air = now;
+            let data = [EntityData::Air(now.0), EntityData::SharedFlags(flags)];
+            player
+                .out
+                .packet(play::set_entity_data(player.entity_id, &data));
+        }
+    }
+
+    /// Игрок пришел ногами в `to` из `from`: копится или кончается падение и тратится еда.
+    pub(super) fn moved(&mut self, id: u64, from: [f64; 3], was_on_ground: bool) {
+        let around = self.surroundings(id);
+        let under_water = self.players.get(&id).is_some_and(|p| self.eyes_in_water(p));
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        if matches!(player.game_mode, CREATIVE | SPECTATOR) || !player.vitals.alive() {
+            player.vitals.fall = 0.0;
+            return;
+        }
+        let to = player.position;
+        let [dx, dy, dz] = [0, 1, 2].map(|i| to[i] - from[i]);
+        let on_ground = player.on_ground;
+        let vitals = &mut player.vitals;
+
+        // `checkMovementStatistics`: плавание и бег тратят еду
+        let flat = (dx * dx + dz * dz).sqrt() as f32;
+        if under_water {
+            vitals.exhaust(0.01 * (dx * dx + dy * dy + dz * dz).sqrt() as f32);
+        } else if around.water {
+            vitals.exhaust(0.01 * flat);
+        } else if on_ground && player.sprinting {
+            vitals.exhaust(0.1 * flat);
+        }
+        if was_on_ground && !on_ground && dy > 0.0 {
+            vitals.exhaust(if player.sprinting { 0.2 } else { 0.05 });
+        }
+
+        if around.water {
+            vitals.fall = 0.0;
+            return;
+        }
+        if dy < 0.0 {
+            vitals.fall -= dy;
+        }
+        if around.lava {
+            vitals.fall *= 0.5;
+        }
+        if on_ground && vitals.fall > 0.0 {
+            self.land(id);
+        }
+        let held = on_ground || dy > 0.0 || self.climbable(to);
+        if held && let Some(player) = self.players.get_mut(&id) {
+            player.vitals.fall = 0.0;
+        }
+    }
+
+    fn climbable(&self, [x, y, z]: [f64; 3]) -> bool {
+        let at = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
+        matches!(
+            self.shared.world.blocks.reg.name(self.block(at)),
+            "minecraft:ladder"
+                | "minecraft:vine"
+                | "minecraft:weeping_vines"
+                | "minecraft:weeping_vines_plant"
+                | "minecraft:twisting_vines"
+                | "minecraft:twisting_vines_plant"
+                | "minecraft:cave_vines"
+                | "minecraft:cave_vines_plant"
+                | "minecraft:scaffolding"
+                | "minecraft:cobweb"
+        )
+    }
+
+    /// Клетка, на которой стоят ноги.
+    fn footing(&self, [x, y, z]: [f64; 3]) -> Pos {
+        let y = (y - 0.2).floor() as i32;
+        let centre = (x.floor() as i32, y, z.floor() as i32);
+        let corners = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].map(|(sx, sz)| {
+            let x = (x + sx * HALF_WIDTH).floor() as i32;
+            (x, y, (z + sz * HALF_WIDTH).floor() as i32)
+        });
+        let blocks = &self.shared.world.blocks;
+        std::iter::once(centre)
+            .chain(corners)
+            .find(|&pos| !blocks.is_air_state(self.block(pos)))
+            .unwrap_or(centre)
+    }
+
+    /// `Block.fallOn`: приземление, смягченное или усиленное блоком под ногами.
+    fn land(&mut self, id: u64) {
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        let fall = player.vitals.fall;
+        let sneaking = player.sneaking;
+        let pos = self.footing(player.position);
+        let state = self.block(pos);
+        let reg = &self.shared.world.blocks.reg;
+        let name = reg.name(state);
+        let tip_up = || {
+            reg.property(state, "vertical_direction") == Some("up")
+                && reg.property(state, "thickness") == Some("tip")
+        };
+        let (cause, fall, scale) = match name {
+            "minecraft:hay_block" | "minecraft:honey_block" => (Cause::Fall, fall, 0.2),
+            "minecraft:slime_block" if !sneaking => return,
+            "minecraft:powder_snow" => return,
+            "minecraft:pointed_dripstone" if tip_up() => (Cause::Stalagmite, fall + 2.5, 2.0),
+            _ if name.ends_with("_bed") => (Cause::Fall, fall * 0.5, 1.0),
+            _ => (Cause::Fall, fall, 1.0),
+        };
+        let damage = ((fall + 1.0e-6 - SAFE_FALL) * scale).floor();
+        if damage > 0.0 {
+            self.hurt(id, cause, damage as f32);
+        }
+    }
+
+    /// Щелчок едой: можно ли начать есть и чем.
+    pub(super) fn start_eating(&mut self, id: u64, slot: usize) -> bool {
+        let Some(player) = self.players.get(&id) else {
+            return false;
+        };
+        let Some(stack) = &player.inventory[slot] else {
+            return false;
+        };
+        let Some(meal) = self.shared.item_table.meal(stack.item) else {
+            return false;
+        };
+        let hungry = player.game_mode == CREATIVE || player.vitals.needs_food();
+        if !(meal.food.is_none() || meal.always || hungry) || !player.vitals.alive() {
+            return false;
+        }
+        let eating = Eating {
+            slot,
+            item: stack.item,
+            left: meal.ticks,
+        };
+        if let Some(player) = self.players.get_mut(&id) {
+            player.vitals.eating = Some(eating);
+        }
+        true
+    }
+
+    /// Жует дальше, а дожевав, получает сытость и остатки посуды.
+    fn chew(&mut self, id: u64) {
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        let Some(mut eating) = player.vitals.eating else {
+            return;
+        };
+        let held = HOTBAR + player.held;
+        // сменил предмет в руке: есть перестал
+        let same = player.inventory[eating.slot]
+            .as_ref()
+            .is_some_and(|s| s.item == eating.item);
+        if !same || eating.slot != held && eating.slot != super::actions::OFFHAND {
+            player.vitals.eating = None;
+            return;
+        }
+        eating.left -= 1;
+        player.vitals.eating = Some(eating);
+        if eating.left > 0 {
+            return;
+        }
+        player.vitals.eating = None;
+        let Some(meal) = self.shared.item_table.meal(eating.item) else {
+            return;
+        };
+        if let Some((nutrition, saturation)) = meal.food {
+            player.vitals.eat(nutrition, saturation);
+        }
+        // `ITEM_USE_FINISHED`: клиент доигрывает поедание
+        player.out.packet(play::entity_event(player.entity_id, 9));
+        if player.game_mode == CREATIVE {
+            return;
+        }
+        self.consume(id, eating.slot);
+        if let Some(remainder) = meal.remainder {
+            self.give_back(id, eating.slot, Stack::new(remainder, 1));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn armor_and_protection_follow_vanilla_formulas() {
+        // полный алмазный доспех: 20 брони и 8 прочности
+        assert!((after_armor(10.0, 20.0, 8.0) - 3.0).abs() < 1e-6);
+        assert!((after_armor(100.0, 20.0, 8.0) - 84.0).abs() < 1e-4);
+        assert!((after_protection(10.0, 16.0) - 3.6).abs() < 1e-6);
+        assert!((after_protection(10.0, 40.0) - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn hunger_heals_and_starves() {
+        let mut vitals = Vitals {
+            health: 10.0,
+            ..Vitals::default()
+        };
+        for _ in 0..10 {
+            assert!(!vitals.hunger(NORMAL));
+        }
+        assert_eq!(vitals.health, 10.0 + 5.0 / 6.0);
+        let mut starving = Vitals {
+            food: 0,
+            saturation: 0.0,
+            health: 2.0,
+            ..Vitals::default()
+        };
+        let hits = (0..160).filter(|_| starving.hunger(NORMAL)).count();
+        assert_eq!(hits, 2);
+        starving.health = 1.0;
+        assert_eq!((0..160).filter(|_| starving.hunger(NORMAL)).count(), 0);
+    }
+
+    #[test]
+    fn a_long_fall_gets_its_own_epitaph() {
+        let mut vitals = Vitals {
+            log: vec![(Cause::Fall, 30.0)],
+            ..Default::default()
+        };
+        assert_eq!(vitals.epitaph(Cause::Fall), "death.fell.accident.generic");
+        vitals.log = vec![(Cause::Cactus, 0.0), (Cause::Fall, 30.0)];
+        assert_eq!(vitals.epitaph(Cause::Fall), "death.fell.killer");
+        vitals.log = vec![(Cause::Fall, 4.0)];
+        assert_eq!(vitals.epitaph(Cause::Fall), "death.attack.fall");
+        assert_eq!(vitals.epitaph(Cause::Lava), "death.attack.lava");
+    }
+}

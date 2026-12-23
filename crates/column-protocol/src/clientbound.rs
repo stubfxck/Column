@@ -323,6 +323,33 @@ pub mod play {
         w.into_vec()
     }
 
+    pub fn set_health(health: f32, food: i32, saturation: f32) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_HEALTH);
+        w.f32(health);
+        w.varint(food);
+        w.f32(saturation);
+        w.into_vec()
+    }
+
+    /// Урон вида `kind` из реестра `damage_type` без указания виновника и места.
+    pub fn damage_event(entity_id: i32, kind: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::DAMAGE_EVENT);
+        w.varint(entity_id);
+        w.varint(kind);
+        w.varint(0);
+        w.varint(0);
+        w.u8(0);
+        w.into_vec()
+    }
+
+    /// Смерть самого игрока: клиент показывает экран с сообщением.
+    pub fn player_combat_kill(entity_id: i32, message: &Text) -> Vec<u8> {
+        let mut w = Writer::packet(id::PLAYER_COMBAT_KILL);
+        w.varint(entity_id);
+        w.nbt(&message.tag());
+        w.into_vec()
+    }
+
     pub fn entity_event(entity_id: i32, event: u8) -> Vec<u8> {
         let mut w = Writer::packet(id::ENTITY_EVENT);
         w.i32(entity_id);
@@ -332,6 +359,8 @@ pub mod play {
 
     /// Событие игры 13: клиент ждет чанки, прежде чем убрать экран загрузки.
     pub const LEVEL_CHUNKS_LOAD_START: u8 = 13;
+    /// Событие игры 3: игроку сменили режим, в значении его номер.
+    pub const CHANGE_GAME_MODE: u8 = 3;
     /// Событие игры 4: конец игры, клиент показывает титры.
     pub const WIN_GAME: u8 = 4;
 
@@ -570,6 +599,25 @@ pub mod play {
         w.into_vec()
     }
 
+    /// Новый режим игрока в списке (действие `UPDATE_GAME_MODE`).
+    pub fn player_info_game_mode(uuid: u128, game_mode: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::PLAYER_INFO_UPDATE);
+        w.u8(0x04);
+        w.varint(1);
+        w.uuid(uuid);
+        w.varint(game_mode);
+        w.into_vec()
+    }
+
+    /// Трещины на блоке, который копает `entity_id`: стадии 0..9, остальное их убирает.
+    pub fn block_destruction(entity_id: i32, pos: (i32, i32, i32), stage: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::BLOCK_DESTRUCTION);
+        w.varint(entity_id);
+        w.position(pos.0, pos.1, pos.2);
+        w.u8(stage as u8);
+        w.into_vec()
+    }
+
     pub fn player_info_remove(uuids: &[u128]) -> Vec<u8> {
         let mut w = Writer::packet(id::PLAYER_INFO_REMOVE);
         w.varint(uuids.len() as i32);
@@ -746,11 +794,18 @@ pub mod play {
         FallStart((i32, i32, i32)),
         /// Что лежит на земле.
         Item(ItemStack),
+        /// Запас воздуха.
+        Air(i32),
+        /// Рука занята предметом (0x01), и это вторая рука (0x02).
+        Living(u8),
+        Health(f32),
     }
 
     pub fn set_entity_data(entity_id: i32, values: &[EntityData]) -> Vec<u8> {
         // Номера типов из `EntityDataSerializers`.
         const BYTE: i32 = 0;
+        const INT: i32 = 1;
+        const FLOAT: i32 = 3;
         const ITEM_STACK: i32 = 7;
         const BLOCK_POS: i32 = 10;
         const POSE: i32 = 20;
@@ -783,6 +838,21 @@ pub mod play {
                     w.u8(16);
                     w.varint(BYTE);
                     w.u8(parts);
+                }
+                EntityData::Air(air) => {
+                    w.u8(1);
+                    w.varint(INT);
+                    w.varint(air);
+                }
+                EntityData::Living(flags) => {
+                    w.u8(8);
+                    w.varint(BYTE);
+                    w.u8(flags);
+                }
+                EntityData::Health(health) => {
+                    w.u8(9);
+                    w.varint(FLOAT);
+                    w.f32(health);
                 }
                 EntityData::FallStart((x, y, z)) => {
                     w.u8(8);

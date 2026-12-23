@@ -12,9 +12,10 @@ use column_worldgen::service::{Destroyed, Spilled};
 
 use super::actions::{HOTBAR, OFFHAND, chunk_of_block};
 use super::containers::{Storage, add_to_inventory, read_items};
+use super::survival::SPECTATOR;
 use super::{Game, chunk_of};
 use crate::items::Stack;
-use crate::loot::Broken;
+use crate::loot::{Broken, Held};
 use crate::placement::{self, Pos};
 
 /// Половина ширины и высота предмета (`EntityType.ITEM`).
@@ -211,8 +212,25 @@ impl Game<'_> {
         self.drop_item(position, velocity, stack, THROWN_DELAY);
     }
 
+    /// Вещи погибшего разлетаются вокруг (`Player.drop` при смерти).
+    pub(super) fn scatter(&mut self, id: u64, stack: Stack) {
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        let [x, y, z] = player.position;
+        let power = self.random.next_float() * 0.5;
+        let direction = self.random.next_float() * std::f32::consts::TAU;
+        let velocity = [
+            f64::from(-direction.sin() * power),
+            f64::from(0.2f32),
+            f64::from(direction.cos() * power),
+        ];
+        let position = [x, y + 1.62 - f64::from(0.3f32), z];
+        self.drop_item(position, velocity, stack, THROWN_DELAY);
+    }
+
     /// Добыча блоков, разрушенных миром (`Block.popResource`).
-    pub(super) fn drop_loot(&mut self, destroyed: Vec<Destroyed>) {
+    pub(super) fn drop_loot(&mut self, destroyed: Vec<Destroyed>, by: Option<&Held>) {
         let shared = self.shared;
         for block in destroyed {
             let broken = Broken {
@@ -220,7 +238,7 @@ impl Game<'_> {
                 state: block.state,
                 above: block.above,
                 below: block.below,
-                by: None,
+                by,
             };
             let loot = &shared.loot;
             for stack in loot.break_block(&shared.item_table, &broken, shared.world.seed) {
@@ -718,14 +736,15 @@ impl Game<'_> {
                 let height = if p.crouching() { 1.5 } else { 1.8 };
                 let min = [x - 1.3, y - 0.5, z - 1.3];
                 let max = [x + 1.3, y + height + 0.5, z + 1.3];
-                !p.won && (0..3).all(|a| low[a] < max[a] && high[a] > min[a])
+                let present = !p.won && p.vitals.alive() && p.game_mode != SPECTATOR;
+                present && (0..3).all(|a| low[a] < max[a] && high[a] > min[a])
             });
             if let Some((&player, _)) = near {
                 taken.push((id, player));
             }
         }
         for (id, player_id) in taken {
-            let Some(item) = self.drops.remove(&id) else {
+            let Some(mut item) = self.drops.remove(&id) else {
                 continue;
             };
             let Some(player) = self.players.get_mut(&player_id) else {
@@ -733,8 +752,25 @@ impl Game<'_> {
             };
             let count = item.stack.count;
             let collector = player.entity_id;
-            // в творческом режиме не влезшее пропадает вместе с предметом
-            add_to_inventory(&self.shared.item_table, player, &item.stack);
+            let left = add_to_inventory(&self.shared.item_table, player, &item.stack);
+            // в творческом не влезшее пропадает вместе с предметом, иначе остается лежать
+            if left > 0 && !player.creative() {
+                if left < count {
+                    // клиенту сообщается взятое, иначе остаток пропал бы у него из виду
+                    let packet = play::take_item_entity(id, collector, count - left);
+                    for viewer in &item.watchers {
+                        if let Some(other) = self.players.get(viewer) {
+                            other.out.packet(packet.clone());
+                        }
+                    }
+                    item.stack.count = left;
+                    self.drops.insert(id, item);
+                    self.send_inventory(player_id);
+                } else {
+                    self.drops.insert(id, item);
+                }
+                continue;
+            }
             let packet = play::take_item_entity(id, collector, count);
             for viewer in &item.watchers {
                 if let Some(other) = self.players.get(viewer) {

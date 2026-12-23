@@ -111,6 +111,7 @@ fn value(data: &BlockData, step: &Step) -> Option<String> {
         Value::Float(v) => format!("{v:.6}"),
         Value::Text(t) => t.clone(),
         Value::Anchor(eyes) => if *eyes { "eyes" } else { "feet" }.to_string(),
+        Value::GameMode(mode) => crate::game::survival::MODES[usize::from(*mode)].to_string(),
         Value::Block(block) => data.reg.format_state(block.state),
         Value::Selector(_) | Value::Message(_) | Value::Filter(_) => "*".to_string(),
     })

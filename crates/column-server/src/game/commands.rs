@@ -12,6 +12,7 @@ use column_worldgen::service::{ChunkPos, ChunkService};
 use super::Game;
 use super::actions::chunk_of_block;
 use super::dimensions::Dimensions;
+use super::health::Cause;
 use crate::command::args::{Context, java_float};
 use crate::command::{
     self, BlockFilter, BlockInput, Command, Coord, Coords, Facing, FillMode, Message, Selector,
@@ -317,6 +318,8 @@ impl Dimensions<'_, '_> {
             Command::Teleport(teleport) => self.teleport(source, teleport)?,
             Command::Time { clock, action } => self.time(source, clock, action)?,
             Command::Weather(sky, duration) => self.weather(source, sky, duration),
+            Command::GameMode(mode, targets) => self.game_mode(source, mode, targets)?,
+            Command::Kill(targets) => self.kill(source, targets)?,
             Command::Kick(targets, reason) => {
                 let reason = match reason {
                     Some(reason) => self.message(source, &reason),
@@ -444,6 +447,54 @@ impl Dimensions<'_, '_> {
         } else if let Some(taken) = self.games[player.game].take(player.id) {
             self.games[to].arrive(player.id, taken, position, rotation);
         }
+    }
+
+    fn game_mode(&mut self, source: &Source, mode: u8, targets: Option<Selector>) -> Outcome {
+        let targets = match targets {
+            Some(selector) => self.players(source, &selector)?,
+            None if source.player.is_some() => self.players(source, &Selector::Source)?,
+            None => return Err(error("permissions.requires.player")),
+        };
+        for target in targets {
+            if !self.games[target.game].set_game_mode(target.id, mode) {
+                continue;
+            }
+            let text = Game::mode_text(mode);
+            if source.player == Some(target.id) {
+                let args = vec![text];
+                self.report(source, translate("commands.gamemode.success.self", args));
+                continue;
+            }
+            if let Some(player) = self.games[target.game].players.get(&target.id) {
+                let told = translate("gameMode.changed", vec![text.clone()]);
+                player.out.packet(play::system_chat(&told, false));
+            }
+            let args = vec![target.name.into(), text];
+            self.report(source, translate("commands.gamemode.success.other", args));
+        }
+        self.settle();
+        Ok(())
+    }
+
+    fn kill(&mut self, source: &Source, targets: Option<Selector>) -> Outcome {
+        let targets = match targets {
+            Some(selector) => self.entities(source, &selector)?,
+            None if source.player.is_some() => self.entities(source, &Selector::Source)?,
+            None => return Err(error("permissions.requires.entity")),
+        };
+        for target in &targets {
+            self.games[target.game].hurt(target.id, Cause::Kill, f32::MAX);
+        }
+        let text = match targets.as_slice() {
+            [one] => {
+                let args = vec![one.name.clone().into()];
+                translate("commands.kill.success.single", args)
+            }
+            many => translate("commands.kill.success.multiple", vec![number(many.len())]),
+        };
+        self.report(source, text);
+        self.settle();
+        Ok(())
     }
 
     fn teleport(&mut self, source: &Source, teleport: Teleport) -> Outcome {

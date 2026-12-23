@@ -275,6 +275,15 @@ struct World {
     clocks: Vec<(i32, i64)>,
     /// События игры: номер и значение.
     game_events: Vec<(u8, f32)>,
+    /// Здоровье и сытость из последней сводки.
+    health: f32,
+    food: i32,
+    /// Сообщения о собственной смерти и удары: сущность и вид урона.
+    deaths: Vec<String>,
+    damaged: Vec<(i32, i32)>,
+    respawned: usize,
+    /// Трещины на чужих блоках: место и стадия.
+    cracks: Vec<((i32, i32, i32), u8)>,
     /// Открытое окно хранилища: номер и вид из реестра `menu`.
     screen: Option<(i32, i32)>,
     /// Номер состояния окна и его слоты.
@@ -293,6 +302,8 @@ struct World {
     taken: Vec<(i32, i32)>,
     /// Свой инвентарь из последнего полного обновления.
     inventory: Vec<Option<(i32, i32)>>,
+    /// Износ вещей в тех же ячейках.
+    worn: Vec<i32>,
 }
 
 /// Читает пакеты игры, отвечая на них как клиент, пока `done` не станет истинным.
@@ -322,6 +333,7 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 bot.send(w);
             }
             cb::RESPAWN => {
+                world.respawned += 1;
                 // клиент забывает весь прежний мир
                 r.varint().unwrap();
                 world.dimension = r.string(64).unwrap().to_string();
@@ -389,6 +401,25 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 }
             }
             cb::GAME_EVENT => world.game_events.push((r.u8().unwrap(), r.f32().unwrap())),
+            cb::SET_HEALTH => {
+                world.health = r.f32().unwrap();
+                world.food = r.varint().unwrap();
+            }
+            cb::PLAYER_COMBAT_KILL => {
+                r.varint().unwrap();
+                world
+                    .deaths
+                    .push(component(&body[body.len() - r.remaining()..]));
+            }
+            cb::DAMAGE_EVENT => {
+                let id = r.varint().unwrap();
+                world.damaged.push((id, r.varint().unwrap()));
+            }
+            cb::BLOCK_DESTRUCTION => {
+                r.varint().unwrap();
+                let pos = unpack_position(r.i64().unwrap());
+                world.cracks.push((pos, r.u8().unwrap()));
+            }
             cb::LIGHT_UPDATE => {
                 world.relit.insert(parse_light(&body));
             }
@@ -452,6 +483,8 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                     }
                     let value = match r.varint().unwrap() {
                         0 => i32::from(r.u8().unwrap()),
+                        1 => r.varint().unwrap(),
+                        3 => r.f32().unwrap() as i32,
                         7 => {
                             let stack = read_stack(&mut r).expect("пустой предмет на земле");
                             world.items.insert(id, stack);
@@ -478,11 +511,11 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 // окно 0 это свой инвентарь
                 let own = r.varint().unwrap() == 0;
                 let state = r.varint().unwrap();
-                let slots = (0..r.varint().unwrap())
-                    .map(|_| read_stack(&mut r))
-                    .collect();
+                let (slots, worn): (Vec<_>, Vec<_>) =
+                    (0..r.varint().unwrap()).map(|_| read_worn(&mut r)).unzip();
                 if own {
                     world.inventory = slots;
+                    world.worn = worn;
                 } else {
                     world.window_state = state;
                     world.window = slots;
@@ -510,11 +543,7 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 let id = r.varint().unwrap();
                 loop {
                     let slot = r.u8().unwrap();
-                    let item = (r.varint().unwrap() > 0).then(|| {
-                        let item = r.varint().unwrap();
-                        assert_eq!((r.varint().unwrap(), r.varint().unwrap()), (0, 0));
-                        item
-                    });
+                    let item = read_stack(&mut r).map(|(item, _)| item);
                     world.gear.insert((id, slot & 0x7F), item);
                     if slot & 0x80 == 0 {
                         break;
@@ -612,6 +641,12 @@ fn new_world() -> World {
         statuses: Vec::new(),
         clocks: Vec::new(),
         game_events: Vec::new(),
+        health: 0.0,
+        food: 0,
+        deaths: Vec::new(),
+        damaged: Vec::new(),
+        respawned: 0,
+        cracks: Vec::new(),
         screen: None,
         window_state: 0,
         window: Vec::new(),
@@ -622,18 +657,30 @@ fn new_world() -> World {
         items: BTreeMap::new(),
         taken: Vec::new(),
         inventory: Vec::new(),
+        worn: Vec::new(),
     }
 }
 
-/// Стопка без компонентов: номер предмета и количество.
+/// Номер предмета и количество; из компонентов ждут разве что износ.
 fn read_stack(r: &mut Reader) -> Option<(i32, i32)> {
+    read_worn(r).0
+}
+
+/// То же и износ, если он есть.
+fn read_worn(r: &mut Reader) -> (Option<(i32, i32)>, i32) {
     let count = r.varint().unwrap();
     if count == 0 {
-        return None;
+        return (None, 0);
     }
     let item = r.varint().unwrap();
-    assert_eq!((r.varint().unwrap(), r.varint().unwrap()), (0, 0));
-    Some((item, count))
+    let (added, removed) = (r.varint().unwrap(), r.varint().unwrap());
+    assert_eq!(removed, 0);
+    let mut damage = 0;
+    for _ in 0..added {
+        r.varint().unwrap();
+        damage = r.varint().unwrap();
+    }
+    (Some((item, count)), damage)
 }
 
 /// Разбирает обновление света целиком и возвращает чанк.
@@ -2186,6 +2233,326 @@ fn thrown_and_spilled_items_lie_on_the_ground_until_picked_up() {
     done(&mut bot, &mut world, &destroy, "commands.setblock.success");
     play_until(&mut bot, &mut world, |w| {
         w.items.values().any(|&s| s == (cobblestone, 1))
+    });
+
+    drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
+}
+
+/// Переставляет бота и говорит, что он стоит на земле: в воздухе копают впятеро дольше.
+fn stand_at(bot: &mut Bot, position: [f64; 3]) {
+    let mut w = Writer::packet(ids::play_sb::MOVE_PLAYER_POS);
+    for v in position {
+        w.f64(v);
+    }
+    w.u8(1);
+    bot.send(w);
+}
+
+/// Действие копания: 0 начал, 1 бросил, 2 закончил.
+fn mine(bot: &mut Bot, action: i32, (x, y, z): (i32, i32, i32), sequence: i32) {
+    let mut w = Writer::packet(ids::play_sb::PLAYER_ACTION);
+    w.varint(action);
+    w.position(x, y, z);
+    w.u8(1);
+    w.varint(sequence);
+    bot.send(w);
+}
+
+fn creative_slot(bot: &mut Bot, slot: i16, item: i32, count: i32) {
+    let mut w = Writer::packet(ids::play_sb::SET_CREATIVE_MODE_SLOT);
+    w.i16(slot);
+    w.varint(count);
+    w.varint(item);
+    w.varint(0);
+    w.varint(0);
+    bot.send(w);
+}
+
+fn hold_slot(bot: &mut Bot, slot: i16) {
+    let mut w = Writer::packet(ids::play_sb::SET_CARRIED_ITEM);
+    w.i16(slot);
+    bot.send(w);
+}
+
+/// Ждет предмет на земле, подходит к нему и подбирает. Возвращает, когда он появился.
+fn fetch(bot: &mut Bot, world: &mut World, item: i32) -> Instant {
+    play_until(bot, world, |w| w.items.values().any(|&s| s == (item, 1)));
+    let appeared = Instant::now();
+    let (&id, _) = world.items.iter().find(|i| *i.1 == (item, 1)).unwrap();
+    move_to(bot, world.entities[&id]);
+    play_until(bot, world, |w| {
+        w.inventory.iter().flatten().any(|&s| s == (item, 1))
+    });
+    appeared
+}
+
+#[test]
+fn survival_players_mine_with_tools_and_spend_what_they_place() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        seed: Some(12345),
+        view_distance: VIEW,
+        simulation_distance: 2,
+        random_tick_speed: 0,
+        ..Config::default()
+    })
+    .unwrap();
+    let address = server.address();
+    let stopper = server.stopper();
+    let console = server.console();
+    let running = std::thread::spawn(move || server.run());
+
+    let mut bot = Bot::join(address, "Miner");
+    bot.expect(ids::play_cb::LOGIN);
+    let mut world = new_world();
+    play_until(&mut bot, &mut world, |w| {
+        w.loaded.len() == visible((0, 0)).len()
+    });
+    assert!(console.run("op Miner"));
+    answer(&mut bot, &mut world, "chat.type.admin");
+    let report = std::fs::read_to_string(format!("{data_dir}/reports/registries.json"));
+    let report: serde_json::Value = serde_json::from_str(&report.unwrap()).unwrap();
+    let item = |name: &str| {
+        let entry = &report["minecraft:item"]["entries"][name]["protocol_id"];
+        entry.as_i64().unwrap() as i32
+    };
+    let (pickaxe, stone, cobblestone, dirt, torch) = (
+        item("minecraft:diamond_pickaxe"),
+        item("minecraft:stone"),
+        item("minecraft:cobblestone"),
+        item("minecraft:dirt"),
+        item("minecraft:torch"),
+    );
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    let floor = format!(
+        "fill {} {} {} {} {} {} stone",
+        x - 3,
+        y - 1,
+        z - 3,
+        x + 3,
+        y - 1,
+        z + 3
+    );
+    done(&mut bot, &mut world, &floor, "commands.fill.success");
+    let air = format!(
+        "fill {} {y} {} {} {} {} air",
+        x - 3,
+        z - 3,
+        x + 3,
+        y + 3,
+        z + 3
+    );
+    command(&mut bot, &air);
+    let home = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
+    stand_at(&mut bot, home);
+    creative_slot(&mut bot, 36, pickaxe, 1);
+    creative_slot(&mut bot, 37, stone, 5);
+    done(
+        &mut bot,
+        &mut world,
+        "gamemode survival",
+        "commands.gamemode.success.self",
+    );
+    play_until(&mut bot, &mut world, |w| w.game_events.contains(&(3, 0.0)));
+    // предметы из ниоткуда в выживании не берутся
+    creative_slot(&mut bot, 38, stone, 64);
+    // второй игрок в стороне видит трещины, а подбирать ему оттуда нечего
+    let mut watcher = Bot::join(address, "Watcher");
+    watcher.expect(ids::play_cb::LOGIN);
+    let mut seen = new_world();
+    play_until(&mut watcher, &mut seen, |w| {
+        w.loaded.len() == visible((0, 0)).len()
+    });
+    move_to(
+        &mut watcher,
+        [f64::from(x) + 0.5, f64::from(y) + 10.0, f64::from(z) + 0.5],
+    );
+
+    // камень киркой ломается за несколько тиков и отдает булыжник
+    let ore = (x + 1, y, z);
+    let place = format!("setblock {} {y} {z} stone", x + 1);
+    done(&mut bot, &mut world, &place, "commands.setblock.success");
+    mine(&mut bot, 0, ore, 1);
+    std::thread::sleep(Duration::from_millis(500));
+    mine(&mut bot, 2, ore, 2);
+    fetch(&mut bot, &mut world, cobblestone);
+    stand_at(&mut bot, home);
+    assert_eq!(world.blocks[&ore], 0);
+    assert_eq!(world.inventory[36], Some((pickaxe, 1)));
+    assert_eq!(world.worn[36], 1);
+    assert_eq!(world.inventory[38], Some((cobblestone, 1)));
+    play_until(&mut watcher, &mut seen, |w| w.cracks.contains(&(ore, 255)));
+    assert!(
+        seen.cracks
+            .iter()
+            .any(|&(pos, stage)| pos == ore && stage < 10)
+    );
+    assert!(world.cracks.is_empty());
+
+    // поставленный блок уходит из стопки
+    hold_slot(&mut bot, 1);
+    click_top(&mut bot, (x + 2, y - 1, z), 3);
+    play_until(&mut bot, &mut world, |w| {
+        w.inventory.get(37) == Some(&Some((stone, 4)))
+    });
+
+    // клиент мог закончить раньше: сервер доламывает блок сам, но не сразу
+    hold_slot(&mut bot, 3);
+    let soil = (x - 1, y, z);
+    let place = format!("setblock {} {y} {z} dirt", x - 1);
+    done(&mut bot, &mut world, &place, "commands.setblock.success");
+    let started = Instant::now();
+    mine(&mut bot, 0, soil, 4);
+    mine(&mut bot, 2, soil, 5);
+    let broken = fetch(&mut bot, &mut world, dirt);
+    assert!(
+        broken - started >= Duration::from_millis(600),
+        "сломано сразу"
+    );
+    stand_at(&mut bot, home);
+
+    // факел ломается мгновенно и инструмент не тратит
+    hold_slot(&mut bot, 0);
+    let place = format!("setblock {x} {y} {} torch", z - 1);
+    done(&mut bot, &mut world, &place, "commands.setblock.success");
+    mine(&mut bot, 0, (x, y, z - 1), 6);
+    fetch(&mut bot, &mut world, torch);
+    assert_eq!(world.worn[36], 1);
+
+    drop((bot, watcher));
+    stopper.stop();
+    running.join().unwrap().unwrap();
+}
+
+#[test]
+fn players_get_hurt_eat_die_and_come_back() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        seed: Some(12345),
+        view_distance: VIEW,
+        simulation_distance: 2,
+        random_tick_speed: 0,
+        ..Config::default()
+    })
+    .unwrap();
+    let address = server.address();
+    let stopper = server.stopper();
+    let console = server.console();
+    let running = std::thread::spawn(move || server.run());
+
+    let mut bot = Bot::join(address, "Faller");
+    bot.expect(ids::play_cb::LOGIN);
+    let mut world = new_world();
+    play_until(&mut bot, &mut world, |w| {
+        w.loaded.len() == visible((0, 0)).len()
+    });
+    bot.send(Writer::packet(ids::play_sb::PLAYER_LOADED));
+    assert!(console.run("op Faller"));
+    answer(&mut bot, &mut world, "chat.type.admin");
+    let report = std::fs::read_to_string(format!("{data_dir}/reports/registries.json"));
+    let report: serde_json::Value = serde_json::from_str(&report.unwrap()).unwrap();
+    let bread = &report["minecraft:item"]["entries"]["minecraft:bread"]["protocol_id"];
+    let bread = bread.as_i64().unwrap() as i32;
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    let home = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
+    let floor = format!(
+        "fill {} {} {} {} {} {} stone",
+        x - 3,
+        y - 1,
+        z - 3,
+        x + 3,
+        y - 1,
+        z + 3
+    );
+    done(&mut bot, &mut world, &floor, "commands.fill.success");
+    let air = format!(
+        "fill {} {y} {} {} {} {} air",
+        x - 3,
+        z - 3,
+        x + 3,
+        y + 3,
+        z + 3
+    );
+    command(&mut bot, &air);
+    stand_at(&mut bot, home);
+    creative_slot(&mut bot, 36, bread, 2);
+    done(
+        &mut bot,
+        &mut world,
+        "gamemode survival",
+        "commands.gamemode.success.self",
+    );
+    play_until(&mut bot, &mut world, |w| w.health == 20.0 && w.food == 20);
+
+    // падение с восьми блоков отнимает пять единиц здоровья
+    move_to(&mut bot, [home[0], home[1] + 8.0, home[2]]);
+    stand_at(&mut bot, home);
+    play_until(&mut bot, &mut world, |w| w.health == 15.0);
+    assert!(!world.damaged.is_empty());
+
+    // лечение тратит сытость, после чего хлеб можно есть
+    play_until(&mut bot, &mut world, |w| w.food < 20);
+    let hungry = world.food;
+    let mut w = Writer::packet(ids::play_sb::USE_ITEM);
+    w.varint(0);
+    w.varint(1);
+    w.f32(0.0);
+    w.f32(0.0);
+    bot.send(w);
+    play_until(&mut bot, &mut world, |w| {
+        w.food > hungry && w.inventory.get(36) == Some(&Some((bread, 1)))
+    });
+
+    // камень на уровне глаз душит
+    let kinds = std::fs::read_dir(format!("{data_dir}/data/minecraft/damage_type")).unwrap();
+    let mut kinds: Vec<String> = kinds
+        .map(|e| {
+            e.unwrap()
+                .path()
+                .file_stem()
+                .unwrap()
+                .to_string_lossy()
+                .into()
+        })
+        .collect();
+    kinds.sort();
+    let in_wall = kinds.iter().position(|k| k == "in_wall").unwrap() as i32;
+    command(&mut bot, &format!("setblock {x} {} {z} stone", y + 1));
+    play_until(&mut bot, &mut world, |w| {
+        w.damaged.iter().any(|&(_, kind)| kind == in_wall)
+    });
+    command(&mut bot, &format!("setblock {x} {} {z} air", y + 1));
+
+    command(&mut bot, "kill");
+    play_until(&mut bot, &mut world, |w| {
+        !w.deaths.is_empty() && w.health == 0.0
+    });
+    assert_eq!(world.deaths, ["death.attack.genericKill(Faller)"]);
+    // вещи остаются на земле
+    play_until(&mut bot, &mut world, |w| {
+        w.items.values().any(|&s| s == (bread, 1))
+    });
+    assert_eq!(world.inventory.get(36), Some(&None));
+
+    let mut w = Writer::packet(ids::play_sb::CLIENT_COMMAND);
+    w.varint(0);
+    bot.send(w);
+    play_until(&mut bot, &mut world, |w| {
+        w.respawned == 1 && w.health == 20.0 && w.food == 20
     });
 
     drop(bot);

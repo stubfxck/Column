@@ -639,6 +639,11 @@ impl EditView<'_> {
         chunk.block_entity_nbt.get(&pos).cloned()
     }
 
+    /// Изменил ли что-нибудь вызывающий.
+    pub fn changed(&self) -> bool {
+        !self.changes.is_empty()
+    }
+
     /// Забирает таблицу добычи и ее зерно: контейнер наполняется один раз.
     pub fn take_loot(&mut self, pos: (i32, i32, i32)) -> Option<(String, i64)> {
         let i = self.slot(pos.0, pos.2)?;

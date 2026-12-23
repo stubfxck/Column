@@ -877,6 +877,7 @@ fn buckets_match_vanilla() {
             yaw: yaw.parse().unwrap(),
             pitch: pitch.parse().unwrap(),
             sneaking: sneaking == "1",
+            reach: 5.0,
         };
         let mut start = neighbourhood(&data, &mut SplitMix(case), &palette);
         overlay(&mut start, cells);

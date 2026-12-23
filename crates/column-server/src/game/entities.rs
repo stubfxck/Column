@@ -17,10 +17,13 @@ const INTERVAL: i64 = 2;
 const RESYNC_AFTER: u32 = 400;
 /// Квадрат наименьшего смещения, о котором стоит сообщать.
 const TOLERANCE: f64 = 7.629_394_5e-6;
+const ON_FIRE: u8 = 0x01;
 const CROUCHING: u8 = 0x02;
 const SPRINTING: u8 = 0x08;
 const POSE_STANDING: i32 = 0;
 const POSE_CROUCHING: i32 = 5;
+/// Погибшего зрители видят еще столько тиков (`tickDeath`).
+const DYING: u32 = 20;
 /// `HumanoidArm.RIGHT`, значение по умолчанию.
 const RIGHT_HAND: i32 = 1;
 
@@ -37,6 +40,8 @@ pub(super) struct Sent {
     pose: i32,
     skin_parts: u8,
     main_hand: i32,
+    living: u8,
+    health: f32,
     gear: Gear,
     since_sync: u32,
 }
@@ -52,6 +57,8 @@ impl Sent {
             pose: POSE_STANDING,
             skin_parts,
             main_hand,
+            living: 0,
+            health: 20.0,
             gear: std::array::from_fn(|_| None),
             since_sync: 0,
         }
@@ -73,8 +80,11 @@ fn delta(from: [f64; 3], to: [f64; 3]) -> Option<[i16; 3]> {
     Some(out)
 }
 
-fn flags(player: &Player) -> u8 {
+pub(super) fn flags(player: &Player) -> u8 {
     let mut flags = 0;
+    if player.vitals.on_fire() {
+        flags |= ON_FIRE;
+    }
     if player.sneaking {
         flags |= CROUCHING;
     }
@@ -82,6 +92,15 @@ fn flags(player: &Player) -> u8 {
         flags |= SPRINTING;
     }
     flags
+}
+
+/// Занята ли рука едой и какая.
+fn living(player: &Player) -> u8 {
+    match player.vitals.eating {
+        Some(eating) if eating.slot == actions::OFFHAND => 0x03,
+        Some(_) => 0x01,
+        None => 0,
+    }
 }
 
 fn pose(player: &Player) -> i32 {
@@ -99,6 +118,8 @@ fn dirty_data(player: &Player) -> bool {
         || pose(player) != sent.pose
         || player.skin_parts != sent.skin_parts
         || player.main_hand != sent.main_hand
+        || living(player) != sent.living
+        || player.vitals.health != sent.health
 }
 
 fn gear(player: &Player) -> Gear {
@@ -130,6 +151,7 @@ fn changes(player: &mut Player, tick: i64) -> Vec<Vec<u8>> {
     let id = player.entity_id;
     let mut packets = Vec::new();
     let (now_flags, now_pose) = (flags(player), pose(player));
+    let (now_living, now_health) = (living(player), player.vitals.health);
     let (yaw, pitch) = (angle(player.rotation.0), angle(player.rotation.1));
     let sent = &mut player.sent;
 
@@ -184,6 +206,14 @@ fn changes(player: &mut Player, tick: i64) -> Vec<Vec<u8>> {
         sent.main_hand = player.main_hand;
         data.push(EntityData::MainHand(sent.main_hand));
     }
+    if now_living != sent.living {
+        sent.living = now_living;
+        data.push(EntityData::Living(now_living));
+    }
+    if now_health != sent.health {
+        sent.health = now_health;
+        data.push(EntityData::Health(now_health));
+    }
     if !data.is_empty() {
         packets.push(play::set_entity_data(id, &data));
     }
@@ -221,6 +251,11 @@ fn pairing(player: &Player, kind: i32) -> Vec<Vec<u8>> {
     if sent.main_hand != RIGHT_HAND {
         data.push(EntityData::MainHand(sent.main_hand));
     }
+    if sent.living != 0 {
+        data.push(EntityData::Living(sent.living));
+    }
+    // клиент считает новую сущность едва живой, пока не скажут иное
+    data.push(EntityData::Health(sent.health));
     if !data.is_empty() {
         packets.push(play::set_entity_data(id, &data));
     }
@@ -239,7 +274,8 @@ impl Player {
 impl Game<'_> {
     /// Кто сейчас должен видеть игрока `id`: у кого есть его чанк и кто достаточно близко.
     fn watchers_of(&self, id: u64) -> BTreeSet<u64> {
-        let Some(target) = self.players.get(&id).filter(|p| !p.won) else {
+        let gone = |p: &&Player| p.won || p.vitals.dead.is_some_and(|t| t >= DYING);
+        let Some(target) = self.players.get(&id).filter(|p| !gone(p)) else {
             return BTreeSet::new();
         };
         let chunk = chunk_of(target.position);

@@ -62,6 +62,8 @@ pub mod flag {
     pub const PROPAGATES_SKYLIGHT: u64 = 1 << 56;
     /// Лава может поджечь блок (`ignitedByLava`).
     pub const IGNITED_BY_LAVA: u64 = 1 << 57;
+    /// Душит голову внутри (`isSuffocating`).
+    pub const SUFFOCATING: u64 = 1 << 58;
     /// Опорная (`SupportType.FULL`) грань блока в направлении `d`.
     pub fn sturdy_face(d: (i32, i32, i32)) -> u64 {
         match d {

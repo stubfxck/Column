@@ -9,7 +9,9 @@ mod dimensions;
 mod drops;
 mod entities;
 mod falling;
+pub(crate) mod health;
 mod spawn;
+pub(crate) mod survival;
 mod travel;
 mod weather;
 
@@ -38,9 +40,7 @@ use crate::tracking::Tracker;
 use crate::{Saved, Shared};
 
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
-const CREATIVE: u8 = 1;
 /// Флаги способностей творческого режима: неуязвимость, можно летать, мгновенная постройка.
-const CREATIVE_ABILITIES: u8 = 0x0D;
 /// Дальше этого от начала координат клиента не пускаем (граница мира ванили).
 const MAX_COORDINATE: f64 = 3.0e7;
 /// Ненужные чанки проверяются раз в секунду и выгружаются через полминуты без дела.
@@ -125,6 +125,9 @@ struct Player {
     sprinting: bool,
     flying: bool,
     on_ground: bool,
+    game_mode: u8,
+    digging: survival::Digging,
+    vitals: health::Vitals,
     /// Видимые слои скина и ведущая рука из настроек клиента.
     skin_parts: u8,
     main_hand: i32,
@@ -285,8 +288,9 @@ impl<'a> Game<'a> {
     }
 
     /// Кто сейчас здесь, для списка игроков.
-    fn roster(&self) -> impl Iterator<Item = (u128, String)> {
-        self.players.values().map(|p| (p.uuid, p.name.clone()))
+    fn roster(&self) -> impl Iterator<Item = (u128, String, u8)> {
+        let players = self.players.values();
+        players.map(|p| (p.uuid, p.name.clone(), p.game_mode))
     }
 
     fn spawn_block(&self) -> (i32, i32, i32) {
@@ -333,6 +337,8 @@ impl<'a> Game<'a> {
         self.game_time += 1;
         service.set_time(self.game_time);
         service.set_day_time(self.day_time());
+        self.tick_digging(service);
+        self.tick_vitals();
         self.run_block_ticks(service);
         self.run_fluid_ticks(service);
         self.run_random_ticks(service);
@@ -547,16 +553,16 @@ impl<'a> Game<'a> {
         player.out.packet(tree.clone());
     }
 
-    fn info(uuid: u128, name: &str) -> play::PlayerInfo<'_> {
+    fn info(uuid: u128, name: &str, mode: u8) -> play::PlayerInfo<'_> {
         play::PlayerInfo {
             uuid,
             name,
-            game_mode: i32::from(CREATIVE),
+            game_mode: i32::from(mode),
             latency: 0,
         }
     }
 
-    fn spawn_info(&self) -> play::SpawnInfo<'static> {
+    fn spawn_info(&self, mode: u8) -> play::SpawnInfo<'static> {
         play::SpawnInfo {
             dimension_type: self
                 .shared
@@ -565,7 +571,7 @@ impl<'a> Game<'a> {
                 .unwrap_or(0),
             dimension: self.dimension.id,
             hashed_seed: obfuscate_seed(self.shared.world.seed),
-            game_mode: CREATIVE,
+            game_mode: mode,
             previous_game_mode: -1,
             debug: false,
             flat: false,
@@ -592,7 +598,8 @@ impl<'a> Game<'a> {
     }
 
     /// Новый игрок; `others` это игроки всех измерений для его списка.
-    fn join(&mut self, joined: Joined, others: &[(u128, String)]) {
+    fn join(&mut self, joined: Joined, others: &[(u128, String, u8)]) {
+        let mode = self.shared.config.game_mode;
         let entity_id = self.shared.entity_id();
         let teleport = self.shared.teleport_id();
         let player = Player {
@@ -615,8 +622,11 @@ impl<'a> Game<'a> {
             held: 0,
             sneaking: false,
             sprinting: false,
-            flying: false,
+            flying: mode == survival::SPECTATOR,
             on_ground: false,
+            game_mode: mode,
+            digging: survival::Digging::default(),
+            vitals: health::Vitals::default(),
             skin_parts: joined.settings.skin_parts,
             main_hand: joined.settings.main_hand,
             watchers: BTreeSet::new(),
@@ -644,12 +654,14 @@ impl<'a> Game<'a> {
             reduced_debug_info: false,
             show_death_screen: true,
             limited_crafting: false,
-            spawn: self.spawn_info(),
+            spawn: self.spawn_info(mode),
             online_mode: false,
             enforces_secure_chat: false,
         }));
-        out.packet(play::change_difficulty(2, false));
-        out.packet(play::player_abilities(CREATIVE_ABILITIES, 0.05, 0.1));
+        let difficulty = self.shared.config.difficulty;
+        out.packet(play::change_difficulty(i32::from(difficulty), false));
+        let abilities = survival::abilities(mode, player.flying);
+        out.packet(play::player_abilities(abilities, 0.05, 0.1));
         out.packet(play::set_held_slot(0));
         self.send_permissions(&player);
         out.packet(play::player_position(
@@ -663,9 +675,9 @@ impl<'a> Game<'a> {
 
         let mut everyone: Vec<play::PlayerInfo> = others
             .iter()
-            .map(|(uuid, name)| Self::info(*uuid, name))
+            .map(|(uuid, name, mode)| Self::info(*uuid, name, *mode))
             .collect();
-        everyone.push(Self::info(player.uuid, &player.name));
+        everyone.push(Self::info(player.uuid, &player.name, mode));
         out.packet(play::player_info_add(&everyone));
         self.send_level_info(&player);
         let center = chunk_of(player.position);
@@ -712,6 +724,7 @@ impl<'a> Game<'a> {
         };
         player.position = position;
         player.rotation = rotation;
+        player.vitals.fall = 0.0;
         player.teleport = Some(teleport);
         let (yaw, pitch) = rotation;
         player.out.packet(play::player_position(
@@ -752,6 +765,7 @@ impl<'a> Game<'a> {
                 if player.teleport.is_some() || player.won {
                     return;
                 }
+                let (from, was_on_ground) = (player.position, player.on_ground);
                 player.on_ground = flags & 1 != 0;
                 if let Some(rotation) = rotation
                     && rotation.0.is_finite()
@@ -773,6 +787,7 @@ impl<'a> Game<'a> {
                         self.update_view(id);
                     }
                 }
+                self.moved(id, from, was_on_ground);
             }
             Play::Chat(text) => {
                 let args = vec![player.name.clone().into(), text.into()];
@@ -780,13 +795,13 @@ impl<'a> Game<'a> {
             }
             Play::Command(command) => self.commands.push((id, command)),
             Play::Respawn => {
-                if player.won {
+                if player.won || !player.vitals.alive() {
                     self.respawns.push(id);
                 }
             }
             // пока идут титры, в мире игрок ничего не делает
             Play::Action(_) | Play::UseItemOn(_) | Play::UseItem(_) | Play::ContainerClick(_)
-                if player.won => {}
+                if player.won || !player.vitals.alive() => {}
             Play::ContainerClick(click) => self.container_click(id, click, service),
             Play::ContainerClose(window) => self.close_window_by(id, window, service),
             Play::Action(action) => self.dig(id, action, service),
@@ -797,6 +812,8 @@ impl<'a> Game<'a> {
                     player.held = slot;
                 }
             }
+            // предметы из ниоткуда берут только в творческом
+            Play::SetCreativeSlot { .. } if !player.creative() => {}
             Play::SetCreativeSlot { slot, item } => {
                 // Ячейка 0 это результат крафта, отрицательные выбрасывают предмет.
                 let item = item.map(Stack::from_wire);
@@ -815,14 +832,18 @@ impl<'a> Game<'a> {
             Play::PlayerInput(keys) => player.sneaking = keys & 32 != 0,
             Play::PlayerCommand(1) => player.sprinting = true,
             Play::PlayerCommand(2) => player.sprinting = false,
-            // Разрешение летать в творческом режиме есть всегда.
-            Play::Abilities { flying } => player.flying = flying,
+            // Летать можно в творческом, а наблюдатель всегда летит.
+            Play::Abilities { flying } => {
+                player.flying =
+                    player.creative() && flying || player.game_mode == survival::SPECTATOR;
+            }
             Play::Swing(hand) => {
                 let entity = player.entity_id;
                 let action = if hand == 0 { 0 } else { 3 };
                 self.send_to_watchers(id, &play::animate(entity, action));
             }
-            Play::PlayerCommand(_) | Play::PlayerLoaded | Play::TickEnd | Play::Other(_) => {}
+            Play::PlayerLoaded => player.vitals.loading = 0,
+            Play::PlayerCommand(_) | Play::TickEnd | Play::Other(_) => {}
         }
     }
 }

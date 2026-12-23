@@ -229,9 +229,7 @@ pub struct Held {
 impl Broken<'_> {
     fn level(&self, enchantment: &str) -> i32 {
         let held = self.by.map_or(&[][..], |held| &held.enchantments);
-        held.iter()
-            .find(|e| e.0 == enchantment)
-            .map_or(0, |e| e.1)
+        held.iter().find(|e| e.0 == enchantment).map_or(0, |e| e.1)
     }
 }
 
@@ -343,7 +341,12 @@ fn holds<R: Random>(condition: &Condition, context: &mut Context<R>) -> bool {
             .biome
             .is_some_and(|biome| biomes.iter().any(|b| b == biome)),
         Condition::State(block, properties) => context.broken.is_some_and(|broken| {
-            matches(broken.data, broken.state, std::slice::from_ref(block), properties)
+            matches(
+                broken.data,
+                broken.state,
+                std::slice::from_ref(block),
+                properties,
+            )
         }),
         Condition::Neighbor(dy, blocks, properties) => context.broken.is_some_and(|broken| {
             let state = match dy {
@@ -432,6 +435,30 @@ impl Loot {
         true
     }
 
+    /// Зачарования стопки по именам: из сетевого компонента или из NBT мира.
+    pub fn enchantments(&self, stack: &Stack) -> Vec<(String, i32)> {
+        let mut added = stack.components.added.iter();
+        if let Some((_, value)) = added.find(|c| c.0 == self.types.enchantments) {
+            let mut r = column_protocol::wire::Reader::new(value);
+            let count = r.varint().unwrap_or(0);
+            return (0..count)
+                .map_while(|_| Some((r.varint().ok()?, r.varint().ok()?)))
+                .filter_map(|(id, level)| {
+                    let known = self.enchantments.get(usize::try_from(id).ok()?)?;
+                    Some((known.name.clone(), level))
+                })
+                .collect();
+        }
+        let saved = stack.saved.as_deref();
+        match saved.and_then(|c| c.get("minecraft:enchantments")) {
+            Some(Tag::Compound(fields)) => fields
+                .iter()
+                .filter_map(|(name, level)| Some((full_id(name), level.as_int()?)))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Что оставляет разрушенный блок: броски идут из последовательности его таблицы, общей на весь
     /// мир.
     pub fn break_block(&self, items: &Items, broken: &Broken, world_seed: i64) -> Vec<Stack> {
@@ -439,7 +466,10 @@ impl Loot {
             return Vec::new();
         };
         let name = table.sequence.as_deref().unwrap_or(name);
-        let mut sequences = self.sequences.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut sequences = self
+            .sequences
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if !sequences.contains_key(name) {
             sequences.insert(name.to_string(), sequence(world_seed, name));
         }
@@ -1585,7 +1615,11 @@ mod tests {
                 let seed: i64 = parts.next().unwrap().parse().unwrap();
                 let mut random = sequence(seed, parts.next().unwrap());
                 for expected in parts {
-                    assert_eq!(random.next_int(), expected.parse::<i32>().unwrap(), "{line}");
+                    assert_eq!(
+                        random.next_int(),
+                        expected.parse::<i32>().unwrap(),
+                        "{line}"
+                    );
                 }
                 sequences += 1;
                 continue;
@@ -1603,9 +1637,11 @@ mod tests {
                 below,
                 by: held.as_ref(),
             };
-            let stacks = loot.block_table(&broken).map_or_else(Vec::new, |(_, table)| {
-                loot.block_drops(&items, table, &broken, &mut random)
-            });
+            let stacks = loot
+                .block_table(&broken)
+                .map_or_else(Vec::new, |(_, table)| {
+                    loot.block_drops(&items, table, &broken, &mut random)
+                });
             cases += 1;
 
             let expected: Vec<_> = parts
@@ -1637,7 +1673,10 @@ mod tests {
                 ));
             }
         }
-        assert!(cases > 7000 && sequences > 5, "мало случаев: {cases}, {sequences}");
+        assert!(
+            cases > 7000 && sequences > 5,
+            "мало случаев: {cases}, {sequences}"
+        );
         assert!(
             failures.is_empty(),
             "{} из {cases} расхождений:\n{}",

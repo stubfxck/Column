@@ -31,6 +31,7 @@ pub enum Value {
     Rotation(Coord, Coord),
     /// `true` у глаз, `false` у ног.
     Anchor(bool),
+    GameMode(u8),
     Block(BlockInput),
     Filter(BlockFilter),
 }
@@ -60,6 +61,10 @@ pub enum Command {
         action: TimeAction,
     },
     Weather(Sky, Option<i32>),
+    /// Номер режима и кому его сменить; без них себе.
+    GameMode(u8, Option<Selector>),
+    /// Без целей погибает вызвавший.
+    Kill(Option<Selector>),
     Kick(Selector, Option<Message>),
     Stop,
     SaveAll,
@@ -386,6 +391,13 @@ fn build(name: &str, path: &[Step]) -> Command {
             Command::Weather(sky, number(path, "duration"))
         }
         "setworldspawn" => Command::SetWorldSpawn(coords(path, "pos"), rotation(path)),
+        "kill" => Command::Kill(selector(path, "targets")),
+        "gamemode" => {
+            let Some(&Value::GameMode(mode)) = find(path, "gamemode") else {
+                unreachable!("{ARGUMENT}");
+            };
+            Command::GameMode(mode, selector(path, "target"))
+        }
         "setblock" => {
             let mode = if has(path, "destroy") {
                 SetMode::Destroy

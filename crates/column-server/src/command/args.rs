@@ -6,6 +6,7 @@ use column_worldgen::features::level::BlockData;
 
 use super::reader::Reader;
 use super::{BlockFilter, BlockInput, Coord, Coords, Message, ParseError, Selector, Value};
+use crate::game::survival::MODES;
 
 type Parsed<T> = Result<T, ParseError>;
 
@@ -26,6 +27,7 @@ pub enum Kind {
     Anchor,
     BlockState,
     BlockPredicate,
+    GameMode,
 }
 
 /// Что нужно разборщикам кроме самой строки.
@@ -79,6 +81,15 @@ pub fn parse(kind: &Kind, r: &mut Reader, context: &Context) -> Parsed<Value> {
         }
         Kind::BlockState => Value::Block(block_input(r, context.data)?),
         Kind::BlockPredicate => Value::Filter(block_filter(r, context.data)?),
+        Kind::GameMode => {
+            let name = r.unquoted();
+            let Some(mode) = MODES.iter().position(|&m| m == name) else {
+                let args = vec![name.into()];
+                let at = r.cursor();
+                return Err(ParseError::with("argument.gamemode.invalid", args, at));
+            };
+            Value::GameMode(mode as u8)
+        }
     })
 }
 

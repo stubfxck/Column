@@ -641,6 +641,7 @@ impl Game<'_> {
         let Some(window) = player.window.as_ref().filter(|w| w.id == click.container) else {
             return;
         };
+        let creative = player.creative();
         let Some(input) = Input::from_id(click.input) else {
             return;
         };
@@ -673,7 +674,12 @@ impl Game<'_> {
             accepts: &accepts,
             dropped: Vec::new(),
         };
-        menu.click(i32::from(click.slot), i32::from(click.button), input, true);
+        menu.click(
+            i32::from(click.slot),
+            i32::from(click.button),
+            input,
+            creative,
+        );
         let dropped = std::mem::take(&mut menu.dropped);
         player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(&slots[container..]);
         slots.truncate(container);

@@ -12,15 +12,19 @@ use column_worldgen::features::FRandom;
 use column_worldgen::features::level::BlockView;
 use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::random::{Random, XoroshiroRandom};
-use column_worldgen::service::{ChunkPos, ChunkService, Edited, RandomCells};
+use column_worldgen::service::{ChunkPos, ChunkService, EditView, Edited, RandomCells};
 
+use super::containers::add_to_inventory;
+use super::survival::{ADVENTURE, CREATIVE, SPECTATOR};
 use super::{Game, Player, ticking};
 use crate::chunk::CachedChunk;
 use crate::items::Stack;
 use crate::placement::{self, Bucket, Effect, Eyes, Pos, Poured, Ticked};
 
 /// Дальность действия в творческом режиме с запасом, как проверяет ваниль.
-const REACH: f64 = 5.0 + 1.0;
+const REACH: f64 = 4.5 + 1.0;
+/// В творческом дотягиваются дальше.
+const CREATIVE_REACH: f64 = 0.5;
 const EYE_HEIGHT: f64 = 1.62;
 const SNEAK_EYE_HEIGHT: f64 = 1.27;
 /// Ячейки инвентаря: броня, основная часть, пояс и вторая рука.
@@ -89,6 +93,13 @@ fn keep(inventory: &mut [Option<Stack>; 46], item: i32) {
     }
 }
 
+/// Чем обошелся щелчок держащему.
+#[derive(Clone, Copy)]
+enum Spent {
+    One,
+    Wear,
+}
+
 /// Дотягивается ли игрок до клетки: расстояние от глаз до куба блока.
 fn in_reach(player: &Player, pos: Pos) -> bool {
     let [x, y, z] = eye_position(player);
@@ -100,22 +111,53 @@ fn in_reach(player: &Player, pos: Pos) -> bool {
             gap * gap
         })
         .sum();
-    distance < REACH * REACH
+    let reach = REACH
+        + if player.creative() {
+            CREATIVE_REACH
+        } else {
+            0.0
+        };
+    distance < reach * reach
 }
 
 impl Game<'_> {
     pub(super) fn dig(&mut self, id: u64, action: PlayerAction, service: &ChunkService) {
         // клавиши выброса и смены рук приходят тем же пакетом, клиент сделал это сам
+        let watching = self
+            .players
+            .get(&id)
+            .is_some_and(|p| p.game_mode == SPECTATOR);
         match action.action {
+            3 | 4 | 6 if watching => return,
             3 => return self.throw_held(id, true),
             4 => return self.throw_held(id, false),
             6 => return self.swap_hands(id),
+            // отпустил кнопку: есть перестал
+            5 => {
+                if let Some(player) = self.players.get_mut(&id) {
+                    player.vitals.eating = None;
+                }
+                return;
+            }
             _ => {}
         }
         let pos = action.position;
         let Some(player) = self.players.get(&id) else {
             return;
         };
+        if !player.creative() {
+            if action.action <= 2
+                && player.teleport.is_none()
+                && in_height(self.dimension, pos)
+                && in_reach(player, pos)
+            {
+                self.dig_survival(id, action.action, pos, service);
+            }
+            if let Some(player) = self.players.get(&id) {
+                player.out.packet(play::block_changed_ack(action.sequence));
+            }
+            return;
+        }
         // 0: начал копать (в творческом блок ломается сразу), 2: закончил.
         let breaking = action.action == 0 || action.action == 2;
         if breaking
@@ -181,9 +223,18 @@ impl Game<'_> {
         }
     }
 
-    /// Щелчок предметом в воздух (`handleUseItem`): пока это ведра.
+    /// Щелчок предметом в воздух (`handleUseItem`): еда, питье и ведра.
     pub(super) fn use_item(&mut self, id: u64, used: UseItem, service: &ChunkService) {
-        self.use_bucket(id, &used, service);
+        let player = self.players.get(&id);
+        let slot = player
+            .filter(|p| p.game_mode != SPECTATOR)
+            .map(|p| match used.hand {
+                0 => HOTBAR + p.held,
+                _ => OFFHAND,
+            });
+        if !slot.is_some_and(|slot| self.start_eating(id, slot)) {
+            self.use_bucket(id, &used, service);
+        }
         if let Some(player) = self.players.get(&id) {
             player.out.packet(play::block_changed_ack(used.sequence));
         }
@@ -193,6 +244,9 @@ impl Game<'_> {
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
+        if matches!(player.game_mode, ADVENTURE | SPECTATOR) {
+            return;
+        }
         let slot = match used.hand {
             0 => HOTBAR + player.held,
             _ => OFFHAND,
@@ -216,6 +270,7 @@ impl Game<'_> {
             yaw: player.rotation.0,
             pitch: player.rotation.1,
             sneaking: player.sneaking,
+            reach: if player.creative() { 5.0 } else { 4.5 },
         };
         let center = chunk_of_block((
             player.position[0].floor() as i32,
@@ -230,30 +285,79 @@ impl Game<'_> {
         let Some((poured, edited)) = result else {
             return;
         };
-        if let Some(Poured::Filled(name)) = poured
-            && let Ok(filled) = registries.id("item", name)
-            && let Some(player) = self.players.get_mut(&id)
-        {
-            keep(&mut player.inventory, filled);
+        match poured {
+            Some(Poured::Filled(name)) => {
+                if let Ok(filled) = registries.id("item", name) {
+                    self.fill_bucket(id, slot, filled);
+                }
+            }
+            Some(Poured::Emptied) => self.empty_bucket(id, slot),
+            None => {}
         }
         self.publish(edited);
+    }
+
+    /// Набранное ведро (`createFilledResult`): одиночное пустое им и становится, из стопки уходит одно.
+    fn fill_bucket(&mut self, id: u64, slot: usize, filled: i32) {
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        if player.creative() {
+            return keep(&mut player.inventory, filled);
+        }
+        self.consume(id, slot);
+        self.give_back(id, slot, Stack::new(filled, 1));
+    }
+
+    /// Кладет остаток на место потраченного, а если там что-то осталось, в инвентарь или на землю.
+    pub(super) fn give_back(&mut self, id: u64, slot: usize, stack: Stack) {
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        if player.inventory[slot].is_none() {
+            player.inventory[slot] = Some(stack);
+        } else if add_to_inventory(&self.shared.item_table, player, &stack) > 0 {
+            self.throw(id, stack);
+        }
+        self.send_inventory(id);
+    }
+
+    /// Вылитое ведро вне творческого остается пустым.
+    fn empty_bucket(&mut self, id: u64, slot: usize) {
+        let Ok(bucket) = self.shared.registries.id("item", "minecraft:bucket") else {
+            return;
+        };
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        if !player.creative() {
+            player.inventory[slot] = Some(Stack::new(bucket, 1));
+            self.send_inventory(id);
+        }
     }
 
     /// Щелчок по блоку руками игрока: собирает, что в них, и правит чанки.
     fn click(&mut self, id: u64, click: &UseItemOn, face: Pos, service: &ChunkService) {
         let player = &self.players[&id];
+        let mode = player.game_mode;
+        if mode == SPECTATOR {
+            return;
+        }
         let slot = match click.hand {
             0 => HOTBAR + player.held,
             _ => OFFHAND,
         };
+        // в приключениях блоки откликаются на щелчок, но предметы мир не меняют
         let held = player.inventory[slot].as_ref().map(|s| s.item);
+        let held = held.filter(|_| mode != ADVENTURE);
         let item = held.and_then(|item| self.shared.items.get(&item).copied());
         let holds = |name: &str| {
             let id = self.shared.registries.id("item", name);
             held.is_some_and(|item| id.is_ok_and(|id| id == item))
         };
         let fertilizer = holds("minecraft:bone_meal");
-        let igniter = holds("minecraft:flint_and_steel") || holds("minecraft:fire_charge");
+        let striker = holds("minecraft:flint_and_steel");
+        let igniter = striker || holds("minecraft:fire_charge");
         let eye = holds("minecraft:ender_eye");
         let use_ = placement::Click {
             pos: click.position,
@@ -293,33 +397,42 @@ impl Game<'_> {
         let mut opened = None;
         let result = service.edit(center, |view| {
             if placement::use_on(data, view, item, &use_, blocked, random) {
-                return false;
+                return (false, None);
             }
+            let spent = |view: &EditView, how| view.changed().then_some(how);
             if eye {
                 opened = placement::insert_eye(data, view, use_.pos, random).flatten();
-                return false;
+                return (false, spent(view, Spent::One));
             }
             if igniter {
                 placement::ignite(data, view, use_.pos, face, facing, random);
-                return false;
+                let how = if striker { Spent::Wear } else { Spent::One };
+                return (false, spent(view, how));
             }
             if !fertilizer {
-                return false;
+                return (false, spent(view, Spent::One));
             }
             let Some(fed) = placement::bone_meal(data, view, use_.pos, random) else {
-                return false;
+                return (false, None);
             };
             let (x, y, z) = use_.pos;
             view.level_event((x, y, z), BONE_MEAL_USED, 15);
-            matches!(fed.0, Some(Effect::Grow))
+            (matches!(fed.0, Some(Effect::Grow)), Some(Spent::One))
         });
-        if let Some((sapling, edited)) = result {
+        if let Some(((sapling, spent), edited)) = result {
             self.publish(edited);
             if let Some(portal) = opened {
                 self.heard.push((PORTAL_OPENED, portal));
             }
             if sapling {
                 self.grow(service, click.position);
+            }
+            match spent {
+                Some(Spent::One) => self.consume(id, slot),
+                Some(Spent::Wear) => self.wear(id, slot, 1),
+                // клиент мог уже потратить вещь у себя
+                None if mode != CREATIVE => self.send_inventory(id),
+                None => {}
             }
         }
     }
@@ -537,7 +650,7 @@ impl Game<'_> {
             self.send_to_viewers(pos, &packet, None);
         }
         self.spill(edited.spilled);
-        self.drop_loot(edited.destroyed);
+        self.drop_loot(edited.destroyed, None);
     }
 
     /// Событие на весь сервер (`ServerLevel.globalLevelEvent`): в своем измерении звук приходит
@@ -563,7 +676,7 @@ impl Game<'_> {
     }
 
     /// Пакет всем, кто уже получил этот чанк, кроме `except`.
-    fn send_to_viewers(&self, chunk: ChunkPos, packet: &[u8], except: Option<u64>) {
+    pub(super) fn send_to_viewers(&self, chunk: ChunkPos, packet: &[u8], except: Option<u64>) {
         for (&id, player) in &self.players {
             if Some(id) != except && player.tracker.has_sent(chunk) {
                 player.out.packet(packet.to_vec());
@@ -572,7 +685,7 @@ impl Game<'_> {
     }
 
     /// Отправляет игроку блок, что стоит сейчас в клетке.
-    fn resend(&self, id: u64, pos: Pos) {
+    pub(super) fn resend(&self, id: u64, pos: Pos) {
         let chunk = chunk_of_block(pos);
         let Some(player) = self.players.get(&id) else {
             return;

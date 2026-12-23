@@ -1,6 +1,7 @@
 //! Сервер Column: принимает клиентов Java Edition в режиме без проверки учетных записей, строит
 //! мир, отдает его вокруг игроков и хранит на диске.
 
+mod campfire;
 mod chunk;
 mod command;
 mod connection;

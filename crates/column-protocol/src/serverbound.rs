@@ -192,6 +192,11 @@ pub enum Play {
     },
     ContainerClick(ContainerClick),
     ContainerClose(i32),
+    /// Кнопка окна, например выбор рецепта камнереза.
+    ContainerButton {
+        container: i32,
+        button: i32,
+    },
     /// Нажатые клавиши (`Input`), бит 32: приседание.
     PlayerInput(u8),
     Other(i32),
@@ -350,6 +355,10 @@ pub fn play(packet: &[u8]) -> Result<Play> {
         },
         sb::CONTAINER_CLICK => Play::ContainerClick(container_click(&mut r)?),
         sb::CONTAINER_CLOSE => Play::ContainerClose(r.varint()?),
+        sb::CONTAINER_BUTTON_CLICK => Play::ContainerButton {
+            container: r.varint()?,
+            button: r.varint()?,
+        },
         sb::PLAYER_INPUT => Play::PlayerInput(r.u8()?),
         sb::SWING => Play::Swing(r.varint()?),
         sb::PLAYER_ABILITIES => Play::Abilities {

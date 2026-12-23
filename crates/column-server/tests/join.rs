@@ -304,6 +304,8 @@ struct World {
     sounds: Vec<i32>,
     /// Предметы на земле: номер сущности и стопка.
     items: BTreeMap<i32, (i32, i32)>,
+    /// Присланные данные блок-сущностей: тип и содержимое.
+    block_entities: BTreeMap<(i32, i32, i32), (i32, Tag)>,
     /// Подобранные предметы: номер сущности и сколько взято.
     taken: Vec<(i32, i32)>,
     /// Свой инвентарь из последнего полного обновления.
@@ -383,6 +385,15 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                     .push(component(&body[body.len() - r.remaining()..]));
             }
             cb::PLAYER_INFO_UPDATE => world.info_updates += 1,
+            cb::BLOCK_ENTITY_DATA => {
+                let pos = unpack_position(r.i64().unwrap());
+                let kind = r.varint().unwrap();
+                // сетевой корень без имени, разборщику нужно пустое
+                let data = r.take(r.remaining()).unwrap();
+                let named = [&[data[0], 0, 0][..], &data[1..]].concat();
+                let tag = column_nbt::parse(&named).unwrap();
+                world.block_entities.insert(pos, (kind, tag));
+            }
             cb::BLOCK_UPDATE => {
                 let pos = unpack_position(r.i64().unwrap());
                 world.blocks.insert(pos, r.varint().unwrap());
@@ -677,6 +688,7 @@ fn new_world() -> World {
         block_events: Vec::new(),
         sounds: Vec::new(),
         items: BTreeMap::new(),
+        block_entities: BTreeMap::new(),
         taken: Vec::new(),
         inventory: Vec::new(),
         worn: Vec::new(),
@@ -1310,7 +1322,8 @@ fn client_joins_loads_chunks_moves_and_chats() {
     play_until(&mut again, &mut reloaded, |w| {
         w.loaded.len() == spawn_view.len()
     });
-    assert_eq!(reloaded.spawn, spawn);
+    // игрок входит там же, где вышел
+    assert_eq!(reloaded.spawn, spot);
     // мир живет: вода и лава из генератора дотекают, смытые растения меняют соседей. Прочитанный с
     // диска чанк отличается от отправленного лишь такими клетками, их мало против потерянной секции
     for (pos, packet) in &reloaded.packets {
@@ -2746,6 +2759,158 @@ fn players_craft_in_their_inventory_and_at_a_table() {
     });
     assert!(world.inventory.iter().flatten().all(|s| s.0 != slabs));
 
+    // камнерез и кузнечный стол рядом, вещи для них из творческого набора
+    done(
+        &mut bot,
+        &mut world,
+        "gamemode creative",
+        "commands.gamemode.success.self",
+    );
+    let cutter = (x - 2, y, z);
+    // события мира бот запоминает только у своей стройки
+    let smithy = (x + 3, y, z + 3);
+    for (pos, block) in [(cutter, "stonecutter"), (smithy, "smithing_table")] {
+        let line = format!("setblock {} {} {} {block}", pos.0, pos.1, pos.2);
+        done(&mut bot, &mut world, &line, "commands.setblock.success");
+    }
+    let (stone, chiseled) = (
+        item("minecraft:stone"),
+        item("minecraft:chiseled_stone_bricks"),
+    );
+    let smithing = [
+        item("minecraft:netherite_upgrade_smithing_template"),
+        item("minecraft:diamond_sword"),
+        item("minecraft:netherite_ingot"),
+    ];
+    for slot in 9..45 {
+        creative_slot(&mut bot, slot, stone, 0);
+    }
+    creative_slot(&mut bot, 36, stone, 2);
+    for (slot, &part) in (37..).zip(&smithing) {
+        creative_slot(&mut bot, slot, part, 1);
+    }
+
+    // камень в камнерезе: первый по имени рецепт из него это резные каменные кирпичи
+    click_top(&mut bot, cutter, 3);
+    let menu = id("minecraft:menu", "minecraft:stonecutter");
+    play_until(&mut bot, &mut world, |w| {
+        w.screen.is_some_and(|s| s.1 == menu) && w.window.len() == 38
+    });
+    click_slot(&mut bot, &world, 29, 0, 1);
+    play_until(&mut bot, &mut world, |w| held(w, 0) == Some((stone, 2)));
+    assert_eq!(held(&world, 1), None);
+    let mut w = Writer::packet(ids::play_sb::CONTAINER_BUTTON_CLICK);
+    w.varint(world.screen.unwrap().0);
+    w.varint(0);
+    bot.send(w);
+    play_until(&mut bot, &mut world, |w| held(w, 1) == Some((chiseled, 1)));
+    click_slot(&mut bot, &world, 1, 0, 1);
+    let taken = id(
+        "minecraft:sound_event",
+        "minecraft:ui.stonecutter.take_result",
+    );
+    play_until(&mut bot, &mut world, |w| {
+        held(w, 0).is_none() && held(w, 37) == Some((chiseled, 2)) && w.sounds.contains(&taken)
+    });
+    close_screen(&mut bot, &mut world);
+
+    // незеритовое улучшение: три предмета щелчками с шифтом, итог тратит все
+    click_top(&mut bot, smithy, 4);
+    let menu = id("minecraft:menu", "minecraft:smithing");
+    play_until(&mut bot, &mut world, |w| {
+        w.screen.is_some_and(|s| s.1 == menu) && w.window.len() == 40
+    });
+    for (slot, &part) in (32..).zip(&smithing) {
+        assert_eq!(held(&world, slot), Some((part, 1)));
+        click_slot(&mut bot, &world, slot as i16, 0, 1);
+        play_until(&mut bot, &mut world, |w| held(w, slot).is_none());
+    }
+    let sword = item("minecraft:netherite_sword");
+    play_until(&mut bot, &mut world, |w| held(w, 3) == Some((sword, 1)));
+    click_slot(&mut bot, &world, 3, 0, 1);
+    play_until(&mut bot, &mut world, |w| {
+        (0..4).all(|slot| held(w, slot).is_none())
+            && w.window.contains(&Some((sword, 1)))
+            && w.events.contains(&(1044, smithy, 0))
+    });
+    close_screen(&mut bot, &mut world);
+
+    // костер: свинина ложится щелчком, видна всем и, дожарившись, падает
+    let fire = (x + 2, y, z - 2);
+    let line = format!("setblock {} {} {} campfire", fire.0, fire.1, fire.2);
+    done(&mut bot, &mut world, &line, "commands.setblock.success");
+    let (raw, cooked) = (
+        item("minecraft:porkchop"),
+        item("minecraft:cooked_porkchop"),
+    );
+    creative_slot(&mut bot, 37, raw, 2);
+    done(
+        &mut bot,
+        &mut world,
+        "gamemode survival",
+        "commands.gamemode.success.self",
+    );
+    click_top(&mut bot, fire, 5);
+    let campfire = id("minecraft:block_entity_type", "minecraft:campfire");
+    let lying = |w: &World| {
+        let (kind, data) = w.block_entities.get(&fire)?;
+        assert_eq!(*kind, campfire);
+        match data.get("Items") {
+            Some(Tag::List(list)) => Some(list.len()),
+            _ => None,
+        }
+    };
+    play_until(&mut bot, &mut world, |w| {
+        at(w, 37) == Some((raw, 1)) && lying(w) == Some(1)
+    });
+    play_until(&mut bot, &mut world, |w| {
+        lying(w) == Some(0) && w.items.values().any(|&s| s == (cooked, 1))
+    });
+
+    // сырое с разрушенного костра высыпается как было
+    click_top(&mut bot, fire, 6);
+    play_until(&mut bot, &mut world, |w| lying(w) == Some(1));
+    done(
+        &mut bot,
+        &mut world,
+        "gamemode creative",
+        "commands.gamemode.success.self",
+    );
+    dig(&mut bot, fire, 7);
+    play_until(&mut bot, &mut world, |w| {
+        w.items.values().any(|&s| s == (raw, 1))
+    });
+
+    // мотыга, лопата, топор и соты по блоку в полу; из корнистой земли выпадают корни
+    let report = std::fs::read_to_string(format!("{data_dir}/reports/blocks.json"));
+    let blocks: serde_json::Value = serde_json::from_str(&report.unwrap()).unwrap();
+    let state = |name: &str| {
+        let states = blocks[format!("minecraft:{name}")]["states"]
+            .as_array()
+            .unwrap();
+        let found = states.iter().find(|s| s["default"] == true).unwrap();
+        found["id"].as_i64().unwrap() as i32
+    };
+    let cell = (x + 2, y - 1, z + 2);
+    let uses = [
+        ("iron_hoe", "rooted_dirt", "dirt"),
+        ("iron_shovel", "grass_block", "dirt_path"),
+        ("iron_axe", "oak_log", "stripped_oak_log"),
+        ("honeycomb", "copper_block", "waxed_copper_block"),
+    ];
+    for (sequence, (tool, before, after)) in (8..).zip(uses) {
+        let line = format!("setblock {} {} {} {before}", cell.0, cell.1, cell.2);
+        done(&mut bot, &mut world, &line, "commands.setblock.success");
+        creative_slot(&mut bot, 37, item(&format!("minecraft:{tool}")), 1);
+        click_top(&mut bot, cell, sequence);
+        let after = state(after);
+        play_until(&mut bot, &mut world, |w| {
+            w.blocks.get(&cell) == Some(&after)
+        });
+    }
+    let roots = item("minecraft:hanging_roots");
+    assert!(world.items.values().any(|&s| s == (roots, 1)));
+
     drop(bot);
     stopper.stop();
     running.join().unwrap().unwrap();
@@ -2879,4 +3044,224 @@ fn furnaces_smelt_and_keep_burning_after_a_restart() {
     stopper.stop();
     running.join().unwrap().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Вход с разбором первого пакета: измерение и режим игры, в которых сервер принял игрока.
+fn enter(address: SocketAddr, name: &str) -> (Bot, World, String, u8) {
+    let mut bot = Bot::join(address, name);
+    let body = bot.expect(ids::play_cb::LOGIN);
+    let mut r = Reader::new(&body);
+    r.take(5).unwrap();
+    for _ in 0..r.varint().unwrap() {
+        r.string(64).unwrap();
+    }
+    for _ in 0..3 {
+        r.varint().unwrap();
+    }
+    r.take(3).unwrap();
+    r.varint().unwrap();
+    let dimension = r.string(64).unwrap().to_string();
+    r.i64().unwrap();
+    let mode = r.u8().unwrap();
+    let mut world = new_world();
+    play_until(&mut bot, &mut world, |w| {
+        !w.inventory.is_empty() && w.loaded.contains(&w.center)
+    });
+    (bot, world, dimension, mode)
+}
+
+fn entry<'a>(data: &'a Tag, list: &str, slot: i64) -> Option<&'a str> {
+    let Some(Tag::List(entries)) = data.get(list) else {
+        return None;
+    };
+    let found = entries
+        .iter()
+        .find(|e| e.get("Slot").and_then(Tag::as_long) == Some(slot))?;
+    found.get("id")?.as_str()
+}
+
+fn put_field(data: &mut Tag, name: &str, value: Tag) {
+    let Tag::Compound(fields) = data else {
+        panic!("данные игрока не составной тег");
+    };
+    fields.retain(|(n, _)| n != name);
+    fields.push((name.to_string(), value));
+}
+
+#[test]
+fn players_come_back_where_they_left_with_their_things() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("column-player-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let ids_ = ids_from_reports(data_dir);
+    let report = std::fs::read_to_string(format!("{data_dir}/reports/registries.json"));
+    let report: serde_json::Value = serde_json::from_str(&report.unwrap()).unwrap();
+    let item = |name: &str| {
+        let entry = &report["minecraft:item"]["entries"][name]["protocol_id"];
+        entry.as_i64().unwrap() as i32
+    };
+    let (helmet, dirt) = (item("minecraft:iron_helmet"), item("minecraft:dirt"));
+    let start = || {
+        let server = Server::bind(Config {
+            address: "127.0.0.1:0".into(),
+            data_dir: data_dir.into(),
+            world_dir: Some(dir.clone()),
+            seed: Some(12345),
+            view_distance: VIEW,
+            simulation_distance: 2,
+            random_tick_speed: 0,
+            ..Config::default()
+        })
+        .unwrap();
+        let address = server.address();
+        let stopper = server.stopper();
+        let console = server.console();
+        let running = std::thread::spawn(move || server.run());
+        (address, console, stopper, running)
+    };
+
+    let (address, console, stopper, running) = start();
+    let (mut bot, mut world, dimension, _) = enter(address, "Nomad");
+    assert_eq!(dimension, "minecraft:overworld");
+    bot.send(Writer::packet(ids::play_sb::PLAYER_LOADED));
+    assert!(console.run("op Nomad"));
+    answer(&mut bot, &mut world, "chat.type.admin");
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    let chest = (x + 2, y, z);
+    let line = format!("setblock {} {y} {z} ender_chest", x + 2);
+    done(&mut bot, &mut world, &line, "commands.setblock.success");
+
+    // камень уезжает в эндер-сундук, на поясе остается другой
+    put(&mut bot, 36, ids_.stone_item);
+    click_top(&mut bot, chest, 1);
+    play_until(&mut bot, &mut world, |w| w.window.len() == 63);
+    click_slot(&mut bot, &world, 54, 0, 1);
+    play_until(&mut bot, &mut world, |w| w.window[0].is_some());
+    close_screen(&mut bot, &mut world);
+    put(&mut bot, 37, ids_.stone_item);
+    put(&mut bot, 5, helmet);
+    put(&mut bot, 45, dirt);
+    let mut held = Writer::packet(ids::play_sb::SET_CARRIED_ITEM);
+    held.i16(3);
+    bot.send(held);
+    let moved = [world.spawn[0] - 1.0, world.spawn[1], world.spawn[2]];
+    move_to(&mut bot, moved);
+    // ответ на команду приходит после всего отправленного раньше
+    command(&mut bot, "gamemode survival");
+    play_until(&mut bot, &mut world, |w| w.game_events.contains(&(3, 0.0)));
+    drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
+
+    // замок папки держится, пока открыт WorldDir, поэтому он открывается на одну операцию
+    let saved = || column_storage::WorldDir::open(&dir).unwrap();
+    let files: Vec<_> = std::fs::read_dir(dir.join("players/data"))
+        .unwrap()
+        .map(|f| f.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".dat"))
+        .collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    let hex = files[0].trim_end_matches(".dat").replace('-', "");
+    let uuid = u128::from_str_radix(&hex, 16).unwrap();
+    let mut data = saved().player(uuid).unwrap().unwrap();
+    let doubles = |v: [f64; 3]| Tag::List(v.into_iter().map(Tag::Double).collect());
+    assert_eq!(data.get("Pos"), Some(&doubles(moved)));
+    assert_eq!(data.get("playerGameType"), Some(&Tag::Int(0)));
+    assert_eq!(data.get("SelectedItemSlot"), Some(&Tag::Int(3)));
+    assert_eq!(entry(&data, "Inventory", 1), Some("minecraft:stone"));
+    assert_eq!(entry(&data, "Inventory", 0), None);
+    assert_eq!(entry(&data, "EnderItems", 0), Some("minecraft:stone"));
+    let worn = |part: &str| data.get("equipment")?.get(part)?.get("id")?.as_str();
+    assert_eq!(worn("head"), Some("minecraft:iron_helmet"));
+    assert_eq!(worn("offhand"), Some("minecraft:dirt"));
+
+    // поле, про которое сервер не знает, переживает вход и выход
+    put_field(&mut data, "XpLevel", Tag::Int(7));
+    // предмет с компонентом, про который сервер ничего не знает, возвращается как был
+    let compound = |fields: Vec<(&str, Tag)>| {
+        Tag::Compound(fields.into_iter().map(|(n, v)| (n.into(), v)).collect())
+    };
+    let pickaxe = compound(vec![
+        ("Slot", Tag::Byte(20)),
+        ("id", Tag::String("minecraft:diamond_pickaxe".into())),
+        ("count", Tag::Int(1)),
+        (
+            "components",
+            compound(vec![("minecraft:damage", Tag::Int(5))]),
+        ),
+    ]);
+    let Some(Tag::List(mut carried)) = data.get("Inventory").cloned() else {
+        panic!("нет инвентаря");
+    };
+    carried.push(pickaxe.clone());
+    put_field(&mut data, "Inventory", Tag::List(carried));
+    saved().save_player(uuid, &data).unwrap();
+    let (address, _, stopper, running) = start();
+    let (bot, world, dimension, mode) = enter(address, "Nomad");
+    assert_eq!((dimension.as_str(), mode), ("minecraft:overworld", 0));
+    assert_eq!(world.spawn, moved);
+    assert_eq!(world.inventory[37], Some((ids_.stone_item, 1)));
+    assert_eq!(world.inventory[36], None);
+    assert_eq!(world.inventory[5], Some((helmet, 1)));
+    assert_eq!(world.inventory[45], Some((dirt, 1)));
+    drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
+    let mut data = saved().player(uuid).unwrap().unwrap();
+    assert_eq!(data.get("XpLevel"), Some(&Tag::Int(7)));
+    let Some(Tag::List(carried)) = data.get("Inventory") else {
+        panic!("нет инвентаря");
+    };
+    assert!(carried.contains(&pickaxe), "{carried:?}");
+    // файл для проверки кодом ванили (`ORACLE_ONLY=player`)
+    if let Some(keep) = std::env::var_os("PLAYER_KEEP") {
+        std::fs::copy(dir.join("players/data").join(&files[0]), keep).unwrap();
+    }
+    assert_eq!(data.get("SelectedItemSlot"), Some(&Tag::Int(3)));
+
+    // вышедший в другом измерении входит туда же
+    put_field(
+        &mut data,
+        "Dimension",
+        Tag::String("minecraft:the_nether".into()),
+    );
+    put_field(&mut data, "Pos", doubles([8.5, 100.0, 8.5]));
+    saved().save_player(uuid, &data).unwrap();
+    let (address, _, stopper, running) = start();
+    let (bot, world, dimension, _) = enter(address, "Nomad");
+    assert_eq!(dimension, "minecraft:the_nether");
+    assert_eq!(world.spawn, [8.5, 100.0, 8.5]);
+    drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
+    let mut data = saved().player(uuid).unwrap().unwrap();
+    assert_eq!(
+        data.get("Dimension"),
+        Some(&Tag::String("minecraft:the_nether".into()))
+    );
+
+    // вышедший мертвым видит экран смерти и возрождается без накопленного опыта
+    put_field(&mut data, "Health", Tag::Float(0.0));
+    put_field(&mut data, "XpLevel", Tag::Int(7));
+    saved().save_player(uuid, &data).unwrap();
+    let (address, _, stopper, running) = start();
+    let (mut bot, mut world, _, _) = enter(address, "Nomad");
+    play_until(&mut bot, &mut world, |w| w.health == 0.0);
+    let mut w = Writer::packet(ids::play_sb::CLIENT_COMMAND);
+    w.varint(0);
+    bot.send(w);
+    play_until(&mut bot, &mut world, |w| {
+        w.respawned == 1 && w.health == 20.0 && w.dimension == "minecraft:overworld"
+    });
+    drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
+    let data = saved().player(uuid).unwrap().unwrap();
+    assert_eq!(data.get("Health"), Some(&Tag::Float(20.0)));
+    assert_eq!(data.get("XpLevel"), None);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -1,5 +1,5 @@
-//! Окна игроков: инвентарь, верстак, печи и хранилища (сундуки, бочки, шалкеры, раздатчики,
-//! воронки).
+//! Окна игроков: инвентарь, верстак, камнерез, кузнечный стол, печи и хранилища (сундуки, бочки,
+//! шалкеры, раздатчики, воронки).
 //! Содержимое хранилищ лежит в данных блока-сущности чанка, клики меняют его сразу, а каждому
 //! смотрящему уходят отличия от того, что он уже знает.
 
@@ -7,7 +7,7 @@ use super::actions::{HOTBAR, OFFHAND, chunk_of_block};
 use super::{Game, Outbox, Player};
 use crate::furnace::{self, Cooker};
 use crate::items::{Items, Stack};
-use crate::menu::{Drag, Input, Layout, Menu, PLAYER_SLOTS};
+use crate::menu::{Cut, Drag, Input, Layout, Menu, PLAYER_SLOTS};
 use crate::placement::{self, Pos};
 use crate::recipes::Rulebook;
 use column_protocol::clientbound::play;
@@ -23,10 +23,12 @@ use std::sync::Arc;
 /// окне сразу за хранилищем.
 const MAIN: usize = 9;
 /// `SoundSource.BLOCKS`.
-const BLOCKS_SOURCE: i32 = 4;
+pub(super) const BLOCKS_SOURCE: i32 = 4;
 /// Звуки хранилищ слышны за 16 блоков, событие крышки видно за 64.
 const HEARD: f64 = 16.0;
 const SEEN: f64 = 64.0;
+/// Событие мира при работе кузнечного стола.
+const SMITHING_USED: i32 = 1044;
 /// Дальность взаимодействия в творческом режиме с запасом открытого окна (`canInteractWithBlock`).
 const REACH: f64 = 5.0 + 4.0;
 
@@ -82,6 +84,43 @@ pub(super) enum Screen {
         cooker: Cooker,
         data: [Option<i16>; 4],
     },
+    /// Камнерез: сырье, итог и выбранный рецепт.
+    Stonecutter {
+        pos: [Pos; 1],
+        slots: [Option<Stack>; 2],
+        cut: Cut,
+    },
+    /// Кузнечный стол: три входных слота и итог.
+    Smithing {
+        pos: [Pos; 1],
+        slots: [Option<Stack>; 4],
+    },
+}
+
+impl Screen {
+    /// Число единственной полоски данных камнереза и кузнечного стола: выбранный рецепт и
+    /// признак, что из трех предметов ничего не выходит.
+    fn number(&self) -> Option<i16> {
+        match self {
+            Self::Stonecutter { cut, .. } => Some(cut.selected as i16),
+            Self::Smithing { slots, .. } => {
+                let full = slots[..3].iter().all(Option::is_some);
+                Some(i16::from(full && slots[3].is_none()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Входные слоты окна, живущие, пока оно открыто: при закрытии они возвращаются игроку.
+    fn take_inputs(&mut self) -> Vec<Stack> {
+        let inputs = match self {
+            Self::Table { grid, .. } => &mut grid[1..],
+            Self::Stonecutter { slots, .. } => &mut slots[..1],
+            Self::Smithing { slots, .. } => &mut slots[..3],
+            _ => return Vec::new(),
+        };
+        inputs.iter_mut().filter_map(Option::take).collect()
+    }
 }
 
 /// Открытое окно игрока.
@@ -116,7 +155,10 @@ impl Window {
     fn blocks(&self) -> &[Pos] {
         match &self.screen {
             Screen::Own => &[],
-            Screen::Table { pos, .. } | Screen::Furnace { pos, .. } => pos,
+            Screen::Table { pos, .. }
+            | Screen::Furnace { pos, .. }
+            | Screen::Stonecutter { pos, .. }
+            | Screen::Smithing { pos, .. } => pos,
             Screen::Storage { blocks, .. } => blocks,
         }
     }
@@ -354,6 +396,8 @@ impl Game<'_> {
         Some(match screen {
             Screen::Own => player.inventory.to_vec(),
             Screen::Table { grid, .. } => grid.iter().chain(main).cloned().collect(),
+            Screen::Stonecutter { slots, .. } => slots.iter().chain(main).cloned().collect(),
+            Screen::Smithing { slots, .. } => slots.iter().chain(main).cloned().collect(),
             Screen::Storage { storage, blocks } => {
                 let mut slots = self.contents(player, *storage, blocks)?;
                 slots.extend_from_slice(main);
@@ -632,6 +676,126 @@ impl Game<'_> {
         true
     }
 
+    /// Щелчок по камнерезу или кузнечному столу. `true`, если он потрачен на него.
+    pub(super) fn open_station(&mut self, id: u64, pos: Pos, service: &ChunkService) -> bool {
+        let Some(player) = self.players.get(&id) else {
+            return false;
+        };
+        let holding =
+            player.inventory[HOTBAR + player.held].is_some() || player.inventory[OFFHAND].is_some();
+        let (menu, title, screen, slots) = match self.kind_at(pos) {
+            "stonecutter" => (
+                "minecraft:stonecutter",
+                "container.stonecutter",
+                Screen::Stonecutter {
+                    pos: [pos],
+                    slots: Default::default(),
+                    cut: Cut::default(),
+                },
+                2,
+            ),
+            "smithing_table" => (
+                "minecraft:smithing",
+                "container.upgrade",
+                Screen::Smithing {
+                    pos: [pos],
+                    slots: Default::default(),
+                },
+                4,
+            ),
+            _ => return false,
+        };
+        if player.sneaking && holding {
+            return false;
+        }
+        self.close_window(id, service);
+        let title = Text::translate(title, Vec::new()).tag();
+        let menu = self.shared.registries.id("menu", menu);
+        let Some(player) = self.players.get_mut(&id) else {
+            return true;
+        };
+        player.windows = player.windows % 100 + 1;
+        let mut window = Window::new(player.windows, screen);
+        player
+            .out
+            .packet(play::open_screen(window.id, menu.unwrap_or(0), &title));
+        let slots = std::iter::repeat_n(None, slots)
+            .chain(player.inventory[MAIN..MAIN + PLAYER_SLOTS].iter().cloned())
+            .collect();
+        send_all(&mut window, &player.out, &player.carried, slots);
+        player.out.packet(play::container_set_data(window.id, 0, 0));
+        player.window = Some(window);
+        true
+    }
+
+    /// Кнопка окна: в камнерезе это выбор рецепта.
+    pub(super) fn container_button(&mut self, id: u64, container: i32, button: i32) {
+        let rules = Rulebook {
+            items: &self.shared.item_table,
+            loot: &self.shared.loot,
+            recipes: &self.shared.recipes,
+            shulker: false,
+        };
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        let creative = player.creative();
+        let Some(window) = player.window.as_mut().filter(|w| w.id == container) else {
+            return;
+        };
+        let Screen::Stonecutter { slots, cut, .. } = &mut window.screen else {
+            return;
+        };
+        let before = cut.selected;
+        let mut shown: Vec<_> = slots
+            .iter()
+            .chain(&player.inventory[MAIN..MAIN + PLAYER_SLOTS])
+            .cloned()
+            .collect();
+        let mut menu = Menu {
+            slots: &mut shown,
+            layout: Layout::Stonecutter(*cut),
+            offhand: &mut None,
+            carried: &mut player.carried,
+            drag: &mut window.drag,
+            selected: player.held,
+            creative,
+            rules: &rules,
+            dropped: Vec::new(),
+            crafted: false,
+        };
+        if !menu.button(button) {
+            return;
+        }
+        if let Layout::Stonecutter(now) = menu.layout {
+            *cut = now;
+        }
+        slots.clone_from_slice(&shown[..2]);
+        let selected = cut.selected;
+        send_changes(window, &player.out, &player.carried, &shown);
+        if selected != before {
+            player
+                .out
+                .packet(play::container_set_data(container, 0, selected as i16));
+        }
+    }
+
+    /// Звук камнереза и событие кузнечного стола, когда из них забрали изготовленное.
+    fn station_used(&mut self, pos: Pos, smithing: bool) {
+        let center = [pos.0, pos.1, pos.2].map(|v| f64::from(v) + 0.5);
+        if smithing {
+            self.send_near(center, SEEN, &play::level_event(SMITHING_USED, pos, 0));
+            return;
+        }
+        let name = "minecraft:ui.stonecutter.take_result";
+        let Ok(sound) = self.shared.registries.id("sound_event", name) else {
+            return;
+        };
+        let seed = self.random.next_long();
+        let packet = play::sound(sound, BLOCKS_SOURCE, center, 1.0, 1.0, seed);
+        self.send_near(center, HEARD, &packet);
+    }
+
     /// Сколько игроков держат хранилище открытым.
     fn viewers_of(&self, pos: Pos) -> usize {
         self.players
@@ -766,13 +930,12 @@ impl Game<'_> {
             self.give(id, carried);
         }
         match window.screen {
-            Screen::Own | Screen::Furnace { .. } => {}
-            Screen::Table { grid, .. } => {
-                for stack in grid.into_iter().skip(1).flatten() {
+            Screen::Storage { storage, blocks } => self.closing.push((storage, blocks)),
+            mut screen => {
+                for stack in screen.take_inputs() {
                     self.give(id, stack);
                 }
             }
-            Screen::Storage { storage, blocks } => self.closing.push((storage, blocks)),
         }
     }
 
@@ -786,12 +949,8 @@ impl Game<'_> {
             .filter_map(Option::take)
             .collect();
         player.inventory[0] = None;
-        if let Some(Window {
-            screen: Screen::Table { grid, .. },
-            ..
-        }) = &mut player.window
-        {
-            found.extend(grid.iter_mut().skip(1).filter_map(Option::take));
+        if let Some(window) = &mut player.window {
+            found.extend(window.screen.take_inputs());
         }
         found
     }
@@ -904,8 +1063,11 @@ impl Game<'_> {
                 *storage == Storage::ShulkerBox,
             ),
             Screen::Furnace { cooker, .. } => (Layout::Furnace(*cooker), false),
+            Screen::Stonecutter { cut, .. } => (Layout::Stonecutter(*cut), false),
+            Screen::Smithing { .. } => (Layout::Smithing, false),
         };
         let before = slots.clone();
+        let number = window.screen.number();
         let rules = Rulebook {
             items: &self.shared.item_table,
             loot: &self.shared.loot,
@@ -932,9 +1094,11 @@ impl Game<'_> {
             creative,
             rules: &rules,
             dropped: Vec::new(),
+            crafted: false,
         };
         menu.click(i32::from(click.slot), i32::from(click.button), input);
         let dropped = std::mem::take(&mut menu.dropped);
+        let (after, crafted) = (menu.layout, menu.crafted);
 
         // клиент уже показывает свой вариант: то, в чем он прав, слать не надо
         window.known.resize(slots.len(), None);
@@ -950,6 +1114,7 @@ impl Game<'_> {
             .then(|| player.carried.clone());
 
         let mut changed_furnace = None;
+        let mut used_station = None;
         let changed_storage = match &mut window.screen {
             Screen::Own => {
                 player.inventory.clone_from_slice(&slots);
@@ -959,6 +1124,27 @@ impl Game<'_> {
                 let (kept, main) = slots.split_at(grid.len());
                 player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(main);
                 grid.clone_from_slice(kept);
+                None
+            }
+            Screen::Stonecutter {
+                pos,
+                slots: kept,
+                cut,
+            } => {
+                let (own, main) = slots.split_at(kept.len());
+                player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(main);
+                kept.clone_from_slice(own);
+                if let Layout::Stonecutter(now) = after {
+                    *cut = now;
+                }
+                used_station = crafted.then_some((pos[0], false));
+                None
+            }
+            Screen::Smithing { pos, slots: kept } => {
+                let (own, main) = slots.split_at(kept.len());
+                player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(main);
+                kept.clone_from_slice(own);
+                used_station = crafted.then_some((pos[0], true));
                 None
             }
             Screen::Storage { storage, blocks } => {
@@ -989,6 +1175,11 @@ impl Game<'_> {
         } else {
             send_changes(&mut window, &player.out, &player.carried, &slots);
         }
+        if let Some(now) = window.screen.number().filter(|&n| number != Some(n)) {
+            player
+                .out
+                .packet(play::container_set_data(window.id, 0, now));
+        }
         let watched = window.blocks().to_vec();
         if own {
             player.own = window;
@@ -1010,6 +1201,9 @@ impl Game<'_> {
         }
         for stack in dropped {
             self.throw(id, stack);
+        }
+        if let Some((pos, smithing)) = used_station {
+            self.station_used(pos, smithing);
         }
         self.refresh_windows(&watched);
     }
@@ -1058,6 +1252,8 @@ impl Game<'_> {
                 let same = match &window.screen {
                     Screen::Storage { storage, .. } => Storage::of(kind) == Some(*storage),
                     Screen::Furnace { cooker, .. } => Cooker::of(kind) == Some(*cooker),
+                    Screen::Stonecutter { .. } => kind == "stonecutter",
+                    Screen::Smithing { .. } => kind == "smithing_table",
                     _ => kind == "crafting_table",
                 };
                 same && distance_to_block(eye, pos) < REACH

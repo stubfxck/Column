@@ -150,6 +150,20 @@ fn compound(entries: Vec<(&str, Tag)>) -> Tag {
     )
 }
 
+/// UUID с черточками, как его пишет Java.
+fn hyphenated(uuid: u128) -> String {
+    let hex = format!("{uuid:032x}");
+    let part = |from, to| &hex[from..to];
+    format!(
+        "{}-{}-{}-{}-{}",
+        part(0, 8),
+        part(8, 12),
+        part(12, 16),
+        part(16, 20),
+        part(20, 32)
+    )
+}
+
 fn text(s: &str) -> Tag {
     Tag::String(s.to_string())
 }
@@ -262,6 +276,38 @@ impl WorldDir {
         let temp = path.with_extension("tmp");
         std::fs::write(&temp, data).map_err(fail)?;
         std::fs::rename(&temp, &path).map_err(fail)
+    }
+
+    /// Данные игрока из `players/data`; если файл испорчен, берется прежняя копия.
+    /// `None` для того, кто еще не заходил.
+    pub fn player(&self, uuid: u128) -> Result<Option<Tag>> {
+        let name = format!("players/data/{}.dat", hyphenated(uuid));
+        match self.read(&name) {
+            Ok(Some(tag)) => Ok(Some(tag)),
+            Ok(None) => self.read(&format!("{name}_old")),
+            Err(broken) => {
+                // испорченный файл перепишется при выходе игрока: откладываем его копию
+                let kept = self
+                    .root
+                    .join(format!("players/data/{}_corrupted.dat", hyphenated(uuid)));
+                let _ = std::fs::copy(self.root.join(&name), kept);
+                match self.read(&format!("{name}_old")) {
+                    Ok(Some(tag)) => Ok(Some(tag)),
+                    _ => Err(broken),
+                }
+            }
+        }
+    }
+
+    /// Пишет данные игрока, оставляя прежний файл копией `.dat_old`.
+    pub fn save_player(&self, uuid: u128, data: &Tag) -> Result<()> {
+        let name = format!("players/data/{}.dat", hyphenated(uuid));
+        let path = self.root.join(&name);
+        if path.exists() {
+            let old = self.root.join(format!("{name}_old"));
+            std::fs::copy(&path, &old).map_err(|e| format!("{}: {e}", old.display()))?;
+        }
+        self.write(&name, data)
     }
 
     /// `None` для нового мира.
@@ -386,5 +432,33 @@ impl WorldDir {
         set_default(&mut data, "enabled_features", features);
         set_default(&mut data, "ServerBrands", Tag::List(vec![text("Column")]));
         self.write(LEVEL, &compound(vec![("Data", Tag::Compound(data))]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn player_files_keep_a_backup_and_survive_damage() {
+        let dir = std::env::temp_dir().join(format!("column-players-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let world = WorldDir::open(&dir).unwrap();
+        let uuid = 0x0123_4567_89ab_cdef_0123_4567_89ab_cdef;
+        assert_eq!(world.player(uuid), Ok(None));
+
+        let data = |health| compound(vec![("Health", Tag::Float(health))]);
+        world.save_player(uuid, &data(20.0)).unwrap();
+        world.save_player(uuid, &data(7.0)).unwrap();
+        assert_eq!(world.player(uuid), Ok(Some(data(7.0))));
+        let file = dir.join("players/data/01234567-89ab-cdef-0123-456789abcdef.dat");
+        assert!(file.is_file());
+
+        // испорченный файл: берется прежняя копия, а сам он откладывается в сторону
+        std::fs::write(&file, b"not gzip").unwrap();
+        assert_eq!(world.player(uuid), Ok(Some(data(20.0))));
+        let kept = dir.join("players/data/01234567-89ab-cdef-0123-456789abcdef_corrupted.dat");
+        assert_eq!(std::fs::read(kept).unwrap(), b"not gzip");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

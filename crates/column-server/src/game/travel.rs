@@ -10,7 +10,7 @@ use column_worldgen::dimension::Dimension;
 use column_worldgen::features::level::Heightmap;
 use column_worldgen::service::{ChunkPos, ChunkService};
 
-use super::{Game, Player, around, chunk_of, entities, hold, survival, unhold};
+use super::{Game, Player, around, chunk_of, entities, hold, playerdata, survival, unhold};
 use crate::placement::{self, Pos, Rectangle};
 use crate::tracking::Tracker;
 
@@ -426,6 +426,7 @@ impl Game<'_> {
         let keep = u8::from(player.vitals.alive());
         if !player.vitals.alive() {
             player.vitals = Default::default();
+            playerdata::forget_on_death(&mut player);
         }
         player.won = false;
         let (yaw, pitch) = self.spawn_angle;

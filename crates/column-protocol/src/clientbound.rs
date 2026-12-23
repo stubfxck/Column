@@ -256,6 +256,39 @@ pub mod play {
         w.into_vec()
     }
 
+    /// Что клиенту надо знать о рецептах: какие предметы берут печи и кузнечный стол и что делает
+    /// камнерез. `kind` это номер вида показа `item_stack`.
+    pub fn update_recipes(
+        sets: &[(&str, Vec<i32>)],
+        cuts: &[(&[i32], i32, i32)],
+        kind: i32,
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(id::UPDATE_RECIPES);
+        w.varint(sets.len() as i32);
+        for (name, items) in sets {
+            w.string(name);
+            w.varint(items.len() as i32);
+            for &item in items {
+                w.varint(item);
+            }
+        }
+        w.varint(cuts.len() as i32);
+        for &(input, result, count) in cuts {
+            // набор предметов перечислением: на единицу больше длины, ноль занят под тег
+            w.varint(input.len() as i32 + 1);
+            for &item in input {
+                w.varint(item);
+            }
+            w.varint(kind);
+            w.varint(result);
+            w.varint(count);
+            // итог без своих компонентов
+            w.varint(0);
+            w.varint(0);
+        }
+        w.into_vec()
+    }
+
     /// Стопка в руке при открытом окне.
     pub fn set_cursor_item(item: Option<&ItemStack>) -> Vec<u8> {
         let mut w = Writer::packet(id::SET_CURSOR_ITEM);
@@ -646,6 +679,15 @@ pub mod play {
     }
 
     /// Звук и частицы события мира (`LevelEvent`); 2001: разрушение блока, `data` его состояние.
+    /// Новые данные блока-сущности.
+    pub fn block_entity_data(position: (i32, i32, i32), kind: i32, tag: &Tag) -> Vec<u8> {
+        let mut w = Writer::packet(id::BLOCK_ENTITY_DATA);
+        w.position(position.0, position.1, position.2);
+        w.varint(kind);
+        w.nbt(tag);
+        w.into_vec()
+    }
+
     pub fn level_event(event: i32, position: (i32, i32, i32), data: i32) -> Vec<u8> {
         let mut w = Writer::packet(id::LEVEL_EVENT);
         w.i32(event);

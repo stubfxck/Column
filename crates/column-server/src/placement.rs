@@ -19,6 +19,7 @@ mod random_tick;
 mod ray;
 mod state;
 mod tick;
+mod tool;
 mod update;
 mod weather;
 
@@ -48,7 +49,8 @@ pub use portal::is_portal;
 pub use random_tick::{Effect, bone_meal, random_tick};
 use state::state_for;
 pub use tick::{Ticked, post_process, tick};
-pub(crate) use update::replace;
+pub use tool::{Tool, Tooled, use_tool};
+pub(crate) use update::{chest_partner, replace};
 use update::{notify, notify_attached, set_block, survives, update_around};
 pub use weather::precipitation;
 

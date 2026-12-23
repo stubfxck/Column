@@ -643,10 +643,21 @@ public class Oracle {
                Integer.parseInt(System.getenv().getOrDefault("CASES", "1500")));
          return;
       }
+      if ("stations".equals(System.getenv("ORACLE_ONLY"))) {
+         Path golden = dir.resolve("../../../column-server/tests/golden").normalize();
+         StationOracle.run(golden.resolve("stonecutter_menus.txt"), golden.resolve("smithing_menus.txt"),
+               Integer.parseInt(System.getenv().getOrDefault("CASES", "1500")));
+         return;
+      }
+      if ("tools".equals(System.getenv("ORACLE_ONLY"))) {
+         ToolOracle.run(dir.resolve("../../../column-server/tests/golden/tool_uses.txt").normalize());
+         return;
+      }
       if ("furnace".equals(System.getenv("ORACLE_ONLY"))) {
          Path golden = dir.resolve("../../../column-server/tests/golden").normalize();
          FurnaceOracle.run(golden.resolve("furnace_ticks.txt"), golden.resolve("furnace_menus.txt"),
                Integer.parseInt(System.getenv().getOrDefault("CASES", "1500")));
+         FurnaceOracle.campfire(golden.resolve("campfire_ticks.txt"), 600);
          BlockFlagsDump.fuel(Path.of(args[1], "fuel.txt"));
          return;
       }
@@ -663,6 +674,10 @@ public class Oracle {
       }
       if ("world".equals(System.getenv("ORACLE_ONLY"))) {
          WorldCheck.run(Path.of(System.getenv("WORLD")));
+         return;
+      }
+      if ("player".equals(System.getenv("ORACLE_ONLY"))) {
+         PlayerCheck.run(Path.of(System.getenv("PLAYER")));
          return;
       }
       if ("flags".equals(System.getenv("ORACLE_ONLY"))) {

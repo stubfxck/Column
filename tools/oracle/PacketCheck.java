@@ -26,6 +26,7 @@ import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ClientboundLoginPacket;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
+import net.minecraft.network.protocol.game.CommonPlayerSpawnInfo;
 import net.minecraft.network.protocol.game.ClientboundSetTimePacket;
 import net.minecraft.network.protocol.game.GameProtocols;
 import net.minecraft.network.protocol.login.LoginProtocols;
@@ -56,6 +57,13 @@ final class PacketCheck {
          boolean overworld = dim.equals("overworld");
          return new Terrain(overworld ? -64 : 0, overworld ? 384 : 256, world.generator().getBiomeSource(), world.rs().sampler());
       }
+   }
+
+   /** Каталог измерения из пакета входа или смены мира; тип измерения должен быть тем же. */
+   private static String dimensionOf(CommonPlayerSpawnInfo spawn) {
+      String type = spawn.dimensionType().unwrapKey().orElseThrow().identifier().getPath();
+      check(type.equals(spawn.dimension().identifier().getPath()), "тип измерения " + type + " для " + spawn.dimension());
+      return spawn.dimension() == Level.NETHER ? "nether" : spawn.dimension() == Level.END ? "the_end" : "overworld";
    }
 
    static void run(Path file) throws IOException {
@@ -91,15 +99,10 @@ final class PacketCheck {
             } else if (packet instanceof ClientboundUpdateTagsPacket tags) {
                checkTags(access, tags);
             } else if (packet instanceof ClientboundLoginPacket login) {
-               var spawn = login.commonPlayerSpawnInfo();
-               check(spawn.dimension() == Level.OVERWORLD, "измерение " + spawn.dimension());
-               check(spawn.dimensionType().unwrapKey().orElseThrow().identifier().getPath().equals("overworld"), "тип измерения " + spawn.dimensionType());
-               dimension = "overworld";
+               // вошедший возвращается в измерение, из которого вышел
+               dimension = dimensionOf(login.commonPlayerSpawnInfo());
             } else if (packet instanceof ClientboundRespawnPacket respawn) {
-               var spawn = respawn.commonPlayerSpawnInfo();
-               dimension = spawn.dimension() == Level.NETHER ? "nether" : spawn.dimension() == Level.END ? "the_end" : "overworld";
-               String type = spawn.dimensionType().unwrapKey().orElseThrow().identifier().getPath();
-               check(type.equals(spawn.dimension().identifier().getPath()), "тип измерения " + type + " для " + spawn.dimension());
+               dimension = dimensionOf(respawn.commonPlayerSpawnInfo());
             } else if (packet instanceof ClientboundAddEntityPacket add) {
                var type = add.getType();
                check(type == EntityTypes.PLAYER || type == EntityTypes.FALLING_BLOCK || type == EntityTypes.ITEM, "тип сущности " + type);

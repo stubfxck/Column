@@ -2,6 +2,7 @@
 //! состояние измерения принадлежит его [`Game`].
 
 mod actions;
+mod campfires;
 mod clock;
 mod commands;
 mod containers;
@@ -11,6 +12,7 @@ mod entities;
 mod falling;
 mod furnaces;
 pub(crate) mod health;
+mod playerdata;
 mod spawn;
 pub(crate) mod survival;
 mod travel;
@@ -30,6 +32,7 @@ use column_storage::{ClockData, LevelInfo, load_portals};
 use column_worldgen::biome_source::obfuscate_seed;
 use column_worldgen::dimension::Dimension;
 use column_worldgen::fxhash::{FxBuild, FxHashMap};
+use column_worldgen::nbt::Tag;
 use column_worldgen::random::LegacyRandom;
 use column_worldgen::service::{ChunkPos, ChunkService, FullChunk};
 
@@ -143,6 +146,8 @@ struct Player {
     /// Клиент показывает титры после Края: игрока в мире нет, пока он не вернется.
     won: bool,
     seen_credits: bool,
+    /// Прочитанное из файла игрока при входе: поля, которых сервер не знает, уйдут обратно.
+    saved: Option<Arc<Tag>>,
 }
 
 /// Зерно случайных чисел мира: ваниль берет его из часов.
@@ -173,6 +178,7 @@ pub struct Game<'a> {
     unfinished: Vec<ChunkPos>,
     /// Печи под присмотром тика.
     furnaces: FxHashMap<Pos, furnaces::Live>,
+    campfires: FxHashMap<Pos, campfires::Live>,
     spawn: [f64; 3],
     spawn_angle: (f32, f32),
     game_time: i64,
@@ -221,6 +227,7 @@ impl<'a> Game<'a> {
             slots: HashMap::default(),
             unfinished: Vec::new(),
             furnaces: FxHashMap::default(),
+            campfires: FxHashMap::default(),
             requested: HashSet::default(),
             dirty: Vec::new(),
             spawn: [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
@@ -289,8 +296,9 @@ impl<'a> Game<'a> {
             .map(|(&id, _)| id)
     }
 
-    fn identity(&self, id: u64) -> Option<(u128, String)> {
-        self.players.get(&id).map(|p| (p.uuid, p.name.clone()))
+    fn identity(&self, id: u64) -> Option<(u128, String, u8)> {
+        let player = self.players.get(&id)?;
+        Some((player.uuid, player.name.clone(), player.game_mode))
     }
 
     /// Кто сейчас здесь, для списка игроков.
@@ -326,6 +334,7 @@ impl<'a> Game<'a> {
         }
         if self.game_time % AUTOSAVE_EVERY == 0 {
             self.flush_furnaces(None, service);
+            self.flush_campfires(None, service);
             self.autosaving = true;
         }
         if self.autosaving {
@@ -352,6 +361,7 @@ impl<'a> Game<'a> {
         self.run_falling(service);
         self.tick_drops();
         self.tick_furnaces(service);
+        self.tick_campfires(service);
         self.send_furnace_data();
         self.check_windows(service);
         self.sync_requests(service);
@@ -422,6 +432,7 @@ impl<'a> Game<'a> {
         }
         if !release.is_empty() {
             self.flush_furnaces(Some(&release), service);
+            self.flush_campfires(Some(&release), service);
             service.release(&release);
         }
         if !request.is_empty() {
@@ -438,6 +449,7 @@ impl<'a> Game<'a> {
             slot.chunk = Some(Arc::new(CachedChunk::new(full, self.dimension)));
         }
         self.wake_furnaces(pos);
+        self.wake_campfires(pos);
         // этот чанк мог замкнуть окно соседа
         self.unfinished.extend(around(pos));
         if finished(&self.slots, pos) {
@@ -608,12 +620,12 @@ impl<'a> Game<'a> {
         out.packet(play::game_event(play::LEVEL_CHUNKS_LOAD_START, 0.0));
     }
 
-    /// Новый игрок; `others` это игроки всех измерений для его списка.
-    fn join(&mut self, joined: Joined, others: &[(u128, String, u8)]) {
+    /// Новый игрок; `others` это игроки всех измерений для его списка, `saved` его данные из мира.
+    fn join(&mut self, joined: Joined, others: &[(u128, String, u8)], saved: Option<Arc<Tag>>) {
         let mode = self.shared.config.game_mode;
         let entity_id = self.shared.entity_id();
         let teleport = self.shared.teleport_id();
-        let player = Player {
+        let mut player = Player {
             name: joined.name,
             uuid: joined.uuid,
             entity_id,
@@ -651,7 +663,13 @@ impl<'a> Game<'a> {
             travelling: false,
             won: false,
             seen_credits: false,
+            saved,
         };
+        if let Some(data) = player.saved.clone() {
+            playerdata::restore(&mut player, &data, &self.shared.item_table);
+            player.sent = entities::Sent::new(player.position, player.skin_parts, player.main_hand);
+        }
+        let mode = player.game_mode;
         let config = &self.shared.config;
         let view = player.view_distance.clamp(2, config.view_distance.max(2));
 
@@ -674,7 +692,8 @@ impl<'a> Game<'a> {
         out.packet(play::change_difficulty(i32::from(difficulty), false));
         let abilities = survival::abilities(mode, player.flying);
         out.packet(play::player_abilities(abilities, 0.05, 0.1));
-        out.packet(play::set_held_slot(0));
+        out.packet(play::set_held_slot(player.held as i32));
+        out.packet(self.shared.recipes.sync.clone());
         self.send_permissions(&player);
         out.packet(play::player_position(
             teleport,
@@ -701,6 +720,37 @@ impl<'a> Game<'a> {
         self.update_view(joined.id);
     }
 
+    /// Данные игрока в том виде, в каком они сейчас лягут в файл.
+    fn player_data(&self, id: u64) -> Option<(u128, Tag)> {
+        let player = self.players.get(&id)?;
+        let data = playerdata::snapshot(
+            player,
+            self.dimension.id,
+            &self.shared.item_table,
+            player.saved.as_deref(),
+        );
+        Some((player.uuid, data))
+    }
+
+    fn write_player(&self, id: u64) {
+        let Some(saved) = self.saved else {
+            return;
+        };
+        let Some((uuid, data)) = self.player_data(id) else {
+            return;
+        };
+        if let Err(e) = saved.dir.save_player(uuid, &data) {
+            eprintln!("данные игрока не сохранены: {e}");
+        }
+    }
+
+    /// Записывает всех игроков измерения.
+    fn write_players(&self) {
+        for &id in self.players.keys() {
+            self.write_player(id);
+        }
+    }
+
     fn leave(&mut self, id: u64) {
         // стопка в руке и сетки крафта у ушедшего падают в мир
         let carried = self.players.get_mut(&id).and_then(|p| p.carried.take());
@@ -708,6 +758,7 @@ impl<'a> Game<'a> {
             self.throw(id, stack);
         }
         self.drop_window(id);
+        self.write_player(id);
         let Some(player) = self.players.remove(&id) else {
             return;
         };
@@ -814,9 +865,16 @@ impl<'a> Game<'a> {
                 }
             }
             // пока идут титры, в мире игрок ничего не делает
-            Play::Action(_) | Play::UseItemOn(_) | Play::UseItem(_) | Play::ContainerClick(_)
+            Play::Action(_)
+            | Play::UseItemOn(_)
+            | Play::UseItem(_)
+            | Play::ContainerClick(_)
+            | Play::ContainerButton { .. }
                 if player.won || !player.vitals.alive() => {}
             Play::ContainerClick(click) => self.container_click(id, click, service),
+            Play::ContainerButton { container, button } => {
+                self.container_button(id, container, button);
+            }
             Play::ContainerClose(window) => self.close_window_by(id, window, service),
             Play::Action(action) => self.dig(id, action, service),
             Play::UseItemOn(click) => self.use_item_on(id, click, service),

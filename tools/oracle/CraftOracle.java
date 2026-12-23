@@ -80,6 +80,15 @@ final class CraftOracle {
          return fuel;
       }
 
+      /** Что упало с костра: сюда складываются появившиеся предметы. */
+      List<ItemStack> dropped;
+
+      @Override
+      public boolean addFreshEntity(net.minecraft.world.entity.Entity entity) {
+         if (dropped != null && entity instanceof net.minecraft.world.entity.item.ItemEntity item) dropped.add(item.getItem().copy());
+         return true;
+      }
+
       /** Печь сообщает об изменении компараторам, которых тут нет. */
       @Override
       public void blockEntityChanged(net.minecraft.core.BlockPos pos) {
@@ -341,6 +350,10 @@ final class CraftOracle {
             extra.add("c" + ((DyedItemColor) value.get()).rgb());
          } else if (type == DataComponents.CUSTOM_NAME) {
             extra.add("n");
+         } else if (type == DataComponents.TRIM) {
+            var trim = stack.get(DataComponents.TRIM);
+            extra.add("t" + path(trim.material().unwrapKey().orElseThrow().identifier()) + ":"
+                  + path(trim.pattern().unwrapKey().orElseThrow().identifier()));
          } else if (type == DataComponents.ENCHANTMENTS) {
             var enchantments = stack.get(DataComponents.ENCHANTMENTS);
             for (var e : enchantments.entrySet()) {

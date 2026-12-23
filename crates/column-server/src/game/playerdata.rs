@@ -1,0 +1,269 @@
+//! Данные игрока из `players/data/<uuid>.dat` в формате ванили: место, инвентарь, здоровье, режим
+//! и эндер-сундук. Поля, про которые сервер еще не знает (опыт, эффекты), остаются как были.
+
+use super::actions::{HOTBAR, OFFHAND};
+use super::{Player, health, survival};
+use crate::items::{Items, Stack};
+use column_storage::DATA_VERSION;
+use column_worldgen::nbt::Tag;
+use std::sync::Arc;
+
+/// Ячейки доспехов и второй руки в `equipment` и в `InventoryMenu`.
+const EQUIPMENT: [(&str, usize); 5] = [
+    ("head", 5),
+    ("chest", 6),
+    ("legs", 7),
+    ("feet", 8),
+    ("offhand", OFFHAND),
+];
+
+/// Ячейка `InventoryMenu` для номера в `Inventory`: пояс идет там после основной части.
+fn menu_slot(saved: usize) -> Option<usize> {
+    match saved {
+        0..9 => Some(HOTBAR + saved),
+        9..36 => Some(saved),
+        _ => None,
+    }
+}
+
+fn list<'a>(data: &'a Tag, name: &str) -> &'a [Tag] {
+    match data.get(name) {
+        Some(Tag::List(list)) => list,
+        _ => &[],
+    }
+}
+
+fn number(data: &Tag, name: &str) -> Option<f64> {
+    match data.get(name)? {
+        Tag::Float(v) => Some(f64::from(*v)),
+        Tag::Double(v) => Some(*v),
+        other => other.as_long().map(|v| v as f64),
+    }
+}
+
+fn numbers<const N: usize>(data: &Tag, name: &str) -> Option<[f64; N]> {
+    let values = list(data, name);
+    let mut out = [0.0; N];
+    if values.len() != N {
+        return None;
+    }
+    for (place, value) in out.iter_mut().zip(values) {
+        *place = match value {
+            Tag::Float(v) => f64::from(*v),
+            Tag::Double(v) => *v,
+            _ => return None,
+        };
+    }
+    out.iter().all(|v| v.is_finite()).then_some(out)
+}
+
+/// Измерение, где игрока сохранили.
+pub(super) fn dimension(data: &Tag) -> Option<&str> {
+    data.get("Dimension")?.as_str()
+}
+
+/// Убирает из сохраненного то, что не переживает смерть: опыт, эффекты и следы самой смерти.
+pub(super) fn forget_on_death(player: &mut Player) {
+    const LOST: [&str; 7] = [
+        "XpP",
+        "XpLevel",
+        "XpTotal",
+        "active_effects",
+        "AbsorptionAmount",
+        "DeathTime",
+        "HurtTime",
+    ];
+    if let Some(saved) = &mut player.saved
+        && let Tag::Compound(fields) = Arc::make_mut(saved)
+    {
+        fields.retain(|(name, _)| !LOST.contains(&name.as_str()));
+    }
+}
+
+/// Переносит сохраненное в только что созданного игрока.
+pub(super) fn restore(player: &mut Player, data: &Tag, table: &Items) {
+    if let Some(position) = numbers::<3>(data, "Pos") {
+        player.position = position;
+    }
+    if let Some([yaw, pitch]) = numbers::<2>(data, "Rotation") {
+        player.rotation = (yaw as f32, pitch as f32);
+    }
+    if let Some(mode) = data.get("playerGameType").and_then(Tag::as_int)
+        && let Ok(mode @ 0..=3) = u8::try_from(mode)
+    {
+        player.game_mode = mode;
+    }
+    let flying = data
+        .get("abilities")
+        .and_then(|a| a.get("flying"))
+        .and_then(Tag::as_int);
+    player.flying = match player.game_mode {
+        survival::SPECTATOR => true,
+        survival::CREATIVE => flying == Some(1),
+        _ => false,
+    };
+    for entry in list(data, "Inventory") {
+        if let Some((slot, stack)) = table.read(entry)
+            && let Some(at) = menu_slot(slot)
+        {
+            player.inventory[at] = Some(stack);
+        }
+    }
+    for (name, at) in EQUIPMENT {
+        let worn = data.get("equipment").and_then(|e| e.get(name));
+        player.inventory[at] = worn.and_then(|t| table.read(t)).map(|(_, stack)| stack);
+    }
+    for entry in list(data, "EnderItems") {
+        if let Some((slot, stack)) = table.read(entry)
+            && let Some(place) = player.ender.get_mut(slot)
+        {
+            *place = Some(stack);
+        }
+    }
+    let held = data.get("SelectedItemSlot").and_then(Tag::as_int);
+    player.held = held.map_or(0, |h| h.clamp(0, 8) as usize);
+    player.seen_credits = data.get("seenCredits").and_then(Tag::as_int) == Some(1);
+    player.portal_cooldown = data
+        .get("PortalCooldown")
+        .and_then(Tag::as_int)
+        .unwrap_or(0);
+
+    let vitals = &mut player.vitals;
+    if let Some(health) = number(data, "Health") {
+        vitals.health = (health as f32).clamp(0.0, health::MAX_HEALTH);
+    }
+    if let Some(food) = number(data, "foodLevel") {
+        vitals.food = (food as i32).clamp(0, health::MAX_FOOD);
+    }
+    if let Some(saturation) = number(data, "foodSaturationLevel") {
+        vitals.saturation = saturation as f32;
+    }
+    if let Some(exhaustion) = number(data, "foodExhaustionLevel") {
+        vitals.exhaustion = exhaustion as f32;
+    }
+    vitals.food_timer = number(data, "foodTickTimer").map_or(0, |t| t as i32);
+    if let Some(air) = number(data, "Air") {
+        vitals.air = air as i32;
+    }
+    if let Some(fire) = number(data, "Fire") {
+        vitals.fire = fire as i32;
+    }
+    vitals.fall = number(data, "fall_distance").unwrap_or(0.0).max(0.0);
+    // вышедший мертвым возвращается на экран смерти
+    if vitals.health <= 0.0 {
+        vitals.dead = Some(0);
+    }
+}
+
+fn set(fields: &mut Vec<(String, Tag)>, name: &str, value: Tag) {
+    match fields.iter_mut().find(|(n, _)| n == name) {
+        Some(field) => field.1 = value,
+        None => fields.push((name.to_string(), value)),
+    }
+}
+
+fn compound(entries: impl IntoIterator<Item = (&'static str, Tag)>) -> Tag {
+    Tag::Compound(
+        entries
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), value))
+            .collect(),
+    )
+}
+
+/// Запись предмета без номера слота, как в `equipment`.
+fn bare(table: &Items, stack: &Stack) -> Tag {
+    match table.write(0, stack) {
+        Tag::Compound(mut fields) => {
+            fields.retain(|(name, _)| name != "Slot");
+            Tag::Compound(fields)
+        }
+        other => other,
+    }
+}
+
+/// `Abilities` так, как их выставляет режим игры.
+fn abilities(mode: u8, flying: bool) -> Tag {
+    let flag = |on: bool| Tag::Byte(i8::from(on));
+    let creative = mode == survival::CREATIVE;
+    let spectator = mode == survival::SPECTATOR;
+    compound([
+        ("invulnerable", flag(creative || spectator)),
+        ("flying", flag(flying)),
+        ("mayfly", flag(creative || spectator)),
+        ("instabuild", flag(creative)),
+        ("mayBuild", flag(mode != survival::ADVENTURE && !spectator)),
+        ("flySpeed", Tag::Float(0.05)),
+        ("walkSpeed", Tag::Float(0.1)),
+    ])
+}
+
+/// Данные игрока для записи поверх прочитанных из файла.
+pub(super) fn snapshot(
+    player: &Player,
+    dimension: &str,
+    table: &Items,
+    previous: Option<&Tag>,
+) -> Tag {
+    let mut fields = match previous {
+        Some(Tag::Compound(fields)) => fields.clone(),
+        _ => Vec::new(),
+    };
+    let entries = |slots: &mut dyn Iterator<Item = (usize, &Option<Stack>)>| {
+        let written = slots.filter_map(|(at, s)| Some(table.write(at, s.as_ref()?)));
+        Tag::List(written.collect())
+    };
+    let inventory =
+        entries(&mut (0..36).filter_map(|i| Some((i, &player.inventory[menu_slot(i)?]))));
+    let ender = entries(&mut player.ender.iter().enumerate());
+    let worn: Vec<(String, Tag)> = EQUIPMENT
+        .iter()
+        .filter_map(|&(name, at)| {
+            let stack = player.inventory[at].as_ref()?;
+            Some((name.to_string(), bare(table, stack)))
+        })
+        .collect();
+    let uuid = (0..4)
+        .map(|i| (player.uuid >> (96 - 32 * i)) as u32 as i32)
+        .collect();
+    let vitals = &player.vitals;
+    let doubles = |v: [f64; 3]| Tag::List(v.into_iter().map(Tag::Double).collect());
+    let own = [
+        ("DataVersion", Tag::Int(DATA_VERSION)),
+        ("UUID", Tag::IntArray(uuid)),
+        ("Dimension", Tag::String(dimension.to_string())),
+        ("Pos", doubles(player.position)),
+        ("Motion", doubles([0.0; 3])),
+        (
+            "Rotation",
+            Tag::List(vec![
+                Tag::Float(player.rotation.0),
+                Tag::Float(player.rotation.1),
+            ]),
+        ),
+        ("OnGround", Tag::Byte(i8::from(player.on_ground))),
+        ("fall_distance", Tag::Double(vitals.fall)),
+        ("Fire", Tag::Short(vitals.fire as i16)),
+        ("Air", Tag::Short(vitals.air as i16)),
+        ("PortalCooldown", Tag::Int(player.portal_cooldown)),
+        ("Health", Tag::Float(vitals.health)),
+        ("foodLevel", Tag::Int(vitals.food)),
+        ("foodTickTimer", Tag::Int(vitals.food_timer)),
+        ("foodSaturationLevel", Tag::Float(vitals.saturation)),
+        ("foodExhaustionLevel", Tag::Float(vitals.exhaustion)),
+        ("playerGameType", Tag::Int(i32::from(player.game_mode))),
+        ("seenCredits", Tag::Byte(i8::from(player.seen_credits))),
+        ("SelectedItemSlot", Tag::Int(player.held as i32)),
+        ("Inventory", inventory),
+        ("EnderItems", ender),
+        ("abilities", abilities(player.game_mode, player.flying)),
+    ];
+    for (name, value) in own {
+        set(&mut fields, name, value);
+    }
+    fields.retain(|(name, _)| name != "equipment");
+    if !worn.is_empty() {
+        fields.push(("equipment".to_string(), Tag::Compound(worn)));
+    }
+    Tag::Compound(fields)
+}

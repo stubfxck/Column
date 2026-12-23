@@ -12,6 +12,7 @@ use column_worldgen::fxhash::FxHashMap;
 use column_worldgen::service::FullChunk;
 
 use crate::Result;
+use crate::campfire;
 use crate::registries::Registries;
 use crate::world::World;
 
@@ -28,6 +29,8 @@ pub struct ChunkEncoder {
     state_count: usize,
     /// Тип блок-сущности по номеру блока.
     block_entities: FxHashMap<u32, i32>,
+    /// Номера блоков-костров: их данные клиенту нужны, еду на огне видно.
+    campfires: Vec<u32>,
 }
 
 impl ChunkEncoder {
@@ -45,6 +48,7 @@ impl ChunkEncoder {
             }
         }
         let mut block_entities = FxHashMap::default();
+        let mut campfires = Vec::new();
         for line in world.data.derived("block_entities")?.lines() {
             let (name, kind) = line
                 .split_once(' ')
@@ -58,12 +62,22 @@ impl ChunkEncoder {
                 .parse()
                 .map_err(|_| format!("block_entities.txt: {line}"))?;
             block_entities.insert(block, kind);
+            if matches!(name, "minecraft:campfire" | "minecraft:soul_campfire") {
+                campfires.push(block);
+            }
         }
         Ok(Self {
             biomes,
             state_count: world.blocks.reg.state_count(),
             block_entities,
+            campfires,
         })
+    }
+
+    /// Номер типа блок-сущности у этого состояния.
+    pub fn block_entity_kind(&self, blocks: &BlockData, state: u16) -> Option<i32> {
+        let block = blocks.reg.block_index_of(state);
+        self.block_entities.get(&block).copied()
     }
 
     /// Пакет чанка без кадра.
@@ -80,15 +94,27 @@ impl ChunkEncoder {
                 let flags = blocks.flags(state);
                 non_air += i16::from(flags & flag::AIR == 0);
                 fluid += i16::from(flags & flag::FLUID != 0);
-                if flags & flag::BLOCK_ENTITY != 0
-                    && let Some(&kind) = self.block_entities.get(&blocks.reg.block_index_of(state))
-                {
+                if flags & flag::BLOCK_ENTITY != 0 {
+                    let block = blocks.reg.block_index_of(state);
+                    let Some(&kind) = self.block_entities.get(&block) else {
+                        continue;
+                    };
+                    let (x, z) = ((i & 15) as u8, ((i >> 4) & 15) as u8);
+                    let y = dimension.vert.min_y + (s * 16 + (i >> 8)) as i32;
+                    let data = self.campfires.contains(&block).then(|| {
+                        let pos = (
+                            full.pos.0 * 16 + i32::from(x),
+                            y,
+                            full.pos.1 * 16 + i32::from(z),
+                        );
+                        campfire::shown(chunk.block_entity_nbt.get(&pos).map(|n| &**n))
+                    });
                     block_entities.push(BlockEntity {
-                        x: (i & 15) as u8,
-                        z: ((i >> 4) & 15) as u8,
-                        y: (dimension.vert.min_y + (s * 16 + (i >> 8)) as i32) as i16,
+                        x,
+                        z,
+                        y: y as i16,
                         kind,
-                        data: None,
+                        data,
                     });
                 }
             }

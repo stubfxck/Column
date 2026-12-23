@@ -25,7 +25,7 @@ impl Game<'_> {
     }
 
     /// Данные блока-сущности в готовом чанке; `None` снаружи, если самого чанка нет.
-    fn block_entity_at(&self, pos: Pos) -> Option<Option<Arc<Tag>>> {
+    pub(super) fn block_entity_at(&self, pos: Pos) -> Option<Option<Arc<Tag>>> {
         let slot = self.slots.get(&chunk_of_block(pos))?;
         let chunk = &slot.chunk.as_ref()?.full.chunk;
         Some(chunk.block_entity_nbt.get(&pos).cloned())
@@ -176,7 +176,8 @@ impl Game<'_> {
     }
 }
 
-fn same(known: &Option<Arc<Tag>>, now: &Option<Arc<Tag>>) -> bool {
+/// Те же ли это данные блока, что и были.
+pub(super) fn same(known: &Option<Arc<Tag>>, now: &Option<Arc<Tag>>) -> bool {
     match (known, now) {
         (Some(a), Some(b)) => Arc::ptr_eq(a, b),
         (None, None) => true,

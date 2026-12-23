@@ -2,6 +2,7 @@
 //! своих потоках. Здесь то, что у них общее: вход и выход игроков, чат, переходы через порталы,
 //! сведения о мире и автосохранение.
 
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -9,11 +10,12 @@ use column_protocol::clientbound::play;
 use column_protocol::text::Text;
 use column_storage::{ClockData, LevelInfo};
 use column_worldgen::dimension::Dimension;
+use column_worldgen::nbt::Tag;
 use column_worldgen::service::{ChunkService, ChunkStore};
 
 use super::clock;
 use super::travel::Journey;
-use super::{AUTOSAVE_EVERY, Game, spawn};
+use super::{AUTOSAVE_EVERY, Game, playerdata, spawn};
 use crate::connection::{Event, Joined};
 use crate::{Saved, Shared};
 
@@ -111,18 +113,34 @@ impl Dimensions<'_, '_> {
         }
         let id = joined.id;
         let others: Vec<_> = self.games.iter().flat_map(Game::roster).collect();
-        self.games[0].join(joined, &others);
-        let Some((uuid, name)) = self.games[0].identity(id) else {
+        let saved = self.load_player(joined.uuid);
+        // игрок возвращается в измерение, из которого вышел
+        let at = saved
+            .as_deref()
+            .and_then(playerdata::dimension)
+            .and_then(|name| Dimension::ALL.iter().position(|d| d.id == name))
+            .unwrap_or(0);
+        self.games[at].join(joined, &others, saved);
+        let Some((uuid, name, mode)) = self.games[at].identity(id) else {
             return;
         };
-        let mode = self.shared.config.game_mode;
         let entry = play::player_info_add(&[Game::info(uuid, &name, mode)]);
         for game in &self.games {
             game.broadcast_except(id, &entry);
         }
         let joined = Text::translate("multiplayer.player.joined", vec![name.into()]);
-        self.games[0].announce(&joined.colored("yellow"));
+        self.games[at].announce(&joined.colored("yellow"));
         self.count();
+    }
+
+    fn load_player(&self, uuid: u128) -> Option<Arc<Tag>> {
+        match self.saved?.dir.player(uuid) {
+            Ok(data) => data.map(Arc::new),
+            Err(e) => {
+                eprintln!("данные игрока не прочитаны: {e}");
+                None
+            }
+        }
     }
 
     /// Рассылает всем измерениям то, что одно из них хочет сказать всему серверу.
@@ -226,6 +244,7 @@ impl Dimensions<'_, '_> {
         }
         for game in &mut self.games {
             game.save_portals();
+            game.write_players();
         }
     }
 
@@ -234,7 +253,9 @@ impl Dimensions<'_, '_> {
         for (game, service) in self.games.iter_mut().zip(self.services) {
             game.settle_falling(service);
             game.flush_furnaces(None, service);
+            game.flush_campfires(None, service);
             game.save_portals();
+            game.write_players();
             service.close();
         }
         self.games[0].level()

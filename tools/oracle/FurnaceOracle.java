@@ -20,6 +20,9 @@ import net.minecraft.world.inventory.SmokerMenu;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.AbstractCookingRecipe;
 import net.minecraft.world.item.crafting.BlastingRecipe;
+import net.minecraft.world.item.crafting.CampfireCookingRecipe;
+import net.minecraft.world.item.crafting.RecipeManager;
+import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
@@ -30,6 +33,7 @@ import net.minecraft.world.level.block.AbstractFurnaceBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BlastFurnaceBlockEntity;
+import net.minecraft.world.level.block.entity.CampfireBlockEntity;
 import net.minecraft.world.level.block.entity.FuelValues;
 import net.minecraft.world.level.block.entity.FurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.SmokerBlockEntity;
@@ -66,6 +70,78 @@ final class FurnaceOracle {
          for (int n = 0; n < cases; n++) menu(w, n, new Random(n * 6007L + 29));
       }
       System.out.println("рецептов печей: " + all.size());
+   }
+
+   /**
+    * Костер кодом ванили (`campfire_ticks.txt`): кладут еду, жарят и тушат. После каждого действия
+    * четыре места, их счетчики и то, что за действие упало.
+    */
+   static void campfire(Path file, int cases) throws IOException {
+      var all = new ArrayList<RecipeHolder<?>>();
+      for (var entry : CraftOracle.parsed().entrySet()) {
+         if (entry.getValue() instanceof CampfireCookingRecipe recipe) {
+            all.add(new RecipeHolder<Recipe<?>>(ResourceKey.create(Registries.RECIPE, entry.getKey()), recipe));
+         }
+      }
+      var world = CraftOracle.world(all);
+      try (var w = new PrintWriter(Files.newBufferedWriter(file, StandardCharsets.UTF_8))) {
+         for (int n = 0; n < cases; n++) roasting(w, world, all, new Random(n * 5821L + 31));
+      }
+      System.out.println("рецептов костра: " + all.size());
+   }
+
+   private static void roasting(PrintWriter w, CraftOracle.CraftLevel world, List<RecipeHolder<?>> all, Random r) {
+      world.mockRandom = net.minecraft.util.RandomSource.create(r.nextLong());
+      BlockState state = Blocks.CAMPFIRE.defaultBlockState();
+      var fire = new CampfireBlockEntity(AT, state);
+      fire.setLevel(world);
+      var check = RecipeManager.createCheck(RecipeType.CAMPFIRE_COOKING);
+      var line = new StringBuilder();
+      int actions = 3 + r.nextInt(14);
+      for (int step = 0; step < actions; step++) {
+         world.dropped = new ArrayList<>();
+         if (r.nextInt(5) < 2) {
+            ItemStack food = food(r, all);
+            line.append("p ").append(CraftOracle.text(food));
+            fire.placeFood(world, null, food);
+         } else {
+            boolean lit = r.nextInt(4) != 0;
+            int ticks = r.nextInt(3) == 0 ? 1 + r.nextInt(3) : 1 + r.nextInt(400);
+            line.append("t ").append(lit ? 1 : 0).append(' ').append(ticks);
+            for (int i = 0; i < ticks; i++) {
+               if (lit) CampfireBlockEntity.cookTick(world, AT, state, fire, check);
+               else CampfireBlockEntity.cooldownTick(world, AT, state, fire);
+            }
+         }
+         line.append(" :");
+         for (ItemStack item : fire.getItems()) line.append(' ').append(CraftOracle.text(item));
+         for (int value : ints(fire, "cookingProgress")) line.append(' ').append(value);
+         for (int value : ints(fire, "cookingTime")) line.append(' ').append(value);
+         for (ItemStack item : world.dropped) line.append(' ').append(CraftOracle.text(item));
+         line.append(" ;");
+      }
+      w.println(line);
+   }
+
+   /** Еда: чаще та, что жарится, иногда посторонняя вещь или именованная. */
+   @SuppressWarnings("deprecation")
+   private static ItemStack food(Random r, List<RecipeHolder<?>> all) {
+      if (r.nextInt(8) == 0) return stack(r, CraftOracle.any(r, List.of(OTHER)));
+      var recipe = (SingleItemRecipe) CraftOracle.any(r, all).value();
+      var made = new ItemStack(CraftOracle.any(r, recipe.input().items().toList()).value());
+      made.setCount(1 + r.nextInt(Math.min(made.getMaxStackSize(), 5)));
+      if (r.nextInt(10) == 0) CraftOracle.name(made);
+      return made;
+   }
+
+   private static int[] ints(CampfireBlockEntity fire, String name) {
+      try {
+         var field = CampfireBlockEntity.class.getDeclaredField(name);
+         field.setAccessible(true);
+         return (int[]) field.get(fire);
+      } catch (ReflectiveOperationException e) {
+         throw new IllegalStateException(e);
+      }
    }
 
    private static BlockState block(int kind) {

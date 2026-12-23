@@ -19,8 +19,8 @@ const HARD: u8 = 3;
 /// Имена сложностей по номерам.
 pub(crate) const DIFFICULTIES: [&str; 4] = ["peaceful", "easy", "normal", "hard"];
 
-const MAX_HEALTH: f32 = 20.0;
-const MAX_FOOD: i32 = 20;
+pub(super) const MAX_HEALTH: f32 = 20.0;
+pub(super) const MAX_FOOD: i32 = 20;
 const MAX_AIR: i32 = 300;
 /// Столько тиков после удара слабые удары не проходят.
 const INVULNERABLE: i32 = 20;
@@ -152,7 +152,7 @@ pub(super) struct Vitals {
     pub food: i32,
     pub saturation: f32,
     pub exhaustion: f32,
-    food_timer: i32,
+    pub food_timer: i32,
     pub air: i32,
     pub fire: i32,
     invulnerable: i32,
@@ -563,6 +563,8 @@ impl Game<'_> {
             };
             if let Some(since) = &mut player.vitals.dead {
                 *since += 1;
+                // вошедший мертвым должен увидеть экран смерти
+                self.report_vitals(id);
                 continue;
             }
             if player.won || player.teleport.is_some() {

@@ -295,7 +295,12 @@ impl Game<'_> {
     pub(super) fn spill(&mut self, spilled: Vec<Spilled>) {
         for gone in spilled {
             let data = &self.shared.world.blocks;
-            let storage = Storage::of(placement::kind(data, gone.old));
+            let kind = placement::kind(data, gone.old);
+            if kind == "campfire" {
+                self.spill_campfire(&gone);
+                continue;
+            }
+            let storage = Storage::of(kind);
             // шалкер уносит свое с собой, эндер-сундук у каждого свой
             if matches!(storage, Some(Storage::ShulkerBox | Storage::EnderChest)) {
                 continue;
@@ -312,23 +317,56 @@ impl Game<'_> {
                 let biome = Some(gone.biome.as_str());
                 self.shared.loot.fill(table, &loot, seed, biome, &mut items);
             }
-            for mut stack in items.into_iter().flatten() {
-                let position = scatter(gone.pos, &mut self.random);
-                while stack.count > 0 {
-                    let mut part = stack.clone();
-                    part.count = stack.count.min(self.random.next_int_bounded(21) + 10);
-                    stack.count -= part.count;
-                    const SPREAD: f64 = 0.114_850_001_711_398_36;
-                    let random = &mut self.random;
-                    let velocity = [
-                        triangle(random, 0.0, SPREAD),
-                        triangle(random, 0.2, SPREAD),
-                        triangle(random, 0.0, SPREAD),
-                    ];
-                    self.drop_item(position, velocity, part, 0);
-                }
+            for stack in items.into_iter().flatten() {
+                self.drop_contents(gone.pos, stack);
             }
         }
+    }
+
+    /// Одна стопка из разрушенного хранилища высыпается частями (`Containers.dropItemStack`).
+    pub(super) fn drop_contents(&mut self, pos: Pos, mut stack: Stack) {
+        const SPREAD: f64 = 0.114_850_001_711_398_36;
+        let position = scatter(pos, &mut self.random);
+        while stack.count > 0 {
+            let mut part = stack.clone();
+            part.count = stack.count.min(self.random.next_int_bounded(21) + 10);
+            stack.count -= part.count;
+            let random = &mut self.random;
+            let velocity = [
+                triangle(random, 0.0, SPREAD),
+                triangle(random, 0.2, SPREAD),
+                triangle(random, 0.0, SPREAD),
+            ];
+            self.drop_item(position, velocity, part, 0);
+        }
+    }
+
+    /// Предмет выскакивает из грани блока (`popResourceFromFace`).
+    pub(super) fn pop_from_face(&mut self, pos: Pos, face: Pos, item: &str) {
+        let Some(item) = self.shared.item_table.id(item) else {
+            return;
+        };
+        let step = [face.0, face.1, face.2].map(f64::from);
+        let block = [pos.0, pos.1, pos.2].map(f64::from);
+        let random = &mut self.random;
+        let mut between = |min: f64, max: f64| min + random.next_double() * (max - min);
+        // половина ширины и высоты предмета 0.125
+        let mut position: [f64; 3] = std::array::from_fn(|i| {
+            let off = if step[i] == 0.0 {
+                between(-0.25, 0.25)
+            } else {
+                step[i] * 0.625
+            };
+            block[i] + 0.5 + off
+        });
+        position[1] -= 0.125;
+        let velocity = std::array::from_fn(|i| match (step[i] == 0.0, i) {
+            (true, 1) => between(0.0, 0.1),
+            (true, _) => between(-0.1, 0.1),
+            (false, 1) => step[i] * 0.1 + 0.1,
+            (false, _) => step[i] * 0.1,
+        });
+        self.drop_item(position, velocity, Stack::new(item, 1), DROP_DELAY);
     }
 
     fn fluid_at(&self, pos: Pos) -> Option<Fluid> {

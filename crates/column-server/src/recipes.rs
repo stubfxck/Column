@@ -1,5 +1,5 @@
 //! Рецепты верстака и сетки 2x2 в инвентаре (`RecipeManager` по типу `crafting`), рецепты трех
-//! печей и топливо.
+//! печей и костра, камнереза и кузнечного стола, топливо.
 //!
 //! Рецепты перебираются в порядке имен, как в ванили, первый подошедший дает итог. Из особых
 //! рецептов есть починка сложением и покраска, остальные пока пропускаются.
@@ -9,6 +9,7 @@ use crate::items::{Items, Stack};
 use crate::loot::Loot;
 use crate::menu::Rules;
 use crate::registries::{Registries, entry_names};
+use column_protocol::clientbound::play;
 use column_protocol::wire::{Reader, Writer};
 use column_worldgen::data::{DataDir, full_id};
 use column_worldgen::fxhash::FxHashMap;
@@ -112,10 +113,39 @@ pub struct Cooking {
     pub time: i32,
 }
 
+/// Рецепт камнереза.
+struct Stonecut {
+    input: Ingredient,
+    result: Stack,
+}
+
+/// Что делает рецепт кузнечного стола с основой.
+enum Forge {
+    /// Переделывает в другой предмет с теми же компонентами.
+    Transform(Stack),
+    /// Наносит отделку этим узором: имя и номер.
+    Trim { pattern: String, id: i32 },
+}
+
+struct Smith {
+    template: Option<Ingredient>,
+    base: Ingredient,
+    addition: Option<Ingredient>,
+    made: Forge,
+}
+
 pub struct Recipes {
     list: Vec<Recipe>,
     /// Рецепты печей в порядке [`Cooker::ALL`].
     cooking: [Vec<Cooking>; 3],
+    campfire: Vec<Cooking>,
+    stonecutting: Vec<Stonecut>,
+    smithing: Vec<Smith>,
+    /// Материал отделки, который дает предмет: номер в реестре и имя.
+    materials: FxHashMap<i32, (i32, String)>,
+    trim_type: i32,
+    /// Пакет с тем, что клиенту надо знать о рецептах.
+    pub sync: Vec<u8>,
     /// Сколько тиков горит предмет в обычной печи.
     fuel: FxHashMap<i32, i32>,
     /// Мокрая губка в печи наполняет пустое ведро водой.
@@ -339,13 +369,18 @@ impl Parser<'_> {
         }))
     }
 
-    /// Рецепт печи, если это он.
-    fn cooking(&self, name: &str, json: &Value) -> Result<Option<(Cooker, Cooking)>, String> {
+    /// Рецепт печи (`Some`) или костра (`None`), если это он.
+    fn cooking(
+        &self,
+        name: &str,
+        json: &Value,
+    ) -> Result<Option<(Option<Cooker>, Cooking)>, String> {
         let kind = full_id(json["type"].as_str().ok_or("рецепт без type")?);
         let (cooker, time) = match kind.as_str() {
-            "minecraft:smelting" => (Cooker::Furnace, 200),
-            "minecraft:blasting" => (Cooker::Blast, 100),
-            "minecraft:smoking" => (Cooker::Smoker, 100),
+            "minecraft:smelting" => (Some(Cooker::Furnace), 200),
+            "minecraft:blasting" => (Some(Cooker::Blast), 100),
+            "minecraft:smoking" => (Some(Cooker::Smoker), 100),
+            "minecraft:campfire_cooking" => (None, 100),
             _ => return Ok(None),
         };
         Ok(Some((
@@ -357,6 +392,40 @@ impl Parser<'_> {
                 time: json["cookingtime"].as_i64().map_or(time, |t| t as i32),
             },
         )))
+    }
+
+    fn stonecut(&self, json: &Value) -> Result<Option<Stonecut>, String> {
+        let kind = full_id(json["type"].as_str().ok_or("рецепт без type")?);
+        if kind != "minecraft:stonecutting" {
+            return Ok(None);
+        }
+        Ok(Some(Stonecut {
+            input: self.ingredient(&json["ingredient"])?,
+            result: self.result(&json["result"])?,
+        }))
+    }
+
+    fn smith(&self, json: &Value) -> Result<Option<Smith>, String> {
+        let kind = full_id(json["type"].as_str().ok_or("рецепт без type")?);
+        let made = match kind.as_str() {
+            "minecraft:smithing_transform" => Forge::Transform(self.result(&json["result"])?),
+            "minecraft:smithing_trim" => {
+                let pattern = full_id(json["pattern"].as_str().ok_or("нет pattern")?);
+                let id = self.registries.id("trim_pattern", &pattern)?;
+                Forge::Trim { pattern, id }
+            }
+            _ => return Ok(None),
+        };
+        let optional = |value: &Value| match value {
+            Value::Null => Ok(None),
+            found => self.ingredient(found).map(Some),
+        };
+        Ok(Some(Smith {
+            template: optional(&json["template"])?,
+            base: self.ingredient(&json["base"])?,
+            addition: optional(&json["addition"])?,
+            made,
+        }))
     }
 
     fn shaped(&self, json: &Value) -> Result<Recipe, String> {
@@ -401,6 +470,70 @@ impl Parser<'_> {
     }
 }
 
+/// Какие предметы годятся в материал отделки (компонент `provides_trim_material`).
+fn trim_materials(
+    data: &DataDir,
+    items: &Items,
+    registries: &Registries,
+    smithing: &[Smith],
+) -> Result<FxHashMap<i32, (i32, String)>, String> {
+    let mut found = FxHashMap::default();
+    let trims = smithing
+        .iter()
+        .filter(|r| matches!(r.made, Forge::Trim { .. }));
+    for &item in trims.filter_map(|r| r.addition.as_ref()).flat_map(|i| &i.0) {
+        let name = items.name(item).trim_start_matches("minecraft:");
+        let report = data.report(&format!("minecraft/components/item/{name}"))?;
+        let material = report["components"]["minecraft:provides_trim_material"].as_str();
+        if let Some(material) = material {
+            let id = registries.id("trim_material", material)?;
+            found.insert(item, (id, material.to_string()));
+        }
+    }
+    Ok(found)
+}
+
+/// `ClientboundUpdateRecipesPacket`: по нему клиент угадывает щелчки и рисует список камнереза.
+fn sync_packet(
+    registries: &Registries,
+    cooking: &[Vec<Cooking>; 3],
+    campfire: &[Cooking],
+    stonecutting: &[Stonecut],
+    smithing: &[Smith],
+) -> Result<Vec<u8>, String> {
+    let union = |parts: &mut dyn Iterator<Item = &Ingredient>| {
+        let mut ids: Vec<i32> = parts.flat_map(|i| i.0.iter().copied()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    };
+    let inputs = |list: &[Cooking]| union(&mut list.iter().map(|r| &r.input));
+    let sets = [
+        (
+            "minecraft:smithing_template",
+            union(&mut smithing.iter().filter_map(|r| r.template.as_ref())),
+        ),
+        (
+            "minecraft:smithing_base",
+            union(&mut smithing.iter().map(|r| &r.base)),
+        ),
+        (
+            "minecraft:smithing_addition",
+            union(&mut smithing.iter().filter_map(|r| r.addition.as_ref())),
+        ),
+        ("minecraft:furnace_input", inputs(&cooking[0])),
+        ("minecraft:blast_furnace_input", inputs(&cooking[1])),
+        ("minecraft:smoker_input", inputs(&cooking[2])),
+        ("minecraft:campfire_input", inputs(campfire)),
+    ];
+    let cuts: Vec<(&[i32], i32, i32)> = stonecutting
+        .iter()
+        .map(|r| (r.input.0.as_slice(), r.result.item, r.result.count))
+        .collect();
+    let kind = registries.id("slot_display", "minecraft:item_stack")?;
+    Ok(play::update_recipes(&sets, &cuts, kind))
+}
+
 impl Recipes {
     pub fn load(data: &DataDir, items: &Items, registries: &Registries) -> Result<Self, String> {
         let root = data.root().join("data/minecraft/recipe");
@@ -412,16 +545,25 @@ impl Recipes {
         };
         let mut list = Vec::new();
         let mut cooking: [Vec<Cooking>; 3] = Default::default();
+        let mut campfire = Vec::new();
+        let mut stonecutting = Vec::new();
+        let mut smithing = Vec::new();
         for name in entry_names(&root)? {
             let file = root.join(format!("{}.json", name.trim_start_matches("minecraft:")));
             let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
             let text = std::fs::read_to_string(&file).map_err(|e| fail(&e))?;
             let json: Value = serde_json::from_str(&text).map_err(|e| fail(&e))?;
             list.extend(parser.recipe(&json).map_err(|e| fail(&e))?);
-            if let Some((cooker, recipe)) = parser.cooking(&name, &json).map_err(|e| fail(&e))? {
-                cooking[cooker as usize].push(recipe);
+            match parser.cooking(&name, &json).map_err(|e| fail(&e))? {
+                Some((Some(cooker), recipe)) => cooking[cooker as usize].push(recipe),
+                Some((None, recipe)) => campfire.push(recipe),
+                None => {}
             }
+            stonecutting.extend(parser.stonecut(&json).map_err(|e| fail(&e))?);
+            smithing.extend(parser.smith(&json).map_err(|e| fail(&e))?);
         }
+        let materials = trim_materials(data, items, registries, &smithing)?;
+        let sync = sync_packet(registries, &cooking, &campfire, &stonecutting, &smithing)?;
         let pairs = [
             ("water_bucket", "bucket"),
             ("lava_bucket", "bucket"),
@@ -444,6 +586,12 @@ impl Recipes {
         Ok(Self {
             list,
             cooking,
+            campfire,
+            stonecutting,
+            smithing,
+            materials,
+            trim_type: kind("minecraft:trim")?,
+            sync,
             fuel,
             wet_sponge: id("wet_sponge")?,
             bucket: id("bucket")?,
@@ -470,11 +618,78 @@ impl Recipes {
         })
     }
 
+    /// Во что это жарится на костре.
+    pub fn campfire_cooking(&self, input: &Stack) -> Option<&Cooking> {
+        self.campfire.iter().find(|r| r.input.test(input))
+    }
+
     /// Первый по порядку имен рецепт печи для этого сырья.
     pub fn cooking(&self, cooker: Cooker, input: &Stack) -> Option<&Cooking> {
         self.cooking[cooker as usize]
             .iter()
             .find(|r| r.input.test(input))
+    }
+
+    /// Итоги камнереза из такого сырья в порядке имен рецептов.
+    pub fn cuts<'a>(&'a self, input: &'a Stack) -> impl Iterator<Item = &'a Stack> {
+        let fits = self.stonecutting.iter().filter(|r| r.input.test(input));
+        fits.map(|r| &r.result)
+    }
+
+    /// Бывает ли предмет в этом слоте кузнечного стола: 0 шаблон, 1 основа, 2 добавка.
+    pub fn smithing_part(&self, part: usize, stack: &Stack) -> bool {
+        self.smithing.iter().any(|r| {
+            let wanted = match part {
+                0 => r.template.as_ref(),
+                1 => Some(&r.base),
+                _ => r.addition.as_ref(),
+            };
+            wanted.is_some_and(|i| i.test(stack))
+        })
+    }
+
+    /// Итог кузнечного стола по шаблону, основе и добавке.
+    pub fn smith(&self, parts: &[Option<Stack>]) -> Option<Stack> {
+        let [template, Some(base), addition] = parts else {
+            return None;
+        };
+        let fits = |wanted: &Option<Ingredient>, got: &Option<Stack>| match (wanted, got) {
+            (Some(wanted), Some(got)) => wanted.test(got),
+            (None, None) => true,
+            _ => false,
+        };
+        let recipe = self.smithing.iter().find(|r| {
+            fits(&r.template, template) && r.base.test(base) && fits(&r.addition, addition)
+        })?;
+        match &recipe.made {
+            Forge::Transform(result) => Some(remade(result, base, result.count)),
+            Forge::Trim { pattern, id } => self.trim(base, addition.as_ref()?, pattern, *id),
+        }
+    }
+
+    /// `SmithingTrimRecipe.applyTrim`: `None`, если такая отделка на вещи уже есть.
+    fn trim(&self, base: &Stack, addition: &Stack, pattern: &str, id: i32) -> Option<Stack> {
+        let (material, name) = self.materials.get(&addition.item)?;
+        let mut wire = Writer::new();
+        // номер в реестре на единицу больше, ноль занят под описание на месте
+        wire.varint(material + 1);
+        wire.varint(id + 1);
+        let wire = wire.into_vec();
+        let saved = Tag::Compound(vec![
+            ("material".to_string(), Tag::String(name.clone())),
+            ("pattern".to_string(), Tag::String(pattern.to_string())),
+        ]);
+        let worn = base.saved.as_deref().and_then(|c| c.get("minecraft:trim"));
+        let sent = base.components.added.iter();
+        if worn == Some(&saved) || sent.clone().any(|c| c.0 == self.trim_type && c.1 == wire) {
+            return None;
+        }
+        let mut made = Stack {
+            count: 1,
+            ..base.clone()
+        };
+        set_component(&mut made, self.trim_type, "minecraft:trim", wire, saved);
+        Some(made)
     }
 
     /// Сколько тиков горит предмет в этой печи; 0, если это не топливо.
@@ -688,6 +903,23 @@ impl Rules for Rulebook<'_> {
 
     fn bucket(&self, stack: &Stack) -> bool {
         stack.item == self.recipes.bucket
+    }
+
+    fn cuts(&self, input: &Stack) -> usize {
+        self.recipes.cuts(input).count()
+    }
+
+    fn stonecut(&self, input: &Stack, selected: i32) -> Option<Stack> {
+        let at = usize::try_from(selected).ok()?;
+        self.recipes.cuts(input).nth(at).cloned()
+    }
+
+    fn smithing_part(&self, part: usize, stack: &Stack) -> bool {
+        self.recipes.smithing_part(part, stack)
+    }
+
+    fn smith(&self, parts: &[Option<Stack>]) -> Option<Stack> {
+        self.recipes.smith(parts)
     }
 }
 

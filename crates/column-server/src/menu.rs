@@ -69,6 +69,19 @@ pub enum Layout {
     Inventory,
     /// `AbstractFurnaceMenu`: сырье, топливо, итог, инвентарь, полоска.
     Furnace(Cooker),
+    /// `StonecutterMenu`: сырье, итог, инвентарь, полоска.
+    Stonecutter(Cut),
+    /// `SmithingMenu`: шаблон, основа, добавка, итог, инвентарь, полоска.
+    Smithing,
+}
+
+/// Что выбрано в камнерезе.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cut {
+    /// Сырье, для которого составлен список рецептов.
+    pub item: Option<i32>,
+    /// Номер в этом списке, `-1`, если не выбрано.
+    pub selected: i32,
 }
 
 impl Layout {
@@ -79,6 +92,18 @@ impl Layout {
             Self::Table => 10,
             Self::Inventory => 9,
             Self::Furnace(_) => furnace::SLOTS,
+            Self::Stonecutter(_) => 2,
+            Self::Smithing => 4,
+        }
+    }
+
+    /// Слот, где появляется изготовленное и откуда его берут только целиком.
+    fn result(self) -> Option<usize> {
+        match self {
+            Self::Table | Self::Inventory => Some(0),
+            Self::Stonecutter(_) => Some(1),
+            Self::Smithing => Some(3),
+            Self::Storage(_) | Self::Furnace(_) => None,
         }
     }
 
@@ -89,7 +114,7 @@ impl Layout {
     /// Ширина сетки крафта.
     pub fn grid(self) -> Option<usize> {
         match self {
-            Self::Storage(_) | Self::Furnace(_) => None,
+            Self::Storage(_) | Self::Furnace(_) | Self::Stonecutter(_) | Self::Smithing => None,
             Self::Table => Some(3),
             Self::Inventory => Some(2),
         }
@@ -117,6 +142,13 @@ pub trait Rules {
     fn cooks(&self, cooker: Cooker, stack: &Stack) -> bool;
     fn fuel(&self, stack: &Stack) -> bool;
     fn bucket(&self, stack: &Stack) -> bool;
+    /// Сколько рецептов камнереза берет такое сырье.
+    fn cuts(&self, input: &Stack) -> usize;
+    /// Итог того из них, что выбран.
+    fn stonecut(&self, input: &Stack, selected: i32) -> Option<Stack>;
+    /// Бывает ли предмет в этом слоте кузнечного стола: 0 шаблон, 1 основа, 2 добавка.
+    fn smithing_part(&self, part: usize, stack: &Stack) -> bool;
+    fn smith(&self, parts: &[Option<Stack>]) -> Option<Stack>;
 }
 
 /// Все, чего касается один клик.
@@ -135,6 +167,8 @@ pub struct Menu<'a> {
     pub rules: &'a dyn Rules,
     /// Выброшенное из окна.
     pub dropped: Vec<Stack>,
+    /// Итог камнереза или кузнечного стола забирали.
+    pub crafted: bool,
 }
 
 fn count(stack: &Option<Stack>) -> i32 {
@@ -159,7 +193,7 @@ fn split(stack: &mut Option<Stack>, amount: i32) -> Option<Stack> {
 
 impl Menu<'_> {
     fn is_result(&self, slot: usize) -> bool {
-        slot == 0 && self.layout.grid().is_some()
+        self.layout.result() == Some(slot)
     }
 
     /// Наибольшая стопка предмета в этом слоте: ограничение самого слота у ванили 99.
@@ -186,6 +220,12 @@ impl Menu<'_> {
                 furnace::RESULT => false,
                 _ => true,
             },
+            Layout::Stonecutter(_) => slot != 1,
+            Layout::Smithing => match slot {
+                0..3 => self.rules.smithing_part(slot, stack),
+                3 => false,
+                _ => true,
+            },
         }
     }
 
@@ -198,11 +238,40 @@ impl Menu<'_> {
                 .is_some_and(|s| self.rules.binds(s))
     }
 
-    /// Пересчитывает итог по сетке (`slotsChanged`).
-    fn recraft(&mut self) {
+    /// Пересчитывает итог по тому, что лежит во входных слотах (`slotsChanged`).
+    pub fn recraft(&mut self) {
         if let Some(width) = self.layout.grid() {
             self.slots[0] = self.rules.craft(&self.slots[1..1 + width * width], width);
+            return;
         }
+        match &mut self.layout {
+            Layout::Stonecutter(cut) => {
+                let item = self.slots[0].as_ref().map(|s| s.item);
+                if item != cut.item {
+                    *cut = Cut { item, selected: -1 };
+                }
+                let input = self.slots[0].as_ref();
+                self.slots[1] = input.and_then(|s| self.rules.stonecut(s, cut.selected));
+            }
+            Layout::Smithing => self.slots[3] = self.rules.smith(&self.slots[..3]),
+            _ => {}
+        }
+    }
+
+    /// Кнопка окна (`clickMenuButton`). `false`, если нажатие ничего не значит.
+    pub fn button(&mut self, id: i32) -> bool {
+        let Layout::Stonecutter(cut) = &mut self.layout else {
+            return false;
+        };
+        if cut.selected == id {
+            return false;
+        }
+        let count = self.slots[0].as_ref().map_or(0, |s| self.rules.cuts(s));
+        if usize::try_from(id).is_ok_and(|i| i < count) {
+            cut.selected = id;
+            self.recraft();
+        }
+        true
     }
 
     /// Забирают из слота. Итог крафта отдается всегда целиком и расходует сетку.
@@ -218,6 +287,17 @@ impl Menu<'_> {
     /// `ResultSlot.onTake`: из каждой занятой клетки уходит по предмету.
     fn consume(&mut self) {
         let Some(width) = self.layout.grid() else {
+            // камнерез и кузнечный стол тратят по предмету из каждого входного слота
+            let inputs = if self.layout == Layout::Smithing {
+                3
+            } else {
+                1
+            };
+            for slot in &mut self.slots[..inputs] {
+                split(slot, 1);
+            }
+            self.crafted = true;
+            self.recraft();
             return;
         };
         for cell in 1..1 + width * width {
@@ -332,6 +412,29 @@ impl Menu<'_> {
                     self.move_to(stack, furnace::INPUT..furnace::INPUT + 1, false)
                 } else if burns {
                     self.move_to(stack, furnace::FUEL..furnace::FUEL + 1, false)
+                } else if slot < hotbar {
+                    self.move_to(stack, hotbar..end, false)
+                } else {
+                    self.move_to(stack, main..hotbar, false)
+                }
+            }
+            Layout::Stonecutter(_) if slot == 1 => self.move_to(stack, main..end, true),
+            Layout::Smithing if slot == 3 => self.move_to(stack, main..end, true),
+            Layout::Stonecutter(_) | Layout::Smithing if slot < main => {
+                self.move_to(stack, main..end, false)
+            }
+            Layout::Stonecutter(_) | Layout::Smithing => {
+                let smithing = self.layout == Layout::Smithing;
+                let goes_in = stack.as_ref().is_some_and(|s| {
+                    if smithing {
+                        // только если слот, для которого предмет годится, свободен
+                        (0..3).any(|i| self.slots[i].is_none() && self.rules.smithing_part(i, s))
+                    } else {
+                        self.rules.cuts(s) > 0
+                    }
+                });
+                if goes_in {
+                    self.move_to(stack, 0..if smithing { 3 } else { 1 }, false)
                 } else if slot < hotbar {
                     self.move_to(stack, hotbar..end, false)
                 } else {
@@ -796,6 +899,22 @@ mod tests {
         fn bucket(&self, _: &Stack) -> bool {
             false
         }
+
+        fn cuts(&self, _: &Stack) -> usize {
+            0
+        }
+
+        fn stonecut(&self, _: &Stack, _: i32) -> Option<Stack> {
+            None
+        }
+
+        fn smithing_part(&self, _: usize, _: &Stack) -> bool {
+            false
+        }
+
+        fn smith(&self, _: &[Option<Stack>]) -> Option<Stack> {
+            None
+        }
     }
 
     #[test]
@@ -850,6 +969,7 @@ mod tests {
                     creative: true,
                     rules: &rules,
                     dropped: Vec::new(),
+                    crafted: false,
                 };
                 menu.click(what[0], what[1], Input::from_id(what[2]).unwrap());
                 let dropped = std::mem::take(&mut menu.dropped);

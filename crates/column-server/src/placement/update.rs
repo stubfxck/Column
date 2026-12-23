@@ -593,7 +593,7 @@ pub(super) fn copper_chest(data: &BlockData, state: StateId) -> bool {
 }
 
 /// Сторона, с которой у сундука вторая половина.
-pub(super) fn chest_partner(data: &BlockData, state: StateId) -> Pos {
+pub(crate) fn chest_partner(data: &BlockData, state: StateId) -> Pos {
     let f = facing(data, state);
     if get(data, state, "type") == Some("left") {
         super::clockwise(f)

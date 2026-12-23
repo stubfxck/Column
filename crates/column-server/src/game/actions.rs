@@ -14,12 +14,12 @@ use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::random::{Random, XoroshiroRandom};
 use column_worldgen::service::{ChunkPos, ChunkService, EditView, Edited, RandomCells};
 
-use super::containers::add_to_inventory;
+use super::containers::{BLOCKS_SOURCE, add_to_inventory};
 use super::survival::{ADVENTURE, CREATIVE, SPECTATOR};
 use super::{Game, Player, ticking};
 use crate::chunk::CachedChunk;
 use crate::items::Stack;
-use crate::placement::{self, Bucket, Effect, Eyes, Pos, Poured, Ticked};
+use crate::placement::{self, Bucket, Effect, Eyes, Pos, Poured, Ticked, Tool, Tooled};
 
 /// Дальность действия в творческом режиме с запасом, как проверяет ваниль.
 const REACH: f64 = 4.5 + 1.0;
@@ -38,6 +38,8 @@ const BLOCK_BROKEN: i32 = 2001;
 const BONE_MEAL_USED: i32 = 1505;
 /// Открывшийся портал Края.
 const PORTAL_OPENED: i32 = 1038;
+/// Дальше этого звук блока не слышен.
+const BLOCK_SOUND: f64 = 16.0;
 /// Дальше стольких блоков общее событие слышно с этой стороны.
 const HEARD: f64 = 32.0;
 /// `levelEvent` погашенного игроком огня.
@@ -214,9 +216,17 @@ impl Game<'_> {
             let opened = valid
                 && click.hand == 0
                 && (self.open_table(id, pos, service)
+                    || self.open_station(id, pos, service)
                     || self.open_furnace(id, pos, service)
                     || self.open_storage(id, pos, service));
-            if valid && !opened {
+            // еда на костер ложится из любой руки
+            let slot = match click.hand {
+                0 => self.players.get(&id).map(|p| HOTBAR + p.held),
+                _ => Some(OFFHAND),
+            };
+            let used =
+                opened || valid && slot.is_some_and(|s| self.use_campfire(id, pos, s, service));
+            if valid && !used {
                 self.click(id, &click, face, service);
             }
             // Клиент уже нарисовал результат по своему предсказанию: вернуть ему настоящее.
@@ -364,6 +374,16 @@ impl Game<'_> {
         let striker = holds("minecraft:flint_and_steel");
         let igniter = striker || holds("minecraft:fire_charge");
         let eye = holds("minecraft:ender_eye");
+        // с щитом во второй руке топор в первой блок не трогает, если не красться
+        let shield = self.shared.registries.id("item", "minecraft:shield");
+        let guarded = click.hand == 0
+            && !player.sneaking
+            && player.inventory[OFFHAND]
+                .as_ref()
+                .is_some_and(|s| shield.is_ok_and(|id| id == s.item));
+        let tool = held
+            .and_then(|item| self.tool_of(item))
+            .filter(|&tool| tool != Tool::Axe || !guarded);
         let use_ = placement::Click {
             pos: click.position,
             face,
@@ -400,6 +420,7 @@ impl Game<'_> {
         let facing = placement::horizontal(use_.yaw);
         let center = chunk_of_block(placement::offset(click.position, face));
         let mut opened = None;
+        let mut tooled = None;
         let result = service.edit(center, |view| {
             if placement::use_on(data, view, item, &use_, blocked, random) {
                 return (false, None);
@@ -413,6 +434,21 @@ impl Game<'_> {
                 placement::ignite(data, view, use_.pos, face, facing, random);
                 let how = if striker { Spent::Wear } else { Spent::One };
                 return (false, spent(view, how));
+            }
+            if let Some(tool) = tool {
+                let (x, y, z) = use_.pos;
+                let old = view.get(x, y, z);
+                let air = data.is_air_state(view.get(x, y + 1, z));
+                if let Some(done) = placement::use_tool(data, tool, old, face.1 < 0, air) {
+                    placement::replace(data, view, use_.pos, done.state, random);
+                    tooled = Some((done, old));
+                    let how = if tool == Tool::Honeycomb {
+                        Spent::One
+                    } else {
+                        Spent::Wear
+                    };
+                    return (false, Some(how));
+                }
             }
             if !fertilizer {
                 return (false, spent(view, Spent::One));
@@ -432,6 +468,9 @@ impl Game<'_> {
             if sapling {
                 self.grow(service, click.position);
             }
+            if let Some((done, old)) = tooled {
+                self.after_tool(id, click.position, face, old, done);
+            }
             match spent {
                 Some(Spent::One) => self.consume(id, slot),
                 Some(Spent::Wear) => self.wear(id, slot, 1),
@@ -439,6 +478,65 @@ impl Game<'_> {
                 None if mode != CREATIVE => self.send_inventory(id),
                 None => {}
             }
+        }
+    }
+
+    /// Что за инструмент по блокам этот предмет.
+    fn tool_of(&self, item: i32) -> Option<Tool> {
+        let registries = &self.shared.registries;
+        let tagged = |tag| {
+            registries
+                .tag("item", tag)
+                .is_some_and(|t| t.contains(&item))
+        };
+        if tagged("minecraft:shovels") {
+            Some(Tool::Shovel)
+        } else if tagged("minecraft:hoes") {
+            Some(Tool::Hoe)
+        } else if tagged("minecraft:axes") {
+            Some(Tool::Axe)
+        } else {
+            let comb = registries.id("item", "minecraft:honeycomb");
+            comb.is_ok_and(|id| id == item).then_some(Tool::Honeycomb)
+        }
+    }
+
+    /// Звук, частицы и выпавшее после инструмента; `old` это блок до него.
+    fn after_tool(&mut self, id: u64, pos: Pos, face: Pos, old: StateId, done: Tooled) {
+        if let Some(name) = done.sound
+            && let Ok(sound) = self
+                .shared
+                .registries
+                .id("sound_event", &format!("minecraft:{name}"))
+        {
+            let center = [pos.0, pos.1, pos.2].map(|v| f64::from(v) + 0.5);
+            let seed = self.random.next_long();
+            let packet = play::sound(sound, BLOCKS_SOURCE, center, 1.0, 1.0, seed);
+            for (&other, player) in &self.players {
+                let away: f64 = (0..3)
+                    .map(|i| (player.position[i] - center[i]).powi(2))
+                    .sum();
+                if other != id && away < BLOCK_SOUND * BLOCK_SOUND {
+                    player.out.packet(packet.clone());
+                }
+            }
+        }
+        if let Some((event, everyone)) = done.event {
+            let data = &self.shared.world.blocks;
+            let double = data.reg.name(old).ends_with("chest")
+                && data
+                    .reg
+                    .property(old, "type")
+                    .is_some_and(|t| t != "single");
+            // у большого сундука частицы над обеими половинами
+            let other = double.then(|| placement::offset(pos, placement::chest_partner(data, old)));
+            for pos in [Some(pos), other].into_iter().flatten() {
+                let packet = play::level_event(event, pos, 0);
+                self.send_to_viewers(chunk_of_block(pos), &packet, (!everyone).then_some(id));
+            }
+        }
+        if let Some(item) = done.drop {
+            self.pop_from_face(pos, face, item);
         }
     }
 

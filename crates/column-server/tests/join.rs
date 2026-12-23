@@ -3923,7 +3923,8 @@ fn flight_latency() {
     let speed: f64 = std::env::var("SPEED").map_or(33.0, |v| v.parse().unwrap());
     let seconds: f64 = std::env::var("SECONDS").map_or(30.0, |v| v.parse().unwrap());
     // для сравнения: LOOKAHEAD=0 выключает запас по курсу
-    let lookahead = std::env::var("LOOKAHEAD").map_or(8, |v| v.parse().unwrap());
+    let lookahead = std::env::var("LOOKAHEAD")
+        .map_or(Config::default().lookahead, |v| v.parse().unwrap());
     let threads = std::env::var("THREADS").map_or(Config::default().threads, |v| v.parse().unwrap());
     let server = Server::bind(Config {
         address: "127.0.0.1:0".into(),

@@ -4,8 +4,8 @@ use column_worldgen::blocks::StateId;
 use column_worldgen::features::level::{BlockData, BlockView};
 use column_worldgen::random::Random;
 
-use super::update::{UPDATE_ORDER, after_removal, set_block, updated};
-use super::{Pos, at, emptied, notify, offset, update_around};
+use super::update::{CLIENTS, UPDATE_ORDER, after_removal, set_flags, updated};
+use super::{Pos, at, emptied, notify, offset};
 
 /// Ставит `given`; свойства `defined`, названные в команде, по соседям не меняются. Строгий режим
 /// пишет блок как есть и никого не будит. `false`, если клетка не изменилась.
@@ -43,8 +43,7 @@ pub fn command_place(
     if old == state {
         return false;
     }
-    if set_block(data, view, pos, state, false, random) {
-        update_around(data, view, pos, random);
+    if set_flags(data, view, pos, state, CLIENTS, random) {
         return true;
     }
     at(view, pos) != old

@@ -12,7 +12,7 @@ use column_worldgen::dimension::Dimension;
 use column_worldgen::features::FRandom;
 use column_worldgen::features::growth::{self, Trees};
 use column_worldgen::features::level::{
-    BlockData, BlockView, ChunkData, FeatureLevel, Heightmap, Live,
+    BlockData, BlockView, ChunkData, FeatureLevel, Heightmap, Live, Updates,
 };
 use column_worldgen::features::providers::Vertical;
 use column_worldgen::features::survival::DIRECTIONS;
@@ -52,9 +52,14 @@ struct Patch<'a> {
     rain: bool,
     /// Высота и свойства Нижнего мира.
     nether: bool,
+    updates: Updates,
 }
 
 impl BlockView for Patch<'_> {
+    fn updates(&mut self) -> &mut Updates {
+        &mut self.updates
+    }
+
     fn data(&self) -> &BlockData {
         self.data
     }
@@ -355,6 +360,7 @@ fn clicks_match_vanilla() {
             start.insert(pos, stone);
         }
         let mut view = Patch {
+            updates: Default::default(),
             data: &data,
             blocks: start.clone(),
             ticks: Vec::new(),
@@ -445,6 +451,7 @@ fn block_ticks_match_vanilla() {
         let expected: Vec<i32> = f[1..].iter().map(|s| s.parse().unwrap()).collect();
         assert_eq!([pos.0, pos.1, pos.2], expected[..], "случай {case}: клетка");
         let mut view = Patch {
+            updates: Default::default(),
             data: &data,
             blocks: start.clone(),
             ticks: Vec::new(),
@@ -497,6 +504,7 @@ fn random_ticks_match_vanilla() {
         overlay(&mut start, cells);
         let pos = (x as i32, y as i32, z as i32);
         let mut view = Patch {
+            updates: Default::default(),
             data: &data,
             blocks: start.clone(),
             ticks: Vec::new(),
@@ -545,6 +553,7 @@ fn bone_meal_matches_vanilla() {
         overlay(&mut start, cells);
         let pos = (x as i32, y as i32, z as i32);
         let mut view = Patch {
+            updates: Default::default(),
             data: &data,
             blocks: start.clone(),
             ticks: Vec::new(),
@@ -597,6 +606,7 @@ fn fire_matches_vanilla() {
         overlay(&mut start, cells);
         let pos = (x, y, z);
         let mut view = Patch {
+            updates: Default::default(),
             data: &data,
             blocks: start.clone(),
             ticks: Vec::new(),
@@ -621,6 +631,7 @@ fn fire_matches_vanilla() {
                 let face = DIRECTIONS[face as usize];
                 // ваниль тратит число на высоту звука, только если поджигает
                 let mut trial = Patch {
+                    updates: Default::default(),
                     blocks: start.clone(),
                     ticks: Vec::new(),
                     biome: view.biome.clone(),
@@ -673,6 +684,7 @@ fn weather_matches_vanilla() {
         let mut start = neighbourhood(&data, &mut SplitMix(case as u64), &palette);
         overlay(&mut start, cells);
         let mut view = Patch {
+            updates: Default::default(),
             data: &data,
             blocks: start.clone(),
             ticks: Vec::new(),
@@ -727,6 +739,7 @@ fn falling_blocks_match_vanilla() {
         overlay(&mut start, cells);
         let pos = (x as i32, y as i32, z as i32);
         let mut view = Patch {
+            updates: Default::default(),
             data: &data,
             blocks: start.clone(),
             ticks: Vec::new(),
@@ -826,6 +839,7 @@ fn check_cells(
         overlay(&mut start, cells);
         let pos = (x as i32, y as i32, z as i32);
         let mut view = Patch {
+            updates: Default::default(),
             data: &data,
             blocks: start.clone(),
             ticks: Vec::new(),
@@ -883,6 +897,7 @@ fn buckets_match_vanilla() {
         let mut start = neighbourhood(&data, &mut SplitMix(case), &palette);
         overlay(&mut start, cells);
         let mut view = Patch {
+            updates: Default::default(),
             data: &data,
             blocks: start.clone(),
             ticks: Vec::new(),
@@ -920,6 +935,7 @@ fn creaking_heart_wakes_at_night() {
     let log = data.reg.default_state("minecraft:pale_oak_log").unwrap();
     for (day_time, state) in [(1000, "dormant"), (13000, "awake"), (23500, "dormant")] {
         let mut view = Patch {
+            updates: Default::default(),
             data: &data,
             blocks: HashMap::from([((0, 63, 0), log), ((0, 64, 0), heart), ((0, 65, 0), log)]),
             ticks: Vec::new(),
@@ -1209,6 +1225,7 @@ fn portals_match_vanilla() {
             overlay(&mut start, cells);
         }
         let mut view = Patch {
+            updates: Default::default(),
             data: &data,
             blocks: start.clone(),
             ticks: Vec::new(),
@@ -1227,6 +1244,7 @@ fn portals_match_vanilla() {
                 let facing = DIRECTIONS[f[6] as usize];
                 // ваниль тратит число на высоту звука, только если поджигает
                 let mut trial = Patch {
+                    updates: Default::default(),
                     blocks: start.clone(),
                     ticks: Vec::new(),
                     biome: view.biome.clone(),
@@ -1317,6 +1335,7 @@ fn end_portals_match_vanilla() {
         let mut start = HashMap::new();
         overlay(&mut start, cells);
         let mut view = Patch {
+            updates: Default::default(),
             data: &data,
             blocks: start.clone(),
             ticks: Vec::new(),
@@ -1398,6 +1417,7 @@ fn stand_up_places_match_vanilla() {
             }
         }
         let view = Patch {
+            updates: Default::default(),
             data: &data,
             blocks,
             ticks: Vec::new(),

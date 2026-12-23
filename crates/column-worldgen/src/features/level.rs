@@ -670,10 +670,42 @@ impl BlockData {
     }
 }
 
+/// Отложенное обновление соседей (`CollectingNeighborUpdater`).
+#[derive(Clone, Copy, Debug)]
+pub enum Update {
+    /// `neighborChanged` одной клетки.
+    Neighbor((i32, i32, i32)),
+    /// `updateNeighborsAt`: соседи `pos` по очереди, кроме стороны `except`; `next` номер следующего.
+    Around {
+        pos: (i32, i32, i32),
+        except: Option<(i32, i32, i32)>,
+        next: u8,
+    },
+    /// `updateShape` клетки `pos`: в стороне `toward` теперь стоит `neighbour`.
+    Shape {
+        pos: (i32, i32, i32),
+        toward: (i32, i32, i32),
+        neighbour: StateId,
+        flags: u16,
+        limit: u16,
+    },
+}
+
+/// Очередь обновлений мира: поставленные во время другого выполняются после него.
+#[derive(Default)]
+pub struct Updates {
+    pub stack: Vec<Update>,
+    /// Поставленные текущим обновлением, в порядке постановки.
+    pub added: Vec<Update>,
+    /// Сколько поставлено с начала цепочки; ноль, когда она не идет.
+    pub count: u32,
+}
+
 /// Блоки вокруг позиции для правил блоков (`updateShape`, `canSurvive`): область генерации или
 /// готовые чанки сервера.
 pub trait BlockView {
     fn data(&self) -> &BlockData;
+    fn updates(&mut self) -> &mut Updates;
     fn get(&self, x: i32, y: i32, z: i32) -> StateId;
     /// Пишет блок; `false`, если позиция вне области записи.
     fn set(&mut self, x: i32, y: i32, z: i32, state: StateId) -> bool;
@@ -758,6 +790,10 @@ pub trait BlockView {
 }
 
 impl BlockView for FeatureLevel<'_> {
+    fn updates(&mut self) -> &mut Updates {
+        &mut self.updates
+    }
+
     fn data(&self) -> &BlockData {
         self.data
     }
@@ -883,6 +919,7 @@ pub struct FeatureLevel<'a> {
     live_fluid_ticks: Vec<((i32, i32, i32), u32, i32)>,
     /// Звуки и частицы живого мира по порядку: позиция, событие, данные.
     live_events: Vec<((i32, i32, i32), i32, i32)>,
+    updates: Updates,
 }
 
 impl<'a> FeatureLevel<'a> {
@@ -914,6 +951,7 @@ impl<'a> FeatureLevel<'a> {
             live_ticks: Vec::new(),
             live_fluid_ticks: Vec::new(),
             live_events: Vec::new(),
+            updates: Updates::default(),
         }
     }
 
@@ -944,6 +982,7 @@ impl<'a> FeatureLevel<'a> {
             live_ticks: Vec::new(),
             live_fluid_ticks: Vec::new(),
             live_events: Vec::new(),
+            updates: Updates::default(),
         }
     }
 

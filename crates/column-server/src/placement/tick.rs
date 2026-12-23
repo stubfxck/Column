@@ -15,8 +15,8 @@ use super::random_tick::{change_eyeblossom, fill_cauldron};
 use super::state::creaking_state;
 use super::state::leaf_distance;
 use super::update::{
-    column_below, notify, notify_behind, replace, replace_quietly, schedule, set_block, survives,
-    update_around, updated,
+    CLIENTS, KNOWN_SHAPE, column_below, notify, notify_behind, replace, replace_quietly, schedule,
+    set_flags, survives, updated, write,
 };
 use super::{
     DOWN, EAST, NORTH, Pos, SOUTH, UP, WEST, at, bool_text, destroy, emptied, face_name, facing,
@@ -256,10 +256,9 @@ fn bubble(data: &BlockData, view: &mut impl BlockView, pos: Pos, random: &mut im
     replace_quietly(data, view, pos, new, random);
     let mut above = offset(pos, UP);
     while occupiable(at(view, above)) {
-        if at(view, above) == new || !set_block(data, view, above, new, false, random) {
+        if !set_flags(data, view, above, new, CLIENTS, random) {
             return;
         }
-        update_around(data, view, above, random);
         above = offset(above, UP);
     }
 }
@@ -353,6 +352,6 @@ pub fn post_process(
     }
     // флаг 276: соседи не узнают о смене, ни формой, ни `neighborChanged`
     if new != state {
-        set_block(data, view, pos, new, false, random);
+        write(data, view, pos, new, KNOWN_SHAPE, random);
     }
 }

@@ -3,7 +3,7 @@
 
 use column_worldgen::blocks::StateId;
 use column_worldgen::features::block_shape;
-use column_worldgen::features::level::{BlockData, BlockView, flag};
+use column_worldgen::features::level::{BlockData, BlockView, Update, flag};
 use column_worldgen::features::survival::{self, DIRECTIONS, face_name};
 use column_worldgen::features::tree::shape as tree_shape;
 use column_worldgen::random::Random;
@@ -28,69 +28,20 @@ pub(super) const UPDATE_ORDER: [Pos; 6] = [
     DIRECTIONS[0],
     DIRECTIONS[1],
 ];
-/// Не глубже стольких обновлений подряд (`Block.UPDATE_LIMIT`).
-const UPDATE_LIMIT: u32 = 512;
-/// Больше стольких изменений одно действие не тянет за собой.
-const CASCADE_LIMIT: u32 = 4096;
+/// Порядок `NeighborUpdater.UPDATE_ORDER`.
+const NOTIFY_ORDER: [Pos; 6] = [WEST, EAST, DOWN, UP, NORTH, SOUTH];
+/// Не глубже стольких обновлений формы подряд (`Block.UPDATE_LIMIT`).
+const UPDATE_LIMIT: u16 = 512;
+/// Больше стольких обновлений одна цепочка не тянет (`max-chained-neighbor-updates` по умолчанию).
+const MAX_CHAINED: u32 = 1_000_000;
 
-/// Обновляет соседей изменившегося блока. Как в ванили, изменившийся сосед обновляет своих соседей
-/// сразу, до следующей стороны.
-pub(super) fn update_around(
-    data: &BlockData,
-    view: &mut impl BlockView,
-    pos: Pos,
-    random: &mut impl Random,
-) {
-    let source = at(view, pos);
-    update_from(data, view, pos, source, random);
-}
-
-/// То же, но соседи видят в `pos` блок `source`: тот, что был записан, даже если его уже сменили.
-pub(super) fn update_from(
-    data: &BlockData,
-    view: &mut impl BlockView,
-    pos: Pos,
-    source: StateId,
-    random: &mut impl Random,
-) {
-    let mut left = CASCADE_LIMIT;
-    cascade(data, view, pos, source, UPDATE_LIMIT, &mut left, random);
-}
-
-fn cascade(
-    data: &BlockData,
-    view: &mut impl BlockView,
-    pos: Pos,
-    source: StateId,
-    depth: u32,
-    left: &mut u32,
-    random: &mut impl Random,
-) {
-    if depth == 0 {
-        return;
-    }
-    for d in UPDATE_ORDER {
-        let next = offset(pos, d);
-        let state = at(view, next);
-        let new = updated(data, view, state, next, opposite(d), source, random);
-        if new == state || *left == 0 {
-            continue;
-        }
-        // `Block.updateOrDestroy`: убранный блок разрушается, и соседи узнают об этом
-        let destroyed = data.is_air_state(new) || new == emptied(data, state);
-        if destroyed {
-            crumble(data, view, next, state);
-            view.drop_resources(next, state);
-        }
-        if set_block(data, view, next, new, destroyed, random) {
-            *left -= 1;
-            if destroyed {
-                notify(data, view, next, random);
-            }
-            cascade(data, view, next, new, depth - 1, left, random);
-        }
-    }
-}
+/// Флаги `Level.setBlock`.
+pub(super) const NEIGHBORS: u16 = 1;
+pub(super) const CLIENTS: u16 = 2;
+pub(super) const IMMEDIATE: u16 = 8;
+pub(super) const KNOWN_SHAPE: u16 = 16;
+pub(super) const SUPPRESS_DROPS: u16 = 32;
+pub(super) const MOVING: u16 = 64;
 
 /// `Level.setBlock` с флагом 3: пишет блок, соседи узнают о нем (`neighborChanged`) и
 /// перестраиваются (`updateShape`).
@@ -101,10 +52,7 @@ pub(crate) fn replace(
     state: StateId,
     random: &mut impl Random,
 ) {
-    if at(view, pos) != state && set_block(data, view, pos, state, true, random) {
-        notify(data, view, pos, random);
-        update_around(data, view, pos, random);
-    }
+    set_flags(data, view, pos, state, NEIGHBORS | CLIENTS, random);
 }
 
 /// `Level.setBlock` с флагом 2: соседи перестраиваются, но `neighborChanged` не получают.
@@ -115,8 +63,108 @@ pub(super) fn replace_quietly(
     state: StateId,
     random: &mut impl Random,
 ) {
-    if at(view, pos) != state && set_block(data, view, pos, state, false, random) {
-        update_around(data, view, pos, random);
+    set_flags(data, view, pos, state, CLIENTS, random);
+}
+
+/// `Level.setBlock` целиком. Ложь, если блок не записан: он уже такой, позиция вне области или
+/// обработчики убранного блока тут же его заменили.
+pub(crate) fn set_flags(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    state: StateId,
+    flags: u16,
+    random: &mut impl Random,
+) -> bool {
+    set_limited(data, view, pos, state, flags, UPDATE_LIMIT, random)
+}
+
+fn set_limited(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    state: StateId,
+    flags: u16,
+    limit: u16,
+    random: &mut impl Random,
+) -> bool {
+    let old = at(view, pos);
+    if old == state || !write(data, view, pos, state, flags, random) {
+        return false;
+    }
+    announce_limited(data, view, pos, old, state, flags, limit, random);
+    true
+}
+
+/// `LevelChunk.setBlockState`: запись, `affectNeighborsAfterRemoval` (с флагом 1) и `onPlace`.
+/// Соседей сообщает [`announce`].
+pub(super) fn write(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    state: StateId,
+    flags: u16,
+    random: &mut impl Random,
+) -> bool {
+    let old = at(view, pos);
+    if !view.set(pos.0, pos.1, pos.2, state) {
+        return false;
+    }
+    if old != state {
+        if flags & (NEIGHBORS | MOVING) != 0 {
+            after_removal(data, view, pos, old, state, random);
+            if !same_block(data, at(view, pos), state) {
+                return false;
+            }
+        }
+        on_place(data, view, pos, old, state, random);
+    }
+    true
+}
+
+/// То, что `Level.setBlock` делает после записи, если блок в клетке все еще `state`.
+pub(super) fn announce(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    old: StateId,
+    state: StateId,
+    flags: u16,
+    random: &mut impl Random,
+) {
+    announce_limited(data, view, pos, old, state, flags, UPDATE_LIMIT, random);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn announce_limited(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    _old: StateId,
+    state: StateId,
+    flags: u16,
+    limit: u16,
+    random: &mut impl Random,
+) {
+    if at(view, pos) != state {
+        return;
+    }
+    if flags & NEIGHBORS != 0 {
+        notify(data, view, pos, random);
+    }
+    if flags & KNOWN_SHAPE == 0 && limit > 0 {
+        // `-34` ванили: изменения формы соседей `neighborChanged` не зовут
+        let flags = flags & !(NEIGHBORS | SUPPRESS_DROPS);
+        for d in UPDATE_ORDER {
+            let update = Update::Shape {
+                pos: offset(pos, d),
+                toward: opposite(d),
+                neighbour: state,
+                flags,
+                limit: limit - 1,
+            };
+            enqueue(data, view, update, random);
+        }
     }
 }
 
@@ -127,9 +175,6 @@ pub(super) fn crumble(data: &BlockData, view: &mut impl BlockView, pos: Pos, sta
     }
 }
 
-/// Порядок `NeighborUpdater.UPDATE_ORDER`.
-const NOTIFY_ORDER: [Pos; 6] = [WEST, EAST, DOWN, UP, NORTH, SOUTH];
-
 /// `Level.updateNeighborsAt`: `neighborChanged` всех соседей.
 pub(super) fn notify(
     data: &BlockData,
@@ -137,9 +182,95 @@ pub(super) fn notify(
     pos: Pos,
     random: &mut impl Random,
 ) {
-    for d in NOTIFY_ORDER {
-        neighbor_changed(data, view, offset(pos, d), random);
+    let update = Update::Around {
+        pos,
+        except: None,
+        next: 0,
+    };
+    enqueue(data, view, update, random);
+}
+
+/// `CollectingNeighborUpdater.addAndRun`: вне цепочки обновление выполняется сразу со всем, что за
+/// собой потянет, внутри нее ждет конца текущего.
+fn enqueue(data: &BlockData, view: &mut impl BlockView, update: Update, random: &mut impl Random) {
+    let queue = view.updates();
+    let nested = queue.count > 0;
+    if queue.count < MAX_CHAINED {
+        if nested {
+            queue.added.push(update);
+        } else {
+            queue.stack.push(update);
+        }
     }
+    queue.count = queue.count.saturating_add(1);
+    if !nested {
+        drain(data, view, random);
+    }
+}
+
+fn drain(data: &BlockData, view: &mut impl BlockView, random: &mut impl Random) {
+    loop {
+        let queue = view.updates();
+        // поставленные текущим обновлением идут раньше оставшихся, в порядке постановки
+        while let Some(update) = queue.added.pop() {
+            queue.stack.push(update);
+        }
+        let Some(mut update) = queue.stack.pop() else {
+            break;
+        };
+        while step(data, view, &mut update, random) {
+            let queue = view.updates();
+            if !queue.added.is_empty() {
+                queue.stack.push(update);
+                break;
+            }
+        }
+    }
+    view.updates().count = 0;
+}
+
+/// Выполняет обновление или очередную его часть; истина, если от него еще что-то осталось.
+fn step(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    update: &mut Update,
+    random: &mut impl Random,
+) -> bool {
+    match update {
+        Update::Neighbor(pos) => neighbor_changed(data, view, *pos, random),
+        Update::Around { pos, except, next } => {
+            let side = NOTIFY_ORDER[usize::from(*next)];
+            *next += 1;
+            if *except != Some(side) {
+                neighbor_changed(data, view, offset(*pos, side), random);
+            }
+            return usize::from(*next) < NOTIFY_ORDER.len();
+        }
+        &mut Update::Shape {
+            pos,
+            toward,
+            neighbour,
+            flags,
+            limit,
+        } => {
+            let state = at(view, pos);
+            let new = updated(data, view, state, pos, toward, neighbour, random);
+            if new == state {
+                return false;
+            }
+            // `Block.updateOrDestroy`: убранный блок разрушается
+            if data.is_air_state(new) || new == emptied(data, state) {
+                crumble(data, view, pos, state);
+                if flags & SUPPRESS_DROPS == 0 {
+                    view.drop_resources(pos, state);
+                }
+                set_limited(data, view, pos, new, NEIGHBORS | CLIENTS, limit, random);
+            } else {
+                set_limited(data, view, pos, new, flags & !SUPPRESS_DROPS, limit, random);
+            }
+        }
+    }
+    false
 }
 
 /// `BlockState.handleNeighborChanged`: пока соседей слышат только жидкости и губка.
@@ -152,7 +283,7 @@ fn neighbor_changed(
     let state = at(view, pos);
     match kind(data, state) {
         "liquid" => fluid::liquid_changed(data, view, pos, state, random),
-        "sponge" => fluid::absorb(data, view, pos, true, random),
+        "sponge" => fluid::absorb(data, view, pos, random),
         _ => {}
     }
 }
@@ -167,39 +298,13 @@ pub(super) fn notify_behind(
     random: &mut impl Random,
 ) {
     let behind = offset(pos, opposite(facing));
-    neighbor_changed(data, view, behind, random);
-    for d in NOTIFY_ORDER {
-        if d != facing {
-            neighbor_changed(data, view, offset(behind, d), random);
-        }
-    }
-}
-
-/// `Level.setBlock` без обновления соседей: пишет блок и, если он изменился, выполняет
-/// `affectNeighborsAfterRemoval` (только с флагом 1, это `loud`) и `onPlace`. Ложь, если блок не
-/// записан или эти обработчики тут же заменили его: соседей тогда обновила замена.
-pub(super) fn set_block(
-    data: &BlockData,
-    view: &mut impl BlockView,
-    pos: Pos,
-    state: StateId,
-    loud: bool,
-    random: &mut impl Random,
-) -> bool {
-    let old = at(view, pos);
-    if !view.set(pos.0, pos.1, pos.2, state) {
-        return false;
-    }
-    if old != state {
-        if loud {
-            after_removal(data, view, pos, old, state, random);
-            if !same_block(data, at(view, pos), state) {
-                return false;
-            }
-        }
-        on_place(data, view, pos, old, state, random);
-    }
-    at(view, pos) == state
+    enqueue(data, view, Update::Neighbor(behind), random);
+    let update = Update::Around {
+        pos: behind,
+        except: Some(facing),
+        next: 0,
+    };
+    enqueue(data, view, update, random);
 }
 
 /// `affectNeighborsAfterRemoval`: убранные механизмы будят соседей дальше своих.
@@ -342,7 +447,7 @@ fn on_place(
             schedule(data, view, state, pos, delay);
         }
         "liquid" => fluid::liquid_changed(data, view, pos, state, random),
-        "sponge" if new_block => fluid::absorb(data, view, pos, false, random),
+        "sponge" if new_block => fluid::absorb(data, view, pos, random),
         "redstone_torch" | "redstone_wall_torch" => notify_around(data, view, pos, random),
         "repeater" | "comparator" => notify_behind(data, view, pos, facing(data, state), random),
         "redstone_wire" if new_block => {

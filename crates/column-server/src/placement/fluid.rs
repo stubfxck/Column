@@ -13,10 +13,7 @@ use column_worldgen::fluid::{self, Fluid};
 use column_worldgen::random::Random;
 
 use super::tick::is_water_source;
-use super::update::{
-    column_below, crumble, notify, replace, replace_quietly, schedule, set_block, survives,
-    update_from,
-};
+use super::update::{column_below, crumble, replace, replace_quietly, schedule, survives};
 use super::{
     DOWN, EAST, NORTH, Pos, SOUTH, UP, WEST, at, emptied, get, kind, offset, opposite, set, tagged,
 };
@@ -496,21 +493,18 @@ fn settle(data: &BlockData, view: &mut impl BlockView, pos: Pos, random: &mut im
 }
 
 /// `SpongeBlock.tryAbsorbWater`: обход воды в ширину не дальше шести шагов, всего не больше 65
-/// клеток. Изнутри ответа на соседа (`nested`) обновления соседей ждут конца обхода, как в очереди
-/// обновлений ванили.
+/// клеток.
 pub(super) fn absorb(
     data: &BlockData,
     view: &mut impl BlockView,
     pos: Pos,
-    nested: bool,
     random: &mut impl Random,
 ) {
-    let mut writes = Writes(nested.then(Vec::new));
     let mut queue = VecDeque::from([(pos, 0)]);
     let mut seen = HashSet::new();
     let mut count = 0;
     while let Some((next, depth)) = queue.pop_front() {
-        if !seen.insert(next) || next != pos && !drain(data, view, &mut writes, next, random) {
+        if !seen.insert(next) || next != pos && !drain(data, view, next, random) {
             continue;
         }
         count += 1;
@@ -524,50 +518,12 @@ pub(super) fn absorb(
     if count > 1
         && let Some(wet) = data.reg.default_state("minecraft:wet_sponge")
     {
-        writes.put(data, view, pos, wet, false, random);
-    }
-    for (pos, state, loud) in writes.0.into_iter().flatten() {
-        if loud {
-            notify(data, view, pos, random);
-        }
-        update_from(data, view, pos, state, random);
-    }
-}
-
-/// Записи губки: сразу со всеми обновлениями или с обновлениями после обхода.
-struct Writes(Option<Vec<(Pos, StateId, bool)>>);
-
-impl Writes {
-    /// `setBlock` с флагом 3 (без `loud` с флагом 2).
-    fn put(
-        &mut self,
-        data: &BlockData,
-        view: &mut impl BlockView,
-        pos: Pos,
-        state: StateId,
-        loud: bool,
-        random: &mut impl Random,
-    ) {
-        match &mut self.0 {
-            None if loud => replace(data, view, pos, state, random),
-            None => replace_quietly(data, view, pos, state, random),
-            Some(later) => {
-                if at(view, pos) != state && set_block(data, view, pos, state, loud, random) {
-                    later.push((pos, state, loud));
-                }
-            }
-        }
+        replace_quietly(data, view, pos, wet, random);
     }
 }
 
 /// Забирает воду из клетки для губки; ложь, если забирать нечего.
-fn drain(
-    data: &BlockData,
-    view: &mut impl BlockView,
-    writes: &mut Writes,
-    pos: Pos,
-    random: &mut impl Random,
-) -> bool {
+fn drain(data: &BlockData, view: &mut impl BlockView, pos: Pos, random: &mut impl Random) -> bool {
     let state = at(view, pos);
     if !data.has(state, flag::WATER) {
         return false;
@@ -576,12 +532,12 @@ fn drain(
         "minecraft:barrier" => false,
         _ if get(data, state, "waterlogged") == Some("true") => {
             let dry = set(data, state, "waterlogged", "false");
-            writes.put(data, view, pos, dry, true, random);
+            replace(data, view, pos, dry, random);
             if !survives(data, view, state, pos) {
                 let left = at(view, pos);
                 crumble(data, view, pos, left);
                 view.drop_resources(pos, left);
-                writes.put(data, view, pos, emptied(data, left), true, random);
+                replace(data, view, pos, emptied(data, left), random);
             }
             true
         }
@@ -594,7 +550,7 @@ fn drain(
             if data.reg.name(state) != "minecraft:water" {
                 view.drop_resources(pos, state);
             }
-            writes.put(data, view, pos, data.air, true, random);
+            replace(data, view, pos, data.air, random);
             true
         }
         _ => false,

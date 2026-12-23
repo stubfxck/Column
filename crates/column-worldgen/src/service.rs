@@ -31,7 +31,7 @@ use crate::dimension::Dimension;
 use crate::features::growth;
 use crate::features::level::Heightmap;
 use crate::features::level::{
-    BlockData, BlockView, ChunkData, FeatureLevel, Live, ShapeRules, flag,
+    BlockData, BlockView, ChunkData, FeatureLevel, Live, ShapeRules, Updates, flag,
 };
 use crate::features::providers::Vertical;
 use crate::fxhash::FxHashMap;
@@ -628,6 +628,7 @@ pub struct EditView<'d> {
     weather: (f32, f32),
     /// Зерно размытия границ биомов.
     zoom_seed: i64,
+    updates: Updates,
 }
 
 /// Дальность распространения огня от игрока (`fire_spread_radius_around_player`).
@@ -694,6 +695,10 @@ impl EditView<'_> {
 }
 
 impl BlockView for EditView<'_> {
+    fn updates(&mut self) -> &mut Updates {
+        &mut self.updates
+    }
+
     fn data(&self) -> &BlockData {
         self.data
     }
@@ -1080,6 +1085,7 @@ impl ChunkService<'_> {
             events: Vec::new(),
             spilled: Vec::new(),
             destroyed: Vec::new(),
+            updates: Updates::default(),
             players: None,
             weather,
             zoom_seed: self.zoom_seed,

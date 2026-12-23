@@ -52,8 +52,11 @@ pub use standup::{anchor_stand_up, bed_stand_up, look_yaw};
 use state::state_for;
 pub use tick::{Ticked, post_process, tick};
 pub use tool::{Tool, Tooled, use_tool};
+use update::{
+    CLIENTS, IMMEDIATE, KNOWN_SHAPE, NEIGHBORS, announce, notify, notify_attached, set_flags,
+    survives, write,
+};
 pub(crate) use update::{chest_partner, replace};
-use update::{notify, notify_attached, set_block, survives, update_around};
 pub use weather::precipitation;
 
 pub type Pos = (i32, i32, i32);
@@ -456,22 +459,17 @@ fn place(
         let water = data.has(at(view, above), flag::WATER);
         let cleared = data.reg.default_state("minecraft:water");
         let cleared = cleared.filter(|_| water).unwrap_or(data.air);
-        let was = at(view, above);
-        if !set_block(data, view, above, cleared, true, random) {
-            return;
-        }
-        if was != cleared {
-            notify(data, view, above, random);
-        }
+        let flags = NEIGHBORS | CLIENTS | IMMEDIATE | KNOWN_SHAPE;
+        set_flags(data, view, above, cleared, flags, random);
     }
     // `BedItem` ставит изножье без обновления соседей.
-    let loud = kind(data, state) != "bed";
-    if !set_block(data, view, pos, state, loud, random) {
+    let flags = if kind(data, state) == "bed" {
+        CLIENTS | IMMEDIATE | KNOWN_SHAPE
+    } else {
+        NEIGHBORS | CLIENTS | IMMEDIATE
+    };
+    if !set_flags(data, view, pos, state, flags, random) {
         return;
-    }
-    if loud {
-        notify(data, view, pos, random);
-        update_around(data, view, pos, random);
     }
     set_placed_by(data, view, state, pos, random);
 }
@@ -523,10 +521,7 @@ fn set_placed_by(
         }
         _ => return,
     };
-    if set_block(data, view, next, other, true, random) {
-        notify(data, view, next, random);
-        update_around(data, view, next, random);
-    }
+    replace(data, view, next, other, random);
 }
 
 /// `Level.destroyBlock`: убирает блок, оставляя его жидкость, и обновляет соседей; возвращает
@@ -550,15 +545,14 @@ pub(crate) fn remove(
 ) -> Option<StateId> {
     let state = at(view, pos);
     let left = emptied(data, state);
-    if data.is_air_state(state) || left == state || !set_block(data, view, pos, left, true, random)
-    {
+    let flags = NEIGHBORS | CLIENTS;
+    if data.is_air_state(state) || left == state || !write(data, view, pos, left, flags, random) {
         return None;
     }
     if drops {
         view.drop_resources(pos, state);
     }
-    notify(data, view, pos, random);
-    update_around(data, view, pos, random);
+    announce(data, view, pos, state, left, flags, random);
     Some(state)
 }
 
@@ -700,11 +694,12 @@ fn interact(
     }
     // двери, калитки и люки соседей не будят, рычаг будит
     let lever = kind(data, new) == "lever";
-    if set_block(data, view, pos, new, lever, random) {
-        if lever {
-            notify(data, view, pos, random);
-        }
-        update_around(data, view, pos, random);
+    let flags = if lever {
+        NEIGHBORS | CLIENTS
+    } else {
+        CLIENTS | IMMEDIATE
+    };
+    if set_flags(data, view, pos, new, flags, random) {
         if lever {
             // `LeverBlock.pull` после записи будит соседей еще раз и соседей опоры
             notify_attached(data, view, pos, new, random);

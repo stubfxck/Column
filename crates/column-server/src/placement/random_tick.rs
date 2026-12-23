@@ -14,7 +14,7 @@ use column_worldgen::random::Random;
 
 use super::fire;
 use super::state::chorus_connections;
-use super::update::{replace, replace_quietly, schedule, set_block, survives};
+use super::update::{CLIENTS, KNOWN_SHAPE, replace, replace_quietly, schedule, survives, write};
 use super::{
     DOWN, EAST, NORTH, Pos, SOUTH, UP, WEST, at, bool_text, clockwise, counter_clockwise, emptied,
     facing, get, kind, offset, opposite, set, tagged, vine_holds,
@@ -259,7 +259,14 @@ impl<V: BlockView, R: Random> Tick<'_, V, R> {
 
     /// Запись без перестройки соседей (`setBlock` с флагами 2 и 16).
     fn put_unshaped(&mut self, pos: Pos, state: StateId) {
-        set_block(self.data, self.view, pos, state, false, self.random);
+        write(
+            self.data,
+            self.view,
+            pos,
+            state,
+            KNOWN_SHAPE | CLIENTS,
+            self.random,
+        );
     }
 
     fn default_of(&self, name: &str) -> StateId {

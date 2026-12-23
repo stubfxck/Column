@@ -71,12 +71,29 @@ pub(crate) fn ticked<'a>(
     );
 }
 
+/// Сколько поток считал и сколько стоял в очереди к процессору с начала своей жизни. Где ядро
+/// этого не сообщает, `None`.
+fn scheduled() -> Option<[Duration; 2]> {
+    let text = std::fs::read_to_string("/proc/thread-self/schedstat").ok()?;
+    let mut fields = text.split_ascii_whitespace().map(|f| f.parse().ok());
+    Some([fields.next()??, fields.next()??].map(Duration::from_nanos))
+}
+
+/// Часть тика: сколько она шла, а если долго, то сколько из этого поток считал и ждал ядро. То,
+/// что не вошло ни туда, ни туда, он спал: на замке или на диске.
+struct Part {
+    name: &'static str,
+    time: Duration,
+    spent: Option<[Duration; 2]>,
+}
+
 /// Отметки частей одного тика. Без пульса ничего не меряет.
 pub(crate) struct Lap<'a> {
     pulse: Option<&'a Pulse>,
     started: Instant,
     last: Instant,
-    parts: Vec<(&'static str, Duration)>,
+    scheduled: Option<[Duration; 2]>,
+    parts: Vec<Part>,
 }
 
 impl<'a> Lap<'a> {
@@ -86,6 +103,7 @@ impl<'a> Lap<'a> {
             pulse,
             started: now,
             last: now,
+            scheduled: pulse.and_then(|_| scheduled()),
             parts: Vec::new(),
         }
     }
@@ -96,7 +114,20 @@ impl<'a> Lap<'a> {
             return;
         };
         let now = Instant::now();
-        self.parts.push((part, now - self.last));
+        let time = now - self.last;
+        let seen = scheduled();
+        let spent = match (self.scheduled, seen) {
+            (Some(before), Some(after)) if time >= SLOW / 2 => {
+                Some([0, 1].map(|i| after[i].saturating_sub(before[i])))
+            }
+            _ => None,
+        };
+        self.parts.push(Part {
+            name: part,
+            time,
+            spent,
+        });
+        self.scheduled = seen;
         self.last = now;
         pulse.beat(part);
     }
@@ -105,12 +136,21 @@ impl<'a> Lap<'a> {
     pub fn finish(mut self, what: impl FnOnce() -> String) -> Duration {
         let total = self.started.elapsed();
         if self.pulse.is_some() && total >= SLOW {
-            self.parts.sort_by_key(|p| std::cmp::Reverse(p.1));
+            self.parts.sort_by_key(|p| std::cmp::Reverse(p.time));
             let parts: Vec<String> = self
                 .parts
                 .iter()
-                .filter(|p| p.1 >= Duration::from_millis(1))
-                .map(|(name, time)| format!("{name} {:.1}", ms(*time)))
+                .filter(|p| p.time >= Duration::from_millis(1))
+                .map(|p| match p.spent {
+                    Some([cpu, queued]) => format!(
+                        "{} {:.1} [процессор {:.0}, очередь {:.0}]",
+                        p.name,
+                        ms(p.time),
+                        ms(cpu),
+                        ms(queued)
+                    ),
+                    None => format!("{} {:.1}", p.name, ms(p.time)),
+                })
                 .collect();
             eprintln!(
                 "[профиль] {}: {:.1} мс ({})",

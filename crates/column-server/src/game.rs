@@ -53,9 +53,11 @@ const KEEP_ALIVE: Duration = Duration::from_secs(15);
 /// Флаги способностей творческого режима: неуязвимость, можно летать, мгновенная постройка.
 /// Дальше этого от начала координат клиента не пускаем (граница мира ванили).
 const MAX_COORDINATE: f64 = 3.0e7;
-/// Ненужные чанки проверяются раз в секунду и выгружаются через полминуты без дела.
-const UNLOAD_EVERY: i64 = 20;
-const UNLOAD_GRACE: u32 = 30;
+/// Ненужные чанки проверяются четыре раза в секунду и выгружаются через полминуты без дела,
+/// порциями: сотни разом держали бы замок службы и тик десятки миллисекунд.
+const UNLOAD_EVERY: i64 = 5;
+const UNLOAD_GRACE: u32 = 120;
+const UNLOAD_AT_ONCE: usize = 96;
 /// Автосохранение раз в пять минут, как в ванили, порциями по тикам.
 const AUTOSAVE_EVERY: i64 = 6000;
 const AUTOSAVE_PER_TICK: usize = 16;
@@ -205,6 +207,8 @@ const JUMPED: f64 = 10.0;
 struct Pace {
     from: [f64; 2],
     speed: [f64; 2],
+    /// Чанк впереди по курсу, отданный в прошлый раз.
+    to: ChunkPos,
 }
 
 impl Pace {
@@ -219,15 +223,17 @@ impl Pace {
             self.speed = std::array::from_fn(|i| self.speed[i] * 0.8 + step[i] * 0.2);
         }
         let speed = self.speed[0].hypot(self.speed[1]);
-        if speed < FLYING {
-            return chunk_of(position);
-        }
-        let scale = (f64::from(limit) * 16.0 / speed).min(LOOKAHEAD_TICKS);
-        chunk_of([
+        let scale = if speed < FLYING {
+            0.0
+        } else {
+            (f64::from(limit) * 16.0 / speed).min(LOOKAHEAD_TICKS)
+        };
+        self.to = chunk_of([
             position[0] + self.speed[0] * scale,
             position[1],
             position[2] + self.speed[1] * scale,
-        ])
+        ]);
+        self.to
     }
 }
 
@@ -443,7 +449,7 @@ impl<'a> Game<'a> {
         };
         saved.stores[self.dimension.index()].set_time(self.game_time);
         if self.game_time % UNLOAD_EVERY == 0 {
-            service.unload(UNLOAD_GRACE);
+            service.unload(UNLOAD_GRACE, UNLOAD_AT_ONCE);
         }
         if self.game_time % AUTOSAVE_EVERY == 0 {
             self.flush_furnaces(None, service);
@@ -549,7 +555,8 @@ impl<'a> Game<'a> {
         self.look_ahead();
         if std::mem::take(&mut self.focus_changed) {
             let present = self.players.values().filter(|p| !p.won);
-            let focus: Vec<ChunkPos> = present.map(|p| p.tracker.center()).collect();
+            let focus: Vec<(ChunkPos, ChunkPos)> =
+                present.map(|p| (p.tracker.center(), p.pace.to)).collect();
             service.set_focus(&focus);
         }
         let mut request = Vec::new();
@@ -677,7 +684,9 @@ impl<'a> Game<'a> {
         let lookahead = self.shared.config.lookahead;
         for player in self.players.values_mut().filter(|p| !p.won) {
             let view = player.view_distance.clamp(2, limit.max(2));
+            let before = player.pace.to;
             let lead = player.pace.lead(player.position, lookahead);
+            self.focus_changed |= lead != before;
             let (added, removed) = player.tracker.set_ahead(lead, view);
             for pos in added {
                 hold(&mut self.slots, &mut self.dirty, pos);

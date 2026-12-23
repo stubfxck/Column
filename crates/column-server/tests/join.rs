@@ -3924,12 +3924,14 @@ fn flight_latency() {
     let seconds: f64 = std::env::var("SECONDS").map_or(30.0, |v| v.parse().unwrap());
     // для сравнения: LOOKAHEAD=0 выключает запас по курсу
     let lookahead = std::env::var("LOOKAHEAD").map_or(8, |v| v.parse().unwrap());
+    let threads = std::env::var("THREADS").map_or(Config::default().threads, |v| v.parse().unwrap());
     let server = Server::bind(Config {
         address: "127.0.0.1:0".into(),
         data_dir: data_dir.as_str().into(),
         seed: Some(12345),
         view_distance: FAR,
         lookahead,
+        threads,
         // PROFILE=1 печатает долгие тики сервера
         profile: std::env::var_os("PROFILE").is_some(),
         ..Config::default()
@@ -4044,7 +4046,8 @@ fn flight_latency() {
     let row = center(start[2]);
     let first = center(start[0]);
     let last = center(start[0] + speed * seconds);
-    let mut got = BTreeMap::new();
+    // полученное при входе на месте с самого начала
+    let mut got: BTreeMap<(i32, i32), f64> = loaded.iter().map(|&p| (p, 0.0)).collect();
     // когда сервер сообщил о переходе игрока в следующий чанк
     let mut moved = BTreeMap::new();
     while began.elapsed().as_secs_f64() < seconds + 2.0 {
@@ -4087,6 +4090,30 @@ fn flight_latency() {
         }
     }
     println!("чанков {}, не пришло {missing}", waits.len());
+    // сколько чанков по курсу (полоса в пять) уже на месте в каждый миг; дальше вида не видно
+    let mut ahead: Vec<i32> = (0..(seconds * 20.0) as u32)
+        .map(|step| {
+            let t = f64::from(step) * 0.05;
+            let at = center(start[0] + speed * t);
+            let here = |k: i32| {
+                (-2..=2).all(|dz| got.get(&(at + k, row + dz)).is_some_and(|&r| r <= t))
+            };
+            (0..=FAR).find(|&k| !here(k)).unwrap_or(FAR + 1)
+        })
+        .collect();
+    let holes = |near: i32| {
+        let count = ahead.iter().filter(|&&k| k < near).count();
+        count as f64 * 100.0 / ahead.len() as f64
+    };
+    let (close, visible) = (holes(5), holes(FAR));
+    ahead.sort_unstable();
+    let part = |share: f64| ahead[((ahead.len() - 1) as f64 * share) as usize];
+    println!(
+        "по курсу загружено чанков: худшее {}, 5% {}, половина {}; пустота ближе 5 чанков {close:.1}% времени, в поле зрения {visible:.1}%",
+        part(0.0),
+        part(0.05),
+        part(0.5)
+    );
     for (name, list) in [
         ("ожидание", &mut waits),
         ("от перехода на сервере", &mut served),

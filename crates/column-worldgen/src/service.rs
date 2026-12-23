@@ -1,7 +1,7 @@
 //! Постоянная служба генерации чанков: потоки живут все время, запросы приходят на ходу.
 //!
 //! Вызывающий просит полные чанки (`request`), отказывается от них (`release`) и сообщает, где
-//! игроки (`set_focus`). Служба сама раскладывает запрос на задачи трех видов и выполняет их на
+//! игроки и куда они летят (`set_focus`). Служба сама раскладывает запрос на задачи трех видов и выполняет их на
 //! всех своих потоках, не блокируя вызывающего: чистые стадии чанка (шум, поверхность, карверы),
 //! FEATURES с центром в чанке (пишет в 3x3) и свет (читает 3x3).
 //!
@@ -129,10 +129,22 @@ enum Kind {
     Pre,
 }
 
+impl Kind {
+    /// Как далеко от задачи стоят чанки, что ее ждут: свет нужен своему чанку, FEATURES чанкам
+    /// на расстоянии до 2, чистые стадии до 3.
+    fn reach(self) -> u64 {
+        match self {
+            Kind::Light => 0,
+            Kind::Decorate => 2,
+            Kind::Pre => 3,
+        }
+    }
+}
+
 /// Готовая к запуску задача. Порядок полей задает приоритет (меньше значит раньше).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Ready {
-    distance: u32,
+    urgency: u32,
     kind: Kind,
     seq: u64,
     pos: ChunkPos,
@@ -182,8 +194,11 @@ struct State {
     jobs: [JobTime; 5],
     cells: FxHashMap<ChunkPos, Cell>,
     ready: BinaryHeap<Reverse<Ready>>,
-    focus: Vec<ChunkPos>,
+    /// По игроку: где он и куда летит; у стоящего это одна и та же клетка.
+    focus: Vec<(ChunkPos, ChunkPos)>,
     next_seq: u64,
+    /// Где искать ждущие FEATURES при смене курса; взятые и отмененные выпадают тогда же.
+    decorating: FxHashSet<ChunkPos>,
     /// Задачи в очереди и в работе.
     outstanding: usize,
     full: Vec<FullChunk>,
@@ -295,9 +310,31 @@ fn read_moving(data: &BlockData, tag: &Tag) -> Option<Moving> {
     })
 }
 
-fn distance(a: ChunkPos, b: ChunkPos) -> u32 {
-    a.0.abs_diff(b.0).max(a.1.abs_diff(b.1))
+/// Срочность чанка `p` для игрока, который сейчас в `from` и летит к `to`: чем меньше, тем раньше.
+/// Это расстояние до игрока, где отход от пути полета стоит втрое дороже движения вдоль него,
+/// чтобы впереди летящего чанки не кончались, даже когда генерация не успевает за всем кругом.
+/// У стоящего (`from == to`) порядок обычный, кольцами.
+///
+/// `reach` нужен задачам, без которых не достроить чанки вокруг: они спешат так же, как самый
+/// нужный чанк на расстоянии до `reach` от них, иначе он ждал бы соседей из конца очереди.
+fn urgency((from, to): (ChunkPos, ChunkPos), p: ChunkPos, reach: u64) -> u32 {
+    let path = (i64::from(to.0 - from.0), i64::from(to.1 - from.1));
+    let rel = (i64::from(p.0 - from.0), i64::from(p.1 - from.1));
+    let length = path.0 * path.0 + path.1 * path.1;
+    // ближайшая к чанку клетка курса: он продолжается и за точку `to`
+    let (mut x, mut z) = (0, 0);
+    if length > 0 {
+        let along = (rel.0 * path.0 + rel.1 * path.1).max(0);
+        x = (path.0 * along + length / 2).div_euclid(length);
+        z = (path.1 * along + length / 2).div_euclid(length);
+    }
+    let aside = (rel.0 - x).unsigned_abs().max((rel.1 - z).unsigned_abs());
+    let away = rel.0.unsigned_abs().max(rel.1.unsigned_abs());
+    (away.saturating_sub(reach) + 2 * aside.saturating_sub(reach)) as u32
 }
+
+/// Номер FEATURES на время перенумерации: место в порядке еще не назначено.
+const UNNUMBERED: u64 = u64::MAX;
 
 /// Квадрат `(2r+1)^2` вокруг `c`.
 fn square(c: ChunkPos, r: i32) -> impl Iterator<Item = ChunkPos> {
@@ -305,10 +342,10 @@ fn square(c: ChunkPos, r: i32) -> impl Iterator<Item = ChunkPos> {
 }
 
 impl State {
-    fn distance_to_focus(&self, p: ChunkPos) -> u32 {
+    fn urgency(&self, p: ChunkPos, reach: u64) -> u32 {
         self.focus
             .iter()
-            .map(|&f| distance(f, p))
+            .map(|&f| urgency(f, p, reach))
             .min()
             .unwrap_or(0)
     }
@@ -322,19 +359,19 @@ impl State {
     }
 
     fn push(&mut self, kind: Kind, pos: ChunkPos, seq: u64) {
-        let distance = self.distance_to_focus(pos);
+        let urgency = self.urgency(pos, kind.reach());
         self.ready.push(Reverse(Ready {
-            distance,
+            urgency,
             kind,
             seq,
             pos,
         }));
     }
 
-    /// Срочность первой задачи в очереди: расстояние, вид и номер.
+    /// Срочность первой задачи в очереди: близость, вид и номер.
     fn head(&self) -> Option<(u32, Kind, u64)> {
         let first = self.ready.peek().filter(|_| !self.closing);
-        first.map(|Reverse(r)| (r.distance, r.kind, r.seq))
+        first.map(|Reverse(r)| (r.urgency, r.kind, r.seq))
     }
 
     fn take_seq(&mut self) -> u64 {
@@ -395,23 +432,57 @@ impl State {
         if cell.decor != Stage::Idle {
             return;
         }
+        self.cell(c).decor = Stage::Queued;
+        self.decorating.insert(c);
+        self.outstanding += 1;
+        self.number_decorate(c);
+    }
+
+    /// Дает ждущим FEATURES очередной номер и считает, чего они ждут: чистых стадий в 3x3 и
+    /// конфликтующих задач, что уже выполняются или получили номер раньше.
+    fn number_decorate(&mut self, c: ChunkPos) {
         let missing = footprint(c.0, c.1)
             .into_iter()
             .filter(|&k| self.stage(k, |c| c.pre) != Stage::Done)
             .count();
         let earlier = square(c, 2)
             .filter(|&n| n != c)
-            .filter(|&n| matches!(self.stage(n, |c| c.decor), Stage::Queued | Stage::Running))
+            .filter(|n| {
+                self.cells.get(n).is_some_and(|x| {
+                    x.decor == Stage::Running || x.decor == Stage::Queued && x.decor_seq != UNNUMBERED
+                })
+            })
             .count();
         let seq = self.take_seq();
         let wait = (missing + earlier) as u32;
         let cell = self.cell(c);
-        cell.decor = Stage::Queued;
         cell.decor_seq = seq;
         cell.decor_wait = wait;
-        self.outstanding += 1;
         if wait == 0 {
             self.push(Kind::Decorate, c, seq);
+        }
+    }
+
+    /// Нумерует ждущие FEATURES заново по нынешней срочности. Иначе после смены курса нужная
+    /// сейчас задача стояла бы за соседней, поставленной раньше и уже никому не срочной.
+    fn renumber_decorations(&mut self) {
+        let cells = &self.cells;
+        self.decorating
+            .retain(|c| cells.get(c).is_some_and(|x| x.decor == Stage::Queued));
+        let mut order: Vec<(u32, u64, ChunkPos)> = self
+            .decorating
+            .iter()
+            .map(|&c| {
+                let urgency = self.urgency(c, Kind::Decorate.reach());
+                (urgency, self.cells[&c].decor_seq, c)
+            })
+            .collect();
+        order.sort_unstable();
+        for &(.., c) in &order {
+            self.cell(c).decor_seq = UNNUMBERED;
+        }
+        for &(.., c) in &order {
+            self.number_decorate(c);
         }
     }
 
@@ -677,14 +748,17 @@ impl State {
         }
     }
 
-    fn unload(&mut self, grace: u32, store: &dyn ChunkStore) -> usize {
+    fn unload(&mut self, grace: u32, limit: usize, store: &dyn ChunkStore) -> usize {
         self.mark_ticked();
         let mut drop = Vec::new();
         for (&pos, cell) in &mut self.cells {
             if !cell.unneeded() {
                 cell.idle = 0;
             } else if cell.idle >= grace {
-                drop.push(pos);
+                // не влезшие в порцию ждут следующего прохода
+                if drop.len() < limit {
+                    drop.push(pos);
+                }
             } else {
                 cell.idle += 1;
             }
@@ -735,15 +809,19 @@ impl State {
         saved
     }
 
-    fn refocus(&mut self, focus: &[ChunkPos]) {
+    fn refocus(&mut self, focus: &[(ChunkPos, ChunkPos)]) {
         self.focus = focus.to_vec();
         let queued: Vec<Ready> = std::mem::take(&mut self.ready)
             .into_iter()
             .map(|Reverse(r)| r)
             .collect();
         for r in queued {
-            self.push(r.kind, r.pos, r.seq);
+            // FEATURES расставляются ниже заново
+            if r.kind != Kind::Decorate {
+                self.push(r.kind, r.pos, r.seq);
+            }
         }
+        self.renumber_decorations();
     }
 }
 
@@ -1443,7 +1521,7 @@ impl ChunkService<'_> {
     pub fn request(&self, chunks: &[ChunkPos]) {
         let mut st = self.shared.lock();
         let mut ordered = chunks.to_vec();
-        ordered.sort_by_key(|&p| (st.distance_to_focus(p), p));
+        ordered.sort_by_key(|&p| (st.urgency(p, 0), p));
         for p in ordered {
             st.add_ticket(p);
         }
@@ -1466,11 +1544,11 @@ impl ChunkService<'_> {
 
     /// Выгружает чанки, не нужные уже `grace` прошлых вызовов подряд; измененные отдает в
     /// хранилище. Возвращает, сколько выгружено. Без хранилища ничего не делает.
-    pub fn unload(&self, grace: u32) -> usize {
+    pub fn unload(&self, grace: u32, limit: usize) -> usize {
         let Some(store) = self.store else {
             return 0;
         };
-        self.shared.lock().unload(grace, store)
+        self.shared.lock().unload(grace, limit, store)
     }
 
     /// Отдает в хранилище не более `limit` измененных чанков, не выгружая их (автосохранение).
@@ -1503,7 +1581,7 @@ impl ChunkService<'_> {
             cell.want_pre = 0;
             cell.want_decor = 0;
         }
-        st.unload(0, store);
+        st.unload(0, usize::MAX, store);
         st.full.clear();
         st.ready.clear();
         st.outstanding = 0;
@@ -1642,8 +1720,8 @@ impl ChunkService<'_> {
         Some(edited)
     }
 
-    /// Чанки, в которых стоят игроки: от них считается приоритет задач.
-    pub fn set_focus(&self, players: &[ChunkPos]) {
+    /// По игроку его чанк и чанк, куда он летит (у стоящего тот же): от них считается приоритет.
+    pub fn set_focus(&self, players: &[(ChunkPos, ChunkPos)]) {
         self.shared.lock().refocus(players);
     }
 
@@ -1982,5 +2060,27 @@ fn worker(lanes: &[Lane], work: &Signal) {
         if progress {
             shared.done.notify_all();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn standing_player_gets_rings_and_flying_one_its_path() {
+        let standing = ((3, 3), (3, 3));
+        let full = |f, p| urgency(f, p, 0);
+        assert_eq!(full(standing, (5, 3)), full(standing, (3, 1)));
+        assert!(full(standing, (4, 4)) < full(standing, (5, 3)));
+        let flying = ((0, 0), (8, 0));
+        // впереди по курсу раньше, чем сбоку и позади на том же расстоянии
+        assert!(full(flying, (6, 0)) < full(flying, (0, 6)));
+        assert!(full(flying, (6, 0)) < full(flying, (-6, 0)));
+        assert!(full(flying, (12, 0)) < full(flying, (0, -5)));
+        // но то, что рядом, не ждет дальнего конца пути
+        assert!(full(flying, (0, 2)) < full(flying, (20, 0)));
+        // рельеф в трех чанках от нужного спешит так же, как он
+        assert_eq!(urgency(flying, (6, 3), 3), full(flying, (3, 0)));
     }
 }

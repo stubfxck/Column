@@ -130,7 +130,7 @@ fn service_equals_sequential_and_ignores_thread_count() {
     let wanted: std::collections::BTreeSet<ChunkPos> = batches.iter().flatten().copied().collect();
     let run = |threads: usize| {
         pipeline.serve(threads, |service| {
-            service.set_focus(&[(1, 1)]);
+            service.set_focus(&[((1, 1), (1, 1))]);
             for batch in &batches {
                 service.request(batch);
             }
@@ -216,7 +216,7 @@ fn chunks_near_players_come_first() {
     };
     let pipeline = f.pipeline();
     pipeline.serve(1, |service| {
-        service.set_focus(&[(50, 50)]);
+        service.set_focus(&[((50, 50), (50, 50))]);
         service.request(&[(0, 0), (50, 50)]);
         let first = service.wait();
         assert_eq!(first[0].pos, (50, 50));
@@ -325,8 +325,8 @@ fn moving_blocks_survive_unloading() {
         });
         service.release(&chunks);
         // первый проход только начинает отсчет простоя
-        while service.unload(0) > 0 {}
-        service.unload(0);
+        while service.unload(0, usize::MAX) > 0 {}
+        service.unload(0, usize::MAX);
         assert!(service.moving_blocks().is_empty());
         service.request(&chunks);
         service.wait_idle();
@@ -359,7 +359,7 @@ fn throughput() {
         let started = Instant::now();
         let (mut first, mut near, mut total) = (None, None, 0);
         pipeline.serve(threads, |service| {
-            service.set_focus(&[centre]);
+            service.set_focus(&[(centre, centre)]);
             service.request(&area(0, 0, side));
             let mut close = 0;
             loop {

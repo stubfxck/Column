@@ -100,7 +100,7 @@ impl Default for Config {
             world_dir: None,
             seed: None,
             view_distance: 10,
-            lookahead: 8,
+            lookahead: 5,
             simulation_distance: 10,
             random_tick_speed: 3,
             max_players: 20,

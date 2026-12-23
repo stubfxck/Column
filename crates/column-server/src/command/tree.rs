@@ -70,6 +70,10 @@ const PLAYERS: Kind = Kind::Entity {
     single: false,
     players: true,
 };
+const PLAYER: Kind = Kind::Entity {
+    single: true,
+    players: true,
+};
 const ENTITY: Kind = Kind::Entity {
     single: true,
     players: false,
@@ -202,6 +206,23 @@ fn difficulty() -> Spec {
     command
 }
 
+fn experience() -> Spec {
+    let amount = |min| {
+        argument("amount", Kind::Int { min, max: i32::MAX })
+            .runs()
+            .then(literal("points").runs())
+            .then(literal("levels").runs())
+    };
+    let query = argument("target", PLAYER)
+        .then(literal("points").runs())
+        .then(literal("levels").runs());
+    literal("experience")
+        .requires(GAMEMASTERS)
+        .then(literal("add").then(argument("target", PLAYERS).then(amount(i32::MIN))))
+        .then(literal("set").then(argument("target", PLAYERS).then(amount(0))))
+        .then(literal("query").then(query))
+}
+
 fn commands() -> Vec<Spec> {
     let message = |name| argument(name, Kind::Message).runs();
     let player = |name| argument(name, PLAYERS);
@@ -222,6 +243,8 @@ fn commands() -> Vec<Spec> {
     vec![
         difficulty(),
         literal("me").then(message("action")),
+        experience(),
+        literal("xp").requires(GAMEMASTERS).redirect("experience"),
         fill(),
         literal("gamemode").requires(GAMEMASTERS).then(
             argument("gamemode", Kind::GameMode)

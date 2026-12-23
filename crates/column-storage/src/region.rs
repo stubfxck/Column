@@ -5,6 +5,12 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use column_nbt::Tag;
+use flate2::Compression;
+use flate2::read::{GzDecoder, ZlibDecoder};
+use flate2::write::ZlibEncoder;
 
 const SECTOR: usize = 4096;
 /// Флаг в байте сжатия: данные чанка в отдельном файле.
@@ -173,6 +179,51 @@ impl RegionFile {
                 _ => Ok(()),
             }
         }
+    }
+
+    /// Забывает чанк: запись из заголовка стирается, ее сектора свободны.
+    pub fn remove(&mut self, x: i32, z: i32) -> io::Result<()> {
+        let i = entry(x, z);
+        if self.locations[i] == 0 {
+            return Ok(());
+        }
+        self.write_at(i * 4, &[0; 4])?;
+        self.write_at(SECTOR + i * 4, &[0; 4])?;
+        let old = std::mem::take(&mut self.locations[i]);
+        self.mark(sectors(old), false);
+        match std::fs::remove_file(self.external(x, z)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    /// Корень NBT чанка с координатами `(x, z)`.
+    pub fn read_tag(&mut self, x: i32, z: i32) -> io::Result<Option<Tag>> {
+        let Some((compression, data)) = self.read(x, z)? else {
+            return Ok(None);
+        };
+        let mut plain = Vec::new();
+        match compression {
+            GZIP => GzDecoder::new(&data[..]).read_to_end(&mut plain)?,
+            ZLIB => ZlibDecoder::new(&data[..]).read_to_end(&mut plain)?,
+            PLAIN => (&data[..]).read_to_end(&mut plain)?,
+            _ => return Err(broken("неизвестное сжатие")),
+        };
+        column_nbt::parse(&plain)
+            .map(Some)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
+    }
+
+    /// Пишет корень NBT чанка сжатым zlib.
+    pub fn write_tag(&mut self, x: i32, z: i32, tag: &Tag) -> io::Result<()> {
+        let mut plain = Vec::new();
+        column_nbt::write_named(tag, &mut plain);
+        let mut zlib = ZlibEncoder::new(Vec::new(), Compression::default());
+        zlib.write_all(&plain)?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as u32);
+        self.write(x, z, ZLIB, &zlib.finish()?, now)
     }
 
     fn write_at(&mut self, at: usize, data: &[u8]) -> io::Result<()> {

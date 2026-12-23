@@ -221,7 +221,9 @@ fn read_light(sections: &[Option<&Tag>], sky: bool) -> Result<ChunkLight> {
         ] {
             match section.and_then(|s| s.get(key)) {
                 Some(Tag::ByteArray(bytes)) if bytes.len() == 2048 => {
-                    for (pair, &byte) in out.page_mut(i).as_chunks_mut::<2>().0.iter_mut().zip(bytes) {
+                    for (pair, &byte) in
+                        out.page_mut(i).as_chunks_mut::<2>().0.iter_mut().zip(bytes)
+                    {
                         pair[0] = byte & 15;
                         pair[1] = byte >> 4;
                     }

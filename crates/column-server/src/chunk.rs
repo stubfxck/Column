@@ -13,6 +13,7 @@ use column_worldgen::service::FullChunk;
 
 use crate::Result;
 use crate::campfire;
+use crate::game::signs;
 use crate::registries::Registries;
 use crate::world::World;
 
@@ -31,6 +32,8 @@ pub struct ChunkEncoder {
     block_entities: FxHashMap<u32, i32>,
     /// Номера блоков-костров: их данные клиенту нужны, еду на огне видно.
     campfires: Vec<u32>,
+    /// Номера блоков-табличек: клиенту нужен их текст.
+    signs: Vec<u32>,
 }
 
 impl ChunkEncoder {
@@ -49,6 +52,7 @@ impl ChunkEncoder {
         }
         let mut block_entities = FxHashMap::default();
         let mut campfires = Vec::new();
+        let mut signs = Vec::new();
         for line in world.data.derived("block_entities")?.lines() {
             let (name, kind) = line
                 .split_once(' ')
@@ -65,12 +69,16 @@ impl ChunkEncoder {
             if matches!(name, "minecraft:campfire" | "minecraft:soul_campfire") {
                 campfires.push(block);
             }
+            if name.ends_with("_sign") {
+                signs.push(block);
+            }
         }
         Ok(Self {
             biomes,
             state_count: world.blocks.reg.state_count(),
             block_entities,
             campfires,
+            signs,
         })
     }
 
@@ -93,14 +101,19 @@ impl ChunkEncoder {
             };
             let (x, z) = ((cell & 15) as u8, ((cell >> 4) & 15) as u8);
             let y = dimension.vert.min_y + (cell >> 8) as i32;
-            let data = self.campfires.contains(&block).then(|| {
-                let pos = (
-                    full.pos.0 * 16 + i32::from(x),
-                    y,
-                    full.pos.1 * 16 + i32::from(z),
-                );
-                campfire::shown(chunk.block_entity_nbt.get(&pos).map(|n| &**n))
-            });
+            let pos = (
+                full.pos.0 * 16 + i32::from(x),
+                y,
+                full.pos.1 * 16 + i32::from(z),
+            );
+            let nbt = || chunk.block_entity_nbt.get(&pos).map(|n| &**n);
+            let data = if self.campfires.contains(&block) {
+                Some(campfire::shown(nbt()))
+            } else if self.signs.contains(&block) {
+                Some(signs::shown(nbt()))
+            } else {
+                None
+            };
             block_entities.push(BlockEntity {
                 x,
                 z,
@@ -161,11 +174,7 @@ pub struct CachedChunk {
 
 impl CachedChunk {
     pub fn new(full: FullChunk, dimension: &'static Dimension) -> Self {
-        let marked = full
-            .chunk
-            .post_process
-            .iter()
-            .any(|list| !list.is_empty());
+        let marked = full.chunk.post_process.iter().any(|list| !list.is_empty());
         Self {
             full,
             dimension,

@@ -47,6 +47,13 @@ pub struct Message {
     pub parts: Vec<(usize, usize, Selector)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum XpAction {
+    Add { amount: i32, levels: bool },
+    Set { amount: i32, levels: bool },
+    Query { levels: bool },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Help(Option<String>),
@@ -71,6 +78,7 @@ pub enum Command {
     Kick(Selector, Option<Message>),
     Stop,
     SaveAll,
+    Experience(Selector, XpAction),
     /// Без значения правило только называется.
     GameRule(Rule, Option<i32>),
     /// Без номера сложность только называется.
@@ -396,6 +404,20 @@ fn build(name: &str, path: &[Step]) -> Command {
         "difficulty" => {
             let level = DIFFICULTIES.iter().position(|d| has(path, d));
             Command::Difficulty(level.map(|d| d as u8))
+        }
+        "experience" | "xp" => {
+            let levels = has(path, "levels");
+            let amount = number(path, "amount");
+            let action = if has(path, "query") {
+                XpAction::Query { levels }
+            } else if has(path, "set") {
+                let amount = amount.expect(ARGUMENT);
+                XpAction::Set { amount, levels }
+            } else {
+                let amount = amount.expect(ARGUMENT);
+                XpAction::Add { amount, levels }
+            };
+            Command::Experience(selector(path, "target").expect(ARGUMENT), action)
         }
         "save-all" => Command::SaveAll,
         "me" => Command::Me(message(path, "action").expect(ARGUMENT)),

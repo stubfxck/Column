@@ -12,9 +12,9 @@ use crate::items::{Items, Stack};
 use crate::placement::{self, DOWN, Pos, UP};
 use column_worldgen::features::level::flag;
 use column_worldgen::features::survival::DIRECTIONS;
+use column_worldgen::fxhash::FxHashSet;
 use column_worldgen::nbt::Tag;
 use column_worldgen::service::{ChunkPos, ChunkService};
-use column_worldgen::fxhash::FxHashSet;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 

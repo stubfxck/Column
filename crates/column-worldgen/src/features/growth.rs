@@ -87,7 +87,11 @@ pub fn changes(level: &FeatureLevel, before: &[&ChunkData]) -> Vec<((i32, i32, i
             if new.blocks.same_page(&old.blocks, section) {
                 continue;
             }
-            let pages = new.blocks.page(section).iter().zip(old.blocks.page(section));
+            let pages = new
+                .blocks
+                .page(section)
+                .iter()
+                .zip(old.blocks.page(section));
             for (i, (&state, &was)) in pages.enumerate() {
                 if state != was {
                     let at = section * 4096 + i;

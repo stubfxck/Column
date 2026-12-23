@@ -248,6 +248,11 @@ impl WorldDir {
         self.dimension_dir(dimension).join("region")
     }
 
+    /// Каталог сущностей измерения.
+    pub fn entity_dir(&self, dimension: &Dimension) -> PathBuf {
+        self.dimension_dir(dimension).join("entities")
+    }
+
     /// Каталог точек интереса измерения.
     pub fn poi_dir(&self, dimension: &Dimension) -> PathBuf {
         self.dimension_dir(dimension).join("poi")

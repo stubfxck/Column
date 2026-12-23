@@ -80,6 +80,7 @@ final class PacketCheck {
       java.util.Set<Integer> falling = new java.util.HashSet<>();
       java.util.Set<Integer> items = new java.util.HashSet<>();
       java.util.Set<Integer> primed = new java.util.HashSet<>();
+      java.util.Set<Integer> orbs = new java.util.HashSet<>();
       for (String text : Files.readAllLines(file)) {
          line++;
          String[] parts = text.split(" ");
@@ -107,7 +108,9 @@ final class PacketCheck {
             } else if (packet instanceof ClientboundAddEntityPacket add) {
                var type = add.getType();
                check(type == EntityTypes.PLAYER || type == EntityTypes.FALLING_BLOCK || type == EntityTypes.ITEM
-                     || type == EntityTypes.TNT, "тип сущности " + type);
+                     || type == EntityTypes.TNT || type == EntityTypes.EXPERIENCE_ORB, "тип сущности " + type);
+               if (type == EntityTypes.EXPERIENCE_ORB) orbs.add(add.getId());
+               else orbs.remove(add.getId());
                if (type == EntityTypes.TNT) primed.add(add.getId());
                else primed.remove(add.getId());
                if (type == EntityTypes.FALLING_BLOCK) falling.add(add.getId());
@@ -117,6 +120,7 @@ final class PacketCheck {
             } else if (packet instanceof ClientboundSetEntityDataPacket data && !falling.contains(data.id())) {
                if (items.contains(data.id())) checkData(data, "предмета", List.of(accessor(net.minecraft.world.entity.item.ItemEntity.class, "DATA_ITEM")));
                else if (primed.contains(data.id())) checkData(data, "динамита", List.of(accessor(net.minecraft.world.entity.item.PrimedTnt.class, "DATA_FUSE_ID")));
+               else if (orbs.contains(data.id())) checkData(data, "сферы опыта", List.of(accessor(net.minecraft.world.entity.ExperienceOrb.class, "DATA_VALUE")));
                else checkPlayerData(data);
             } else if (packet instanceof ClientboundSetTimePacket time) {
                for (var clock : time.clockUpdates().keySet()) {

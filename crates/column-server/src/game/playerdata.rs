@@ -1,5 +1,5 @@
-//! Данные игрока из `players/data/<uuid>.dat` в формате ванили: место, инвентарь, здоровье, режим
-//! и эндер-сундук. Поля, про которые сервер еще не знает (опыт, эффекты), остаются как были.
+//! Данные игрока из `players/data/<uuid>.dat` в формате ванили: место, инвентарь, здоровье, опыт,
+//! режим и эндер-сундук. Поля, про которые сервер еще не знает (эффекты), остаются как были.
 
 use super::actions::{HOTBAR, OFFHAND};
 use super::sleeping::Respawn;
@@ -141,6 +141,7 @@ pub(super) fn restore(player: &mut Player, data: &Tag, table: &Items) {
             *place = Some(stack);
         }
     }
+    player.xp.load(data);
     let held = data.get("SelectedItemSlot").and_then(Tag::as_int);
     player.held = held.map_or(0, |h| h.clamp(0, 8) as usize);
     player.seen_credits = data.get("seenCredits").and_then(Tag::as_int) == Some(1);
@@ -282,7 +283,7 @@ pub(super) fn snapshot(
         ("abilities", abilities(player.game_mode, player.flying)),
         ("SleepTimer", Tag::Short(player.sleep.counter as i16)),
     ];
-    for (name, value) in own {
+    for (name, value) in own.into_iter().chain(player.xp.save()) {
         set(&mut fields, name, value);
     }
     fields.retain(|(name, _)| name != "respawn");

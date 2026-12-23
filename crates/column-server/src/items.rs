@@ -322,8 +322,17 @@ impl Items {
 
     /// Запись списка `Items`.
     pub fn write(&self, slot: usize, stack: &Stack) -> Tag {
+        let mut fields = vec![("Slot".to_string(), Tag::Byte(slot as i8))];
+        let Tag::Compound(item) = self.write_item(stack) else {
+            unreachable!("предмет всегда объект");
+        };
+        fields.extend(item);
+        Tag::Compound(fields)
+    }
+
+    /// Предмет без номера слота (`ItemStack.CODEC`).
+    pub fn write_item(&self, stack: &Stack) -> Tag {
         let mut fields = vec![
-            ("Slot".to_string(), Tag::Byte(slot as i8)),
             ("id".to_string(), Tag::String(self.name(stack.item).into())),
             ("count".to_string(), Tag::Int(stack.count)),
         ];

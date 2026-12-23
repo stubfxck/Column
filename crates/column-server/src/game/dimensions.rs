@@ -18,8 +18,8 @@ use super::travel::Journey;
 use super::{AUTOSAVE_EVERY, Game, playerdata, spawn};
 use crate::connection::{Event, Joined};
 use crate::profile::{self, Lap};
-use crate::{Saved, Shared};
 use crate::rules::Rule;
+use crate::{Saved, Shared};
 
 const TICK: Duration = Duration::from_millis(50);
 
@@ -322,13 +322,15 @@ impl Dimensions<'_, '_> {
     pub(super) fn save(&mut self) {
         if let Some(saved) = self.saved {
             let level = saved.dir.save_level(&self.games[0].level());
-            if let Err(e) = level.and_then(|()| saved.dir.save_game_rules(self.shared.rules.saved()))
+            if let Err(e) =
+                level.and_then(|()| saved.dir.save_game_rules(self.shared.rules.saved()))
             {
                 eprintln!("сведения о мире не сохранены: {e}");
             }
         }
         for game in &mut self.games {
             game.save_portals();
+            game.save_entities();
             game.write_players();
         }
     }
@@ -340,6 +342,7 @@ impl Dimensions<'_, '_> {
             game.flush_furnaces(None, service);
             game.flush_campfires(None, service);
             game.save_portals();
+            game.save_entities();
             game.write_players();
             service.close();
         }

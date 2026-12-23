@@ -111,6 +111,8 @@ pub struct Cooking {
     input: Ingredient,
     pub result: Stack,
     pub time: i32,
+    /// Опыт за один раз, дробный.
+    pub experience: f32,
 }
 
 /// Рецепт камнереза.
@@ -390,6 +392,7 @@ impl Parser<'_> {
                 input: self.ingredient(&json["ingredient"])?,
                 result: self.result(&json["result"])?,
                 time: json["cookingtime"].as_i64().map_or(time, |t| t as i32),
+                experience: json["experience"].as_f64().unwrap_or(0.0) as f32,
             },
         )))
     }
@@ -693,6 +696,12 @@ impl Recipes {
     }
 
     /// Сколько тиков горит предмет в этой печи; 0, если это не топливо.
+    /// Опыт рецепта печи по имени; неизвестный не дает ничего.
+    pub fn experience(&self, name: &str) -> f32 {
+        let found = self.cooking.iter().flatten().find(|r| r.name == name);
+        found.map_or(0.0, |r| r.experience)
+    }
+
     pub fn burn_time(&self, cooker: Cooker, item: i32) -> i32 {
         let ticks = self.fuel.get(&item).copied().unwrap_or(0);
         match cooker {

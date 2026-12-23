@@ -44,7 +44,7 @@ use crate::Result;
 pub use bucket::{Bucket, Eyes, Poured, use_bucket};
 pub use command::{command_place, command_placed};
 pub use end::{PLATFORM, end_platform, insert_eye, is_end_portal};
-pub use explosion::{blow_up, disturb_tnt, exploded, light_tnt, seen_percent, set_fire};
+pub use explosion::{FUSE, blow_up, disturb_tnt, exploded, light_tnt, seen_percent, set_fire};
 pub use falling::Falling;
 pub use fire::{ignite, is_fire};
 pub use fluid::fluid_tick;

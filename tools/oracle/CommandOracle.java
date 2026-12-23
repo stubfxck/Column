@@ -43,7 +43,7 @@ import net.minecraft.world.flag.FeatureFlags;
 final class CommandOracle {
    /** Команды, которые умеет сервер, в порядке регистрации. */
    private static final List<String> COMMANDS = List.of(
-      "difficulty", "me", "fill", "gamemode", "gamerule", "help", "kick", "kill", "list", "msg", "tell", "w", "say", "seed", "setblock",
+      "difficulty", "me", "experience", "xp", "fill", "gamemode", "gamerule", "help", "kick", "kill", "list", "msg", "tell", "w", "say", "seed", "setblock",
       "setworldspawn", "teleport", "tp", "time", "weather", "deop", "op", "save-all", "stop");
 
    private static final String[] NAMES = {

@@ -2,16 +2,11 @@
 //! мира: по ним ищется выход. Чужие записи сохраняются.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Read, Write};
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use column_nbt::Tag;
-use flate2::Compression;
-use flate2::read::{GzDecoder, ZlibDecoder};
-use flate2::write::ZlibEncoder;
 
-use crate::region::{self, RegionFile};
+use crate::region::RegionFile;
 use crate::{DATA_VERSION, Result};
 
 const PORTAL: &str = "minecraft:nether_portal";
@@ -20,21 +15,6 @@ type Pos = (i32, i32, i32);
 
 fn text(e: impl std::fmt::Display) -> String {
     format!("poi: {e}")
-}
-
-fn read_chunk(region: &mut RegionFile, x: i32, z: i32) -> Result<Option<Tag>> {
-    let Some((compression, data)) = region.read(x, z).map_err(text)? else {
-        return Ok(None);
-    };
-    let mut plain = Vec::new();
-    match compression {
-        region::GZIP => GzDecoder::new(&data[..]).read_to_end(&mut plain),
-        region::ZLIB => ZlibDecoder::new(&data[..]).read_to_end(&mut plain),
-        region::PLAIN => (&data[..]).read_to_end(&mut plain),
-        other => return Err(format!("poi: сжатие {other} не поддерживается")),
-    }
-    .map_err(text)?;
-    column_nbt::parse(&plain).map(Some).map_err(text)
 }
 
 fn records(section: &Tag) -> &[Tag] {
@@ -72,7 +52,7 @@ pub fn load_portals(dir: &Path) -> Result<BTreeSet<Pos>> {
         };
         for index in 0..1024 {
             let (x, z) = (rx * 32 + index % 32, rz * 32 + index / 32);
-            let Some(tag) = read_chunk(&mut region, x, z)? else {
+            let Some(tag) = region.read_tag(x, z).map_err(text)? else {
                 continue;
             };
             let Some(Tag::Compound(sections)) = tag.get("Sections") else {
@@ -147,9 +127,6 @@ pub fn save_portals(
         return Ok(());
     }
     std::fs::create_dir_all(dir).map_err(text)?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as u32);
     for &(cx, cz) in chunks {
         let inside: Vec<Pos> = portals
             .iter()
@@ -159,17 +136,8 @@ pub fn save_portals(
         let mut region = RegionFile::open(dir, cx >> 5, cz >> 5, true)
             .map_err(text)?
             .ok_or("poi: region-файл не создан")?;
-        let tag = rewrite(read_chunk(&mut region, cx, cz)?, &inside);
-        let mut plain = Vec::new();
-        column_nbt::write_named(&tag, &mut plain);
-        let mut zlib = ZlibEncoder::new(Vec::new(), Compression::default());
-        let data = zlib
-            .write_all(&plain)
-            .and_then(|()| zlib.finish())
-            .map_err(text)?;
-        region
-            .write(cx, cz, region::ZLIB, &data, now)
-            .map_err(text)?;
+        let tag = rewrite(region.read_tag(cx, cz).map_err(text)?, &inside);
+        region.write_tag(cx, cz, &tag).map_err(text)?;
     }
     Ok(())
 }

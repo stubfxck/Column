@@ -368,12 +368,13 @@ impl Game<'_> {
             _ if cause.is_fire() => rules.on(Rule::FireDamage),
             _ => true,
         };
-        allowed && self.players.get(&id).is_some_and(|p| {
-            let immortal = matches!(p.game_mode, CREATIVE | SPECTATOR);
-            p.vitals.alive()
-                && !p.won
-                && (cause.bypasses_invulnerability() || !immortal && p.vitals.loading == 0)
-        })
+        allowed
+            && self.players.get(&id).is_some_and(|p| {
+                let immortal = matches!(p.game_mode, CREATIVE | SPECTATOR);
+                p.vitals.alive()
+                    && !p.won
+                    && (cause.bypasses_invulnerability() || !immortal && p.vitals.loading == 0)
+            })
     }
 
     /// `hurtServer`: урон с учетом передышки после прошлого удара; `true`, если он прошел.
@@ -534,7 +535,9 @@ impl Game<'_> {
             // проклятые утратой исчезают вместе с хозяином
             let vanishes = |stack: &Stack| {
                 let curse = "minecraft:vanishing_curse";
-                loot.enchantments(stack).iter().any(|(name, _)| name == curse)
+                loot.enchantments(stack)
+                    .iter()
+                    .any(|(name, _)| name == curse)
             };
             spilled.extend(player.inventory.iter_mut().filter_map(Option::take));
             spilled.retain(|stack| !vanishes(stack));
@@ -542,6 +545,13 @@ impl Game<'_> {
         spilled.extend(carried);
         for stack in spilled {
             self.scatter(id, stack);
+        }
+        if !self.shared.rules.on(Rule::KeepInventory)
+            && let Some(player) = self.players.get(&id)
+            && player.game_mode != SPECTATOR
+        {
+            let (at, reward) = (player.position, player.xp.reward());
+            self.award(at, reward);
         }
         self.send_inventory(id);
         let fallen = play::entity_event(entity, DEATH_EVENT);
@@ -770,6 +780,7 @@ impl Game<'_> {
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
+        super::experience::report(player);
         let flags = super::entities::flags(player);
         let vitals = &mut player.vitals;
         let now = (vitals.health, vitals.food, vitals.saturation == 0.0);
@@ -1003,7 +1014,10 @@ mod tests {
         let hits = (0..160).filter(|_| starving.hunger(NORMAL, true)).count();
         assert_eq!(hits, 2);
         starving.health = 1.0;
-        assert_eq!((0..160).filter(|_| starving.hunger(NORMAL, true)).count(), 0);
+        assert_eq!(
+            (0..160).filter(|_| starving.hunger(NORMAL, true)).count(),
+            0
+        );
     }
 
     #[test]

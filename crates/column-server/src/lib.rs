@@ -18,8 +18,8 @@ mod placement;
 mod profile;
 mod properties;
 mod recipes;
-mod rules;
 mod registries;
+mod rules;
 mod tracking;
 mod world;
 
@@ -138,6 +138,7 @@ struct Shared {
     player_type: i32,
     falling_type: i32,
     item_type: i32,
+    orb_type: i32,
     tnt_type: i32,
     /// Звук и частицы взрыва в пакете.
     blast: game::Blast,
@@ -290,6 +291,7 @@ impl Server {
         let player_type = registries.id("entity_type", "minecraft:player")?;
         let falling_type = registries.id("entity_type", "minecraft:falling_block")?;
         let item_type = registries.id("entity_type", "minecraft:item")?;
+        let orb_type = registries.id("entity_type", "minecraft:experience_orb")?;
         let tnt_type = registries.id("entity_type", "minecraft:tnt")?;
         let blast = game::Blast::load(&registries)?;
         let item_table = Items::load(&world.data, &registries)?;
@@ -333,6 +335,7 @@ impl Server {
                 player_type,
                 falling_type,
                 item_type,
+                orb_type,
                 tnt_type,
                 blast,
                 item_table,

@@ -402,5 +402,19 @@ impl Game<'_> {
         for other in self.players.values_mut() {
             other.watchers.remove(&id);
         }
+        // клиент ушедшего или возродившегося всех забыл: в прежних списках его быть не должно,
+        // иначе вещи ему больше не покажутся
+        for (_, item) in self.drops.iter_mut() {
+            item.watchers.remove(&id);
+        }
+        for (_, orb) in self.orbs.iter_mut() {
+            orb.watchers.remove(&id);
+        }
+        for lit in self.tnt.values_mut() {
+            lit.watchers.remove(&id);
+        }
+        for thrown in &mut self.falling {
+            thrown.watchers.remove(&id);
+        }
     }
 }

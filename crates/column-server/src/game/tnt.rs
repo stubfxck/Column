@@ -4,11 +4,13 @@ use std::collections::BTreeSet;
 
 use column_protocol::clientbound::play::{self, EntityData};
 use column_worldgen::features::level::Primed;
+use column_worldgen::nbt::Tag;
 use column_worldgen::random::Random;
 use column_worldgen::service::{ChunkService, Destroyed};
 
 use super::drops::normalize;
 use super::health::Cause;
+use super::stored::Common;
 use super::survival::SPECTATOR;
 use super::{Game, chunk_of, ticking};
 use crate::items::{Items, Stack};
@@ -78,10 +80,51 @@ pub(super) struct Lit {
     velocity: [f64; 3],
     fuse: i32,
     on_ground: bool,
-    watchers: BTreeSet<u64>,
+    pub(super) watchers: BTreeSet<u64>,
 }
 
 impl Lit {
+    pub(super) fn position(&self) -> [f64; 3] {
+        self.position
+    }
+
+    pub(super) fn watchers(&self) -> &BTreeSet<u64> {
+        &self.watchers
+    }
+
+    /// Запись в файле сущностей (`PrimedTnt.addAdditionalSaveData`).
+    pub(super) fn save(&self) -> Tag {
+        let common = Common {
+            uuid: self.uuid,
+            position: self.position,
+            velocity: self.velocity,
+            on_ground: self.on_ground,
+        };
+        let block = vec![("Name".to_string(), Tag::String("minecraft:tnt".into()))];
+        common.write(
+            "minecraft:tnt",
+            vec![
+                ("fuse", Tag::Short(self.fuse as i16)),
+                ("block_state", Tag::Compound(block)),
+            ],
+        )
+    }
+
+    pub(super) fn load(record: &Tag) -> Option<Self> {
+        let common = Common::read(record)?;
+        Some(Self {
+            uuid: common.uuid,
+            position: common.position,
+            velocity: common.velocity,
+            fuse: record
+                .get("fuse")
+                .and_then(Tag::as_int)
+                .unwrap_or(crate::placement::FUSE),
+            on_ground: common.on_ground,
+            watchers: BTreeSet::new(),
+        })
+    }
+
     /// Коробка сущности: в ней нельзя ничего поставить.
     pub(super) fn bounds(&self) -> ([f64; 3], [f64; 3]) {
         let [x, y, z] = self.position;
@@ -257,7 +300,7 @@ impl Game<'_> {
         lit.watchers = now;
     }
 
-    fn send_to_all(&self, viewers: &BTreeSet<u64>, packet: &[u8]) {
+    pub(super) fn send_to_all(&self, viewers: &BTreeSet<u64>, packet: &[u8]) {
         for viewer in viewers {
             if let Some(player) = self.players.get(viewer) {
                 player.out.packet(packet.to_vec());
@@ -330,7 +373,9 @@ impl Game<'_> {
             })
         });
         // предметы только из клеток вокруг коробки: на куче динамита их тысячи
-        let near = self.drops.around(low.map(|v| v - 1.0), high.map(|v| v + 1.0));
+        let near = self
+            .drops
+            .around(low.map(|v| v - 1.0), high.map(|v| v + 1.0));
         let items = near.into_iter().filter_map(|id| {
             let item = self.drops.get(&id)?;
             let (min, max) = item.bounds();

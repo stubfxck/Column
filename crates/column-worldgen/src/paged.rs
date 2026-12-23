@@ -166,6 +166,9 @@ mod tests {
             (Some(0), None, None)
         );
         copy.fill_page(1, 3);
-        assert_eq!((copy[PAGE + 5], copy.uniform(1), original[PAGE + 5]), (3, Some(3), 7));
+        assert_eq!(
+            (copy[PAGE + 5], copy.uniform(1), original[PAGE + 5]),
+            (3, Some(3), 7)
+        );
     }
 }

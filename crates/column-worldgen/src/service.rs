@@ -451,7 +451,8 @@ impl State {
             .filter(|&n| n != c)
             .filter(|n| {
                 self.cells.get(n).is_some_and(|x| {
-                    x.decor == Stage::Running || x.decor == Stage::Queued && x.decor_seq != UNNUMBERED
+                    x.decor == Stage::Running
+                        || x.decor == Stage::Queued && x.decor_seq != UNNUMBERED
                 })
             })
             .count();

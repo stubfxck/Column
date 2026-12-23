@@ -81,6 +81,59 @@ final class WorldCheck {
       System.out.println("порталы в POI: " + found.size());
    }
 
+   /**
+    * Записи сущностей из файлов `entities`: поля предметов и динамита разбираются кодеками ванили,
+    * как в `Entity.load`, `ItemEntity` и `PrimedTnt`.
+    */
+   static void entities(Path world) throws IOException {
+      RegistryAccess.Frozen access = StructureOracle.registries();
+      var ops = RegistryOps.create(NbtOps.INSTANCE, access);
+      var info = new RegionStorageInfo("column", Level.OVERWORLD, "entities");
+      Path regions = world.resolve("dimensions/minecraft/overworld/entities");
+      var found = new java.util.TreeMap<String, Integer>();
+      try (var files = Files.newDirectoryStream(regions, "r.*.mca")) {
+         for (Path file : files) {
+            String[] name = file.getFileName().toString().split("\\.");
+            int rx = Integer.parseInt(name[1]), rz = Integer.parseInt(name[2]);
+            try (var region = new RegionFile(info, file, regions, false)) {
+               for (int i = 0; i < 1024; i++) {
+                  var pos = new ChunkPos(rx * 32 + (i & 31), rz * 32 + (i >> 5));
+                  CompoundTag tag;
+                  try (DataInputStream in = region.getChunkDataInputStream(pos)) {
+                     if (in == null) continue;
+                     tag = NbtIo.read(in);
+                  }
+                  int[] at = tag.getIntArray("Position").orElseThrow();
+                  check(at[0] == pos.x() && at[1] == pos.z(), pos + ": чужое место чанка");
+                  for (var element : tag.getListOrEmpty("Entities")) {
+                     var entity = (CompoundTag) element;
+                     String id = entity.getStringOr("id", "");
+                     net.minecraft.world.entity.EntityType.CODEC.parse(ops, entity.get("id")).getOrThrow();
+                     var place = net.minecraft.world.phys.Vec3.CODEC.parse(ops, entity.get("Pos")).getOrThrow();
+                     check(((int) Math.floor(place.x)) >> 4 == pos.x() && ((int) Math.floor(place.z)) >> 4 == pos.z(),
+                        pos + ": сущность не в своем чанке " + place);
+                     net.minecraft.world.phys.Vec3.CODEC.parse(ops, entity.get("Motion")).getOrThrow();
+                     net.minecraft.core.UUIDUtil.CODEC.parse(ops, entity.get("UUID")).getOrThrow();
+                     if (id.equals("minecraft:item")) {
+                        var stack = net.minecraft.world.item.ItemStack.CODEC.parse(ops, entity.get("Item")).getOrThrow();
+                        check(entity.getShort("Age").isPresent() && entity.getShort("PickupDelay").isPresent()
+                           && entity.getShort("Health").isPresent(), pos + ": поля предмета");
+                        id += " " + stack.getItem() + " x" + stack.getCount();
+                     } else if (id.equals("minecraft:tnt")) {
+                        var state = BlockState.CODEC.parse(ops, entity.get("block_state")).getOrThrow();
+                        check(entity.getShort("fuse").isPresent(), pos + ": нет фитиля");
+                        id += " " + state.getBlock().getDescriptionId();
+                     }
+                     found.merge(id, 1, Integer::sum);
+                  }
+               }
+            }
+         }
+      }
+      check(!found.isEmpty(), "нет ни одной сущности");
+      System.out.println("сущности на диске разобраны: " + found);
+   }
+
    static void run(Path world) throws IOException {
       RegistryAccess.Frozen access = StructureOracle.registries();
       checkLevel(world, access);

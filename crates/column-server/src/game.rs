@@ -9,14 +9,19 @@ mod containers;
 mod dimensions;
 mod drops;
 mod entities;
+mod experience;
 mod falling;
 mod furnaces;
+mod grid;
 pub(crate) mod health;
 mod holders;
 mod hoppers;
+mod orbs;
 mod playerdata;
+pub(crate) mod signs;
 mod sleeping;
 mod spawn;
+mod stored;
 pub(crate) mod survival;
 mod tnt;
 mod travel;
@@ -47,9 +52,9 @@ use crate::items::Stack;
 use crate::placement::{self, Pos};
 use crate::profile::{self, Lap, Meter};
 use crate::rules::Rule;
-use column_worldgen::features::level::BlockRules;
 use crate::tracking::Tracker;
 use crate::{Saved, Shared};
+use column_worldgen::features::level::BlockRules;
 
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 /// Флаги способностей творческого режима: неуязвимость, можно летать, мгновенная постройка.
@@ -178,6 +183,7 @@ struct Player {
     game_mode: u8,
     digging: survival::Digging,
     vitals: health::Vitals,
+    xp: experience::Experience,
     /// Видимые слои скина и ведущая рука из настроек клиента.
     skin_parts: u8,
     main_hand: i32,
@@ -299,8 +305,14 @@ pub struct Game<'a> {
     tnt: BTreeMap<i32, tnt::Lit>,
     /// Предметы на земле по номерам сущностей.
     drops: drops::Drops,
+    /// Сферы опыта по номерам сущностей.
+    orbs: orbs::Orbs,
+    /// Кто сейчас правит табличку на этом месте.
+    sign_editors: FxHashMap<placement::Pos, u64>,
     hoppers: hoppers::Hoppers,
     songs: holders::Songs,
+    /// Файлы сущностей; без сохраняемого мира их нет.
+    stored: Option<stored::Stored>,
     meter: Meter,
     focus_changed: bool,
     saved: Option<&'a Saved>,
@@ -359,8 +371,11 @@ impl<'a> Game<'a> {
             falling: Vec::new(),
             tnt: BTreeMap::new(),
             drops: drops::Drops::default(),
+            orbs: Default::default(),
+            sign_editors: Default::default(),
             hoppers: Default::default(),
             songs: Default::default(),
+            stored: saved.map(|saved| stored::Stored::new(saved.dir.entity_dir(dimension))),
             meter: Meter::default(),
             focus_changed: false,
             saved,
@@ -523,6 +538,8 @@ impl<'a> Game<'a> {
         lap.mark("динамит");
         self.tick_drops();
         lap.mark("предметы");
+        self.tick_orbs();
+        lap.mark("опыт");
         self.run_moving_blocks(service);
         lap.mark("поршни");
         self.tick_songs(service);
@@ -612,6 +629,7 @@ impl<'a> Game<'a> {
             self.forget_hoppers(&gone);
             self.forget_songs(&gone);
             self.flush_campfires(Some(&gone), service);
+            self.unload_entities(&gone);
             service.release(&release);
         }
         if !request.is_empty() {
@@ -632,6 +650,7 @@ impl<'a> Game<'a> {
         self.wake_hoppers(pos);
         self.wake_songs(pos);
         self.wake_campfires(pos);
+        self.wake_entities(pos);
         // этот чанк мог замкнуть окно соседа
         for near in around(pos) {
             self.unfinished.push(near);
@@ -776,11 +795,10 @@ impl<'a> Game<'a> {
 
     /// Все часы разом, для вошедшего в измерение.
     fn time_packet(&self) -> Vec<u8> {
-        let clocks: [_; 2] =
-            std::array::from_fn(|i| {
-                let advancing = self.shared.rules.on(Rule::AdvanceTime);
-                clock::network(self.clock_id(i), &self.clocks[i], advancing)
-            });
+        let clocks: [_; 2] = std::array::from_fn(|i| {
+            let advancing = self.shared.rules.on(Rule::AdvanceTime);
+            clock::network(self.clock_id(i), &self.clocks[i], advancing)
+        });
         play::set_time(self.game_time, &clocks)
     }
 
@@ -900,6 +918,7 @@ impl<'a> Game<'a> {
             game_mode: mode,
             digging: survival::Digging::default(),
             vitals: health::Vitals::default(),
+            xp: Default::default(),
             skin_parts: joined.settings.skin_parts,
             main_hand: joined.settings.main_hand,
             watchers: BTreeSet::new(),
@@ -1152,6 +1171,8 @@ impl<'a> Game<'a> {
             Play::ContainerClose(window) => self.close_window_by(id, window, service),
             Play::Action(action) => self.dig(id, action, service),
             Play::UseItemOn(click) => self.use_item_on(id, click, service),
+            Play::SignUpdate(_) if player.won || !player.vitals.alive() => {}
+            Play::SignUpdate(update) => self.sign_update(id, &update, service),
             Play::UseItem(used) => self.use_item(id, used, service),
             Play::SetCarriedItem(slot) => {
                 if let Ok(slot @ 0..9) = usize::try_from(slot) {

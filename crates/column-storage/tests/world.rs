@@ -252,7 +252,11 @@ fn unloading_and_restart_keep_the_world() {
         let mut got = by_pos(service.wait_idle());
         service.release(&area(0, 0, 3));
         // Чистые стадии нужны на 3 чанка вокруг области: всего квадрат 9x9.
-        assert_eq!(service.unload(0, usize::MAX), 81, "после отпускания все выгружается");
+        assert_eq!(
+            service.unload(0, usize::MAX),
+            81,
+            "после отпускания все выгружается"
+        );
         // Соседняя область: часть нужного читается обратно, один чанк уже готов.
         service.request(&area(2, 2, 3));
         got.extend(by_pos(service.wait_idle()));

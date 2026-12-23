@@ -16,7 +16,7 @@ use super::health::Cause;
 use crate::command::args::{Context, java_float};
 use crate::command::{
     self, BlockFilter, BlockInput, Command, Coord, Coords, Facing, FillMode, Message, Selector,
-    SetMode, Sky, Teleport, TimeAction,
+    SetMode, Sky, Teleport, TimeAction, XpAction,
 };
 use crate::connection::offline_uuid;
 use crate::game::health::DIFFICULTIES;
@@ -332,6 +332,7 @@ impl Dimensions<'_, '_> {
             Command::Difficulty(level) => self.difficulty(source, level)?,
             Command::GameMode(mode, targets) => self.game_mode(source, mode, targets)?,
             Command::Kill(targets) => self.kill(source, targets)?,
+            Command::Experience(targets, action) => self.experience(source, &targets, action)?,
             Command::Kick(targets, reason) => {
                 let reason = match reason {
                     Some(reason) => self.message(source, &reason),
@@ -466,7 +467,9 @@ impl Dimensions<'_, '_> {
                 for game in &self.games {
                     for player in game.players.values() {
                         let event = if on { 22 } else { 23 };
-                        player.out.packet(play::entity_event(player.entity_id, event));
+                        player
+                            .out
+                            .packet(play::entity_event(player.entity_id, event));
                     }
                 }
             }
@@ -497,7 +500,10 @@ impl Dimensions<'_, '_> {
             translate(&key, Vec::new())
         };
         let Some(level) = level else {
-            self.tell(source, translate("commands.difficulty.query", vec![name(current)]));
+            self.tell(
+                source,
+                translate("commands.difficulty.query", vec![name(current)]),
+            );
             return Ok(());
         };
         if level == current {
@@ -508,7 +514,10 @@ impl Dimensions<'_, '_> {
         for game in &self.games {
             game.broadcast(&packet);
         }
-        self.report(source, translate("commands.difficulty.success", vec![name(level)]));
+        self.report(
+            source,
+            translate("commands.difficulty.success", vec![name(level)]),
+        );
         Ok(())
     }
 
@@ -600,6 +609,74 @@ impl Dimensions<'_, '_> {
             let args = vec![target.name.into(), text];
             self.report(source, translate("commands.gamemode.success.other", args));
         }
+        self.settle();
+        Ok(())
+    }
+
+    fn experience(&mut self, source: &Source, targets: &Selector, action: XpAction) -> Outcome {
+        let targets = self.players(source, targets)?;
+        let unit = |levels: bool| if levels { "levels" } else { "points" };
+        let (verb, amount, levels) = match action {
+            XpAction::Query { levels } => {
+                let target = &targets[0];
+                let Some(player) = self.games[target.game].players.get(&target.id) else {
+                    return Ok(());
+                };
+                let value = if levels {
+                    player.xp.level
+                } else {
+                    player.xp.points()
+                };
+                let key = format!("commands.experience.query.{}", unit(levels));
+                let args = vec![target.name.clone().into(), number(value)];
+                self.tell(source, translate(&key, args));
+                return Ok(());
+            }
+            XpAction::Add { amount, levels } => {
+                for target in &targets {
+                    let game = &mut self.games[target.game];
+                    if levels {
+                        game.give_levels(target.id, amount);
+                    } else {
+                        game.give_points(target.id, amount);
+                    }
+                }
+                ("add", amount, levels)
+            }
+            XpAction::Set { amount, levels } => {
+                let mut changed = 0;
+                for target in &targets {
+                    let Some(player) = self.games[target.game].players.get_mut(&target.id) else {
+                        continue;
+                    };
+                    if levels {
+                        player.xp.level = amount;
+                    } else if amount < player.xp.needed() {
+                        player.xp.set_points(amount);
+                    } else {
+                        continue;
+                    }
+                    player.xp.sent = None;
+                    changed += 1;
+                }
+                if changed == 0 {
+                    return Err(error("commands.experience.set.points.invalid"));
+                }
+                ("set", amount, levels)
+            }
+        };
+        let mut key = format!("commands.experience.{verb}.{}.success.", unit(levels));
+        let args = match targets.as_slice() {
+            [one] => {
+                key.push_str("single");
+                vec![number(amount), one.name.clone().into()]
+            }
+            many => {
+                key.push_str("multiple");
+                vec![number(amount), number(many.len())]
+            }
+        };
+        self.report(source, translate(&key, args));
         self.settle();
         Ok(())
     }

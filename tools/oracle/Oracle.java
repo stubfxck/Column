@@ -711,6 +711,10 @@ public class Oracle {
          WorldCheck.run(Path.of(System.getenv("WORLD")));
          return;
       }
+      if ("entities".equals(System.getenv("ORACLE_ONLY"))) {
+         WorldCheck.entities(Path.of(System.getenv("WORLD")));
+         return;
+      }
       if ("player".equals(System.getenv("ORACLE_ONLY"))) {
          PlayerCheck.run(Path.of(System.getenv("PLAYER")));
          return;

@@ -15,11 +15,21 @@ type Parsed<T> = Result<T, ParseError>;
 pub enum Kind {
     Greedy,
     Message,
-    Entity { single: bool, players: bool },
+    Entity {
+        single: bool,
+        players: bool,
+    },
     GameProfile,
-    Time { min: i32 },
-    Float { min: f32, max: f32 },
-    Resource { registry: String },
+    Time {
+        min: i32,
+    },
+    Float {
+        min: f32,
+        max: f32,
+    },
+    Resource {
+        registry: String,
+    },
     Location,
     Vec3,
     BlockPos,
@@ -30,7 +40,10 @@ pub enum Kind {
     GameMode,
     Bool,
     /// `IntegerArgumentType` с границами.
-    Int { min: i32, max: i32 },
+    Int {
+        min: i32,
+        max: i32,
+    },
 }
 
 /// Что нужно разборщикам кроме самой строки.

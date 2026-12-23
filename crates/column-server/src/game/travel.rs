@@ -14,8 +14,8 @@ use super::sleeping::Respawn;
 use super::survival::{CREATIVE, SPECTATOR};
 use super::{Game, Player, around, chunk_of, entities, hold, playerdata, survival, unhold};
 use crate::placement::{self, Pos, Rectangle};
-use crate::tracking::Tracker;
 use crate::rules::Rule;
+use crate::tracking::Tracker;
 
 /// `getDimensionChangingDelay` игрока: столько тиков вне портала, прежде чем он снова сработает.
 const COOLDOWN: i32 = 10;
@@ -194,8 +194,8 @@ impl Game<'_> {
                 entered.push((id, self.touched_portal(player)));
             }
         }
-        let allowed = self.shared.rules.on(Rule::AllowNetherPortals)
-            || from == Dimension::NETHER.index();
+        let allowed =
+            self.shared.rules.on(Rule::AllowNetherPortals) || from == Dimension::NETHER.index();
         let mut journeys = Vec::new();
         for (id, touched) in entered {
             let charged = self.charge_portal(id, touched.as_ref());
@@ -530,6 +530,9 @@ impl Game<'_> {
         if !player.vitals.alive() {
             player.vitals = Default::default();
             playerdata::forget_on_death(&mut player);
+            if !self.shared.rules.on(Rule::KeepInventory) && player.game_mode != SPECTATOR {
+                player.xp.forget();
+            }
         }
         player.won = false;
         if home.missing {
@@ -554,6 +557,8 @@ impl Game<'_> {
         }
         player.teleport = Some(teleport);
         player.travelling = false;
+        // клиент после возрождения и смены измерения забывает полоску опыта
+        player.xp.sent = None;
         player.portal_cooldown = COOLDOWN;
         player.on_ground = false;
         player.vitals.fall = 0.0;

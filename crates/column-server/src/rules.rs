@@ -110,7 +110,10 @@ impl Rule {
     }
 
     pub fn by_id(id: &str) -> Option<Self> {
-        RULES.iter().find(|info| info.id == id).map(|info| info.rule)
+        RULES
+            .iter()
+            .find(|info| info.id == id)
+            .map(|info| info.rule)
     }
 
     /// Значение строкой, как в сообщениях команды и пакете клиенту.
@@ -208,7 +211,10 @@ mod tests {
         assert_eq!(loaded.get(Rule::SleepingPercentage), 100);
         for info in RULES {
             assert_eq!(info.rule.info().name, info.name);
-            assert_eq!(info.rule.read(&info.rule.show(info.default)), Some(info.default));
+            assert_eq!(
+                info.rule.read(&info.rule.show(info.default)),
+                Some(info.default)
+            );
         }
     }
 }

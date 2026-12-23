@@ -298,7 +298,9 @@ impl Game<'_> {
         }
         // `SleepStatus.sleepersNeeded`
         let percentage = self.shared.rules.get(Rule::SleepingPercentage);
-        let needed = (status.active as f32 * percentage as f32 / 100.0).ceil().max(1.0) as u32;
+        let needed = (status.active as f32 * percentage as f32 / 100.0)
+            .ceil()
+            .max(1.0) as u32;
         let asleep: Vec<u64> = self
             .players
             .iter()

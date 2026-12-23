@@ -146,6 +146,13 @@ pub struct UseItemOn {
     pub sequence: i32,
 }
 
+/// Новый текст стороны таблички (`ServerboundSignUpdatePacket`).
+pub struct SignUpdate {
+    pub position: (i32, i32, i32),
+    pub front: bool,
+    pub lines: [String; 4],
+}
+
 /// Щелчок предметом (`ServerboundUseItemPacket`): что под взглядом, решает сервер.
 pub struct UseItem {
     /// 0: основная рука, 1: вторая.
@@ -194,6 +201,8 @@ pub enum Play {
     Action(PlayerAction),
     UseItemOn(UseItemOn),
     UseItem(UseItem),
+    /// Строки из окна правки таблички.
+    SignUpdate(SignUpdate),
     /// Выбранная ячейка пояса.
     SetCarriedItem(i16),
     /// Предмет в ячейку инвентаря в творческом режиме; `None` очищает ячейку.
@@ -344,6 +353,16 @@ pub fn play(packet: &[u8]) -> Result<Play> {
             }
             Play::SetGameRules(rules)
         }
+        sb::SIGN_UPDATE => Play::SignUpdate(SignUpdate {
+            position: r.position()?,
+            front: r.bool()?,
+            lines: [
+                r.string(384)?,
+                r.string(384)?,
+                r.string(384)?,
+                r.string(384)?,
+            ],
+        }),
         sb::PLAYER_ACTION => Play::Action(PlayerAction {
             action: r.varint()?,
             position: r.position()?,

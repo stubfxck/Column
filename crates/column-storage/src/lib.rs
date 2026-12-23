@@ -2,12 +2,14 @@
 //! настройки генерации.
 
 mod chunk;
+mod entities;
 mod level;
 mod poi;
 mod region;
 mod store;
 
 pub use chunk::ChunkFormat;
+pub use entities::EntityFiles;
 pub use level::{CLOCK_NAMES, ClockData, LevelInfo, RuleValue, WeatherData, WorldDir};
 pub use poi::{load_portals, save_portals};
 pub use store::WorldStore;

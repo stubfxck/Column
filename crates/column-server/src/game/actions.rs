@@ -17,6 +17,7 @@ use column_worldgen::random::{Random, XoroshiroRandom};
 use column_worldgen::service::{ChunkPos, ChunkService, EditView, Edited, RandomCells};
 
 use super::containers::{BLOCKS_SOURCE, add_to_inventory};
+use super::signs;
 use super::survival::{ADVENTURE, CREATIVE, SPECTATOR};
 use super::{Game, Player, near, ticking};
 use crate::chunk::CachedChunk;
@@ -65,7 +66,7 @@ fn in_height(dimension: &Dimension, pos: Pos) -> bool {
 }
 
 /// Где у игрока глаза.
-fn eye_position(player: &Player) -> [f64; 3] {
+pub(super) fn eye_position(player: &Player) -> [f64; 3] {
     let [x, y, z] = player.position;
     let height = if player.sneaking {
         SNEAK_EYE_HEIGHT
@@ -299,12 +300,16 @@ impl Game<'_> {
                     || self.open_furnace(id, pos, service)
                     || self.open_storage(id, pos, service)
                     || self.use_bed(id, pos, service));
+            // табличка отзывается на обе руки: вторая может держать краску
+            let signed =
+                valid && !opened && self.use_sign(id, pos, click.face, click.hand, service);
             // еда на костер ложится из любой руки
             let slot = match click.hand {
                 0 => self.players.get(&id).map(|p| HOTBAR + p.held),
                 _ => Some(OFFHAND),
             };
             let used = opened
+                || signed
                 || valid && slot.is_some_and(|s| self.use_campfire(id, pos, s, service))
                 || valid && self.use_anchor(id, pos, click.hand, service);
             if valid && !used {
@@ -561,7 +566,20 @@ impl Game<'_> {
             (matches!(fed.0, Some(Effect::Grow)), Some(Spent::One))
         });
         if let Some(((sapling, spent), edited)) = result {
+            // поставленная табличка сразу открывается на правку
+            let data = &self.shared.world.blocks;
+            let placed = item.filter(|item| signs::is_sign(placement::kind(data, item.block)));
+            let sign = placed.and_then(|_| {
+                let clicked = [click.position, placement::offset(click.position, face)];
+                edited.blocks.iter().find(|&&(pos, state)| {
+                    clicked.contains(&pos) && signs::is_sign(placement::kind(data, state))
+                })
+            });
+            let sign = sign.map(|&(pos, _)| pos);
             self.publish_by(edited, Some(id));
+            if let Some(pos) = sign {
+                self.open_sign_editor(id, pos, true);
+            }
             if let Some(portal) = opened {
                 self.heard.push((PORTAL_OPENED, portal));
             }
@@ -975,7 +993,12 @@ impl Game<'_> {
     /// Пакеты об изменившихся блоках, как у ванили (`ChunkHolder.broadcastChanges`): одна
     /// клетка секции идет своим пакетом, несколько общим.
     fn block_packets(&self, blocks: &[(Pos, StateId)]) -> Vec<(ChunkPos, Vec<u8>)> {
-        let moving = self.shared.world.blocks.reg.block_index("minecraft:moving_piston");
+        let moving = self
+            .shared
+            .world
+            .blocks
+            .reg
+            .block_index("minecraft:moving_piston");
         let mut sections: BTreeMap<(i32, i32, i32), Vec<(Pos, u32)>> = BTreeMap::new();
         for &(pos, state) in blocks {
             // едущие блоки клиент расставляет сам по событию поршня, ваниль их не шлет

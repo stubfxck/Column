@@ -1,22 +1,25 @@
 //! Предметы на земле: падение и столкновения (`ItemEntity.tick`), слияние стопок, подбор игроками и
-//! то, что видят клиенты. Предметы живут, пока идет сервер: в мир они еще не сохраняются.
+//! то, что видят клиенты.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use column_protocol::clientbound::play::{self, EntityData};
 use column_worldgen::blocks::StateId;
 use column_worldgen::features::level::flag;
 use column_worldgen::fluid::Fluid;
-use column_worldgen::fxhash::FxHashMap;
+use column_worldgen::nbt::Tag;
 use column_worldgen::random::Random;
 use column_worldgen::service::{Destroyed, Spilled};
 
 use super::actions::{HOTBAR, OFFHAND, chunk_of_block};
 use super::containers::{Storage, add_to_inventory, read_items};
+use super::grid::{Grid, Placed};
 use super::holders::{Holder, SONG_STOPPED};
+use super::stored::Common;
 use super::survival::SPECTATOR;
 use super::{Game, chunk_of};
-use crate::items::Stack;
+use crate::furnace::{Cooker, Furnace};
+use crate::items::{Items, Stack};
 use crate::loot::{Broken, Held};
 use crate::placement::{self, Pos};
 use crate::rules::Rule;
@@ -80,6 +83,45 @@ impl Dropped {
         bounds(self.position)
     }
 
+    /// Запись в файле сущностей (`ItemEntity.addAdditionalSaveData`).
+    pub(super) fn save(&self, table: &Items) -> Tag {
+        let common = Common {
+            uuid: self.uuid,
+            position: self.position,
+            velocity: self.velocity,
+            on_ground: self.on_ground,
+        };
+        common.write(
+            "minecraft:item",
+            vec![
+                ("Health", Tag::Short(self.health as i16)),
+                ("Age", Tag::Short(self.age as i16)),
+                ("PickupDelay", Tag::Short(self.pickup_delay as i16)),
+                ("Item", table.write_item(&self.stack)),
+            ],
+        )
+    }
+
+    /// Предмет из записи; `None`, если понять ее не выходит.
+    pub(super) fn load(record: &Tag, table: &Items) -> Option<Self> {
+        let common = Common::read(record)?;
+        let (_, stack) = table.read(record.get("Item")?)?;
+        let number = |name: &str| record.get(name).and_then(Tag::as_int);
+        Some(Self {
+            uuid: common.uuid,
+            position: common.position,
+            velocity: common.velocity,
+            sent: (common.position, stack.count),
+            stack,
+            age: number("Age").unwrap_or(0),
+            pickup_delay: number("PickupDelay").unwrap_or(0),
+            health: number("Health").unwrap_or(HEALTH),
+            on_ground: common.on_ground,
+            jolted: false,
+            watchers: BTreeSet::new(),
+        })
+    }
+
     /// Удар взрыва: урон и толчок. `false`, если предмет его не пережил.
     pub(super) fn blasted(&mut self, damage: f32, push: [f64; 3]) -> bool {
         self.health = (self.health as f32 - damage) as i32;
@@ -91,84 +133,14 @@ impl Dropped {
     }
 }
 
-/// Сторона клетки, по которой раскладываются предметы.
-const BUCKET: f64 = 4.0;
-
-fn bucket(position: [f64; 3]) -> [i32; 3] {
-    position.map(|v| (v / BUCKET).floor() as i32)
-}
-
-/// Предметы на земле по номерам и по клеткам: воронке или соседу не приходится сверяться со всеми
-/// предметами мира. Место предмета меняется только между `remove` и `insert`.
-#[derive(Default)]
-pub(super) struct Drops {
-    items: BTreeMap<i32, Dropped>,
-    buckets: FxHashMap<[i32; 3], BTreeSet<i32>>,
-}
-
-impl Drops {
-    pub(super) fn insert(&mut self, id: i32, item: Dropped) {
-        let at = bucket(item.position);
-        self.buckets.entry(at).or_default().insert(id);
-        self.items.insert(id, item);
-    }
-
-    pub(super) fn remove(&mut self, id: &i32) -> Option<Dropped> {
-        let item = self.items.remove(id)?;
-        let at = bucket(item.position);
-        if let Some(ids) = self.buckets.get_mut(&at) {
-            ids.remove(id);
-            if ids.is_empty() {
-                self.buckets.remove(&at);
-            }
-        }
-        Some(item)
-    }
-
-    pub(super) fn get(&self, id: &i32) -> Option<&Dropped> {
-        self.items.get(id)
-    }
-
-    pub(super) fn get_mut(&mut self, id: &i32) -> Option<&mut Dropped> {
-        self.items.get_mut(id)
-    }
-
-    pub(super) fn iter(&self) -> impl Iterator<Item = (&i32, &Dropped)> {
-        self.items.iter()
-    }
-
-    /// Место через эти ссылки не меняют: клетки остались бы прежними.
-    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = (&i32, &mut Dropped)> {
-        self.items.iter_mut()
-    }
-
-    pub(super) fn keys(&self) -> impl Iterator<Item = &i32> {
-        self.items.keys()
-    }
-
-    /// Номера предметов, что могут лежать в коробке, по возрастанию; точную проверку делает
-    /// вызывающий.
-    pub(super) fn around(&self, low: [f64; 3], high: [f64; 3]) -> Vec<i32> {
-        let (from, to) = (bucket(low), bucket(high));
-        let cells: i64 = (0..3).map(|i| i64::from(to[i] - from[i] + 1)).product();
-        // на большую коробку и мало предметов дешевле назвать все
-        if cells > self.items.len() as i64 {
-            return self.items.keys().copied().collect();
-        }
-        let mut found = Vec::new();
-        for x in from[0]..=to[0] {
-            for y in from[1]..=to[1] {
-                for z in from[2]..=to[2] {
-                    if let Some(ids) = self.buckets.get(&[x, y, z]) {
-                        found.extend(ids);
-                    }
-                }
-            }
-        }
-        found.sort_unstable();
-        found
+impl Placed for Dropped {
+    fn position(&self) -> [f64; 3] {
+        self.position
     }
 }
+
+/// Предметы на земле.
+pub(super) type Drops = Grid<Dropped>;
 
 /// Коробка предмета с левым нижним углом и правым верхним.
 fn bounds(position: [f64; 3]) -> ([f64; 3], [f64; 3]) {
@@ -215,7 +187,7 @@ fn shrunk(position: [f64; 3], by: f64) -> ([f64; 3], [f64; 3]) {
 #[derive(Default)]
 pub(super) struct Touch {
     /// Насколько жидкость выше низа предмета.
-    height: f64,
+    pub(super) height: f64,
     /// Сумма течений клеток.
     flow: [f64; 3],
     cells: u32,
@@ -426,6 +398,12 @@ impl Game<'_> {
             if kind == "campfire" {
                 self.spill_campfire(&gone);
                 continue;
+            }
+            if let Some(cooker) = Cooker::of(kind) {
+                let table = &self.shared.item_table;
+                let used = Furnace::load(cooker, table, gone.nbt.as_deref()).used;
+                let center = [gone.pos.0, gone.pos.1, gone.pos.2].map(|v| f64::from(v) + 0.5);
+                self.furnace_reward(&used, center);
             }
             let storage = Storage::of(kind);
             // шалкер уносит свое с собой, эндер-сундук у каждого свой
@@ -656,10 +634,9 @@ impl Game<'_> {
         done
     }
 
-    /// Пересекается ли предмет с формами блоков (его заставили блоком).
-    fn stuck(&self, position: [f64; 3]) -> bool {
+    /// Пересекается ли коробка с формами блоков (сущность заставили блоком).
+    pub(super) fn stuck(&self, min: [f64; 3], max: [f64; 3]) -> bool {
         let data = &self.shared.world.blocks;
-        let (min, max) = shrunk(position, 1.0e-7);
         // клетка ниже: забор выступает над своей
         let below = [min[0], min[1] - 1.0, min[2]];
         cells(below, max).any(|cell| {
@@ -672,8 +649,8 @@ impl Game<'_> {
     }
 
     /// `Entity.moveTowardsClosestSpace`: толчок из блока в ближайшую свободную сторону.
-    fn push_out(&mut self, position: [f64; 3], velocity: &mut [f64; 3]) {
-        let center = [position[0], position[1] + HEIGHT / 2.0, position[2]];
+    pub(super) fn push_out(&mut self, position: [f64; 3], height: f64, velocity: &mut [f64; 3]) {
+        let center = [position[0], position[1] + height / 2.0, position[2]];
         let cell = cell_of(center);
         let corner = [cell.0, cell.1, cell.2];
         // ось и знак: север, юг, запад, восток, вверх
@@ -731,7 +708,7 @@ impl Game<'_> {
     }
 
     /// Насколько скользит то, на чем лежит предмет (`getFriction`).
-    fn friction(&self, position: [f64; 3]) -> f32 {
+    pub(super) fn friction(&self, position: [f64; 3]) -> f32 {
         let [x, y, z] = position;
         match self.name_at(x, y - f64::from(0.999_999f32), z) {
             "minecraft:ice" | "minecraft:packed_ice" | "minecraft:frosted_ice" => 0.98,
@@ -741,11 +718,9 @@ impl Game<'_> {
         }
     }
 
-    /// Урон за тик от того, в чем оказался предмет.
-    fn harm(&self, position: [f64; 3], stack: &Stack) -> i32 {
+    /// Урон за тик от того, в чем оказалась коробка; `burns`, если огонь и лава ей не нипочем.
+    pub(super) fn harm(&self, min: [f64; 3], max: [f64; 3], burns: bool) -> i32 {
         let data = &self.shared.world.blocks;
-        let burns = !fireproof(self.shared.item_table.name(stack.item));
-        let (min, max) = shrunk(position, 1.0e-5);
         let (mut lava, mut fire, mut thorns) = (0, 0, 0);
         for cell in cells(min, max) {
             let state = self.block(cell);
@@ -780,9 +755,10 @@ impl Game<'_> {
             v[1] -= GRAVITY;
         }
         // заставленный блоком предмет идет сквозь стены, пока не выберется
-        let stuck = self.stuck(item.position);
+        let (min, max) = shrunk(item.position, 1.0e-7);
+        let stuck = self.stuck(min, max);
         if stuck {
-            self.push_out(item.position, &mut v);
+            self.push_out(item.position, HEIGHT, &mut v);
         }
         // лежащий неподвижно двигается только каждый четвертый тик
         let resting = item.on_ground && v[0] * v[0] + v[2] * v[2] <= f64::from(1.0e-5f32);
@@ -830,7 +806,9 @@ impl Game<'_> {
         item.velocity = v;
         let change: f64 = (0..3).map(|a| (v[a] - before[a]).powi(2)).sum();
         item.jolted |= wet || change > 0.01 || grounded != item.on_ground;
-        item.health -= self.harm(item.position, &item.stack);
+        let burns = !fireproof(self.shared.item_table.name(item.stack.item));
+        let (min, max) = shrunk(item.position, 1.0e-5);
+        item.health -= self.harm(min, max, burns);
         let floor = f64::from(self.dimension.vert.min_y) - 64.0;
         item.health > 0 && item.age < LIFETIME && item.position[1] > floor
     }

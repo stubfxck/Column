@@ -1,0 +1,251 @@
+//! Сущности на диске: предметы, сферы опыта и взведенный динамит лежат в файлах своих чанков, пока чанк не
+//! нужен. Записи, которых сервер не понимает (мобы и прочее из мира ванили), сохраняются как есть.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use column_protocol::clientbound::play;
+use column_storage::EntityFiles;
+use column_worldgen::fxhash::{FxHashMap, FxHashSet};
+use column_worldgen::nbt::Tag;
+use column_worldgen::service::ChunkPos;
+
+use super::drops::Dropped;
+use super::grid::Placed;
+use super::orbs::Orb;
+use super::tnt::Lit;
+use super::{Game, chunk_of};
+
+/// Общие поля записи сущности (`Entity.saveWithoutId`).
+pub(super) struct Common {
+    pub uuid: u128,
+    pub position: [f64; 3],
+    pub velocity: [f64; 3],
+    pub on_ground: bool,
+}
+
+impl Common {
+    pub(super) fn write(&self, id: &str, own: Vec<(&str, Tag)>) -> Tag {
+        let vector = |v: [f64; 3]| Tag::List(v.map(Tag::Double).to_vec());
+        let uuid = [96, 64, 32, 0].map(|shift| (self.uuid >> shift) as i32);
+        let mut fields = vec![
+            ("id", Tag::String(id.into())),
+            ("Pos", vector(self.position)),
+            ("Motion", vector(self.velocity)),
+            (
+                "Rotation",
+                Tag::List(vec![Tag::Float(0.0), Tag::Float(0.0)]),
+            ),
+            ("fall_distance", Tag::Double(0.0)),
+            ("Fire", Tag::Short(0)),
+            ("Air", Tag::Short(300)),
+            ("OnGround", Tag::Byte(i8::from(self.on_ground))),
+            ("Invulnerable", Tag::Byte(0)),
+            ("PortalCooldown", Tag::Int(0)),
+            ("UUID", Tag::IntArray(uuid.to_vec())),
+        ];
+        fields.extend(own);
+        Tag::Compound(
+            fields
+                .into_iter()
+                .map(|(name, value)| (name.to_string(), value))
+                .collect(),
+        )
+    }
+
+    /// `None`, если у записи нет годного места.
+    pub(super) fn read(tag: &Tag) -> Option<Self> {
+        let vector = |name: &str| {
+            let list = tag.get(name)?.as_list()?;
+            let [Tag::Double(x), Tag::Double(y), Tag::Double(z)] = list else {
+                return None;
+            };
+            Some([*x, *y, *z]).filter(|v| v.iter().all(|a| a.is_finite()))
+        };
+        let uuid = match tag.get("UUID") {
+            Some(Tag::IntArray(words)) if words.len() == 4 => words
+                .iter()
+                .fold(0, |all, &word| all << 32 | u128::from(word as u32)),
+            _ => return None,
+        };
+        Some(Self {
+            uuid,
+            position: vector("Pos")?,
+            velocity: vector("Motion").unwrap_or_default(),
+            on_ground: tag.get("OnGround").and_then(Tag::as_int) == Some(1),
+        })
+    }
+}
+
+/// То, что поднято из файла чанка.
+#[derive(Default)]
+struct Kept {
+    /// Чужие записи.
+    foreign: Vec<Tag>,
+    /// Есть ли у чанка запись в файле.
+    written: bool,
+}
+
+pub(super) struct Stored {
+    files: EntityFiles,
+    chunks: FxHashMap<ChunkPos, Kept>,
+}
+
+impl Stored {
+    pub(super) fn new(dir: PathBuf) -> Self {
+        Self {
+            files: EntityFiles::new(dir),
+            chunks: FxHashMap::default(),
+        }
+    }
+}
+
+impl Game<'_> {
+    /// Поднимает сущности чанка из файла; повторный вызов ничего не делает.
+    pub(super) fn wake_entities(&mut self, pos: ChunkPos) {
+        let Some(stored) = &mut self.stored else {
+            return;
+        };
+        if stored.chunks.contains_key(&pos) {
+            return;
+        }
+        let records = stored.files.read(pos).unwrap_or_else(|e| {
+            eprintln!("{e}");
+            Vec::new()
+        });
+        let mut kept = Kept {
+            foreign: Vec::new(),
+            written: !records.is_empty(),
+        };
+        let table = &self.shared.item_table;
+        for record in records {
+            let id = record.get("id").and_then(Tag::as_str);
+            let taken = match id {
+                Some("minecraft:item") => Dropped::load(&record, table)
+                    .map(|item| self.drops.insert(self.shared.entity_id(), item)),
+                Some("minecraft:experience_orb") => {
+                    Orb::load(&record).map(|orb| self.orbs.insert(self.shared.entity_id(), orb))
+                }
+                Some("minecraft:tnt") => Lit::load(&record)
+                    .map(|lit| drop(self.tnt.insert(self.shared.entity_id(), lit))),
+                _ => None,
+            };
+            if taken.is_none() {
+                kept.foreign.push(record);
+            }
+        }
+        stored.chunks.insert(pos, kept);
+    }
+
+    /// Чанки из `wanted`, в которых сейчас есть сущности, которые пора записать.
+    fn occupied(&self, wanted: Option<&FxHashSet<ChunkPos>>) -> BTreeSet<ChunkPos> {
+        let items = self.drops.iter().map(|(_, item)| item.position());
+        let orbs = self.orbs.iter().map(|(_, orb)| orb.position());
+        let tnt = self.tnt.values().map(Lit::position);
+        items
+            .chain(orbs)
+            .chain(tnt)
+            .map(chunk_of)
+            .filter(|pos| wanted.is_none_or(|w| w.contains(pos)))
+            .collect()
+    }
+
+    /// Пишет сущности чанков `wanted` (всех при `None`) в файлы.
+    fn write_entities(&mut self, wanted: Option<&FxHashSet<ChunkPos>>) {
+        if self.stored.is_none() {
+            return;
+        }
+        // сначала старое из файла: иначе новое его затрет
+        for pos in self.occupied(wanted) {
+            self.wake_entities(pos);
+        }
+        let mut records: FxHashMap<ChunkPos, Vec<Tag>> = FxHashMap::default();
+        let table = &self.shared.item_table;
+        for (_, item) in self.drops.iter() {
+            let pos = chunk_of(item.position());
+            if wanted.is_none_or(|w| w.contains(&pos)) {
+                records.entry(pos).or_default().push(item.save(table));
+            }
+        }
+        for (_, orb) in self.orbs.iter() {
+            let pos = chunk_of(orb.position());
+            if wanted.is_none_or(|w| w.contains(&pos)) {
+                records.entry(pos).or_default().push(orb.save());
+            }
+        }
+        for lit in self.tnt.values() {
+            let pos = chunk_of(lit.position());
+            if wanted.is_none_or(|w| w.contains(&pos)) {
+                records.entry(pos).or_default().push(lit.save());
+            }
+        }
+        let Some(stored) = &mut self.stored else {
+            return;
+        };
+        for (&pos, kept) in &mut stored.chunks {
+            if wanted.is_some_and(|w| !w.contains(&pos)) {
+                continue;
+            }
+            let mut list = kept.foreign.clone();
+            list.append(&mut records.remove(&pos).unwrap_or_default());
+            if list.is_empty() && !kept.written {
+                continue;
+            }
+            let written = !list.is_empty();
+            match stored.files.write(pos, list) {
+                Ok(()) => kept.written = written,
+                Err(e) => eprintln!("{e}"),
+            }
+        }
+    }
+
+    /// Автосохранение и остановка.
+    pub(super) fn save_entities(&mut self) {
+        self.write_entities(None);
+    }
+
+    /// Чанки отпущены: их сущности уходят на диск и из памяти.
+    pub(super) fn unload_entities(&mut self, gone: &FxHashSet<ChunkPos>) {
+        self.write_entities(Some(gone));
+        let Some(stored) = &mut self.stored else {
+            return;
+        };
+        for pos in gone {
+            stored.chunks.remove(pos);
+        }
+        let inside = |position: [f64; 3]| gone.contains(&chunk_of(position));
+        let items: Vec<i32> = self
+            .drops
+            .iter()
+            .filter(|(_, item)| inside(item.position()))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in items {
+            if let Some(item) = self.drops.remove(&id) {
+                self.forget_drop(id, &item);
+            }
+        }
+        let orbs: Vec<i32> = self
+            .orbs
+            .iter()
+            .filter(|(_, orb)| inside(orb.position()))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in orbs {
+            if let Some(orb) = self.orbs.remove(&id) {
+                self.forget_orb(id, &orb);
+            }
+        }
+        let tnt: Vec<i32> = self
+            .tnt
+            .iter()
+            .filter(|(_, lit)| inside(lit.position()))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in tnt {
+            if let Some(lit) = self.tnt.remove(&id) {
+                self.send_to_all(lit.watchers(), &play::remove_entities(&[id]));
+            }
+        }
+    }
+}

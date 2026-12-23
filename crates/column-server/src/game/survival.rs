@@ -7,6 +7,7 @@ use column_worldgen::random::Random;
 use column_worldgen::service::{ChunkService, Destroyed};
 
 use super::actions::{HOTBAR, OFFHAND, chunk_of_block};
+use super::experience::block_reward;
 use super::{Game, Player};
 use crate::loot::Held;
 use crate::mining::Digger;
@@ -300,6 +301,12 @@ impl Game<'_> {
         let item = held.map(|s| s.item);
         let enchantments = held.map_or_else(Vec::new, |s| self.shared.loot.enchantments(s));
         let harvest = self.shared.mining.harvests(item, name);
+        let silk = enchantments
+            .iter()
+            .any(|(e, _)| e == "minecraft:silk_touch");
+        // сердце скрипуна отдает опыт и без подходящего инструмента, но только природное
+        let natural = data.reg.property(state, "natural") == Some("true");
+        let heart = name == "minecraft:creaking_heart" && natural;
         let wear = item.and_then(|item| self.shared.mining.damage(item));
         // мгновенно ломаемое инструмент не портит
         if let Some(wear) = wear.filter(|_| self.shared.mining.block(name).0 != 0.0) {
@@ -314,6 +321,14 @@ impl Game<'_> {
             };
             self.drop_loot(vec![destroyed], Some(&Held { item, enchantments }));
         }
+        let reward = if heart {
+            20 + self.random.next_int_bounded(5)
+        } else if harvest {
+            block_reward(name, silk, &mut self.random)
+        } else {
+            0
+        };
+        self.pop_experience(pos, reward);
     }
 
     /// `hurtAndBreak`: изнашивает вещь в ячейке, прочность зачарованием бережется.

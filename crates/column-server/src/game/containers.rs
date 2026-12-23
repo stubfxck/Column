@@ -1218,11 +1218,15 @@ impl Game<'_> {
             self.store_contents(storage, &blocks, &items, service);
         }
         if let Some((pos, items, taken)) = changed_furnace {
+            let mut used = Vec::new();
             if let Some(live) = self.furnaces.get_mut(&pos) {
                 live.furnace.replace(&items, &self.shared.recipes);
                 if taken {
-                    live.furnace.used.clear();
+                    used = std::mem::take(&mut live.furnace.used);
                 }
+            }
+            if let Some(at) = self.players.get(&id).map(|p| p.position) {
+                self.furnace_reward(&used, at);
             }
             self.save_furnace(pos, None, service);
         }

@@ -19,7 +19,7 @@ pub(super) struct Thrown {
     uuid: u128,
     start: Pos,
     body: Falling,
-    watchers: BTreeSet<u64>,
+    pub(super) watchers: BTreeSet<u64>,
     gone: bool,
 }
 

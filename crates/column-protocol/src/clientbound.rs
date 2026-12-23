@@ -305,6 +305,14 @@ pub mod play {
         w.into_vec()
     }
 
+    /// Окно текста таблички.
+    pub fn open_sign_editor(position: (i32, i32, i32), front: bool) -> Vec<u8> {
+        let mut w = Writer::packet(id::OPEN_SIGN_EDITOR);
+        w.position(position.0, position.1, position.2);
+        w.bool(front);
+        w.into_vec()
+    }
+
     pub fn container_close(container: i32) -> Vec<u8> {
         let mut w = Writer::packet(id::CONTAINER_CLOSE);
         w.varint(container);
@@ -362,6 +370,15 @@ pub mod play {
     pub fn set_held_slot(slot: i32) -> Vec<u8> {
         let mut w = Writer::packet(id::SET_HELD_SLOT);
         w.varint(slot);
+        w.into_vec()
+    }
+
+    /// Полоска опыта, уровень и весь набранный опыт.
+    pub fn set_experience(progress: f32, level: i32, total: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_EXPERIENCE);
+        w.f32(progress);
+        w.varint(level);
+        w.varint(total);
         w.into_vec()
     }
 
@@ -449,7 +466,9 @@ pub mod play {
     pub const LIMITED_CRAFTING: u8 = 12;
 
     /// Значения всех правил для окна их настройки: имя и значение строкой.
-    pub fn game_rule_values<'a>(rules: impl ExactSizeIterator<Item = (&'a str, String)>) -> Vec<u8> {
+    pub fn game_rule_values<'a>(
+        rules: impl ExactSizeIterator<Item = (&'a str, String)>,
+    ) -> Vec<u8> {
         let mut w = Writer::packet(id::GAME_RULE_VALUES);
         w.varint(rules.len() as i32);
         for (name, value) in rules {
@@ -923,6 +942,8 @@ pub mod play {
         Health(f32),
         /// Тиков до взрыва динамита.
         Fuse(i32),
+        /// Сколько опыта в сфере.
+        Experience(i32),
         /// Изголовье кровати, в которой лежат.
         SleepingPos(Option<(i32, i32, i32)>),
     }
@@ -941,6 +962,11 @@ pub mod play {
         w.varint(entity_id);
         for value in values {
             match *value {
+                EntityData::Experience(value) => {
+                    w.u8(8);
+                    w.varint(INT);
+                    w.varint(value);
+                }
                 EntityData::Item(ref stack) => {
                     w.u8(8);
                     w.varint(ITEM_STACK);

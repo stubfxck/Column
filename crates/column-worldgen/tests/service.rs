@@ -288,7 +288,10 @@ impl ChunkStore for Memory {
     }
 
     fn save(&self, chunk: StoredChunk) {
-        self.0.lock().unwrap().insert((chunk.chunk.x, chunk.chunk.z), chunk);
+        self.0
+            .lock()
+            .unwrap()
+            .insert((chunk.chunk.x, chunk.chunk.z), chunk);
     }
 }
 
@@ -329,9 +332,7 @@ fn moving_blocks_survive_unloading() {
         service.wait_idle();
         let woken = service.moving_blocks();
         assert_eq!(woken.iter().map(|w| w.0).collect::<Vec<_>>(), [(8, 200, 8)]);
-        let (found, _) = service
-            .edit((0, 0), |view| view.moving(8, 200, 8))
-            .unwrap();
+        let (found, _) = service.edit((0, 0), |view| view.moving(8, 200, 8)).unwrap();
         let number = woken[0].1;
         assert_eq!(found, Some(Moving { number, ..moving }));
     });

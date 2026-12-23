@@ -50,6 +50,7 @@ const BUILTIN_PLAIN: &[&str] = &[
     "data_component_type",
     "menu",
     "mob_effect",
+    "particle_type",
     "slot_display",
     "sound_event",
 ];

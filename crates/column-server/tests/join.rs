@@ -310,6 +310,10 @@ struct World {
     taken: Vec<(i32, i32)>,
     /// Свой инвентарь из последнего полного обновления.
     inventory: Vec<Option<(i32, i32)>>,
+    /// Типы появлявшихся сущностей по номерам.
+    kinds: BTreeMap<i32, i32>,
+    /// Взрывы: радиус, число задетых клеток и есть ли толчок.
+    blasts: Vec<(f32, i32, bool)>,
     /// Износ вещей в тех же ячейках.
     worn: Vec<i32>,
 }
@@ -456,7 +460,7 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
             cb::ADD_ENTITY => {
                 let id = r.varint().unwrap();
                 r.uuid().unwrap();
-                r.varint().unwrap();
+                world.kinds.insert(id, r.varint().unwrap());
                 let position = [r.f64().unwrap(), r.f64().unwrap(), r.f64().unwrap()];
                 // скорость (`LpVec3`): ноль занимает один байт, дальше три угла и поле данных
                 let low = r.u8().unwrap();
@@ -576,6 +580,20 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 world.block_events.push((pos, event.0, event.1));
             }
             cb::SOUND => world.sounds.push(r.varint().unwrap() - 1),
+            cb::EXPLODE => {
+                for _ in 0..3 {
+                    r.f64().unwrap();
+                }
+                let radius = r.f32().unwrap();
+                let blocks = r.i32().unwrap();
+                let pushed = r.u8().unwrap() != 0;
+                if pushed {
+                    for _ in 0..3 {
+                        r.f64().unwrap();
+                    }
+                }
+                world.blasts.push((radius, blocks, pushed));
+            }
             cb::SET_EQUIPMENT => {
                 let id = r.varint().unwrap();
                 loop {
@@ -656,6 +674,8 @@ fn component(data: &[u8]) -> String {
 
 fn new_world() -> World {
     World {
+        kinds: BTreeMap::new(),
+        blasts: Vec::new(),
         loaded: BTreeSet::new(),
         center: (i32::MAX, i32::MAX),
         spawn: [0.0; 3],
@@ -3498,6 +3518,125 @@ fn pistons_push_blocks_and_tell_clients() {
     dig(&mut bot, near, 1);
     play_until(&mut bot, &mut world, |w| {
         w.blocks.get(&piston) == Some(&air) && w.blocks.get(&near) == Some(&air)
+    });
+
+    drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
+}
+
+#[test]
+fn tnt_explodes_hurts_and_leaves_drops() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let report = |name: &str| -> serde_json::Value {
+        let text = std::fs::read_to_string(format!("{data_dir}/reports/{name}")).unwrap();
+        serde_json::from_str(&text).unwrap()
+    };
+    let (blocks, registries) = (report("blocks.json"), report("registries.json"));
+    let state = |name: &str| {
+        let states = blocks[name]["states"].as_array().unwrap();
+        let fits = |s: &&serde_json::Value| s["default"] == true;
+        states.iter().find(fits).unwrap()["id"].as_i64().unwrap() as i32
+    };
+    let entry = |registry: &str, name: &str| {
+        registries[registry]["entries"][name]["protocol_id"]
+            .as_i64()
+            .unwrap() as i32
+    };
+    let air = state("minecraft:air");
+    let tnt = entry("minecraft:entity_type", "minecraft:tnt");
+    let hiss = entry("minecraft:sound_event", "minecraft:entity.tnt.primed");
+    let cobblestone = entry("minecraft:item", "minecraft:cobblestone");
+    let flint = entry("minecraft:item", "minecraft:flint_and_steel");
+
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        seed: Some(12345),
+        view_distance: VIEW,
+        simulation_distance: 2,
+        random_tick_speed: 0,
+        ..Config::default()
+    })
+    .unwrap();
+    let address = server.address();
+    let stopper = server.stopper();
+    let console = server.console();
+    let running = std::thread::spawn(move || server.run());
+
+    let mut bot = Bot::join(address, "Blaster");
+    bot.expect(ids::play_cb::LOGIN);
+    let mut world = new_world();
+    play_until(&mut bot, &mut world, |w| {
+        w.loaded.len() == visible((0, 0)).len()
+    });
+    bot.send(Writer::packet(ids::play_sb::PLAYER_LOADED));
+    assert!(console.run("op Blaster"));
+    answer(&mut bot, &mut world, "chat.type.admin");
+    let mode = "commands.gamemode.success.self";
+    done(&mut bot, &mut world, "gamemode survival", mode);
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    let place = |bot: &mut Bot, world: &mut World, at: (i32, i32, i32), block: &str| {
+        let line = format!("setblock {} {} {} {block}", at.0, at.1, at.2);
+        done(bot, world, &line, "commands.setblock.success");
+    };
+    let (first, second) = ((x + 3, y + 1, z), (x + 3, y + 1, z + 3));
+    for (tx, ty, tz) in [first, second] {
+        place(&mut bot, &mut world, (tx, ty - 1, tz), "stone");
+        place(&mut bot, &mut world, (tx, ty, tz), "tnt");
+    }
+    let lit = |w: &World| w.kinds.values().filter(|&&kind| kind == tnt).count();
+    place(&mut bot, &mut world, (x + 4, y + 1, z), "redstone_block");
+    play_until(&mut bot, &mut world, |w| {
+        w.blocks.get(&first) == Some(&air)
+            && w.sounds.contains(&hiss)
+            && w.data.iter().any(|(&(_, field), &v)| field == 8 && v == 80)
+    });
+    assert_eq!(lit(&world), 1);
+
+    // первый взрыв задевает камень под динамитом, игрока и соседний динамит
+    play_until(&mut bot, &mut world, |w| !w.blasts.is_empty());
+    assert_eq!(world.blasts[0].0, 4.0);
+    assert!(world.blasts[0].1 > 0 && world.blasts[0].2);
+    let below = (first.0, first.1 - 1, first.2);
+    play_until(&mut bot, &mut world, |w| {
+        w.blocks.get(&below) == Some(&air)
+            && w.health < 20.0
+            && w.items.values().any(|&(item, _)| item == cobblestone)
+    });
+    play_until(&mut bot, &mut world, |w| {
+        w.blocks.get(&second) == Some(&air) && w.blasts.len() == 2
+    });
+    assert_eq!(lit(&world), 2);
+
+    // огниво взводит динамит щелчком
+    done(&mut bot, &mut world, "gamemode creative", mode);
+    let third = (x - 2, y + 1, z);
+    place(
+        &mut bot,
+        &mut world,
+        (third.0, third.1 - 1, third.2),
+        "stone",
+    );
+    place(&mut bot, &mut world, third, "tnt");
+    creative_slot(&mut bot, 36, flint, 1);
+    hold_slot(&mut bot, 0);
+    click_top(&mut bot, third, 7);
+    play_until(&mut bot, &mut world, |w| {
+        w.blocks.get(&third) == Some(&air) && lit(w) == 3
+    });
+
+    // якорь возрождения вне Нижнего мира взрывается с силой кровати
+    let anchor = (x - 2, y + 1, z + 3);
+    place(&mut bot, &mut world, anchor, "respawn_anchor[charges=1]");
+    click_top(&mut bot, anchor, 8);
+    play_until(&mut bot, &mut world, |w| {
+        w.blocks.get(&anchor) != Some(&state("minecraft:respawn_anchor"))
+            && w.blasts.iter().any(|b| b.0 == 5.0)
     });
 
     drop(bot);

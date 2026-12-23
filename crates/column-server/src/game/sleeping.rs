@@ -5,13 +5,16 @@ use column_protocol::clientbound::play::{self, EntityData};
 use column_protocol::text::Text;
 use column_worldgen::dimension::Dimension;
 use column_worldgen::features::level::{BlockView, flag};
+use column_worldgen::fluid::Fluid;
 use column_worldgen::random::Random;
 use column_worldgen::service::ChunkService;
 
 use super::actions::{HOTBAR, OFFHAND, chunk_of_block};
 
 use super::containers::BLOCKS_SOURCE;
+use super::health::Cause;
 use super::survival::SPECTATOR;
+use super::tnt::Boom;
 use super::{Game, entities};
 use crate::placement::{self, Pos};
 
@@ -49,6 +52,18 @@ pub(super) struct Respawn {
 pub(super) struct Sleepers {
     active: u32,
     sleeping: u32,
+}
+
+/// Взрыв кровати и якоря там, где они не работают.
+fn bad_respawn(pos: Pos, flooded: Option<Pos>) -> Boom {
+    Boom {
+        center: [pos.0, pos.1, pos.2].map(|v| f64::from(v) + 0.5),
+        radius: 5.0,
+        fire: true,
+        decay: true,
+        cause: Cause::BadRespawn,
+        flooded,
+    }
 }
 
 impl Game<'_> {
@@ -90,15 +105,30 @@ impl Game<'_> {
             state = other;
         }
         if self.dimension.index() != Dimension::OVERWORLD.index() {
-            // в ванили здесь еще взрыв, которого пока нет
             // ноги уберутся сами вслед за изголовьем
             self.remove_block(head, service);
+            self.explode(&bad_respawn(head, None), service);
         } else if data.reg.property(state, "occupied") == Some("true") {
             self.overlay(id, "block.minecraft.bed.occupied");
         } else {
             self.lie_down(id, head, placement::facing(data, state), service);
         }
         true
+    }
+
+    /// Стоит ли якорь в воде: над ним вода или сбоку есть вода, которая потекла бы на его место.
+    fn anchor_flooded(&self, pos: Pos) -> bool {
+        let data = &self.shared.world.blocks;
+        let water = |p: Pos| Fluid::of(data, self.block(p)).filter(|f| !f.lava);
+        let flows = |p: Pos| {
+            water(p)
+                .is_some_and(|f| f.source || f.amount >= 2 && water((p.0, p.1 - 1, p.2)).is_none())
+        };
+        let sides = [(-1, 0), (1, 0), (0, -1), (0, 1)];
+        sides
+            .iter()
+            .any(|&(dx, dz)| flows((pos.0 + dx, pos.1, pos.2 + dz)))
+            || water((pos.0, pos.1 + 1, pos.2)).is_some()
     }
 
     fn remove_block(&mut self, pos: Pos, service: &ChunkService) {
@@ -436,8 +466,9 @@ impl Game<'_> {
             return false;
         }
         if self.dimension.index() != Dimension::NETHER.index() {
-            // в ванили здесь еще взрыв, которого пока нет
             self.remove_block(pos, service);
+            let flooded = self.anchor_flooded(pos).then_some(pos);
+            self.explode(&bad_respawn(pos, flooded), service);
             return true;
         }
         let respawn = Respawn {

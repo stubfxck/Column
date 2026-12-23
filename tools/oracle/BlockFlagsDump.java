@@ -206,7 +206,7 @@ final class BlockFlagsDump {
       Files.writeString(file, out.toString());
    }
 
-   /** Как ломается блок: `имя твердость нужен_инструмент`; твердость -1 у неразрушимых. */
+   /** Как ломается блок: `имя твердость нужен_инструмент стойкость_к_взрыву`; твердость -1 у неразрушимых. */
    private static void mining(Path file) throws IOException {
       StringBuilder out = new StringBuilder();
       var blocks = net.minecraft.core.registries.BuiltInRegistries.BLOCK;
@@ -218,7 +218,8 @@ final class BlockFlagsDump {
                throw new IllegalStateException("у состояний разная твердость: " + other);
             }
          }
-         out.append(blocks.getKey(block)).append(' ').append(hardness).append(' ').append(state.requiresCorrectToolForDrops() ? 1 : 0).append('\n');
+         out.append(blocks.getKey(block)).append(' ').append(hardness).append(' ').append(state.requiresCorrectToolForDrops() ? 1 : 0)
+            .append(' ').append(block.getExplosionResistance()).append('\n');
       }
       Files.writeString(file, out.toString());
    }

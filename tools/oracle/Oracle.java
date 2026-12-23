@@ -619,6 +619,16 @@ public class Oracle {
          }
          return;
       }
+      if ("explosion".equals(System.getenv("ORACLE_ONLY"))) {
+         Path golden = dir.resolve("../../../column-server/tests/golden/explosion.txt").normalize();
+         Path out = System.getenv("OUT") == null ? golden : Path.of(System.getenv("OUT"));
+         try {
+            ExplosionOracle.run(out, Integer.parseInt(System.getenv().getOrDefault("CASES", "400")));
+         } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+         }
+         return;
+      }
       if ("portal".equals(System.getenv("ORACLE_ONLY"))) {
          Path golden = dir.resolve("../../../column-server/tests/golden/portal.txt").normalize();
          Path out = System.getenv("OUT") == null ? golden : Path.of(System.getenv("OUT"));

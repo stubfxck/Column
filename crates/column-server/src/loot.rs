@@ -51,8 +51,8 @@ enum Condition {
     MatchTool(Vec<i32>, Vec<(String, i32)>),
     /// Блок сломала сущность.
     HasEntity,
-    /// Взрыва не было.
-    Always,
+    /// Блок уцелел при взрыве; без взрыва всегда.
+    SurvivesExplosion,
 }
 
 /// Как удача увеличивает число.
@@ -78,7 +78,9 @@ enum Change {
     Limit(Option<Number>, Option<Number>),
     /// Свойства блока переходят в компонент `block_state`.
     CopyState(Vec<String>),
-    /// Не меняет предмет: карта без поиска построек, взрыв и блок-сущность, которых нет.
+    /// Взрыв отнимает часть вещей.
+    ExplosionDecay,
+    /// Не меняет предмет: карта без поиска построек и блок-сущность, которой нет.
     Nothing,
 }
 
@@ -216,6 +218,8 @@ pub struct Broken<'a> {
     pub below: StateId,
     /// Нет, если блок сломал сам мир.
     pub by: Option<&'a Held>,
+    /// Радиус взрыва, если он отнимает часть добычи.
+    pub explosion: Option<f32>,
 }
 
 /// Предмет в руке игрока и зачарования на нем.
@@ -359,7 +363,11 @@ fn holds<R: Random>(condition: &Condition, context: &mut Context<R>) -> bool {
         Condition::Not(term) => !holds(term, context),
         Condition::Any(terms) => terms.iter().any(|term| holds(term, context)),
         Condition::All(terms) => pass(terms, context),
-        Condition::Always => true,
+        // `ExplosionCondition`
+        Condition::SurvivesExplosion => {
+            let radius = context.broken.and_then(|b| b.explosion);
+            radius.is_none_or(|radius| context.random.next_float() <= 1.0 / radius)
+        }
     }
 }
 
@@ -704,6 +712,14 @@ impl Loot {
                     if let Some(value) = broken.data.reg.property(broken.state, key) {
                         draft.state.push((key.clone(), value.to_string()));
                     }
+                }
+            }
+            // `ApplyExplosionDecay`: каждая вещь уцелевает сама по себе
+            Change::ExplosionDecay => {
+                if let Some(radius) = broken.and_then(|b| b.explosion) {
+                    let chance = 1.0 / radius;
+                    let kept = (0..draft.count).filter(|_| random.next_float() <= chance);
+                    draft.count = kept.count() as i32;
                 }
             }
             Change::Nothing => {}
@@ -1094,7 +1110,7 @@ impl Parser<'_> {
                 Condition::MatchTool(items, wanted.collect::<Result<_>>()?)
             }
             "minecraft:entity_properties" => Condition::HasEntity,
-            "minecraft:survives_explosion" => Condition::Always,
+            "minecraft:survives_explosion" => Condition::SurvivesExplosion,
             _ => return Err(format!("неизвестное условие {kind}")),
         })
     }
@@ -1167,9 +1183,8 @@ impl Parser<'_> {
                     "minecraft:set_ominous_bottle_amplifier" => {
                         Change::SetOminousAmplifier(self.number(&f["amplifier"])?)
                     }
-                    "minecraft:exploration_map"
-                    | "minecraft:explosion_decay"
-                    | "minecraft:copy_components" => Change::Nothing,
+                    "minecraft:explosion_decay" => Change::ExplosionDecay,
+                    "minecraft:exploration_map" | "minecraft:copy_components" => Change::Nothing,
                     "minecraft:apply_bonus" => {
                         let parameters = &f["parameters"];
                         let formula = full_id(f["formula"].as_str().unwrap_or(""));
@@ -1636,6 +1651,7 @@ mod tests {
                 above,
                 below,
                 by: held.as_ref(),
+                explosion: None,
             };
             let stacks = loot
                 .block_table(&broken)

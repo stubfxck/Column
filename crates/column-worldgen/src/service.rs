@@ -31,7 +31,7 @@ use crate::dimension::Dimension;
 use crate::features::growth;
 use crate::features::level::Heightmap;
 use crate::features::level::{
-    BlockData, BlockEvent, BlockView, ChunkData, FeatureLevel, Live, Moving, MovingList,
+    BlockData, BlockEvent, BlockView, ChunkData, FeatureLevel, Live, Moving, MovingList, Primed,
     ShapeRules, Sound, Toggles, Updates, flag,
 };
 use crate::features::providers::Vertical;
@@ -649,8 +649,7 @@ impl State {
             self.ticks.unload(pos);
             self.fluids.unload(pos);
             // сами блоки остаются в данных чанка и поедут, когда он вернется
-            self.moving
-                .retain(|((x, _, z), _)| (x >> 4, z >> 4) != pos);
+            self.moving.retain(|((x, _, z), _)| (x >> 4, z >> 4) != pos);
         }
         drop.len()
     }
@@ -709,6 +708,7 @@ pub struct EditView<'d> {
     day_time: i64,
     events: Vec<LevelEvent>,
     sounds: Vec<Sound>,
+    tnt: Vec<Primed>,
     spilled: Vec<Spilled>,
     destroyed: Vec<Destroyed>,
     /// Где стоят игроки, если огню разрешено расходиться только рядом с ними.
@@ -1027,6 +1027,10 @@ impl BlockView for EditView<'_> {
         (self.min_y, self.min_y + height - 1)
     }
 
+    fn prime_tnt(&mut self, primed: Primed) {
+        self.tnt.push(primed);
+    }
+
     fn sound(&mut self, sound: Sound) {
         self.sounds.push(sound);
     }
@@ -1104,6 +1108,8 @@ pub struct Edited {
     /// Звуки и частицы по порядку.
     pub events: Vec<LevelEvent>,
     pub sounds: Vec<Sound>,
+    /// Взведенный за правку динамит: из него мир делает сущности.
+    pub tnt: Vec<Primed>,
     /// Убранные блоки-сущности по порядку.
     pub spilled: Vec<Spilled>,
     /// Блоки, оставляющие добычу, по порядку.
@@ -1331,6 +1337,7 @@ impl ChunkService<'_> {
             day_time,
             events: Vec::new(),
             sounds: Vec::new(),
+            tnt: Vec::new(),
             spilled: Vec::new(),
             destroyed: Vec::new(),
             updates: Updates::default(),
@@ -1348,12 +1355,14 @@ impl ChunkService<'_> {
         let result = f(&mut view);
         let events = std::mem::take(&mut view.events);
         let sounds = std::mem::take(&mut view.sounds);
+        let tnt = std::mem::take(&mut view.tnt);
         let spilled = std::mem::take(&mut view.spilled);
         let destroyed = std::mem::take(&mut view.destroyed);
         if view.changes.is_empty() {
             let mut edited = Edited {
                 events,
                 sounds,
+                tnt,
                 spilled,
                 destroyed,
                 ..Edited::default()
@@ -1405,6 +1414,7 @@ impl ChunkService<'_> {
                 .collect(),
             events,
             sounds,
+            tnt,
             spilled,
             destroyed,
             ..Edited::default()

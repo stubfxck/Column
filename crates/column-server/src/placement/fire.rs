@@ -6,6 +6,7 @@ use column_worldgen::features::level::{BlockData, BlockView, flag};
 use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::random::Random;
 
+use super::explosion;
 use super::portal;
 use super::update::{replace, replace_quietly, schedule, survives};
 use super::{DOWN, Pos, UP, at, emptied, get, kind, offset, set, tagged};
@@ -212,12 +213,17 @@ fn burn_out(
     if random.next_int_bounded(chance) >= odds {
         return;
     }
+    let tnt = kind(data, at(view, pos)) == "tnt";
     if random.next_int_bounded(age + 10) < 5 && !view.rain_at(pos.0, pos.1, pos.2) {
         let age = (age + random.next_int_bounded(5) / 4).min(15);
         let fire = with_age(data, view, pos, age);
         replace(data, view, pos, fire, random);
     } else {
         remove(data, view, pos, random);
+    }
+    // сгоревший динамит взводится
+    if tnt {
+        view.prime_tnt(explosion::primed(pos, random));
     }
 }
 

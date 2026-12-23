@@ -8,6 +8,7 @@ use column_worldgen::features::survival::{self, DIRECTIONS, face_name};
 use column_worldgen::features::tree::shape as tree_shape;
 use column_worldgen::random::Random;
 
+use super::explosion;
 use super::fire;
 use super::fluid;
 use super::piston;
@@ -18,8 +19,8 @@ use super::state::leaf_distance;
 use super::tick::{is_water_source, scaffolding_distance, wet};
 use super::{
     DOWN, EAST, NORTH, Pos, SOUTH, UP, WEST, at, attached_side, bool_text, emptied, facing,
-    fall_delay, flagged, get, holds, kind, multiface_holds, offset, opposite, same_block, set, sturdy,
-    tagged, wire, wire_connects,
+    fall_delay, flagged, get, holds, kind, multiface_holds, offset, opposite, same_block, set,
+    sturdy, tagged, wire, wire_connects,
 };
 
 /// `BlockBehaviour.UPDATE_SHAPE_ORDER`: запад, восток, север, юг, вниз, вверх.
@@ -463,6 +464,7 @@ fn neighbor_changed(
             rail_changed(data, view, pos, state, source, random);
         }
         "piston_base" => piston::check(data, view, pos, state),
+        "tnt" => explosion::powered_tnt(data, view, pos, random),
         "piston_head" => {
             if piston::head_survives(data, view, state, pos) {
                 let base = offset(pos, opposite(facing(data, state)));
@@ -685,6 +687,7 @@ fn on_place(
         "composter" if get(data, state, "level") == Some("7") => {
             schedule(data, view, state, pos, 20);
         }
+        "tnt" if !same_block(data, old, state) => explosion::powered_tnt(data, view, pos, random),
         _ => redstone::on_place(data, view, pos, old, state, random),
     }
 }

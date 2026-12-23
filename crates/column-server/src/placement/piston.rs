@@ -22,13 +22,7 @@ const SKIP_ENTITY: u16 = 256;
 const BLOCKS: u8 = 4;
 
 /// Звук поршня: высота тона берется из случайных чисел мира.
-fn voice(
-    view: &mut impl BlockView,
-    pos: Pos,
-    action: &str,
-    spread: f32,
-    random: &mut impl Random,
-) {
+fn voice(view: &mut impl BlockView, pos: Pos, action: &str, spread: f32, random: &mut impl Random) {
     let pitch = random.next_float() * spread + 0.6;
     view.sound(Sound {
         pos,
@@ -329,7 +323,12 @@ fn moving_state(data: &BlockData, dir: Pos, sticky: bool) -> StateId {
         .default_state("minecraft:moving_piston")
         .unwrap_or(data.air);
     let turned = set(data, base, "facing", super::face_name(dir));
-    set(data, turned, "type", if sticky { "sticky" } else { "normal" })
+    set(
+        data,
+        turned,
+        "type",
+        if sticky { "sticky" } else { "normal" },
+    )
 }
 
 fn start_moving(

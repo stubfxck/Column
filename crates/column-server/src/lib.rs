@@ -125,6 +125,9 @@ struct Shared {
     player_type: i32,
     falling_type: i32,
     item_type: i32,
+    tnt_type: i32,
+    /// Звук и частицы взрыва в пакете.
+    blast: game::Blast,
     /// Имена и стопки предметов.
     item_table: Items,
     loot: Loot,
@@ -254,6 +257,8 @@ impl Server {
         let player_type = registries.id("entity_type", "minecraft:player")?;
         let falling_type = registries.id("entity_type", "minecraft:falling_block")?;
         let item_type = registries.id("entity_type", "minecraft:item")?;
+        let tnt_type = registries.id("entity_type", "minecraft:tnt")?;
+        let blast = game::Blast::load(&registries)?;
         let item_table = Items::load(&world.data, &registries)?;
         world
             .blocks
@@ -285,6 +290,8 @@ impl Server {
                 player_type,
                 falling_type,
                 item_type,
+                tnt_type,
+                blast,
                 item_table,
                 loot,
                 mining,

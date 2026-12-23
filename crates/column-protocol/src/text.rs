@@ -9,8 +9,16 @@ pub struct Text {
     pub color: Option<&'static str>,
     pub italic: bool,
     pub underlined: bool,
+    /// Ссылка по щелчку и подсказка при наведении.
+    pub link: Option<&'static Link>,
     /// Продолжения, наследуют оформление.
     pub extra: Vec<Text>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Link {
+    pub url: &'static str,
+    pub hint: &'static str,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -27,6 +35,7 @@ impl Text {
             color: None,
             italic: false,
             underlined: false,
+            link: None,
             extra: Vec::new(),
         }
     }
@@ -54,13 +63,19 @@ impl Text {
         self
     }
 
+    pub fn linked(mut self, link: &'static Link) -> Self {
+        self.link = Some(link);
+        self
+    }
+
     pub fn append(mut self, next: Text) -> Self {
         self.extra.push(next);
         self
     }
 
     fn unstyled(&self) -> bool {
-        self.color.is_none() && !self.italic && !self.underlined && self.extra.is_empty()
+        let plain = self.color.is_none() && !self.italic && !self.underlined;
+        plain && self.link.is_none() && self.extra.is_empty()
     }
 
     /// Строка без оформления идет строкой NBT, остальное составным тегом, как у ванили.
@@ -92,6 +107,19 @@ impl Text {
         }
         if self.underlined {
             fields.push(("underlined".into(), Tag::Byte(1)));
+        }
+        if let Some(&Link { url, hint }) = self.link {
+            let text = |v: &str| Tag::String(v.into());
+            let click = vec![
+                ("action".into(), text("open_url")),
+                ("url".into(), text(url)),
+            ];
+            let hover = vec![
+                ("action".into(), text("show_text")),
+                ("value".into(), text(hint)),
+            ];
+            fields.push(("click_event".into(), Tag::Compound(click)));
+            fields.push(("hover_event".into(), Tag::Compound(hover)));
         }
         if !self.extra.is_empty() {
             let extra = self.extra.iter().map(Text::compound).collect();

@@ -14,13 +14,14 @@ use column_worldgen::dimension::Dimension;
 use column_worldgen::features::FRandom;
 use column_worldgen::features::growth::{self, Trees};
 use column_worldgen::features::level::{
-    BlockData, BlockView, ChunkData, FeatureLevel, Heightmap, Live, Updates,
+    BlockData, BlockView, ChunkData, FeatureLevel, Heightmap, Live, Primed, Updates,
 };
 use column_worldgen::features::providers::Vertical;
 use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::fluid::{self, Fluid};
 use column_worldgen::random::{LegacyRandom, Random, XoroshiroRandom};
 
+use super::explosion::{blow_up, exploded, seen_percent, set_fire};
 use super::{
     Bucket, Click, Eyes, Falling, NORTH, Pos, Poured, Ticked, at, block_items, bone_meal, dig,
     end_platform, fluid_tick, grow_tree, ignite, insert_eye, post_process, precipitation,
@@ -54,6 +55,8 @@ struct Patch<'a> {
     rain: bool,
     /// Высота и свойства Нижнего мира.
     nether: bool,
+    /// Динамит, взведенный за случай.
+    primed: Vec<Primed>,
     updates: Updates,
 }
 
@@ -126,6 +129,10 @@ impl BlockView for Patch<'_> {
 
     fn day_time(&self) -> i64 {
         self.day_time
+    }
+
+    fn prime_tnt(&mut self, primed: Primed) {
+        self.primed.push(primed);
     }
 }
 
@@ -371,6 +378,7 @@ fn clicks_match_vanilla() {
             spreads: true,
             biome: String::new(),
             rain: false,
+            primed: Vec::new(),
             nether: false,
         };
         let click = Click {
@@ -462,6 +470,7 @@ fn block_ticks_match_vanilla() {
             spreads: true,
             biome: String::new(),
             rain: false,
+            primed: Vec::new(),
             nether: false,
         };
         let block = data.reg.block_index_of(start[&pos]);
@@ -515,6 +524,7 @@ fn random_ticks_match_vanilla() {
             spreads: true,
             biome: String::new(),
             rain: false,
+            primed: Vec::new(),
             nether: false,
         };
         random_tick(&data, &mut view, pos, &mut LegacyRandom::new(seed));
@@ -564,6 +574,7 @@ fn bone_meal_matches_vanilla() {
             spreads: true,
             biome: String::new(),
             rain: false,
+            primed: Vec::new(),
             nether: false,
         };
         let fed = bone_meal(&data, &mut view, pos, &mut LegacyRandom::new(seed));
@@ -617,6 +628,7 @@ fn fire_matches_vanilla() {
             spreads: spreads == 1,
             biome: biome.to_string(),
             rain: rain == 1,
+            primed: Vec::new(),
             nether: false,
         };
         let mut random = LegacyRandom::new(i64::from(case));
@@ -637,6 +649,7 @@ fn fire_matches_vanilla() {
                     blocks: start.clone(),
                     ticks: Vec::new(),
                     biome: view.biome.clone(),
+                    primed: Vec::new(),
                     ..view
                 };
                 if ignite(
@@ -695,6 +708,7 @@ fn weather_matches_vanilla() {
             spreads: true,
             biome: biome.to_string(),
             rain: rain == 1,
+            primed: Vec::new(),
             nether: false,
         };
         let mut random = LegacyRandom::new(i64::from(case));
@@ -750,6 +764,7 @@ fn falling_blocks_match_vanilla() {
             spreads: true,
             biome: String::new(),
             rain: false,
+            primed: Vec::new(),
             nether: false,
         };
         let block = data.reg.block_index_of(start[&pos]);
@@ -850,6 +865,7 @@ fn check_cells(
             spreads: true,
             biome: String::new(),
             rain: false,
+            primed: Vec::new(),
             nether: false,
         };
         act(&data, &mut view, pos, &mut LegacyRandom::new(case));
@@ -908,6 +924,7 @@ fn buckets_match_vanilla() {
             spreads: true,
             biome: String::new(),
             rain: false,
+            primed: Vec::new(),
             nether: false,
         };
         let mut random = LegacyRandom::new(case as i64);
@@ -946,6 +963,7 @@ fn creaking_heart_wakes_at_night() {
             spreads: true,
             biome: String::new(),
             rain: false,
+            primed: Vec::new(),
             nether: false,
         };
         let block = data.reg.block_index_of(heart);
@@ -1236,6 +1254,7 @@ fn portals_match_vanilla() {
             spreads: true,
             biome: "minecraft:plains".to_string(),
             rain: false,
+            primed: Vec::new(),
             nether,
         };
         let mut random = LegacyRandom::new(i64::from(case));
@@ -1250,6 +1269,7 @@ fn portals_match_vanilla() {
                     blocks: start.clone(),
                     ticks: Vec::new(),
                     biome: view.biome.clone(),
+                    primed: Vec::new(),
                     ..view
                 };
                 if ignite(
@@ -1346,6 +1366,7 @@ fn end_portals_match_vanilla() {
             spreads: true,
             biome: "minecraft:plains".to_string(),
             rain: false,
+            primed: Vec::new(),
             nether: false,
         };
         let mut random = LegacyRandom::new(i64::from(case));
@@ -1428,6 +1449,7 @@ fn stand_up_places_match_vanilla() {
             spreads: true,
             biome: String::new(),
             rain: false,
+            primed: Vec::new(),
             nether: false,
         };
         let found = if on_anchor {
@@ -1447,4 +1469,87 @@ fn stand_up_places_match_vanilla() {
         }
     }
     assert_eq!(failures, 0);
+}
+
+/// Взрывы `ServerExplosion` в случайных окрестностях (`ORACLE_ONLY=explosion`): изменения блоков,
+/// тики, взведенный динамит и расход случайных чисел.
+#[test]
+fn explosions_match_vanilla() {
+    let Some((_, data)) = vanilla_data() else {
+        return;
+    };
+    let path = std::env::var("EXPLOSIONS")
+        .unwrap_or_else(|_| format!("{}/tests/golden/explosion.txt", env!("CARGO_MANIFEST_DIR")));
+    let text = std::fs::read_to_string(path).unwrap();
+    let (mut checked, mut failures) = (0, Vec::new());
+    for line in text.lines() {
+        // `случай x y z радиус огонь | клетки | изменения | тики | динамит | следующее число | видимость`
+        let parts: Vec<&str> = line.split(" |").collect();
+        let [head, cells, changes, ticks, tnt, next, probes] = parts[..] else {
+            panic!("строка эталона: {line}");
+        };
+        let numbers =
+            |s: &str| -> Vec<f64> { s.split_whitespace().map(|v| v.parse().unwrap()).collect() };
+        let [case, x, y, z, radius, fire] = numbers(head)[..] else {
+            panic!("строка эталона: {line}");
+        };
+        let mut start = HashMap::new();
+        overlay(&mut start, cells);
+        let mut view = Patch {
+            updates: Default::default(),
+            data: &data,
+            blocks: start.clone(),
+            ticks: Vec::new(),
+            day_time: 0,
+            light: None,
+            spreads: true,
+            biome: String::new(),
+            rain: false,
+            primed: Vec::new(),
+            nether: false,
+        };
+        let mut random = LegacyRandom::new(case as i64);
+        let mut blocks = exploded(&data, &view, [x, y, z], radius as f32, None, &mut random);
+        blow_up(&data, &mut view, &mut blocks, &mut random);
+        if fire > 0.0 {
+            set_fire(&data, &mut view, &blocks, &mut random);
+        }
+        checked += 1;
+        let mut wrong = difference(&data, &start, &view, changes, ticks);
+        let got: Vec<f64> = view
+            .primed
+            .iter()
+            .flat_map(|t| {
+                let [a, b, c] = t.position;
+                let [d, e, f] = t.velocity;
+                [a, b, c, d, e, f, f64::from(t.fuse)]
+            })
+            .collect();
+        let want = numbers(tnt);
+        let close =
+            got.len() == want.len() && got.iter().zip(&want).all(|(a, b)| (a - b).abs() < 1e-12);
+        let drawn = random.next_int_bounded(1_000_000);
+        if !close || f64::from(drawn) != numbers(next)[0] {
+            let more = format!("  динамит {got:?} против {want:?}, число {drawn} против{next}");
+            wrong = Some(wrong.map_or(more.clone(), |w| format!("{w}\n{more}")));
+        }
+        for probe in numbers(probes).chunks(6) {
+            let [px, py, pz, width, height, want] = probe[..] else {
+                panic!("строка эталона: {line}");
+            };
+            let min = [px - width / 2.0, py, pz - width / 2.0];
+            let max = [px + width / 2.0, py + height, pz + width / 2.0];
+            let got = seen_percent(&data, &view, [x, y, z], min, max);
+            if got != want as f32 {
+                let more = format!("  видно {got} против {want} из {px} {py} {pz}");
+                wrong = Some(wrong.map_or(more.clone(), |w| format!("{w}\n{more}")));
+            }
+        }
+        if let Some(wrong) = wrong {
+            failures.push(format!(
+                "случай {case}: центр {x} {y} {z}, радиус {radius}\n{wrong}"
+            ));
+        }
+    }
+    report(checked, &failures);
 }

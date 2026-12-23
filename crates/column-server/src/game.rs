@@ -16,11 +16,13 @@ mod playerdata;
 mod sleeping;
 mod spawn;
 pub(crate) mod survival;
+mod tnt;
 mod travel;
 mod weather;
 
 pub use clock::Timelines;
 pub use dimensions::run;
+pub(crate) use tnt::Blast;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -198,6 +200,8 @@ pub struct Game<'a> {
     weather: weather::Weather,
     /// Падающие блоки в полете.
     falling: Vec<falling::Thrown>,
+    /// Взведенный динамит по номерам сущностей.
+    tnt: BTreeMap<i32, tnt::Lit>,
     /// Предметы на земле по номерам сущностей.
     drops: BTreeMap<i32, drops::Dropped>,
     focus_changed: bool,
@@ -251,6 +255,7 @@ impl<'a> Game<'a> {
             clocks: level.clocks,
             weather: weather::Weather::new(level.weather),
             falling: Vec::new(),
+            tnt: BTreeMap::new(),
             drops: BTreeMap::new(),
             focus_changed: false,
             saved,
@@ -377,6 +382,7 @@ impl<'a> Game<'a> {
         self.run_random_ticks(service);
         self.run_block_events(service);
         self.run_falling(service);
+        self.run_tnt(service);
         self.tick_drops();
         self.run_moving_blocks(service);
         self.tick_furnaces(service);

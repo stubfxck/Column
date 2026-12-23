@@ -401,6 +401,7 @@ impl Game<'_> {
         let data = &self.shared.world.blocks;
         let players = &self.players;
         let falling = &self.falling;
+        let tnt = &self.tnt;
         let random = &mut self.random;
         // Блоку мешает любой игрок или падающий блок, чья коробка пересекает его коллизию.
         let blocked = |state: StateId, at: Pos| {
@@ -409,6 +410,10 @@ impl Game<'_> {
                 placement::intersects(data, state, at, min, max)
             });
             thrown
+                || tnt.values().any(|t| {
+                    let (min, max) = t.bounds();
+                    placement::intersects(data, state, at, min, max)
+                })
                 || players.values().filter(|p| !p.won).any(|p| {
                     let [x, y, z] = p.position;
                     let (width, height) = p.size();
@@ -427,6 +432,14 @@ impl Game<'_> {
         let mut opened = None;
         let mut tooled = None;
         let result = service.edit(center, |view| {
+            // динамит берет огонь на себя раньше, чем предмет в руке
+            if igniter
+                && !(use_.sneaking && use_.holding)
+                && placement::light_tnt(data, view, use_.pos, random)
+            {
+                let how = if striker { Spent::Wear } else { Spent::One };
+                return (false, Some(how));
+            }
             if placement::use_on(data, view, item, &use_, blocked, random) {
                 return (false, None);
             }
@@ -823,6 +836,9 @@ impl Game<'_> {
         }
         for sound in edited.sounds {
             self.world_sound(&sound);
+        }
+        for primed in edited.tnt {
+            self.spawn_tnt(primed);
         }
         for (pos, state) in edited.blocks {
             // едущие блоки клиент расставляет сам по событию поршня, ваниль их не шлет

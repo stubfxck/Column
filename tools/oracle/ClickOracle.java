@@ -224,6 +224,8 @@ final class ClickOracle {
       List<Slot> movers;
       /** Идут ли тики мира. */
       boolean handling;
+      /** Все появившиеся сущности там, где они считаются. */
+      List<Entity> added;
       /** Последняя появившаяся сущность: падающий блок тикают вручную. */
       Entity spawned;
       /** Режим случайных тиков: свет по номеру случая, атрибуты по времени суток, сундуки. */
@@ -531,6 +533,7 @@ final class ClickOracle {
       @Override
       public boolean addFreshEntity(Entity entity) {
          spawned = entity;
+         if (added != null) added.add(entity);
          return true;
       }
 

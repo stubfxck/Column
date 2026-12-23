@@ -274,6 +274,7 @@ impl Game<'_> {
         let name = data.reg.name(state);
         let random = &mut self.random;
         let result = service.edit(chunk_of_block(pos), |view| {
+            placement::disturb_tnt(data, view, pos, random);
             placement::remove(data, view, pos, false, random)
         });
         let Some((Some(_), edited)) = result else {

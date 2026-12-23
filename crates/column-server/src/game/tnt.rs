@@ -1,0 +1,510 @@
+//! Взведенный динамит и взрывы: сущность `PrimedTnt`, урон и отбрасывание, пакет и добыча.
+
+use std::collections::BTreeSet;
+
+use column_protocol::clientbound::play::{self, EntityData};
+use column_worldgen::features::level::Primed;
+use column_worldgen::random::Random;
+use column_worldgen::service::{ChunkService, Destroyed};
+
+use super::drops::normalize;
+use super::health::Cause;
+use super::survival::SPECTATOR;
+use super::{Game, chunk_of, ticking};
+use crate::items::{Items, Stack};
+use crate::loot::Broken;
+use crate::placement::{self, Pos};
+use crate::registries::Registries;
+
+/// Дальность, с которой виден динамит (`clientTrackingRange` 10 чанков).
+const RANGE: f64 = 160.0;
+/// Как часто передается место в полете (`updateInterval`).
+const INTERVAL: i32 = 10;
+/// Сторона коробки динамита.
+const SIZE: f64 = 0.98_f32 as f64;
+const GRAVITY: f64 = 0.04;
+/// Сила взрыва динамита.
+const POWER: f32 = 4.0;
+/// Пакет взрыва получают в пределах 64 блоков.
+const SENT_WITHIN: f64 = 4096.0;
+/// `SoundSource.BLOCKS`.
+const BLOCKS: i32 = 4;
+/// Добыча взрыва собирается в стопки не больше чем по столько.
+const PILE: i32 = 16;
+
+/// Номера из реестров, с которыми уходят пакеты взрыва.
+pub(crate) struct Blast {
+    small: i32,
+    large: i32,
+    poof: i32,
+    smoke: i32,
+    sound: i32,
+    hiss: i32,
+}
+
+impl Blast {
+    pub(crate) fn load(registries: &Registries) -> crate::Result<Self> {
+        let particle = |name| registries.id("particle_type", name);
+        Ok(Self {
+            small: particle("minecraft:explosion")?,
+            large: particle("minecraft:explosion_emitter")?,
+            poof: particle("minecraft:poof")?,
+            smoke: particle("minecraft:smoke")?,
+            sound: registries.id("sound_event", "minecraft:entity.generic.explode")?,
+            hiss: registries.id("sound_event", "minecraft:entity.tnt.primed")?,
+        })
+    }
+}
+
+/// Один взрыв: где, какой силы и что он делает с миром.
+pub(super) struct Boom {
+    pub center: [f64; 3],
+    pub radius: f32,
+    /// Поджигает воронку.
+    pub fire: bool,
+    /// Отнимает часть добычи.
+    pub decay: bool,
+    /// От чего гибнут задетые игроки.
+    pub cause: Cause,
+    /// Клетка, что держит взрыв, как вода.
+    pub flooded: Option<Pos>,
+}
+
+/// Взведенный динамит в мире.
+pub(super) struct Lit {
+    uuid: u128,
+    position: [f64; 3],
+    velocity: [f64; 3],
+    fuse: i32,
+    on_ground: bool,
+    watchers: BTreeSet<u64>,
+}
+
+impl Lit {
+    /// Коробка сущности: в ней нельзя ничего поставить.
+    pub(super) fn bounds(&self) -> ([f64; 3], [f64; 3]) {
+        let [x, y, z] = self.position;
+        let half = SIZE / 2.0;
+        ([x - half, y, z - half], [x + half, y + SIZE, z + half])
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Body {
+    Player(u64),
+    Item(i32),
+    Tnt(i32),
+}
+
+/// Кого может задеть взрыв.
+struct Target {
+    body: Body,
+    position: [f64; 3],
+    /// Высота глаз: к ним направлен толчок.
+    eyes: f64,
+    min: [f64; 3],
+    max: [f64; 3],
+}
+
+impl Game<'_> {
+    /// Из взведенного динамита делает сущность; шипение слышно вокруг.
+    pub(super) fn spawn_tnt(&mut self, primed: Primed) {
+        let uuid = (self.random.next_long() as u64 as u128) << 64
+            | u128::from(self.random.next_long() as u64);
+        if primed.hiss {
+            let seed = self.random.next_long();
+            let hiss = self.shared.blast.hiss;
+            let packet = play::sound(hiss, BLOCKS, primed.position, 1.0, 1.0, seed);
+            self.send_near(primed.position, 16.0, &packet);
+        }
+        let id = self.shared.entity_id();
+        self.tnt.insert(
+            id,
+            Lit {
+                uuid,
+                position: primed.position,
+                velocity: primed.velocity,
+                fuse: primed.fuse,
+                on_ground: false,
+                watchers: BTreeSet::new(),
+            },
+        );
+    }
+
+    /// Тик взведенного динамита. Появившийся по ходу тика ждет следующего.
+    pub(super) fn run_tnt(&mut self, service: &ChunkService) {
+        let ids: Vec<i32> = self.tnt.keys().copied().collect();
+        for id in ids {
+            let Some(mut lit) = self.tnt.remove(&id) else {
+                continue;
+            };
+            self.track_tnt(id, &mut lit);
+            if !ticking(&self.slots, chunk_of(lit.position)) {
+                self.tnt.insert(id, lit);
+                continue;
+            }
+            if self.step_tnt(&mut lit) {
+                let packet = play::remove_entities(&[id]);
+                self.send_to_all(&lit.watchers, &packet);
+                let [x, y, z] = lit.position;
+                let boom = Boom {
+                    center: [x, y + SIZE * 0.0625, z],
+                    radius: POWER,
+                    fire: false,
+                    decay: false,
+                    cause: Cause::Explosion,
+                    flooded: None,
+                };
+                self.explode(&boom, service);
+                continue;
+            }
+            if lit.fuse % INTERVAL == 0 {
+                let packet = play::entity_position_sync(
+                    id,
+                    lit.position,
+                    lit.velocity,
+                    (0.0, 0.0),
+                    lit.on_ground,
+                );
+                self.send_to_all(&lit.watchers, &packet);
+            }
+            self.tnt.insert(id, lit);
+        }
+    }
+
+    /// `PrimedTnt.tick` без самого взрыва; `true`, если фитиль догорел.
+    fn step_tnt(&mut self, lit: &mut Lit) -> bool {
+        let mut v = lit.velocity;
+        v[1] -= GRAVITY;
+        let (min, max) = lit.bounds();
+        let moved = self.collide(min, max, v);
+        for (at, moved) in lit.position.iter_mut().zip(moved) {
+            *at += moved;
+        }
+        lit.on_ground = moved[1] != v[1] && v[1] < 0.0;
+        for axis in [0, 2] {
+            if moved[axis] != v[axis] {
+                v[axis] = 0.0;
+            }
+        }
+        if lit.on_ground {
+            v[1] = self.bounce(lit.position, v[1], moved[1]);
+        } else if moved[1] != v[1] {
+            v[1] = 0.0;
+        }
+        if self.sticky(lit.position) {
+            let factor = f64::from(0.4_f32);
+            v = [v[0] * factor, v[1], v[2] * factor];
+        }
+        v = v.map(|a| a * f64::from(0.98_f32));
+        if lit.on_ground {
+            v = [v[0] * 0.7, v[1] * -0.5, v[2] * 0.7];
+        }
+        lit.fuse -= 1;
+        if lit.fuse > 0 {
+            let (min, max) = lit.bounds();
+            let (min, max) = (min.map(|a| a + 0.001), max.map(|a| a - 0.001));
+            self.wade_box(min, max, lit.position[1], &mut v);
+        }
+        lit.velocity = v;
+        lit.fuse <= 0
+    }
+
+    /// Показывает динамит тем, у кого есть его чанк, и убирает у остальных.
+    fn track_tnt(&self, id: i32, lit: &mut Lit) {
+        let position = lit.position;
+        let chunk = chunk_of(position);
+        let limit = self.shared.config.view_distance.max(2);
+        let now: BTreeSet<u64> = self
+            .players
+            .iter()
+            .filter(|&(_, p)| {
+                let range = RANGE.min(f64::from(p.view_distance.clamp(2, limit) * 16));
+                let dx = p.position[0] - position[0];
+                let dz = p.position[2] - position[2];
+                p.tracker.has_sent(chunk) && dx * dx + dz * dz <= range * range
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        for &viewer in now.difference(&lit.watchers) {
+            let out = &self.players[&viewer].out;
+            out.packet(play::bundle_delimiter());
+            out.packet(play::add_entity(&play::AddEntity {
+                entity_id: id,
+                uuid: lit.uuid,
+                kind: self.shared.tnt_type,
+                position,
+                velocity: lit.velocity,
+                pitch: 0,
+                yaw: 0,
+                head_yaw: 0,
+                data: 0,
+            }));
+            out.packet(play::set_entity_data(id, &[EntityData::Fuse(lit.fuse)]));
+            out.packet(play::bundle_delimiter());
+        }
+        for viewer in lit.watchers.difference(&now) {
+            if let Some(player) = self.players.get(viewer) {
+                player.out.packet(play::remove_entities(&[id]));
+            }
+        }
+        lit.watchers = now;
+    }
+
+    fn send_to_all(&self, viewers: &BTreeSet<u64>, packet: &[u8]) {
+        for viewer in viewers {
+            if let Some(player) = self.players.get(viewer) {
+                player.out.packet(packet.to_vec());
+            }
+        }
+    }
+
+    /// `ServerLevel.explode`: урон, пакет, разрушения и добыча.
+    pub(super) fn explode(&mut self, boom: &Boom, service: &ChunkService) {
+        let Boom {
+            center,
+            radius,
+            fire,
+            decay,
+            flooded,
+            ..
+        } = *boom;
+        let shared = self.shared;
+        let data = &shared.world.blocks;
+        let chunk = chunk_of(center);
+        let targets = self.blast_targets(center, radius);
+        let random = &mut self.random;
+        let looked = service.edit(chunk, |view| {
+            let blocks = placement::exploded(data, view, center, radius, flooded, random);
+            let seen: Vec<f32> = targets
+                .iter()
+                .map(|t| placement::seen_percent(data, view, center, t.min, t.max))
+                .collect();
+            (blocks, seen)
+        });
+        let Some(((mut blocks, seen), _)) = looked else {
+            return;
+        };
+        let pushed = self.hurt_targets(boom, &targets, &seen, service);
+        // клиент получает взрыв раньше, чем изменения блоков
+        self.send_explosion(center, radius, blocks.len(), &pushed);
+        let random = &mut self.random;
+        let result = service.edit(chunk, |view| {
+            let destroyed = placement::blow_up(data, view, &mut blocks, random);
+            if fire {
+                placement::set_fire(data, view, &blocks, random);
+            }
+            destroyed
+        });
+        let Some((destroyed, edited)) = result else {
+            return;
+        };
+        self.publish(edited);
+        self.drop_exploded(destroyed, decay.then_some(radius));
+    }
+
+    /// Существа, чьи коробки задевают область урона взрыва.
+    fn blast_targets(&self, center: [f64; 3], radius: f32) -> Vec<Target> {
+        let reach = f64::from(radius * 2.0);
+        let low: [f64; 3] = std::array::from_fn(|i| (center[i] - reach - 1.0).floor());
+        let high: [f64; 3] = std::array::from_fn(|i| (center[i] + reach + 1.0).floor());
+        let players = self.players.iter().filter_map(|(&id, p)| {
+            if p.game_mode == SPECTATOR || !p.vitals.alive() || p.won {
+                return None;
+            }
+            let [x, y, z] = p.position;
+            let (width, height) = p.size();
+            let half = width / 2.0;
+            Some(Target {
+                body: Body::Player(id),
+                position: p.position,
+                eyes: y + p.eye_height(),
+                min: [x - half, y, z - half],
+                max: [x + half, y + height, z + half],
+            })
+        });
+        let items = self.drops.iter().map(|(&id, item)| {
+            let (min, max) = item.bounds();
+            Target {
+                body: Body::Item(id),
+                position: item.position(),
+                eyes: item.position()[1] + f64::from(0.2125_f32),
+                min,
+                max,
+            }
+        });
+        let tnt = self.tnt.iter().map(|(&id, lit)| {
+            let (min, max) = lit.bounds();
+            Target {
+                body: Body::Tnt(id),
+                position: lit.position,
+                eyes: lit.position[1],
+                min,
+                max,
+            }
+        });
+        players
+            .chain(items)
+            .chain(tnt)
+            .filter(|t| (0..3).all(|i| t.min[i] < high[i] && t.max[i] > low[i]))
+            .collect()
+    }
+
+    /// `hurtEntities`. Возвращает толчки игроков: их клиенты применяют сами.
+    fn hurt_targets(
+        &mut self,
+        boom: &Boom,
+        targets: &[Target],
+        seen: &[f32],
+        service: &ChunkService,
+    ) -> Vec<(u64, [f64; 3])> {
+        let mut pushed = Vec::new();
+        let (center, reach) = (boom.center, boom.radius * 2.0);
+        for (target, &exposure) in targets.iter().zip(seen) {
+            let [x, y, z] = target.position;
+            let square: f64 = [x - center[0], y - center[1], z - center[2]]
+                .iter()
+                .map(|v| v * v)
+                .sum();
+            let distance = square.sqrt() / f64::from(reach);
+            if distance > 1.0 {
+                continue;
+            }
+            let away = normalize([x - center[0], target.eyes - center[1], z - center[2]]);
+            let power = (1.0 - distance) * f64::from(exposure);
+            let damage = ((power * power + power) / 2.0 * 7.0 * f64::from(reach) + 1.0) as f32;
+            let strength = (1.0 - distance) * f64::from(exposure);
+            match target.body {
+                Body::Player(id) => {
+                    let resistance = self.blast_resistance(id);
+                    let knockback = away.map(|v| v * strength * (1.0 - resistance));
+                    let flying = self
+                        .players
+                        .get(&id)
+                        .is_some_and(|p| p.creative() && p.flying);
+                    let damage = self.scaled(damage);
+                    self.hurt(id, boom.cause, damage, service);
+                    if !flying {
+                        pushed.push((id, knockback));
+                    }
+                }
+                Body::Item(id) => {
+                    let Some(mut item) = self.drops.remove(&id) else {
+                        continue;
+                    };
+                    let knockback = away.map(|v| v * strength);
+                    let immune =
+                        self.shared.item_table.name(item.item()) == "minecraft:nether_star";
+                    if item.blasted(if immune { 0.0 } else { damage }, knockback) {
+                        self.drops.insert(id, item);
+                    } else {
+                        self.forget_drop(id, &item);
+                    }
+                }
+                Body::Tnt(id) => {
+                    if let Some(lit) = self.tnt.get_mut(&id) {
+                        for (speed, away) in lit.velocity.iter_mut().zip(away) {
+                            *speed += away * strength;
+                        }
+                    }
+                }
+            }
+        }
+        pushed
+    }
+
+    /// Урон взрыва растет и падает со сложностью (`scaling: always`).
+    fn scaled(&self, damage: f32) -> f32 {
+        match self.shared.config.difficulty {
+            0 => 0.0,
+            1 => (damage / 2.0 + 1.0).min(damage),
+            3 => damage * 3.0 / 2.0,
+            _ => damage,
+        }
+    }
+
+    /// Защита от взрывов гасит и толчок: по 0,15 за уровень с каждой надетой вещи.
+    fn blast_resistance(&self, id: u64) -> f64 {
+        let Some(player) = self.players.get(&id) else {
+            return 0.0;
+        };
+        let levels: i32 = super::health::ARMOR
+            .filter_map(|slot| player.inventory[slot].as_ref())
+            .flat_map(|stack| self.shared.loot.enchantments(stack))
+            .filter(|(name, _)| name == "minecraft:blast_protection")
+            .map(|(_, level)| level)
+            .sum();
+        (f64::from(levels) * 0.15).min(1.0)
+    }
+
+    fn send_explosion(
+        &self,
+        center: [f64; 3],
+        radius: f32,
+        blocks: usize,
+        pushed: &[(u64, [f64; 3])],
+    ) {
+        let blast = &self.shared.blast;
+        for (&id, player) in &self.players {
+            let square: f64 = (0..3)
+                .map(|i| (player.position[i] - center[i]).powi(2))
+                .sum();
+            if square >= SENT_WITHIN {
+                continue;
+            }
+            let packet = play::explode(&play::Explosion {
+                center,
+                radius,
+                blocks: blocks as i32,
+                knockback: pushed.iter().find(|p| p.0 == id).map(|p| p.1),
+                particle: if radius < 2.0 {
+                    blast.small
+                } else {
+                    blast.large
+                },
+                sound: blast.sound,
+                debris: [(blast.poof, 0.5, 1.0, 1), (blast.smoke, 1.0, 1.0, 1)],
+            });
+            player.out.packet(packet);
+        }
+    }
+
+    /// Добыча взрыва: одинаковые вещи собираются в стопки и выпадают у первого из своих блоков.
+    fn drop_exploded(&mut self, destroyed: Vec<Destroyed>, radius: Option<f32>) {
+        let shared = self.shared;
+        let mut piles: Vec<(Pos, Stack)> = Vec::new();
+        for block in destroyed {
+            let broken = Broken {
+                data: &shared.world.blocks,
+                state: block.state,
+                above: block.above,
+                below: block.below,
+                by: None,
+                explosion: radius,
+            };
+            let loot = &shared.loot;
+            for stack in loot.break_block(&shared.item_table, &broken, shared.world.seed) {
+                pile(&shared.item_table, &mut piles, block.pos, stack);
+            }
+        }
+        for (pos, stack) in piles {
+            self.pop_resource(pos, stack);
+        }
+    }
+}
+
+/// `StackCollector.tryMerge`: добавляет стопку к уже набранным.
+fn pile(table: &Items, piles: &mut Vec<(Pos, Stack)>, pos: Pos, mut stack: Stack) {
+    for (_, pile) in piles.iter_mut() {
+        let most = table.max_stack(pile);
+        if pile.same(&stack) && pile.count + stack.count <= most {
+            let moved = (most.min(PILE) - pile.count).min(stack.count);
+            pile.count += moved;
+            stack.count -= moved;
+            if stack.count <= 0 {
+                return;
+            }
+        }
+    }
+    piles.push((pos, stack));
+}

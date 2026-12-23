@@ -132,6 +132,21 @@ fn parse_fire(text: &str, reg: &BlockRegistry) -> Result<FireTables> {
 }
 
 /// Строки `derived/weathering.txt`: `блок возраст множитель следующий`.
+/// Четвертый столбец `mining.txt`: стойкость блока к взрыву.
+fn parse_resistance(text: &str, reg: &BlockRegistry) -> Result<HashMap<u32, f32>> {
+    let mut out = HashMap::new();
+    for line in text.lines() {
+        let bad = || format!("mining: {line}");
+        let mut parts = line.split_whitespace();
+        let name = parts.next().ok_or_else(bad)?;
+        let value = parts.nth(2).and_then(|v| v.parse().ok()).ok_or_else(bad)?;
+        if let Some(block) = reg.block_index(name) {
+            out.insert(block, value);
+        }
+    }
+    Ok(out)
+}
+
 fn parse_weathering(text: &str, reg: &BlockRegistry) -> Result<HashMap<u32, Weathering>> {
     let mut out = HashMap::new();
     for line in text.lines() {
@@ -174,6 +189,8 @@ pub struct BlockData {
     weathering: HashMap<u32, Weathering>,
     /// Горючесть по номеру блока: охотно ли вспыхивает рядом и быстро ли сгорает.
     fire: HashMap<u32, (i32, i32)>,
+    /// Стойкость к взрыву по номеру блока.
+    resistance: HashMap<u32, f32>,
     /// Биомы, где огонь выгорает быстрее.
     burnout: Vec<String>,
     /// Климат биомов: что и где идет с неба.
@@ -240,6 +257,7 @@ impl BlockData {
         let weathering = parse_weathering(&data.derived("weathering")?, &reg)?;
         let day = DayCycle::parse(&data.derived("day_cycle")?)?;
         let (fire, burnout) = parse_fire(&data.derived("fire")?, &reg)?;
+        let resistance = parse_resistance(&data.derived("mining")?, &reg)?;
         // `postProcess` в `Blocks`: у грибов это сам блок, у песка душ и магмы блок над ним
         let marked = |name: &str, up: i32| -> Result<(u32, i32)> {
             Ok((
@@ -258,6 +276,7 @@ impl BlockData {
             weathering,
             fire,
             burnout,
+            resistance,
             climates: BiomeClimates::load(data)?,
             day,
             post_process,
@@ -339,6 +358,12 @@ impl BlockData {
     }
 
     #[inline]
+    /// `getExplosionResistance` блока; у жидкости свое значение.
+    pub fn resistance(&self, state: StateId) -> f32 {
+        let block = self.reg.block_index_of(state);
+        self.resistance.get(&block).copied().unwrap_or(0.0)
+    }
+
     pub fn flags(&self, state: StateId) -> u64 {
         self.flags[state as usize]
     }
@@ -757,9 +782,23 @@ fn moving_support(data: &BlockData, moving: &Moving) -> u64 {
     if moving.progress >= 1.0 {
         return own & all;
     }
-    let trailing = if moving.extending { back } else { moving.facing };
+    let trailing = if moving.extending {
+        back
+    } else {
+        moving.facing
+    };
     let whole = !moving.source && moving.progress > 0.0 && own & flag::FULL_COLLISION != 0;
     if whole { own & face(trailing) } else { 0 }
+}
+
+/// Взведенный динамит: где и с какой скоростью он появляется.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Primed {
+    pub position: [f64; 3],
+    pub velocity: [f64; 3],
+    pub fuse: i32,
+    /// Слышно ли шипение: динамит, задетый взрывом, взводится молча.
+    pub hiss: bool,
 }
 
 /// Звук в середине клетки. `source` это номер `SoundSource`.
@@ -882,6 +921,8 @@ pub trait BlockView {
             None => flags,
         }
     }
+    /// Появляется взведенный динамит. Вне сервера сущностей нет.
+    fn prime_tnt(&mut self, _primed: Primed) {}
     /// Звук мира в клетке (`playSound` без исключенного игрока). Вне сервера его некому слушать.
     fn sound(&mut self, _sound: Sound) {}
     /// `Block.dropResources`: блок разрушен миром, а не игроком, и должен оставить добычу. Вызывать,

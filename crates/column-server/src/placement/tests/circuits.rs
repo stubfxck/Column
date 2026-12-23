@@ -89,7 +89,11 @@ impl<'a> Sim<'a> {
         self.handling = false;
         let movers: Vec<(Pos, u64)> = self.moving.iter().map(|(p, m)| (*p, m.number)).collect();
         for (pos, number) in movers {
-            if self.moving.iter().any(|(p, m)| *p == pos && m.number == number) {
+            if self
+                .moving
+                .iter()
+                .any(|(p, m)| *p == pos && m.number == number)
+            {
                 step_moving(self.data, self, pos, random);
             }
         }

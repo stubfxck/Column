@@ -373,6 +373,44 @@ pub mod play {
         w.into_vec()
     }
 
+    /// Частицы взрыва. Номера берутся из реестра `particle_type`, звук из `sound_event`.
+    pub struct Explosion {
+        pub center: [f64; 3],
+        pub radius: f32,
+        /// Сколько клеток задето.
+        pub blocks: i32,
+        /// Толчок самому получателю.
+        pub knockback: Option<[f64; 3]>,
+        pub particle: i32,
+        pub sound: i32,
+        /// Частицы от разрушенных блоков: тип, размах, скорость и вес.
+        pub debris: [(i32, f32, f32, i32); 2],
+    }
+
+    pub fn explode(explosion: &Explosion) -> Vec<u8> {
+        let mut w = Writer::packet(id::EXPLODE);
+        for axis in explosion.center {
+            w.f64(axis);
+        }
+        w.f32(explosion.radius);
+        w.i32(explosion.blocks);
+        w.bool(explosion.knockback.is_some());
+        for axis in explosion.knockback.into_iter().flatten() {
+            w.f64(axis);
+        }
+        w.varint(explosion.particle);
+        // ссылка на запись реестра: номер со сдвигом
+        w.varint(explosion.sound + 1);
+        w.varint(explosion.debris.len() as i32);
+        for (particle, scaling, speed, weight) in explosion.debris {
+            w.varint(particle);
+            w.f32(scaling);
+            w.f32(speed);
+            w.varint(weight);
+        }
+        w.into_vec()
+    }
+
     /// Урон вида `kind` из реестра `damage_type` без указания виновника и места.
     pub fn damage_event(entity_id: i32, kind: i32) -> Vec<u8> {
         let mut w = Writer::packet(id::DAMAGE_EVENT);
@@ -850,6 +888,8 @@ pub mod play {
         /// Рука занята предметом (0x01), и это вторая рука (0x02).
         Living(u8),
         Health(f32),
+        /// Тиков до взрыва динамита.
+        Fuse(i32),
         /// Изголовье кровати, в которой лежат.
         SleepingPos(Option<(i32, i32, i32)>),
     }
@@ -902,6 +942,11 @@ pub mod play {
                     w.u8(8);
                     w.varint(BYTE);
                     w.u8(flags);
+                }
+                EntityData::Fuse(ticks) => {
+                    w.u8(8);
+                    w.varint(INT);
+                    w.varint(ticks);
                 }
                 EntityData::Health(health) => {
                     w.u8(9);

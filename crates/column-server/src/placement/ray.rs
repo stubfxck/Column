@@ -44,6 +44,20 @@ pub fn clip(
     to: [f64; 3],
     sources: bool,
 ) -> Option<Hit> {
+    walk(from, to, |pos| cell_hit(data, view, pos, from, to, sources))
+}
+
+/// `clip` с `ClipContext.Block.COLLIDER`: заслоняет ли что-нибудь отрезок своей коллизией.
+pub fn obstructed(data: &BlockData, view: &impl BlockView, from: [f64; 3], to: [f64; 3]) -> bool {
+    walk(from, to, |pos| {
+        let shape = data.collision.boxes(at(view, pos), pos);
+        clip_boxes(&shape, pos, from, to)
+    })
+    .is_some()
+}
+
+/// `traverseBlocks`: клетки вдоль отрезка по порядку, пока `probe` что-нибудь не найдет.
+fn walk<T>(from: [f64; 3], to: [f64; 3], probe: impl Fn(Pos) -> Option<T>) -> Option<T> {
     if from == to {
         return None;
     }
@@ -51,7 +65,7 @@ pub fn clip(
     let end: [f64; 3] = std::array::from_fn(|i| lerp(-1e-7, to[i], from[i]));
     let start: [f64; 3] = std::array::from_fn(|i| lerp(-1e-7, from[i], to[i]));
     let mut cell = start.map(floor);
-    let probe = |c: [i32; 3]| cell_hit(data, view, (c[0], c[1], c[2]), from, to, sources);
+    let probe = |c: [i32; 3]| probe((c[0], c[1], c[2]));
     if let Some(hit) = probe(cell) {
         return Some(hit);
     }

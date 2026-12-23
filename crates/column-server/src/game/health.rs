@@ -2,7 +2,7 @@
 //! (`LivingEntity`, `Player`, `ServerPlayer`, `FoodData`).
 
 use column_protocol::clientbound::play::{self, EntityData};
-use column_protocol::text::Text;
+use column_protocol::text::{Link, Text};
 use column_worldgen::features::level::flag;
 use column_worldgen::fluid::Fluid;
 use column_worldgen::random::Random;
@@ -30,13 +30,18 @@ const FIRE_GRACE: i32 = 20;
 /// Клиент после входа мир еще грузит: столько тиков он неуязвим, если не доложит раньше.
 pub(super) const LOADING: i32 = 60;
 /// Ячейки брони: голова, грудь, ноги, ступни.
-const ARMOR: std::ops::RangeInclusive<usize> = 5..=8;
+pub(super) const ARMOR: std::ops::RangeInclusive<usize> = 5..=8;
 const HALF_WIDTH: f64 = 0.3;
 /// С такой высоты смерть считают падением, а не ударом.
 const DEADLY_FALL: f64 = 5.0;
 const SAFE_FALL: f64 = 3.0;
 /// Через столько тиков без урона прежние удары в сообщении о смерти не учитываются.
 const COMBAT_FORGOTTEN: i64 = 100;
+/// Куда ведет приписка в сообщении о смерти от взрыва кровати.
+const DESIGN_BUG: Link = Link {
+    url: "https://bugs.mojang.com/browse/MCPE-28723",
+    hint: "MCPE-28723",
+};
 /// Событие сущности: смерть.
 const DEATH_EVENT: u8 = 3;
 
@@ -56,6 +61,8 @@ pub(crate) enum Cause {
     OutOfWorld,
     Starve,
     Kill,
+    Explosion,
+    BadRespawn,
 }
 
 impl Cause {
@@ -76,6 +83,8 @@ impl Cause {
             Self::OutOfWorld => "minecraft:out_of_world",
             Self::Starve => "minecraft:starve",
             Self::Kill => "minecraft:generic_kill",
+            Self::Explosion => "minecraft:explosion",
+            Self::BadRespawn => "minecraft:bad_respawn_point",
         }
     }
 
@@ -95,6 +104,8 @@ impl Cause {
             Self::OutOfWorld => "outOfWorld",
             Self::Starve => "starve",
             Self::Kill => "genericKill",
+            Self::Explosion => "explosion",
+            Self::BadRespawn => "badRespawnPoint",
         }
     }
 
@@ -105,7 +116,9 @@ impl Cause {
             | Self::Campfire
             | Self::HotFloor
             | Self::Cactus
-            | Self::BerryBush => 0.1,
+            | Self::BerryBush
+            | Self::Explosion
+            | Self::BadRespawn => 0.1,
             _ => 0.0,
         }
     }
@@ -126,6 +139,10 @@ impl Cause {
 
     fn bypasses_invulnerability(self) -> bool {
         matches!(self, Self::OutOfWorld | Self::Kill)
+    }
+
+    fn is_explosion(self) -> bool {
+        matches!(self, Self::Explosion | Self::BadRespawn)
     }
 
     fn is_fall(self) -> bool {
@@ -422,6 +439,7 @@ impl Game<'_> {
                 protection += match name.as_str() {
                     "minecraft:protection" if !cause.bypasses_invulnerability() => level,
                     "minecraft:fire_protection" if cause.is_fire() => level * 2,
+                    "minecraft:blast_protection" if cause.is_explosion() => level * 2,
                     "minecraft:feather_falling" if cause.is_fall() => level * 3,
                     _ => 0,
                 };
@@ -479,8 +497,16 @@ impl Game<'_> {
         player.vitals.fire = -FIRE_GRACE;
         player.vitals.eating = None;
         player.digging = Default::default();
-        let key = player.vitals.epitaph(cause);
-        let message = Text::translate(key, vec![player.name.clone().into()]);
+        let mut key = player.vitals.epitaph(cause);
+        let mut parts: Vec<Text> = vec![player.name.clone().into()];
+        // у этой смерти особое сообщение с припиской в скобках
+        if cause == Cause::BadRespawn {
+            let link = Text::translate(format!("{key}.link"), Vec::new());
+            key.push_str(".message");
+            let link = Text::translate("chat.square_brackets", vec![link]);
+            parts.push(link.linked(&DESIGN_BUG));
+        }
+        let message = Text::translate(key, parts);
         let entity = player.entity_id;
         player
             .out

@@ -55,6 +55,30 @@ pub(super) struct Dropped {
     pub(super) watchers: BTreeSet<u64>,
 }
 
+impl Dropped {
+    pub(super) fn position(&self) -> [f64; 3] {
+        self.position
+    }
+
+    pub(super) fn item(&self) -> i32 {
+        self.stack.item
+    }
+
+    pub(super) fn bounds(&self) -> ([f64; 3], [f64; 3]) {
+        bounds(self.position)
+    }
+
+    /// Удар взрыва: урон и толчок. `false`, если предмет его не пережил.
+    pub(super) fn blasted(&mut self, damage: f32, push: [f64; 3]) -> bool {
+        self.health = (self.health as f32 - damage) as i32;
+        for (speed, push) in self.velocity.iter_mut().zip(push) {
+            *speed += push;
+        }
+        self.jolted = true;
+        self.health > 0
+    }
+}
+
 /// Коробка предмета с левым нижним углом и правым верхним.
 fn bounds(position: [f64; 3]) -> ([f64; 3], [f64; 3]) {
     let [x, y, z] = position;
@@ -98,7 +122,7 @@ fn shrunk(position: [f64; 3], by: f64) -> ([f64; 3], [f64; 3]) {
 
 /// Жидкость одного вида, задевающая предмет.
 #[derive(Default)]
-struct Touch {
+pub(super) struct Touch {
     /// Насколько жидкость выше низа предмета.
     height: f64,
     /// Сумма течений клеток.
@@ -111,7 +135,7 @@ fn square(v: [f64; 3]) -> f64 {
 }
 
 /// `Vec3.normalize`.
-fn normalize(v: [f64; 3]) -> [f64; 3] {
+pub(super) fn normalize(v: [f64; 3]) -> [f64; 3] {
     let length = square(v).sqrt();
     if length < f64::from(1.0e-5f32) {
         [0.0; 3]
@@ -239,19 +263,25 @@ impl Game<'_> {
                 above: block.above,
                 below: block.below,
                 by,
+                explosion: None,
             };
             let loot = &shared.loot;
             for stack in loot.break_block(&shared.item_table, &broken, shared.world.seed) {
-                let mut side = |spread: f64| (self.random.next_double() * 2.0 - 1.0) * spread;
-                let position = [
-                    f64::from(block.pos.0) + 0.5 + side(0.25),
-                    f64::from(block.pos.1) + 0.5 + side(0.25) - HEIGHT / 2.0,
-                    f64::from(block.pos.2) + 0.5 + side(0.25),
-                ];
-                let velocity = [side(0.1), 0.2, side(0.1)];
-                self.drop_item(position, velocity, stack, DROP_DELAY);
+                self.pop_resource(block.pos, stack);
             }
         }
+    }
+
+    /// `Block.popResource`: вещь появляется в клетке со случайным сдвигом.
+    pub(super) fn pop_resource(&mut self, pos: Pos, stack: Stack) {
+        let mut side = |spread: f64| (self.random.next_double() * 2.0 - 1.0) * spread;
+        let position = [
+            f64::from(pos.0) + 0.5 + side(0.25),
+            f64::from(pos.1) + 0.5 + side(0.25) - HEIGHT / 2.0,
+            f64::from(pos.2) + 0.5 + side(0.25),
+        ];
+        let velocity = [side(0.1), 0.2, side(0.1)];
+        self.drop_item(position, velocity, stack, DROP_DELAY);
     }
 
     /// `Entity.spawnAtLocation`: сам блок предметом, с паузой перед подбором.
@@ -376,6 +406,17 @@ impl Game<'_> {
     /// `Entity.updateFluidInteraction`: вода и лава, которых касается предмет. Течение толкает его.
     fn wade(&self, position: [f64; 3], velocity: &mut [f64; 3]) -> [Touch; 2] {
         let (min, max) = shrunk(position, 0.001);
+        self.wade_box(min, max, position[1], velocity)
+    }
+
+    /// То же для коробки от `min` до `max` существа, стоящего на высоте `feet`.
+    pub(super) fn wade_box(
+        &self,
+        min: [f64; 3],
+        max: [f64; 3],
+        feet: f64,
+        velocity: &mut [f64; 3],
+    ) -> [Touch; 2] {
         let mut touched: [Touch; 2] = Default::default();
         for cell in cells(min, max) {
             let Some(fluid) = self.fluid_at(cell) else {
@@ -392,7 +433,7 @@ impl Game<'_> {
                 continue;
             }
             let touch = &mut touched[usize::from(fluid.lava)];
-            touch.height = touch.height.max(top - position[1]);
+            touch.height = touch.height.max(top - feet);
             let mut flow = self.flow(cell, fluid);
             if touch.height < 0.4 {
                 flow = flow.map(|v| v * touch.height);
@@ -466,10 +507,14 @@ impl Game<'_> {
         normalize(flow)
     }
 
-    /// `Entity.collide` для коробки предмета.
-    fn slide(&self, position: [f64; 3], wanted: [f64; 3]) -> [f64; 3] {
+    /// `Entity.collide`: насколько коробка пройдет из желаемого смещения.
+    pub(super) fn collide(
+        &self,
+        mut min: [f64; 3],
+        mut max: [f64; 3],
+        wanted: [f64; 3],
+    ) -> [f64; 3] {
         let data = &self.shared.world.blocks;
-        let (mut min, mut max) = bounds(position);
         let low: [i32; 3] = std::array::from_fn(|a| (min[a] + wanted[a].min(0.0)).floor() as i32);
         let high: [i32; 3] = std::array::from_fn(|a| (max[a] + wanted[a].max(0.0)).floor() as i32);
         let mut shapes = Vec::new();
@@ -551,7 +596,7 @@ impl Game<'_> {
 
     /// Отскок от слизи и кроватей (`restituteMovementAfterCollisions`): вертикальная скорость после
     /// падения, прошедшего `moved` из `speed`.
-    fn bounce(&self, position: [f64; 3], speed: f64, moved: f64) -> f64 {
+    pub(super) fn bounce(&self, position: [f64; 3], speed: f64, moved: f64) -> f64 {
         let [x, y, z] = position;
         let name = self.name_at(x, y - f64::from(0.2f32), z);
         let restitution = match name {
@@ -568,7 +613,7 @@ impl Game<'_> {
     }
 
     /// Песок душ и мед вязнут (`getBlockSpeedFactor`).
-    fn sticky(&self, position: [f64; 3]) -> bool {
+    pub(super) fn sticky(&self, position: [f64; 3]) -> bool {
         let [x, y, z] = position;
         let at = self.name_at(x, y, z);
         let slows = |name: &str| matches!(name, "minecraft:soul_sand" | "minecraft:honey_block");
@@ -639,7 +684,8 @@ impl Game<'_> {
                     item.position[axis] += v[axis];
                 }
             } else {
-                let moved = self.slide(item.position, v);
+                let (min, max) = bounds(item.position);
+                let moved = self.collide(min, max, v);
                 for axis in 0..3 {
                     item.position[axis] += moved[axis];
                 }
@@ -700,7 +746,7 @@ impl Game<'_> {
         self.sync_drops();
     }
 
-    fn forget_drop(&mut self, id: i32, item: &Dropped) {
+    pub(super) fn forget_drop(&mut self, id: i32, item: &Dropped) {
         let packet = play::remove_entities(&[id]);
         for viewer in &item.watchers {
             if let Some(player) = self.players.get(viewer) {

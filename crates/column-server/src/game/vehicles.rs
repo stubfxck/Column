@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use column_protocol::clientbound::play::{self, EntityData};
 use column_worldgen::nbt::Tag;
 
-use super::mobs::Mobs;
+use super::mobs::{Mob, Mobs};
 use super::{Game, Player, chunk_of};
 use crate::placement::Pos;
 
@@ -227,6 +227,30 @@ impl Game<'_> {
                 mob.seat_at(landing, mob.yaw());
                 self.mobs.insert(entity, mob);
             }
+        }
+    }
+
+    /// Сдвиг лодки или вагонетки за тик.
+    pub(super) fn vehicle_motion(&self, vehicle: i32) -> [f64; 3] {
+        let cart = self.carts.get(&vehicle).map(|c| c.motion.velocity);
+        cart.or_else(|| self.boats.get(&vehicle).map(|b| b.velocity()))
+            .unwrap_or_default()
+    }
+
+    /// Выбивает существо, взятое из списка, из лодки или вагонетки.
+    pub(super) fn throw_off(&mut self, entity: i32, mob: &mut Mob) {
+        let Some(vehicle) = mob.riding.take() else {
+            return;
+        };
+        mob.boarding = 60;
+        let gone = Rider::Mob(entity);
+        if let Some(cart) = self.carts.get_mut(&vehicle) {
+            cart.riders.retain(|&r| r != gone);
+            cart.seen.changed = true;
+            self.sync_cart(vehicle);
+        } else if let Some(boat) = self.boats.get_mut(&vehicle) {
+            boat.empty_seat(gone);
+            self.sync_boat(vehicle);
         }
     }
 

@@ -115,6 +115,17 @@ impl Boat {
     }
 
     /// Правит тот, кто сел первым, если это игрок.
+    pub(super) fn velocity(&self) -> [f64; 3] {
+        self.velocity
+    }
+
+    /// Убирает седока, не трогая его самого.
+    pub(super) fn empty_seat(&mut self, rider: Rider) {
+        self.riders.retain(|&r| r != rider);
+        self.paddles = (false, false);
+        self.seen.changed = true;
+    }
+
     fn driver(&self) -> Option<u64> {
         match self.riders.first() {
             Some(&Rider::Player(id)) => Some(id),

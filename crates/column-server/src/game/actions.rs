@@ -218,6 +218,7 @@ impl Game<'_> {
             3 => return self.throw_held(id, true),
             4 => return self.throw_held(id, false),
             6 => return self.swap_hands(id),
+            7 => return self.jab(id, service),
             // отпустил кнопку: есть перестал, щит опустил, из лука выстрелил
             5 => {
                 self.loose(id);
@@ -369,6 +370,7 @@ impl Game<'_> {
                 || self.use_crossbow(id, slot)
                 || self.draw_bow(id, slot)
                 || self.use_trident(id, slot)
+                || self.use_spear(id, slot)
                 || self.throw_item(id, slot)
                 || self.launch_boat(id, slot)
         }) {

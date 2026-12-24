@@ -47,6 +47,7 @@ pub struct Items {
     modifiers: FxHashMap<i32, Vec<Worn>>,
     weapons: FxHashMap<i32, Weapon>,
     shields: FxHashMap<i32, Blocking>,
+    spears: FxHashMap<i32, Spear>,
     /// Яйца призыва: какое существо в предмете.
     eggs: FxHashMap<i32, String>,
     guards: Vec<Option<Guard>>,
@@ -83,6 +84,96 @@ pub struct Weapon {
     pub piercing: bool,
     /// На сколько секунд сбивает поднятый щит.
     pub disables: f32,
+}
+
+/// Копье: досягаемость, укол (`piercing_weapon`) и разгон (`kinetic_weapon`).
+pub struct Spear {
+    /// Ближе и дальше этого не достает: обычный игрок и творческий.
+    pub reach: (f64, f64),
+    pub creative_reach: (f64, f64),
+    /// Насколько можно промахнуться мимо тела.
+    pub margin: f64,
+    /// Доля силы удара, без которой укол не принимают.
+    pub charge: f32,
+    pub knockback: bool,
+    pub dismounts: bool,
+    pub sound: Option<String>,
+    pub hit_sound: Option<String>,
+    pub kinetic: Option<Kinetic>,
+}
+
+/// Разгон копья, пока держат правую кнопку.
+pub struct Kinetic {
+    /// Столько тиков ту же цель второй раз не задеть.
+    pub cooldown: i32,
+    /// Тиков от нажатия до готовности.
+    pub delay: i32,
+    pub dismount: Option<Condition>,
+    pub knockback: Option<Condition>,
+    pub damage: Option<Condition>,
+    pub multiplier: f32,
+    pub sound: Option<String>,
+}
+
+/// Когда разгон что-то делает: не позже срока и не медленнее этого, в блоках за секунду.
+#[derive(Clone, Copy)]
+pub struct Condition {
+    ticks: i32,
+    speed: f64,
+    relative: f64,
+}
+
+impl Condition {
+    pub fn met(&self, ticks: i32, speed: f64, relative: f64) -> bool {
+        ticks <= self.ticks && speed >= self.speed && relative >= self.relative
+    }
+}
+
+impl Spear {
+    fn of(components: &serde_json::Value) -> Option<Self> {
+        let jab = components["minecraft:piercing_weapon"].as_object()?;
+        let range = &components["minecraft:attack_range"];
+        let number = |value: &serde_json::Value, or: f64| value.as_f64().unwrap_or(or);
+        let text = |value: &serde_json::Value| value.as_str().map(str::to_string);
+        let flag = |key: &str, or: bool| jab.get(key).and_then(|v| v.as_bool()).unwrap_or(or);
+        let kinetic = components["minecraft:kinetic_weapon"].as_object().map(|k| {
+            let get = |key: &str| k.get(key).unwrap_or(&serde_json::Value::Null);
+            let condition = |key: &str| {
+                let found = get(key);
+                found.as_object().map(|_| Condition {
+                    ticks: number(&found["max_duration_ticks"], 0.0) as i32,
+                    speed: number(&found["min_speed"], 0.0),
+                    relative: number(&found["min_relative_speed"], 0.0),
+                })
+            };
+            Kinetic {
+                cooldown: number(get("contact_cooldown_ticks"), 10.0) as i32,
+                delay: number(get("delay_ticks"), 0.0) as i32,
+                dismount: condition("dismount_conditions"),
+                knockback: condition("knockback_conditions"),
+                damage: condition("damage_conditions"),
+                multiplier: number(get("damage_multiplier"), 1.0) as f32,
+                sound: text(get("sound")),
+            }
+        });
+        Some(Self {
+            reach: (
+                number(&range["min_reach"], 0.0),
+                number(&range["max_reach"], 3.0),
+            ),
+            creative_reach: (
+                number(&range["min_creative_reach"], 0.0),
+                number(&range["max_creative_reach"], 5.0),
+            ),
+            margin: number(&range["hitbox_margin"], 0.3),
+            charge: number(&components["minecraft:minimum_attack_charge"], 0.0) as f32,
+            knockback: flag("deals_knockback", true),
+            dismounts: flag("dismounts", false),
+            sound: jab.get("sound").and_then(text),
+            hit_sound: jab.get("hit_sound").and_then(text),
+            kinetic,
+        })
+    }
 }
 
 /// Щит: что он принимает на себя и как изнашивается (`BlocksAttacks`).
@@ -230,6 +321,7 @@ impl Items {
         let mut modifiers = FxHashMap::default();
         let mut weapons = FxHashMap::default();
         let mut shields = FxHashMap::default();
+        let mut spears = FxHashMap::default();
         let mut eggs = FxHashMap::default();
         let (mut dyes, mut stencils) = (FxHashMap::default(), FxHashMap::default());
         let ids: FxHashMap<String, i32> = names.iter().cloned().zip(0..).collect();
@@ -275,6 +367,9 @@ impl Items {
             }
             if let Some(found) = Blocking::of(&components["minecraft:blocks_attacks"]) {
                 shields.insert(id, found);
+            }
+            if let Some(found) = Spear::of(components) {
+                spears.insert(id, found);
             }
             if let Some(color) = components["minecraft:dye"].as_str() {
                 dyes.insert(id, color.to_string());
@@ -341,6 +436,7 @@ impl Items {
             modifiers,
             weapons,
             shields,
+            spears,
             eggs,
             guards,
             equips,
@@ -472,6 +568,10 @@ impl Items {
 
     pub fn blocking(&self, item: i32) -> Option<&Blocking> {
         self.shields.get(&item)
+    }
+
+    pub fn spear(&self, item: i32) -> Option<&Spear> {
+        self.spears.get(&item)
     }
 
     pub fn weapon(&self, item: i32) -> Option<Weapon> {

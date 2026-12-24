@@ -34,6 +34,7 @@ mod sleeping;
 mod spawn;
 pub(crate) mod spawners;
 mod spawning;
+mod spear;
 mod stands;
 mod stored;
 pub(crate) mod survival;

@@ -13,6 +13,7 @@ use super::entities::gear_slots;
 use super::grid::Placed;
 use super::health::{Attacker, Cause};
 use super::mobs::Blow;
+use super::spear::Charging;
 use super::survival::SPECTATOR;
 use crate::items::Stack;
 use crate::rules::Rule;
@@ -62,6 +63,7 @@ pub(super) struct Combat {
     /// Натянутый лук.
     pub(super) drawing: Option<Drawing>,
     pub(super) spin: Option<Spin>,
+    pub(super) charging: Option<Charging>,
     /// Перезаряжающиеся предметы и сколько тиков им осталось.
     cooldowns: Vec<(i32, i32)>,
 }
@@ -97,6 +99,7 @@ impl Combat {
     pub(super) fn lower(&mut self) {
         self.raised = None;
         self.drawing = None;
+        self.charging = None;
     }
 
     /// Последний сдвиг игрока: брошенное получает и его.
@@ -111,6 +114,19 @@ impl Combat {
     pub(super) fn cool(&mut self, item: i32, ticks: i32) {
         self.cooldowns.retain(|c| c.0 != item);
         self.cooldowns.push((item, ticks));
+    }
+
+    /// Тиков с прошлого удара.
+    pub(super) fn charge(&self) -> i32 {
+        self.ticker
+    }
+
+    pub(super) fn velocity(&self) -> [f64; 3] {
+        self.velocity
+    }
+
+    pub(super) fn set_velocity(&mut self, velocity: [f64; 3]) {
+        self.velocity = velocity;
     }
 
     pub(super) fn swing(&mut self) {
@@ -157,6 +173,7 @@ impl Combat {
         self.raised = None;
         self.drawing = None;
         self.spin = None;
+        self.charging = None;
     }
 
     fn tick(&mut self, held: Option<i32>) {
@@ -820,7 +837,7 @@ impl Game<'_> {
     }
 
     /// На сколько тиков поджигают чары оружия.
-    fn ignition(&self, enchantments: &[(String, i32)]) -> i32 {
+    pub(super) fn ignition(&self, enchantments: &[(String, i32)]) -> i32 {
         let seconds: f32 = enchantments
             .iter()
             .map(|(name, level)| self.shared.enchants.ignite(name, *level))
@@ -829,7 +846,7 @@ impl Game<'_> {
     }
 
     /// Что срабатывает после попадания (`post_attack`): шипы жертвы и поджог от оружия.
-    fn after_hit(
+    pub(super) fn after_hit(
         &mut self,
         id: u64,
         victim: u64,
@@ -907,7 +924,7 @@ impl Game<'_> {
     }
 
     /// `LivingEntity.knockback`: скорость пополам и толчок в сторону от `(xd, zd)`.
-    fn knock(&mut self, id: u64, power: f64, mut xd: f64, mut zd: f64) {
+    pub(super) fn knock(&mut self, id: u64, power: f64, mut xd: f64, mut zd: f64) {
         let Some(player) = self.players.get(&id) else {
             return;
         };
@@ -959,7 +976,7 @@ impl Game<'_> {
     }
 
     /// Всплеск крита над целью: его видят бивший и те, кто видит бившего.
-    fn animate_hit(&self, id: u64, target: i32, action: u8) {
+    pub(super) fn animate_hit(&self, id: u64, target: i32, action: u8) {
         let Some(player) = self.players.get(&id) else {
             return;
         };
@@ -1007,7 +1024,7 @@ impl Game<'_> {
     }
 
     /// Подписанное оружие в сообщении о смерти (`ItemStack.getDisplayName`).
-    fn signature(&self, stack: Option<&Stack>) -> Option<Text> {
+    pub(super) fn signature(&self, stack: Option<&Stack>) -> Option<Text> {
         let name = match self.shared.item_table.custom_name(stack?)? {
             Tag::String(text) => text,
             compound => match compound.get("text")? {

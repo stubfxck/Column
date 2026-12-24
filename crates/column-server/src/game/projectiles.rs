@@ -207,7 +207,7 @@ fn cell(p: [f64; 3]) -> Pos {
 }
 
 /// Доля отрезка, на которой он входит в коробку.
-fn enters(from: [f64; 3], to: [f64; 3], min: [f64; 3], max: [f64; 3]) -> Option<f64> {
+pub(super) fn enters(from: [f64; 3], to: [f64; 3], min: [f64; 3], max: [f64; 3]) -> Option<f64> {
     let (mut near, mut far) = (0.0_f64, 1.0_f64);
     for a in 0..3 {
         let step = to[a] - from[a];

@@ -146,6 +146,8 @@ pub(super) struct Mob {
     uuid: u128,
     position: [f64; 3],
     velocity: [f64; 3],
+    /// Насколько сдвинулся за последний тик.
+    pub(super) stride: [f64; 3],
     yaw: f32,
     head: f32,
     pitch: f32,
@@ -220,6 +222,7 @@ impl Mob {
             uuid,
             position,
             velocity: [0.0; 3],
+            stride: [0.0; 3],
             yaw,
             head: yaw,
             pitch: 0.0,
@@ -599,6 +602,7 @@ impl Game<'_> {
         mob.shield = (mob.shield - 1).max(0);
         mob.boarding = (mob.boarding - 1).max(0);
         mob.brain.cooldown = (mob.brain.cooldown - 1).max(0);
+        mob.stride = [0.0; 3];
         // сидящего несет лодка: сам он никуда не движется
         let seated = mob.riding.is_some();
         if seated {
@@ -673,7 +677,7 @@ impl Game<'_> {
         })
     }
 
-    fn solid_at(&self, point: [f64; 3]) -> bool {
+    pub(super) fn solid_at(&self, point: [f64; 3]) -> bool {
         let at = cell(point);
         let boxes = self.shared.world.blocks.collision.boxes(self.block(at), at);
         let local = [
@@ -1267,6 +1271,7 @@ impl Game<'_> {
         for axis in 0..3 {
             mob.position[axis] += moved[axis];
         }
+        mob.stride = moved;
         let wanted_down = v[1] < 0.0;
         mob.on_ground = wanted_down && moved[1] > v[1];
         if moved[0] != v[0] {

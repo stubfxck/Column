@@ -6488,6 +6488,113 @@ fn crossbows_load_pierce_and_fan_out() {
     duel.finish();
 }
 
+/// Копье колет на расстоянии своим пакетом, на разгоне бьет по скорости, а "выпад" бросает вперед.
+#[test]
+fn spears_jab_charge_and_lunge() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        foe,
+        seen,
+        foe_id,
+        ..
+    } = &mut duel;
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    let mut enchantments: Vec<_> =
+        std::fs::read_dir(format!("{folder}/data/minecraft/enchantment"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+    enchantments.sort();
+    let kind = report_id("minecraft:data_component_type", "minecraft:enchantments");
+    let spear = report_id("minecraft:item", "minecraft:iron_spear");
+    let look = |bot: &mut Bot, yaw: f32, pitch: f32| {
+        let mut w = Writer::packet(ids::play_sb::MOVE_PLAYER_ROT);
+        w.f32(yaw);
+        w.f32(pitch);
+        w.u8(1);
+        bot.send(w);
+    };
+
+    assert!(console.run("give Striker iron_spear"));
+    play_until(bot, world, |w| holds(w, 36, "iron_spear", 1));
+    let line = format!(
+        "summon iron_golem {} {} {} {{NoAI:1b}}",
+        at[0] + 3.5,
+        at[1],
+        at[2]
+    );
+    assert!(console.run(&line));
+    let golem = spot(bot, world, "minecraft:iron_golem");
+    let health = |w: &World| w.data.get(&(golem, 9)).copied().unwrap_or(100);
+    // на восток и чуть вниз
+    look(bot, -90.0, 3.6);
+    // копье копит силу почти секунду
+    std::thread::sleep(Duration::from_millis(1500));
+    mine(bot, 7, (0, 0, 0), 1);
+    // урон самого копья: два от предмета и один свой
+    play_until(bot, world, |w| health(w) == 97);
+
+    // разгон: шесть блоков в секунду дают пять урона сверх своего
+    let start = at[0] - 5.0;
+    stand_at(bot, [start, at[1], at[2]]);
+    let eye = [start, at[1] + 1.62, at[2]];
+    use_at(bot, eye, [at[0] + 3.5, at[1] + 1.4, at[2]], 2);
+    std::thread::sleep(Duration::from_millis(900));
+    for step in 1..=14 {
+        stand_at(bot, [start + 0.3 * f64::from(step), at[1], at[2]]);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    play_until(bot, world, |w| health(w) == 91);
+    mine(bot, 5, (0, 0, 0), 3);
+
+    // чары "выпад": укол в пустоту толкает самого игрока
+    assert!(console.run("gamemode creative Striker"));
+    world.game_events.clear();
+    play_until(bot, world, |w| w.game_events.contains(&(3, 1.0)));
+    let number = enchantments.iter().position(|e| e == "lunge.json").unwrap();
+    creative_made(bot, 36, spear, 1, &[(kind, &[1, number as u8, 1])]);
+    // пакет бота не должен обогнать команду консоли
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(console.run("gamemode survival Striker"));
+    play_until(bot, world, |w| w.game_events.contains(&(3, 0.0)));
+    stand_at(bot, at);
+    look(bot, 90.0, 0.0);
+    std::thread::sleep(Duration::from_millis(1500));
+    world.pushed.clear();
+    world.sounds.clear();
+    mine(bot, 7, (0, 0, 0), 4);
+    let lunge = report_id("minecraft:sound_event", "minecraft:item.spear.lunge_1");
+    play_until(bot, world, |w| {
+        !w.pushed.is_empty() && w.sounds.contains(&lunge)
+    });
+
+    // игрока копье ранит и отталкивает
+    // целые числа команда сдвинула бы на середину блока
+    let victim = [at[0] - 3.0, at[1], at[2]];
+    assert!(console.run("gamemode survival Victim"));
+    assert!(console.run(&format!(
+        "tp Victim {} {} {}",
+        victim[0], victim[1], victim[2]
+    )));
+    play_until(foe, seen, |w| w.spawn == victim);
+    stand_at(foe, victim);
+    look(bot, 90.0, 3.6);
+    std::thread::sleep(Duration::from_millis(1500));
+    seen.pushed.clear();
+    mine(bot, 7, (0, 0, 0), 5);
+    let target = *foe_id;
+    play_until(foe, seen, |w| {
+        w.health == 17.0 && w.pushed.contains(&target)
+    });
+    duel.finish();
+}
+
 /// Брошенный трезубец ранит и остается лежать, с "верностью" возвращается сам, а в грозу бьет
 /// молнией.
 #[test]

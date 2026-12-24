@@ -75,6 +75,8 @@ pub(crate) enum Cause {
     Mob,
     Arrow,
     Trident,
+    /// Копье другого игрока.
+    Spear,
     EnderPearl,
     Thorns,
     Lightning,
@@ -115,6 +117,7 @@ impl Cause {
             Self::Mob => "minecraft:mob_attack",
             Self::Arrow => "minecraft:arrow",
             Self::Trident => "minecraft:trident",
+            Self::Spear => "minecraft:spear",
             Self::EnderPearl => "minecraft:ender_pearl",
             Self::Thorns => "minecraft:thorns",
             Self::Lightning => "minecraft:lightning_bolt",
@@ -145,6 +148,7 @@ impl Cause {
             Self::Mob => "mob",
             Self::Arrow => "arrow",
             Self::Trident => "trident",
+            Self::Spear => "spear",
             Self::Thorns => "thorns",
             Self::Lightning => "lightningBolt",
         }
@@ -164,6 +168,7 @@ impl Cause {
             | Self::Mob
             | Self::Arrow
             | Self::Trident
+            | Self::Spear
             | Self::Thorns
             | Self::Lightning => 0.1,
             _ => 0.0,
@@ -203,7 +208,7 @@ impl Cause {
     fn has_killer(self) -> bool {
         matches!(
             self,
-            Self::Attack | Self::Mob | Self::Thorns | Self::Arrow | Self::Trident
+            Self::Attack | Self::Mob | Self::Thorns | Self::Arrow | Self::Trident | Self::Spear
         )
     }
 
@@ -882,6 +887,7 @@ impl Game<'_> {
             self.combat_tick(id);
             self.crossbow_tick(id);
             self.spin_tick(id, service);
+            self.charge_tick(id, service);
             self.watch_gear(id);
             self.report_vitals(id);
         }

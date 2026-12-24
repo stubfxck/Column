@@ -31,7 +31,7 @@ fn charged_share(used: i32, duration: i32) -> f32 {
 }
 
 /// Взгляд (`calculateViewVector`).
-fn view(pitch: f32, yaw: f32) -> [f64; 3] {
+pub(super) fn view(pitch: f32, yaw: f32) -> [f64; 3] {
     let (x, y) = (pitch.to_radians(), (-yaw).to_radians());
     [
         f64::from(y.sin() * x.cos()),

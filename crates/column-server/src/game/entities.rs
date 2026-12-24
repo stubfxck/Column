@@ -118,10 +118,11 @@ fn hand(player: &Player) -> u8 {
         None => match player.combat.raised_hand() {
             Some(true) => 0x03,
             Some(false) => 0x01,
-            None => match player.combat.drawing {
-                Some(draw) if draw.slot == actions::OFFHAND => 0x03,
-                Some(_) => 0x01,
-                None => 0,
+            None => match (&player.combat.drawing, &player.combat.charging) {
+                (Some(draw), _) if draw.slot == actions::OFFHAND => 0x03,
+                (None, Some(spear)) if spear.slot == actions::OFFHAND => 0x03,
+                (None, None) => 0,
+                _ => 0x01,
             },
         },
     }

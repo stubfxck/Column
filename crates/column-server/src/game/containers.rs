@@ -32,7 +32,7 @@ pub(super) const BLOCKS_SOURCE: i32 = 4;
 const HEARD: f64 = 16.0;
 /// Категория звуков игроков.
 const PLAYERS_SOURCE: i32 = 7;
-const SEEN: f64 = 64.0;
+pub(super) const SEEN: f64 = 64.0;
 /// Событие мира при работе кузнечного стола.
 const SMITHING_USED: i32 = 1044;
 const GRINDSTONE_USED: i32 = 1042;

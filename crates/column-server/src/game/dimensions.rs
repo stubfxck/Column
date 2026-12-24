@@ -342,6 +342,7 @@ impl Dimensions<'_, '_> {
             game.flush_furnaces(None, service);
             game.flush_stands(None, service);
             game.flush_campfires(None, service);
+            game.flush_spawners(None, service);
             game.save_portals();
             game.save_entities();
             game.write_players();

@@ -24,6 +24,8 @@ mod playerdata;
 pub(crate) mod signs;
 mod sleeping;
 mod spawn;
+pub(crate) mod spawners;
+mod spawning;
 mod stands;
 mod stored;
 pub(crate) mod survival;
@@ -301,6 +303,7 @@ pub struct Game<'a> {
     furnaces: FxHashMap<Pos, furnaces::Live>,
     stands: FxHashMap<Pos, stands::Live>,
     campfires: FxHashMap<Pos, campfires::Live>,
+    spawners: spawners::Cages,
     spawn: [f64; 3],
     spawn_angle: (f32, f32),
     game_time: i64,
@@ -374,6 +377,7 @@ impl<'a> Game<'a> {
             furnaces: FxHashMap::default(),
             stands: FxHashMap::default(),
             campfires: FxHashMap::default(),
+            spawners: spawners::Cages::default(),
             requested: HashSet::default(),
             dirty: Vec::new(),
             spawn: [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
@@ -509,6 +513,7 @@ impl<'a> Game<'a> {
             self.flush_furnaces(None, service);
             self.flush_stands(None, service);
             self.flush_campfires(None, service);
+            self.flush_spawners(None, service);
             self.autosaving = true;
         }
         if self.autosaving {
@@ -556,6 +561,8 @@ impl<'a> Game<'a> {
         lap.mark("предметы");
         self.tick_orbs();
         lap.mark("опыт");
+        self.spawn_naturally();
+        self.tick_spawners(service);
         self.tick_mobs(service);
         lap.mark("существа");
         self.run_moving_blocks(service);
@@ -651,6 +658,7 @@ impl<'a> Game<'a> {
             self.forget_hoppers(&gone);
             self.forget_songs(&gone);
             self.flush_campfires(Some(&gone), service);
+            self.flush_spawners(Some(&gone), service);
             self.unload_entities(&gone);
             service.release(&release);
         }
@@ -673,6 +681,7 @@ impl<'a> Game<'a> {
         self.wake_hoppers(pos);
         self.wake_songs(pos);
         self.wake_campfires(pos);
+        self.wake_spawners(pos);
         self.wake_entities(pos);
         // этот чанк мог замкнуть окно соседа
         for near in around(pos) {

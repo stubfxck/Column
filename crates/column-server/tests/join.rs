@@ -4804,6 +4804,8 @@ fn dropped_items_survive_unloading_and_restart() {
     let lies = move |w: &World| w.items.values().any(|&s| s == (stone, 1));
 
     let (console, running, mut bot, mut world) = start(dir.clone());
+    // лишние существа мешали бы считать
+    assert!(console.run("gamerule spawn_mobs false"));
     assert!(console.run("op Hoarder"));
     answer(&mut bot, &mut world, "chat.type.admin");
     let home = world.spawn;
@@ -6061,6 +6063,7 @@ fn mobs_are_summoned_hunt_and_drop_loot() {
         ..
     } = &mut duel;
     assert!(console.run("gamemode spectator Victim"));
+    assert!(console.run("gamerule spawn_mobs false"));
     assert!(console.run("gamerule mob_griefing false"));
     // ровная площадка под открытым небом высоко над местностью
     let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
@@ -6134,5 +6137,91 @@ fn mobs_are_summoned_hunt_and_drop_loot() {
     play_until(bot, world, |w| w.blocks.contains_key(&mark));
     let high: Vec<_> = world.blocks.keys().filter(|p| p.1 >= floor - 1).collect();
     assert_eq!(high, vec![&mark]);
+    duel.finish();
+}
+
+/// Ночью вдали от игрока сами появляются чудовища, а `spawn_monsters` это отключает.
+#[test]
+fn monsters_appear_at_night() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("gamemode spectator Victim"));
+    assert!(console.run("gamerule spawn_monsters false"));
+    assert!(console.run("time set midnight"));
+    let kinds: Vec<i32> = [
+        "zombie",
+        "zombie_villager",
+        "skeleton",
+        "creeper",
+        "spider",
+        "enderman",
+        "witch",
+    ]
+    .iter()
+    .map(|name| report_id("minecraft:entity_type", &format!("minecraft:{name}")))
+    .collect();
+    let monsters = |w: &World| w.kinds.values().filter(|k| kinds.contains(k)).count();
+    stand_at(bot, world.spawn);
+    // пока запрещено, за две секунды никто не появится
+    let until = Instant::now() + Duration::from_secs(2);
+    play_until(bot, world, |_| Instant::now() > until);
+    assert_eq!(monsters(world), 0);
+    assert!(console.run("gamerule spawn_monsters true"));
+    play_until(bot, world, |w| monsters(w) > 0);
+    duel.finish();
+}
+
+/// Яйцо по клетке спавнера задает ей вид, и рядом с игроком из нее выходят мобы.
+#[test]
+fn spawner_cells_take_an_egg_and_spawn() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("gamemode spectator Victim"));
+    assert!(console.run("gamerule spawn_mobs false"));
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    let floor = y + 30;
+    assert!(console.run(&format!(
+        "fill {} {} {} {} {} {} stone",
+        x - 8,
+        floor - 1,
+        z - 8,
+        x + 8,
+        floor - 1,
+        z + 8
+    )));
+    let at = [f64::from(x) + 0.5, f64::from(floor), f64::from(z) + 0.5];
+    assert!(console.run(&format!("tp Striker {} {} {}", at[0], at[1], at[2])));
+    let cage = (x + 2, floor, z);
+    assert!(console.run(&format!(
+        "setblock {} {} {} spawner",
+        cage.0, cage.1, cage.2
+    )));
+    // всполоху свет не помеха, в отличие от большинства чудовищ
+    assert!(console.run("give Striker blaze_spawn_egg"));
+    play_until(bot, world, |w| {
+        w.inventory.get(36).is_some_and(|s| s.is_some()) && w.blocks.contains_key(&cage)
+    });
+    stand_at(bot, at);
+    click_top(bot, cage, 1);
+    // яйцо потрачено, а клиенту ушли данные клетки
+    play_until(bot, world, |w| {
+        w.block_entities.contains_key(&cage) && w.inventory.get(36) == Some(&None)
+    });
+    let blaze = spot(bot, world, "minecraft:blaze");
+    assert!(world.entities.contains_key(&blaze));
     duel.finish();
 }

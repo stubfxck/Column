@@ -436,5 +436,8 @@ impl Game<'_> {
         for thrown in &mut self.falling {
             thrown.watchers.remove(&id);
         }
+        for (_, mob) in self.mobs.iter_mut() {
+            mob.watchers.remove(&id);
+        }
     }
 }

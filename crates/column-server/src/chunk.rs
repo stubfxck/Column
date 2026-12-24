@@ -14,7 +14,7 @@ use column_worldgen::service::FullChunk;
 
 use crate::Result;
 use crate::campfire;
-use crate::game::signs;
+use crate::game::{signs, spawners};
 use crate::registries::Registries;
 use crate::world::World;
 
@@ -35,6 +35,7 @@ pub struct ChunkEncoder {
     campfires: Vec<u32>,
     /// Номера блоков-табличек: клиенту нужен их текст.
     signs: Vec<u32>,
+    spawners: Vec<u32>,
     /// Прочие блоки, часть данных которых рисует клиент: номер и эти поля.
     drawn: Vec<(u32, &'static [&'static str])>,
 }
@@ -56,6 +57,7 @@ impl ChunkEncoder {
         let mut block_entities = FxHashMap::default();
         let mut campfires = Vec::new();
         let mut signs = Vec::new();
+        let mut spawners = Vec::new();
         let mut drawn = Vec::new();
         for line in world.data.derived("block_entities")?.lines() {
             let (name, kind) = line
@@ -75,6 +77,9 @@ impl ChunkEncoder {
             }
             if name.ends_with("_sign") {
                 signs.push(block);
+            }
+            if name == "minecraft:spawner" {
+                spawners.push(block);
             }
             let fields: &[&str] = if name.ends_with("_banner") {
                 &["patterns", "CustomName"]
@@ -97,6 +102,7 @@ impl ChunkEncoder {
             block_entities,
             campfires,
             signs,
+            spawners,
             drawn,
         })
     }
@@ -141,6 +147,8 @@ impl ChunkEncoder {
                 Some(campfire::shown(nbt()))
             } else if self.signs.contains(&block) {
                 Some(signs::shown(nbt()))
+            } else if self.spawners.contains(&block) {
+                Some(spawners::shown(nbt()))
             } else {
                 self.drawn(block, nbt())
             };

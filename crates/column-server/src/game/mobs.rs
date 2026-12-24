@@ -222,6 +222,11 @@ impl Mob {
         }
     }
 
+    /// Не пропадает вдали и не занимает место в пределах появления.
+    pub(super) fn persistent(&self) -> bool {
+        self.persistent
+    }
+
     pub(super) fn alive(&self) -> bool {
         self.health > 0.0
     }
@@ -1163,6 +1168,43 @@ impl Game<'_> {
             }
         }
         true
+    }
+
+    /// Сколько существ вида задевает коробку.
+    pub(super) fn mobs_of(&self, kind: usize, min: [f64; 3], max: [f64; 3]) -> usize {
+        let look = self.shared.kinds.get(kind);
+        let low = min.map(|v| v - 2.0);
+        let high = max.map(|v| v + 2.0);
+        self.mobs
+            .around(low, high)
+            .into_iter()
+            .filter_map(|id| self.mobs.get(&id))
+            .filter(|mob| {
+                let (low, high) = mob.bounds(look);
+                mob.kind == kind && (0..3).all(|a| low[a] < max[a] && high[a] > min[a])
+            })
+            .count()
+    }
+
+    /// Стоит ли в коробке игрок или существо.
+    pub(super) fn occupied_by_someone(&self, min: [f64; 3], max: [f64; 3]) -> bool {
+        let meets =
+            |low: [f64; 3], high: [f64; 3]| (0..3).all(|a| low[a] < max[a] && high[a] > min[a]);
+        let player = self.players.values().any(|p| {
+            let (width, height) = p.size();
+            let [x, y, z] = p.position;
+            let half = width / 2.0;
+            meets([x - half, y, z - half], [x + half, y + height, z + half])
+        });
+        let low = min.map(|v| v - 2.0);
+        let high = max.map(|v| v + 2.0);
+        player
+            || self.mobs.around(low, high).into_iter().any(|id| {
+                self.mobs.get(&id).is_some_and(|mob| {
+                    let (low, high) = mob.bounds(self.shared.kinds.get(mob.kind));
+                    meets(low, high)
+                })
+            })
     }
 
     /// Есть ли у кровати монстр, при котором не уснуть (`isPreventingPlayerRest`).

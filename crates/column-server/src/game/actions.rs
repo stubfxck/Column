@@ -484,6 +484,8 @@ impl Game<'_> {
             .and_then(|item| self.shared.item_table.egg(item))
             .and_then(|name| self.shared.kinds.find(name))
             .filter(|&kind| !self.shared.kinds.get(kind).monster || self.shared.difficulty() > 0);
+        // по клетке спавнера годится любое яйцо: оно задает, кто в ней родится
+        let caged = held.and_then(|item| self.shared.item_table.egg(item));
         // с щитом во второй руке топор в первой блок не трогает, если не красться
         let shield = self.shared.registries.id("item", "minecraft:shield");
         let guarded = click.hand == 0
@@ -538,6 +540,7 @@ impl Game<'_> {
         let mut opened = None;
         let mut tooled = None;
         let mut hatched = None;
+        let mut set_cage = None;
         let result = service.edit(center, |view| {
             // динамит берет огонь на себя раньше, чем предмет в руке
             if igniter
@@ -551,6 +554,13 @@ impl Game<'_> {
                 return (false, None);
             }
             let spent = |view: &EditView, how| view.changed().then_some(how);
+            let (x, y, z) = use_.pos;
+            if let Some(name) = caged
+                && data.reg.name(view.get(x, y, z)) == "minecraft:spawner"
+            {
+                set_cage = Some(name);
+                return (false, Some(Spent::One));
+            }
             if let Some(egg) = egg {
                 let (x, y, z) = use_.pos;
                 // сквозь траву и цветы существо встает в саму клетку
@@ -629,6 +639,9 @@ impl Game<'_> {
             }
             if let Some(portal) = opened {
                 self.heard.push((PORTAL_OPENED, portal));
+            }
+            if let Some(name) = set_cage {
+                self.set_spawner(click.position, name, service);
             }
             if let Some((kind, (x, y, z))) = hatched {
                 let at = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];

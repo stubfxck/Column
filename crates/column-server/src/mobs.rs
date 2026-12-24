@@ -4,6 +4,7 @@
 use column_protocol::text::Text;
 use column_worldgen::data::DataDir;
 use column_worldgen::fxhash::FxHashMap;
+use serde_json::Value;
 
 use crate::registries::Registries;
 
@@ -96,10 +97,38 @@ fn temper(name: &str, monster: bool) -> Temper {
     }
 }
 
+/// Кто может появиться в биоме.
+pub(crate) struct Spawn {
+    /// Нет, если такой вид сервер пока не умеет: его доля в весах все равно занята.
+    pub kind: Option<usize>,
+    pub weight: i32,
+    pub min: i32,
+    pub max: i32,
+}
+
+/// Два сорта, что появляются на суше: чудовища и животные.
+#[derive(Default)]
+pub(crate) struct Spawners {
+    pub monster: Vec<Spawn>,
+    pub creature: Vec<Spawn>,
+}
+
+/// Виды, чье движение сервер пока не умеет: прыгуны, летуны и водные.
+const UNABLE: [&str; 7] = [
+    "slime",
+    "magma_cube",
+    "ghast",
+    "happy_ghast",
+    "strider",
+    "phantom",
+    "shulker",
+];
+
 #[derive(Default)]
 pub(crate) struct Kinds {
     list: Vec<Kind>,
     by_name: FxHashMap<String, usize>,
+    spawners: FxHashMap<String, Spawners>,
 }
 
 impl Kinds {
@@ -159,10 +188,53 @@ impl Kinds {
                 temper,
             });
         }
+        kinds.load_spawners(data, registries);
         kinds
     }
 
     /// Номер вида по имени с `minecraft:`.
+    /// Списки появления из файлов биомов.
+    fn load_spawners(&mut self, data: &DataDir, registries: &Registries) {
+        let root = data.root().join("data/minecraft/worldgen/biome");
+        for (biome, _) in registries.entries("worldgen/biome") {
+            let path = biome.strip_prefix("minecraft:").unwrap_or(biome);
+            let Ok(text) = std::fs::read_to_string(root.join(format!("{path}.json"))) else {
+                continue;
+            };
+            let Ok(json) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            let list = |category: &str| {
+                let entries = json["spawners"][category].as_array();
+                entries
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|e| {
+                        let name = e["type"].as_str()?;
+                        let number = |key: &str| e[key].as_i64().map(|v| v as i32);
+                        let short = name.trim_start_matches("minecraft:");
+                        Some(Spawn {
+                            kind: self.find(name).filter(|_| !UNABLE.contains(&short)),
+                            weight: number("weight")?,
+                            min: number("minCount")?,
+                            max: number("maxCount")?,
+                        })
+                    })
+                    .collect()
+            };
+            let found = Spawners {
+                monster: list("monster"),
+                creature: list("creature"),
+            };
+            // в чанке биомы названы без пространства имен
+            self.spawners.insert(path.to_string(), found);
+        }
+    }
+
+    pub fn spawners(&self, biome: &str) -> Option<&Spawners> {
+        self.spawners.get(biome)
+    }
+
     pub fn find(&self, name: &str) -> Option<usize> {
         self.by_name.get(name).copied()
     }

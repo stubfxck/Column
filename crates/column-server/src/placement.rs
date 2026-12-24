@@ -71,10 +71,9 @@ use state::state_for;
 pub use tick::{Ticked, post_process, tick};
 pub use tool::{Tool, Tooled, use_tool};
 use update::{
-    CLIENTS, IMMEDIATE, KNOWN_SHAPE, NEIGHBORS, announce, notify, notify_attached, set_flags,
-    survives, write,
+    CLIENTS, IMMEDIATE, KNOWN_SHAPE, NEIGHBORS, announce, notify, notify_attached, set_flags, write,
 };
-pub(crate) use update::{chest_partner, replace, replace_quietly};
+pub(crate) use update::{chest_partner, replace, replace_quietly, survives};
 
 /// Событие блока дождалось очереди. Ложь, если на месте уже другой блок или он ничего не сделал;
 /// истину клиенты должны получить пакетом.

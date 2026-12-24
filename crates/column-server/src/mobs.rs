@@ -74,6 +74,14 @@ impl Kind {
         )
     }
 
+    pub fn enderman(&self) -> bool {
+        self.name == "minecraft:enderman"
+    }
+
+    pub fn witch(&self) -> bool {
+        self.name == "minecraft:witch"
+    }
+
     pub fn blaze(&self) -> bool {
         self.name == "minecraft:blaze"
     }

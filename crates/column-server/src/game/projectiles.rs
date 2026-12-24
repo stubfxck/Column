@@ -1006,6 +1006,12 @@ impl Game<'_> {
                 Struck::Ended
             };
         }
+        // эндермен уворачивается, и стрела летит дальше
+        if let Target::Mob(victim) = target
+            && self.mob_dodges(victim)
+        {
+            return Struck::Through;
+        }
         let speed = length(shot.velocity);
         let mut damage = (speed * shot.damage)
             .clamp(0.0, f64::from(i32::MAX / 4))

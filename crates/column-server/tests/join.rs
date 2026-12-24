@@ -649,7 +649,7 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                             }
                             kind
                         }
-                        20 | 42 => r.varint().unwrap(),
+                        15 | 20 | 42 => r.varint().unwrap(),
                         other => panic!("неизвестный тип данных {other}"),
                     };
                     world.data.insert((id, field), value);
@@ -6600,6 +6600,62 @@ fn blazes_and_ghasts_shoot_fireballs() {
         w.statuses.contains(&(ghast, 3))
             || w.entities.get(&ball).is_some_and(|p| p[0] > at[0] + 9.0)
     });
+    duel.finish();
+}
+
+/// Эндермен кричит от взгляда в глаза, бьет отвернувшегося и прыгает из воды, а ведьма
+/// бросает в игрока склянки.
+#[test]
+fn endermen_hate_stares_and_witches_throw_potions() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let face = |bot: &mut Bot, yaw: f32, pitch: f32| {
+        let mut turn = Writer::packet(ids::play_sb::MOVE_PLAYER_POS_ROT);
+        for v in at {
+            turn.f64(v);
+        }
+        turn.f32(yaw);
+        turn.f32(pitch);
+        turn.u8(1);
+        bot.send(turn);
+    };
+    // глаза эндермена на высоте 2.55, игрока 1.62
+    face(bot, -90.0, -8.8);
+    let line = format!("summon enderman {} {} {}", at[0] + 6.0, at[1], at[2]);
+    assert!(console.run(&line));
+    let ender = spot(bot, world, "minecraft:enderman");
+    play_until(bot, world, |w| {
+        w.data.get(&(ender, 17)) == Some(&1) && w.data.get(&(ender, 18)) == Some(&1)
+    });
+    face(bot, 90.0, 0.0);
+    play_until(bot, world, |w| w.health < 20.0);
+
+    let stood = world.entities[&ender];
+    let cell = stood.map(|v| v.floor() as i32);
+    set_block_at(console, (cell[0], cell[1], cell[2]), "water");
+    play_until(bot, world, |w| {
+        w.entities
+            .get(&ender)
+            .is_none_or(|p| (p[0] - stood[0]).abs() + (p[2] - stood[2]).abs() > 4.0)
+    });
+    set_block_at(console, (cell[0], cell[1], cell[2]), "air");
+    assert!(console.run("kill @e[type=enderman]"));
+
+    // помост по восемь блоков в стороны
+    let line = format!("summon witch {} {} {}", at[0] + 7.0, at[1], at[2]);
+    assert!(console.run(&line));
+    spot(bot, world, "minecraft:witch");
+    appeared(bot, world, "splash_potion");
+    let poison = report_id("minecraft:mob_effect", "minecraft:poison");
+    play_until(bot, world, |w| w.effects.keys().any(|k| k.1 == poison));
     duel.finish();
 }
 

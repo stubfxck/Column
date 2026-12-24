@@ -2,13 +2,17 @@
 //! смерть и добыча. Повадки и поиск пути здесь свои и с ванилью побитово не сверяются.
 
 mod cubes;
+mod ender;
 mod husbandry;
 mod nether;
+mod witch;
 
 use std::collections::BTreeSet;
 
 use column_protocol::clientbound::play::{self, EntityData};
 use column_protocol::text::Text;
+use column_worldgen::blocks::StateId;
+use column_worldgen::features::level::BlockData;
 use column_worldgen::nbt::Tag;
 use column_worldgen::random::Random;
 use column_worldgen::service::ChunkService;
@@ -142,6 +146,17 @@ struct Brain {
     /// Куда плывет гаст и когда толкнется снова.
     goal: Option<[f64; 3]>,
     drifting: i32,
+    /// Эндермен: сколько еще злится и с какого тика, кто смотрит и сколько ему осталось,
+    /// смотрели ли в глаза, сколько тиков цель далеко.
+    anger: i32,
+    since: i32,
+    pending: Option<(u64, i32)>,
+    stared: bool,
+    away: i32,
+    /// Ведьма: что пьет и сколько осталось, действие выпитого.
+    drinking: Option<(witch::Brew, i32)>,
+    hasted: i32,
+    fireproof: i32,
 }
 
 /// Что о существе уже разослано.
@@ -163,6 +178,11 @@ struct Sent {
     size: u8,
     /// Гаст с раскрытой пастью или разгоревшийся всполох.
     lit: bool,
+    /// Эндермен с целью, под взглядом и с блоком; пьющая ведьма.
+    creepy: bool,
+    stared: bool,
+    carried: Option<StateId>,
+    drinking: bool,
 }
 
 pub(super) struct Mob {
@@ -203,6 +223,8 @@ pub(super) struct Mob {
     charged: bool,
     /// Размер слизня или магмового куба, у прочих единица.
     size: u8,
+    /// Блок в руках эндермена.
+    carried: Option<StateId>,
     /// Метки `/tag`.
     pub(super) tags: BTreeSet<String>,
     record: Vec<(String, Tag)>,
@@ -280,6 +302,10 @@ impl Mob {
                 wool: 0,
                 size: 1,
                 lit: false,
+                creepy: false,
+                stared: false,
+                carried: None,
+                drinking: false,
             },
             watchers: BTreeSet::new(),
             hit_by: None,
@@ -292,6 +318,7 @@ impl Mob {
             sheared: false,
             charged: false,
             size: 1,
+            carried: None,
             tags: BTreeSet::new(),
             record: Vec::new(),
             riding: None,
@@ -370,7 +397,7 @@ impl Mob {
     }
 
     /// Запись в файле сущностей: свои поля поверх прочитанных.
-    pub(super) fn save(&self, kind: &Kind) -> Tag {
+    pub(super) fn save(&self, kind: &Kind, blocks: &BlockData) -> Tag {
         let common = Common {
             uuid: self.uuid,
             position: self.position,
@@ -391,6 +418,13 @@ impl Mob {
         if kind.cube() {
             own.push(("Size", Tag::Int(i32::from(self.size) - 1)));
             own.push(("wasOnGround", Tag::Byte(i8::from(self.on_ground))));
+        }
+        if let Some(state) = self.carried {
+            let name = Tag::String(blocks.reg.name(state).to_string());
+            own.push((
+                "carriedBlockState",
+                Tag::Compound(vec![("Name".into(), name)]),
+            ));
         }
         if !kind.monster {
             own.push(("Age", Tag::Int(self.growth)));
@@ -414,7 +448,7 @@ impl Mob {
     }
 
     /// Запись из файла; `kind` уже найден по ее `id`.
-    pub(super) fn load(record: &Tag, kind: usize, look: &Kind) -> Option<Self> {
+    pub(super) fn load(record: &Tag, kind: usize, look: &Kind, blocks: &BlockData) -> Option<Self> {
         let common = Common::read(record)?;
         let yaw = match record.get("Rotation").and_then(Tag::as_list) {
             Some([Tag::Float(yaw), _]) if yaw.is_finite() => *yaw,
@@ -439,6 +473,11 @@ impl Mob {
         mob.sheared = number("Sheared") == Some(1);
         mob.charged = number("powered") == Some(1);
         mob.tags = stored::read_tags(record);
+        let carried = record
+            .get("carriedBlockState")
+            .and_then(ender::carried_name);
+        mob.carried = carried.and_then(|name| blocks.reg.default_state(name));
+        mob.persistent |= mob.carried.is_some();
         mob.record = Common::foreign(record, &OWN);
         Some(mob)
     }
@@ -703,6 +742,10 @@ impl Game<'_> {
                 self.hop(id, mob, kind, service)
             } else if kind.blaze() {
                 self.blaze(id, mob, kind, service)
+            } else if kind.enderman() {
+                self.ender(id, mob, kind, service)
+            } else if kind.witch() {
+                self.witch(id, mob, kind)
             } else {
                 self.think(id, mob, kind, service)
             };
@@ -807,7 +850,8 @@ impl Game<'_> {
     fn mutter(&mut self, mob: &mut Mob, kind: &Kind) {
         if self.random.next_int_bounded(1000) < mob.brain.ambient {
             mob.brain.ambient = if kind.monster { -80 } else { -120 };
-            self.voice(mob, kind, "ambient");
+            let angry = kind.enderman() && mob.brain.target.is_some();
+            self.voice(mob, kind, if angry { "scream" } else { "ambient" });
         }
         mob.brain.ambient += 1;
     }
@@ -1421,6 +1465,9 @@ impl Game<'_> {
         if water.height > 0.0 {
             mob.fire = 0;
         }
+        if kind.enderman() && self.soaked(mob, kind) {
+            self.water_damage(id, mob, service);
+        }
         if kind.burns_in_sun()
             && (mob.age + id) % 20 == 0
             && water.height == 0.0
@@ -1430,7 +1477,7 @@ impl Game<'_> {
             mob.fire = mob.fire.max(160);
         }
         if mob.fire > 0 {
-            if mob.fire % 20 == 0 && !kind.fire_immune {
+            if mob.fire % 20 == 0 && !kind.fire_immune && mob.brain.fireproof == 0 {
                 self.harm_mob(id, mob, 1.0, around, false, service);
             }
             mob.fire -= 1;
@@ -1454,8 +1501,27 @@ impl Game<'_> {
         if !mob.alive() || amount < 0.0 || amount == 0.0 && blow.kind.is_none() {
             return false;
         }
+        // от стрел и зелий эндермен просто уходит
+        if kind.enderman() && blow.kind.is_some_and(ender::dodged) {
+            for _ in 0..64 {
+                if self.blink(id, mob, kind) {
+                    break;
+                }
+            }
+            return false;
+        }
         let amount = if armored {
             after_armor(amount, mob.armor(kind), kind.toughness)
+        } else {
+            amount
+        };
+        // чары ведьме почти не вредят
+        let magic = matches!(
+            blow.kind,
+            Some("minecraft:magic" | "minecraft:indirect_magic")
+        );
+        let amount = if kind.witch() && magic {
+            amount * 0.15
         } else {
             amount
         };
@@ -1503,6 +1569,14 @@ impl Game<'_> {
         if !mob.alive() {
             self.slay(id, mob, blow, service);
             return true;
+        }
+        // не от живого эндермен чаще всего уходит, а удар заводит злость заново
+        if kind.enderman() {
+            if blow.player.is_some() {
+                mob.brain.anger = 0;
+            } else if self.random.next_int_bounded(10) != 0 {
+                self.blink(id, mob, kind);
+            }
         }
         match kind.temper {
             Temper::Passive(_) if blow.from.is_some() => {
@@ -1775,6 +1849,9 @@ impl Game<'_> {
             .hit_by
             .filter(|&(_, at)| self.game_time - at <= CREDIT)
             .map(|(player, _)| player);
+        if shared.rules.on(Rule::MobDrops) {
+            self.drop_carried(mob);
+        }
         // с детенышей ни добычи, ни опыта
         if !shared.rules.on(Rule::MobDrops) || mob.growth < 0 {
             return;
@@ -1910,6 +1987,27 @@ impl Game<'_> {
                 mob.sent.lit = lit;
                 data.push(glow(kind, lit));
             }
+            if kind.enderman() {
+                let creepy = mob.brain.target.is_some();
+                if creepy != mob.sent.creepy {
+                    mob.sent.creepy = creepy;
+                    data.push(EntityData::Creepy(creepy));
+                }
+                if mob.brain.stared != mob.sent.stared {
+                    mob.sent.stared = mob.brain.stared;
+                    data.push(EntityData::StaredAt(mob.brain.stared));
+                }
+                if mob.carried != mob.sent.carried {
+                    mob.sent.carried = mob.carried;
+                    data.push(EntityData::Carried(mob.carried.map_or(0, i32::from)));
+                }
+            }
+            let drinking = mob.brain.drinking.is_some();
+            let sipped = drinking != mob.sent.drinking;
+            if sipped {
+                mob.sent.drinking = drinking;
+                data.push(EntityData::Drinking(drinking));
+            }
             if mob.size != mob.sent.size {
                 mob.sent.size = mob.size;
                 data.push(EntityData::CubeSize(i32::from(mob.size)));
@@ -1926,6 +2024,10 @@ impl Game<'_> {
             }
             if !data.is_empty() {
                 updates.push(play::set_entity_data(id, &data));
+            }
+            if sipped {
+                let held = [(0, witch::held(shared, mob))];
+                updates.push(play::set_equipment(id, &held));
             }
             for viewer in mob.watchers.difference(&now) {
                 if let Some(other) = self.players.get(viewer) {
@@ -1977,6 +2079,18 @@ impl Game<'_> {
                 if mob.sent.lit {
                     data.push(glow(kind, true));
                 }
+                if mob.sent.creepy {
+                    data.push(EntityData::Creepy(true));
+                }
+                if mob.sent.stared {
+                    data.push(EntityData::StaredAt(true));
+                }
+                if let Some(state) = mob.sent.carried {
+                    data.push(EntityData::Carried(i32::from(state)));
+                }
+                if mob.sent.drinking {
+                    data.push(EntityData::Drinking(true));
+                }
                 if swelling {
                     data.push(EntityData::SwellDirection(1));
                 }
@@ -1991,6 +2105,9 @@ impl Game<'_> {
                 }
                 if shoots {
                     let held = [(0, bow.clone())];
+                    other.out.packet(play::set_equipment(id, &held));
+                } else if mob.sent.drinking {
+                    let held = [(0, witch::held(shared, mob))];
                     other.out.packet(play::set_equipment(id, &held));
                 }
                 other.out.packet(play::bundle_delimiter());

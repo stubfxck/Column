@@ -1216,6 +1216,14 @@ pub mod play {
         Charging(bool),
         /// Всполох разгорелся (0x01).
         BlazeFlags(u8),
+        /// Блок в руках эндермена, ноль значит пусто.
+        Carried(i32),
+        /// Эндермен с целью кричит и разевает рот.
+        Creepy(bool),
+        /// Эндермену посмотрели в глаза.
+        StaredAt(bool),
+        /// Ведьма пьет.
+        Drinking(bool),
         /// Куда смотрит рамка или картина.
         HangingDirection(i32),
         /// Что вставлено в рамку.
@@ -1268,6 +1276,11 @@ pub mod play {
         const CUBE_SIZE: u8 = 18;
         const GHAST_CHARGING: u8 = 16;
         const BLAZE_FLAGS: u8 = 16;
+        const ENDERMAN_CARRIED: u8 = 16;
+        const ENDERMAN_CREEPY: u8 = 17;
+        const ENDERMAN_STARED: u8 = 18;
+        const WITCH_DRINKING: u8 = 17;
+        const OPTIONAL_BLOCK_STATE: i32 = 15;
         let mut w = Writer::packet(id::SET_ENTITY_DATA);
         w.varint(entity_id);
         for value in values {
@@ -1405,6 +1418,26 @@ pub mod play {
                     w.u8(BLAZE_FLAGS);
                     w.varint(BYTE);
                     w.u8(flags);
+                }
+                EntityData::Carried(state) => {
+                    w.u8(ENDERMAN_CARRIED);
+                    w.varint(OPTIONAL_BLOCK_STATE);
+                    w.varint(state);
+                }
+                EntityData::Creepy(creepy) => {
+                    w.u8(ENDERMAN_CREEPY);
+                    w.varint(BOOLEAN);
+                    w.bool(creepy);
+                }
+                EntityData::StaredAt(stared) => {
+                    w.u8(ENDERMAN_STARED);
+                    w.varint(BOOLEAN);
+                    w.bool(stared);
+                }
+                EntityData::Drinking(drinking) => {
+                    w.u8(WITCH_DRINKING);
+                    w.varint(BOOLEAN);
+                    w.bool(drinking);
                 }
                 EntityData::CubeSize(size) => {
                     w.u8(CUBE_SIZE);

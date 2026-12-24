@@ -702,7 +702,7 @@ pub(super) fn column_below(data: &BlockData, below: StateId) -> Option<bool> {
 }
 
 /// Держится ли блок на своем месте (`canSurvive`).
-pub(super) fn survives(data: &BlockData, view: &impl BlockView, state: StateId, pos: Pos) -> bool {
+pub(crate) fn survives(data: &BlockData, view: &impl BlockView, state: StateId, pos: Pos) -> bool {
     let below = offset(pos, DOWN);
     let above = offset(pos, UP);
     let under = at(view, below);

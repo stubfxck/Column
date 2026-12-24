@@ -338,6 +338,13 @@ final class PacketCheck {
       if (type == EntityTypes.SLIME || type == EntityTypes.MAGMA_CUBE) {
          known.add(accessor(net.minecraft.world.entity.monster.cubemob.AbstractCubeMob.class, "ID_SIZE"));
       }
+      if (type == EntityTypes.ENDERMAN) {
+         var enderman = net.minecraft.world.entity.monster.EnderMan.class;
+         known.add(accessor(enderman, "DATA_CARRY_STATE"));
+         known.add(accessor(enderman, "DATA_CREEPY"));
+         known.add(accessor(enderman, "DATA_STARED_AT"));
+      }
+      if (type == EntityTypes.WITCH) known.add(accessor(net.minecraft.world.entity.monster.Witch.class, "DATA_USING_ITEM"));
       if (type == EntityTypes.GHAST) known.add(accessor(net.minecraft.world.entity.monster.Ghast.class, "DATA_IS_CHARGING"));
       if (type == EntityTypes.BLAZE) known.add(accessor(net.minecraft.world.entity.monster.Blaze.class, "DATA_FLAGS_ID"));
       // признак детеныша: детеныши пока только у этих

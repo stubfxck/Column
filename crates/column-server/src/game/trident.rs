@@ -63,7 +63,7 @@ impl Game<'_> {
     }
 
     /// `isInWaterOrRain`: ноги в воде или на игрока льет.
-    fn wet(&self, at: [f64; 3]) -> bool {
+    pub(super) fn wet(&self, at: [f64; 3]) -> bool {
         let cell = at.map(|v| v.floor() as i32);
         let state = self.block((cell[0], cell[1], cell[2]));
         self.shared.world.blocks.has(state, flag::WATER)

@@ -35,7 +35,7 @@ impl Game<'_> {
     }
 
     /// Забыть пропавшую цель и присмотреть новую.
-    fn keep_prey(&mut self, id: i32, mob: &mut Mob, kind: &Kind, height: Option<f64>) {
+    pub(super) fn keep_prey(&mut self, id: i32, mob: &mut Mob, kind: &Kind, height: Option<f64>) {
         if let Some(target) = mob.brain.target {
             let limit = kind.follow.max(16.0).powi(2);
             let kept = self

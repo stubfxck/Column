@@ -243,7 +243,9 @@ impl Game<'_> {
                 .is_some()
             }
             Some(name) => shared.kinds.find(name).is_some_and(|kind| {
-                let Some(mob) = Mob::load(record, kind, shared.kinds.get(kind)) else {
+                let Some(mob) =
+                    Mob::load(record, kind, shared.kinds.get(kind), &shared.world.blocks)
+                else {
                     return false;
                 };
                 self.mobs.insert(shared.entity_id(), mob);
@@ -284,7 +286,7 @@ impl Game<'_> {
             let kind = record.get("id").and_then(Tag::as_str);
             let mob = kind.and_then(|name| {
                 let kind = shared.kinds.find(name)?;
-                Mob::load(&record, kind, shared.kinds.get(kind))
+                Mob::load(&record, kind, shared.kinds.get(kind), &shared.world.blocks)
             });
             let Some(mut mob) = mob else {
                 unknown.push(record);
@@ -303,7 +305,8 @@ impl Game<'_> {
         riders
             .filter_map(|m| {
                 let mob = self.mobs.get(&m).filter(|m| m.alive())?;
-                Some(mob.save(self.shared.kinds.get(mob.kind)))
+                let shared = self.shared;
+                Some(mob.save(shared.kinds.get(mob.kind), &shared.world.blocks))
             })
             .collect()
     }
@@ -371,7 +374,8 @@ impl Game<'_> {
             // падающее замертво на диск не идет, а сидящие пишутся вместе с лодкой
             if mob.alive() && mob.riding.is_none() && wanted.is_none_or(|w| w.contains(&pos)) {
                 let kind = self.shared.kinds.get(mob.kind);
-                records.entry(pos).or_default().push(mob.save(kind));
+                let blocks = &self.shared.world.blocks;
+                records.entry(pos).or_default().push(mob.save(kind, blocks));
             }
         }
         for (_, decor) in self.decor.iter() {

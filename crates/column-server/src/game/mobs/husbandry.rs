@@ -59,7 +59,10 @@ impl Game<'_> {
 
     /// Правый щелчок по существу.
     pub(in crate::game) fn interact(&mut self, id: u64, entity: i32, hand: i32, at: [f64; 3]) {
-        if self.board(id, entity) || self.use_cart(id, entity, hand) {
+        if self.board(id, entity)
+            || self.use_cart(id, entity, hand)
+            || self.use_knot(id, entity, hand)
+        {
             return;
         }
         if self.decor.get(&entity).is_some() {
@@ -77,9 +80,7 @@ impl Game<'_> {
             0 => HOTBAR + player.held,
             _ => OFFHAND,
         };
-        let Some(item) = player.inventory[slot].as_ref().map(|s| s.item) else {
-            return;
-        };
+        let item = player.inventory[slot].as_ref().map(|s| s.item);
         let Some(mob) = self.mobs.get(&entity).filter(|m| m.alive()) else {
             return;
         };
@@ -90,9 +91,16 @@ impl Game<'_> {
             .map(|a| (min[a] - eyes[a]).max(eyes[a] - max[a]).max(0.0).powi(2))
             .sum();
         let reach = if player.creative() { 8.0_f64 } else { 6.0 };
-        if gap > reach * reach {
+        if gap > reach * reach || self.tether(id, slot, entity) {
             return;
         }
+        // tether и пустой рукой снимает поводок, остальному нужен предмет
+        let Some(item) = item else {
+            return;
+        };
+        let Some(mob) = self.mobs.get(&entity) else {
+            return;
+        };
         let name = shared.item_table.name(item);
         let grown = mob.growth >= 0;
         let sheep = kind.name == "minecraft:sheep";

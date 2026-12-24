@@ -327,7 +327,8 @@ impl Game<'_> {
             let used = opened
                 || signed
                 || valid && slot.is_some_and(|s| self.use_campfire(id, pos, s, service))
-                || valid && self.use_anchor(id, pos, click.hand, service);
+                || valid && self.use_anchor(id, pos, click.hand, service)
+                || valid && self.tie_to_fence(id, pos, click.hand);
             // рамки, картины и стойки ставятся сущностями, а не блоками
             let placed = valid
                 && !used

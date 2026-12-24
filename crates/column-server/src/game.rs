@@ -332,6 +332,7 @@ pub struct Game<'a> {
     spawners: spawners::Cages,
     shots: projectiles::Shots,
     hooks: fishing::Hooks,
+    knots: mobs::leash::Knots,
     /// Настройки ядра: чем оно отступает от ванили.
     tuning: crate::tuning::Tuning,
     spawn: [f64; 3],
@@ -427,6 +428,7 @@ impl<'a> Game<'a> {
             spawners: spawners::Cages::default(),
             shots: projectiles::Shots::new(),
             hooks: fishing::Hooks::new(),
+            knots: mobs::leash::Knots::new(),
             tuning: crate::tuning::Tuning::VANILLA,
             requested: HashSet::default(),
             dirty: Vec::new(),
@@ -1174,6 +1176,7 @@ impl<'a> Game<'a> {
         let Some(player) = self.players.remove(&id) else {
             return;
         };
+        self.release_leashes(player.uuid);
         for pos in player.tracker.held() {
             unhold(&mut self.slots, &mut self.dirty, pos);
         }
@@ -1395,7 +1398,17 @@ impl<'a> Game<'a> {
                 }
             }
             Play::Attack(entity) => self.attack(id, entity, service),
-            Play::Interact { entity, hand, at } => self.interact(id, entity, hand, at),
+            Play::Interact {
+                entity,
+                hand,
+                at,
+                sneaking,
+            } => {
+                if let Some(player) = self.players.get_mut(&id) {
+                    player.sneaking = sneaking;
+                }
+                self.interact(id, entity, hand, at);
+            }
             Play::TickEnd => player.combat.tick_end(),
             Play::PlayerCommand(_) | Play::Other(_) => {}
         }

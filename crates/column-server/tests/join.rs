@@ -268,6 +268,8 @@ struct World {
     entities: BTreeMap<i32, [f64; 3]>,
     /// Кто в ком сидит: номер транспорта и номера седоков.
     passengers: BTreeMap<i32, Vec<i32>>,
+    /// Кто за кого держится поводком.
+    links: BTreeMap<i32, i32>,
     heads: BTreeMap<i32, u8>,
     /// Поля данных сущностей: (номер сущности, номер поля) и значение.
     data: BTreeMap<(i32, u8), i32>,
@@ -569,6 +571,10 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                     *v += f64::from(r.i16().unwrap()) / 4096.0;
                 }
             }
+            cb::SET_ENTITY_LINK => {
+                let mob = r.i32().unwrap();
+                world.links.insert(mob, r.i32().unwrap());
+            }
             cb::SET_PASSENGERS => {
                 let vehicle = r.varint().unwrap();
                 let count = r.varint().unwrap();
@@ -591,6 +597,16 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                         0 => i32::from(r.u8().unwrap()),
                         1 => r.varint().unwrap(),
                         3 => r.f32().unwrap() as i32,
+                        // имя существа: строкой
+                        6 => {
+                            let some = r.u8().unwrap() != 0;
+                            if some {
+                                assert_eq!(r.u8().unwrap(), 8, "имя не строка");
+                                let length = usize::from(r.u16().unwrap());
+                                r.take(length).unwrap();
+                            }
+                            i32::from(some)
+                        }
                         // пустой бывает только у рамки
                         7 => match read_stack(&mut r) {
                             Some(stack) => {
@@ -910,6 +926,7 @@ fn new_world() -> World {
         events: Vec::new(),
         entities: BTreeMap::new(),
         passengers: BTreeMap::new(),
+        links: BTreeMap::new(),
         heads: BTreeMap::new(),
         data: BTreeMap::new(),
         gear: BTreeMap::new(),
@@ -6733,6 +6750,95 @@ fn fishing_rod_hooks_a_cow_and_catches_something() {
     duel.finish();
 }
 
+/// Коровы расталкивают друг друга и гибнут в давке, бирка дает имя, поводок тянет и вяжется
+/// к забору.
+#[test]
+fn mobs_push_take_names_and_follow_leashes() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    let cow_at = |dx: f64| format!("summon cow {} {} {}", at[0] + dx, at[1], at[2]);
+
+    // в одной точке толкать некуда (`Entity.push` требует сдвига), поэтому чуть врозь
+    assert!(console.run(&cow_at(4.0)));
+    assert!(console.run(&cow_at(4.2)));
+    let first = appeared(bot, world, "cow");
+    let second = appeared(bot, world, "cow");
+    play_until(bot, world, |w| {
+        let (a, b) = (w.entities[&first], w.entities[&second]);
+        (a[0] - b[0]).hypot(a[2] - b[2]) > 0.5
+    });
+    // без добычи: подобранное с коров заняло бы руку
+    assert!(console.run("gamerule mob_drops false"));
+    assert!(console.run("gamerule max_entity_cramming 2"));
+    for step in 0..4 {
+        assert!(console.run(&cow_at(4.0 + 0.1 * f64::from(step))));
+    }
+    let cows = report_id("minecraft:entity_type", "minecraft:cow");
+    play_until(bot, world, |w| {
+        let hurt =
+            |(k, &v): (&(i32, u8), &i32)| k.1 == 9 && v < 10 && w.kinds.get(&k.0) == Some(&cows);
+        w.data.iter().any(hurt)
+    });
+    assert!(console.run("gamerule max_entity_cramming 24"));
+    assert!(console.run("kill @e[type=cow]"));
+    world.kinds.clear();
+
+    console.run("clear Striker");
+    // компоненты в give пока не разбираются: бирку с именем кладем под ноги записью NBT
+    let tagged = "{PickupDelay:10s,Item:{id:\"minecraft:name_tag\",count:1,components:{\"minecraft:custom_name\":\"Buryonka\"}}}";
+    assert!(console.run(&format!(
+        "summon item {} {} {} {tagged}",
+        at[0], at[1], at[2]
+    )));
+    let tag = appeared(bot, world, "item");
+    play_until(bot, world, |w| holds(w, 36, "name_tag", 1));
+    assert!(console.run(&cow_at(3.0)));
+    // в пути еще могут быть коровы из давки: своя появилась позже бирки
+    let cow = loop {
+        let seen = appeared(bot, world, "cow");
+        if seen > tag {
+            break seen;
+        }
+    };
+    interact(bot, cow);
+    play_until(bot, world, |w| w.data.get(&(cow, 2)) == Some(&1));
+
+    hand(console, bot, world, "lead", 1);
+    interact(bot, cow);
+    play_until(bot, world, |w| w.links.get(&cow).is_some_and(|&h| h != 0));
+    let stood = world.entities[&cow];
+    // отошли: корова идет следом
+    assert!(console.run(&format!("tp Striker {} {} {}", at[0] - 5.0, at[1], at[2])));
+    play_until(bot, world, |w| w.entities[&cow][0] < stood[0] - 2.0);
+    assert!(console.run(&format!("tp Striker {} {} {}", at[0], at[1], at[2])));
+
+    // дождаться блока: к этому времени телепортация подтверждена и щелчок засчитают
+    set_block_at(console, (x, y, z + 2), "oak_fence");
+    play_until(bot, world, |w| w.blocks.contains_key(&(x, y, z + 2)));
+    click_top(bot, (x, y, z + 2), 1);
+    let knot = appeared(bot, world, "leash_knot");
+    play_until(bot, world, |w| w.links.get(&cow) == Some(&knot));
+    world.kinds.clear();
+    hit(bot, knot);
+    play_until(bot, world, |w| {
+        w.links.get(&cow) == Some(&0) && !w.entities.contains_key(&knot)
+    });
+    appeared(bot, world, "item");
+    // селектор находит по имени с бирки
+    assert!(console.run("kill @e[name=Buryonka]"));
+    play_until(bot, world, |w| w.data.get(&(cow, 9)) == Some(&0));
+    duel.finish();
+}
+
 /// Ночью вдали от игрока сами появляются чудовища, а `spawn_monsters` это отключает.
 #[test]
 fn monsters_appear_at_night() {
@@ -7370,12 +7476,17 @@ fn skeletons_shoot_their_bows() {
 
 /// Правый щелчок по существу.
 fn interact(bot: &mut Bot, target: i32) {
+    interact_crouching(bot, target, false);
+}
+
+/// Щелчок по сущности; клиент сообщает и то, крадется ли игрок.
+fn interact_crouching(bot: &mut Bot, target: i32, sneaking: bool) {
     let mut w = Writer::packet(ids::play_sb::INTERACT);
     w.varint(target);
     w.varint(0);
     // место щелчка (нулевой сдвиг) и присед
     w.u8(0);
-    w.bool(false);
+    w.bool(sneaking);
     bot.send(w);
 }
 
@@ -8057,7 +8168,7 @@ fn chest_boats_open_when_sneaking() {
         bot.send(w);
     };
     keys(bot, 32);
-    interact(bot, boat);
+    interact_crouching(bot, boat, true);
     play_until(bot, world, |w| w.window.len() == 63);
     close_screen(bot, world);
     keys(bot, 0);

@@ -66,7 +66,7 @@ pub(super) struct Fight {
 }
 
 /// UUID в записи: четыре числа.
-fn uuid_of(tag: &Tag) -> Option<u128> {
+pub(super) fn uuid_of(tag: &Tag) -> Option<u128> {
     match tag {
         Tag::IntArray(words) if words.len() == 4 => Some(
             words
@@ -77,7 +77,7 @@ fn uuid_of(tag: &Tag) -> Option<u128> {
     }
 }
 
-fn uuid_tag(uuid: u128) -> Tag {
+pub(super) fn uuid_tag(uuid: u128) -> Tag {
     let words = [96, 64, 32, 0].map(|shift| (uuid >> shift) as i32);
     Tag::IntArray(words.to_vec())
 }

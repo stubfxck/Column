@@ -1,13 +1,15 @@
 //! Существа в мире: кто их видит, движение по правилам `LivingEntity.travel`, повадки, урон,
 //! смерть и добыча. Повадки и поиск пути здесь свои и с ванилью побитово не сверяются.
 
+mod crowd;
 mod cubes;
 mod ender;
 mod husbandry;
+pub(in crate::game) mod leash;
 mod nether;
 mod witch;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use column_protocol::clientbound::play::{self, EntityData};
 use column_protocol::text::Text;
@@ -84,7 +86,9 @@ const COLORS: [&str; 16] = [
     "black",
 ];
 /// Поля записи, которые сервер пишет сам; остальные берутся из прочитанного как есть.
-const OWN: [&str; 10] = [
+const OWN: [&str; 12] = [
+    "CustomName",
+    "leash",
     "Health",
     "Tags",
     "Color",
@@ -125,6 +129,9 @@ struct Brain {
     ambient: i32,
     /// Сколько тиков подряд цель видна, а если не видна, то со знаком минус.
     seen: i32,
+    /// Куда тянет поводок и под какую клетку проложен путь.
+    heel: Option<[f64; 3]>,
+    trail: Option<Pos>,
     /// Сколько тиков натянут лук.
     draw: Option<i32>,
     reload: i32,
@@ -183,6 +190,8 @@ struct Sent {
     stared: bool,
     carried: Option<StateId>,
     drinking: bool,
+    name: Option<Tag>,
+    link: i32,
 }
 
 pub(super) struct Mob {
@@ -228,6 +237,9 @@ pub(super) struct Mob {
     /// Метки `/tag`.
     pub(super) tags: BTreeSet<String>,
     record: Vec<(String, Tag)>,
+    /// Имя с бирки или из `summon`.
+    name: Option<Tag>,
+    leash: Option<leash::Leash>,
     /// Лодка, в которой сидит.
     pub(super) riding: Option<i32>,
     /// Только что высаженный не садится обратно столько тиков.
@@ -266,6 +278,11 @@ fn facing(from: [f64; 3], to: [f64; 3]) -> (f32, f32) {
 }
 
 impl Mob {
+    /// Имя для сообщений и селекторов: с бирки, иначе вида.
+    fn title(&self, kind: &Kind) -> Text {
+        self.name.clone().map_or_else(|| kind.title(), Text::raw)
+    }
+
     fn new(kind: usize, look: &Kind, uuid: u128, position: [f64; 3], yaw: f32) -> Self {
         Self {
             kind,
@@ -306,6 +323,8 @@ impl Mob {
                 stared: false,
                 carried: None,
                 drinking: false,
+                name: None,
+                link: 0,
             },
             watchers: BTreeSet::new(),
             hit_by: None,
@@ -321,6 +340,8 @@ impl Mob {
             carried: None,
             tags: BTreeSet::new(),
             record: Vec::new(),
+            name: None,
+            leash: None,
             riding: None,
             boarding: 0,
         }
@@ -411,6 +432,9 @@ impl Mob {
         if !self.tags.is_empty() {
             own.push(("Tags", stored::tag_list(&self.tags)));
         }
+        if let Some(name) = &self.name {
+            own.push(("CustomName", name.clone()));
+        }
         if kind.name == "minecraft:sheep" {
             own.push(("Color", Tag::Byte(self.color as i8)));
             own.push(("Sheared", Tag::Byte(i8::from(self.sheared))));
@@ -430,8 +454,12 @@ impl Mob {
             own.push(("Age", Tag::Int(self.growth)));
             own.push(("InLove", Tag::Int(self.love)));
         }
+        let holder = self.leash.map(leash::write);
         let mut tag = common.write(&kind.name, own);
         if let Tag::Compound(fields) = &mut tag {
+            if let Some(holder) = holder {
+                fields.push(("leash".into(), holder));
+            }
             for (name, value) in fields.iter_mut() {
                 match name.as_str() {
                     "Rotation" => {
@@ -473,6 +501,8 @@ impl Mob {
         mob.sheared = number("Sheared") == Some(1);
         mob.charged = number("powered") == Some(1);
         mob.tags = stored::read_tags(record);
+        mob.name = record.get("CustomName").cloned();
+        mob.leash = record.get("leash").and_then(leash::read);
         let carried = record
             .get("carriedBlockState")
             .and_then(ender::carried_name);
@@ -491,6 +521,8 @@ pub(super) struct View {
     pub rotation: (f32, f32),
     pub alive: bool,
     pub tags: BTreeSet<String>,
+    /// Имя с бирки.
+    pub name: Option<Tag>,
 }
 
 /// Кто бьет существо.
@@ -543,6 +575,7 @@ impl Game<'_> {
                 rotation: (mob.yaw, mob.pitch),
                 alive: mob.alive(),
                 tags: mob.tags.clone(),
+                name: mob.name.clone(),
             };
             (id, view)
         })
@@ -699,6 +732,8 @@ impl Game<'_> {
             }
         }
         self.recoils.clear();
+        self.crush_players(service);
+        self.tick_knots();
         self.sync_mobs();
     }
 
@@ -711,6 +746,7 @@ impl Game<'_> {
         mob.boarding = (mob.boarding - 1).max(0);
         mob.brain.cooldown = (mob.brain.cooldown - 1).max(0);
         mob.stride = [0.0; 3];
+        self.tick_leash(mob, kind);
         // сидящего несет лодка: сам он никуда не движется
         let seated = mob.riding.is_some();
         if seated {
@@ -757,13 +793,16 @@ impl Game<'_> {
                 self.drive(mob, kind, &wish);
             }
         }
+        if !seated {
+            self.crowd(id, mob, kind, service);
+        }
         self.suffer(id, mob, kind, service);
         mob.position[1] > f64::from(self.dimension.vert.min_y) - 64.0
     }
 
     /// `checkDespawn`: монстр вдали от всех игроков пропадает.
     fn despawns(&mut self, mob: &Mob) -> bool {
-        if mob.persistent || mob.riding.is_some() {
+        if mob.persistent || mob.riding.is_some() || mob.leash.is_some() {
             return false;
         }
         let players = self.players.values().filter(|p| p.game_mode != SPECTATOR);
@@ -838,6 +877,9 @@ impl Game<'_> {
         mob.brain.swell = (mob.brain.swell - 1).max(0);
         mob.brain.draw = None;
         mob.brain.strafe = None;
+        if mob.leash.is_some() && mob.brain.panic == 0 {
+            return self.heel(mob, kind);
+        }
         if mob.brain.panic == 0
             && let Some(partner) = self.court(id, mob, kind)
         {
@@ -1062,16 +1104,15 @@ impl Game<'_> {
             entity: id,
             position: mob.position,
         };
-        self.remember_mob(target, kind);
+        self.remember_mob(target, mob.title(kind));
         self.strike(target, Cause::Mob, damage, Some(attacker), service);
     }
 
     /// Кто обидел игрока: для сообщения о смерти.
-    fn remember_mob(&mut self, player: u64, kind: &Kind) {
+    fn remember_mob(&mut self, player: u64, name: Text) {
         let now = self.game_time;
-        let name = kind.name.replace(':', ".");
         if let Some(player) = self.players.get_mut(&player) {
-            player.vitals.remember(&format!("entity.{name}"), now);
+            player.vitals.remember_named(name, now);
         }
     }
 
@@ -1619,7 +1660,7 @@ impl Game<'_> {
     pub(super) fn mob_title(&self, id: i32) -> Option<Text> {
         self.mobs
             .get(&id)
-            .map(|mob| self.shared.kinds.get(mob.kind).title())
+            .map(|mob| mob.title(self.shared.kinds.get(mob.kind)))
     }
 
     pub(super) fn mob_kind_name(&self, id: i32) -> Option<&str> {
@@ -1903,11 +1944,11 @@ impl Game<'_> {
             mob.position[1] + kind.height / 2.0,
             mob.position[2],
         ];
-        let name = kind.name.replace(':', ".");
+        let name = mob.title(kind);
         let now = self.game_time;
         for player in self.players.values_mut() {
             if squared(player.position, center) <= 64.0 {
-                player.vitals.remember(&format!("entity.{name}"), now);
+                player.vitals.remember_named(name.clone(), now);
             }
         }
         let boom = Boom {
@@ -1932,6 +1973,8 @@ impl Game<'_> {
             .ok()
             .map(|item| Stack::new(item, 1).wire());
         let limit = shared.config.view_distance.max(2);
+        let leashed = self.mobs.iter().filter(|(_, m)| m.leash.is_some());
+        let links: BTreeMap<i32, i32> = leashed.map(|(&id, m)| (id, self.link_of(m))).collect();
         for (&id, mob) in self.mobs.iter_mut() {
             let kind = shared.kinds.get(mob.kind);
             let chunk = chunk_of(mob.position);
@@ -2012,6 +2055,10 @@ impl Game<'_> {
                 mob.sent.size = mob.size;
                 data.push(EntityData::CubeSize(i32::from(mob.size)));
             }
+            if mob.name != mob.sent.name {
+                mob.sent.name = mob.name.clone();
+                data.push(EntityData::CustomName(mob.name.clone()));
+            }
             let baby = mob.growth < 0;
             if baby != mob.sent.baby {
                 mob.sent.baby = baby;
@@ -2024,6 +2071,11 @@ impl Game<'_> {
             }
             if !data.is_empty() {
                 updates.push(play::set_entity_data(id, &data));
+            }
+            let link = links.get(&id).copied().unwrap_or(0);
+            if link != mob.sent.link {
+                mob.sent.link = link;
+                updates.push(play::set_entity_link(id, link));
             }
             if sipped {
                 let held = [(0, witch::held(shared, mob))];
@@ -2060,6 +2112,16 @@ impl Game<'_> {
                 let mut data = Vec::new();
                 if burning {
                     data.push(EntityData::SharedFlags(1));
+                }
+                if let Some(name) = &mob.name {
+                    data.push(EntityData::CustomName(Some(name.clone())));
+                }
+                if mob
+                    .record
+                    .iter()
+                    .any(|f| f.0 == "CustomNameVisible" && f.1.as_int().is_some_and(|v| v != 0))
+                {
+                    data.push(EntityData::NameVisible(true));
                 }
                 if mob.health != kind.health {
                     data.push(EntityData::Health(mob.health));
@@ -2109,6 +2171,9 @@ impl Game<'_> {
                 } else if mob.sent.drinking {
                     let held = [(0, witch::held(shared, mob))];
                     other.out.packet(play::set_equipment(id, &held));
+                }
+                if link != 0 {
+                    other.out.packet(play::set_entity_link(id, link));
                 }
                 other.out.packet(play::bundle_delimiter());
             }

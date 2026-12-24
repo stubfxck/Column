@@ -142,6 +142,7 @@ fn failure(level: u8, input: &str, error: &ParseError) -> String {
         .map(|a| match &a.content {
             Content::Literal(text) => text.as_str(),
             Content::Translate(key, _) => key.as_str(),
+            Content::Raw(_) => "",
         })
         .collect();
     // текст внутри этой ошибки у ванили собран кодеком Java, сверяются только ключ и место

@@ -70,6 +70,8 @@ struct Found {
     tags: BTreeSet<String>,
     /// Номер сущности и что это; у игрока нет.
     mob: Option<(i32, Other)>,
+    /// Имя существа с бирки.
+    custom: Option<column_worldgen::nbt::Tag>,
 }
 
 /// Найденное, что не игрок.
@@ -308,6 +310,7 @@ impl Dimensions<'_, '_> {
                     alive: p.vitals.alive(),
                     tags: p.tags.clone(),
                     mob: None,
+                    custom: None,
                 })
             })
             .collect();
@@ -327,7 +330,11 @@ impl Dimensions<'_, '_> {
                 game: at,
                 id: mob_key(entity),
                 uuid: mob.uuid,
-                name: self.shared.language.render(&kinds.get(mob.kind).title()),
+                name: self.shared.language.render(
+                    &mob.name
+                        .clone()
+                        .map_or_else(|| kinds.get(mob.kind).title(), Text::raw),
+                ),
                 position: mob.position,
                 rotation: mob.rotation,
                 mode: u8::MAX,
@@ -335,6 +342,7 @@ impl Dimensions<'_, '_> {
                 alive: mob.alive,
                 tags: mob.tags,
                 mob: Some((entity, Other::Mob(mob.kind))),
+                custom: mob.name,
             })
             .collect();
         let title = self
@@ -356,6 +364,7 @@ impl Dimensions<'_, '_> {
                         alive: true,
                         tags: tags.clone(),
                         mob: Some((entity, Other::Dragon)),
+                        custom: None,
                     }),
             );
         }
@@ -371,6 +380,9 @@ impl Dimensions<'_, '_> {
     }
 
     fn display(&self, found: &Found) -> Text {
+        if let Some(name) = &found.custom {
+            return Text::raw(name.clone());
+        }
         match found.mob {
             Some((_, other)) => self.other_title(other),
             None => Text::literal(found.name.clone()),

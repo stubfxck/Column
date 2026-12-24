@@ -135,7 +135,7 @@ final class PacketCheck {
                      && net.minecraft.world.entity.ai.attributes.DefaultAttributes.hasSupplier(type);
                check(mob || type == EntityTypes.PLAYER || type == EntityTypes.FALLING_BLOCK || type == EntityTypes.ITEM
                      || type == EntityTypes.TNT || type == EntityTypes.EXPERIENCE_ORB || type == EntityTypes.LIGHTNING_BOLT
-                     || type == EntityTypes.AREA_EFFECT_CLOUD
+                     || type == EntityTypes.AREA_EFFECT_CLOUD || type == EntityTypes.LEASH_KNOT
                      || shot(type) || decor(type) || boat(type) || cart(type), "тип сущности " + type);
                if (type == EntityTypes.AREA_EFFECT_CLOUD) clouds.add(add.getId());
                else clouds.remove(add.getId());
@@ -330,6 +330,9 @@ final class PacketCheck {
    private static void checkMobData(ClientboundSetEntityDataPacket packet, net.minecraft.world.entity.EntityType<?> type) {
       var known = new ArrayList<EntityDataAccessor<?>>(List.of(
          accessor(Entity.class, "DATA_SHARED_FLAGS_ID"), accessor(net.minecraft.world.entity.LivingEntity.class, "DATA_HEALTH_ID")));
+      // имя с бирки
+      known.add(accessor(Entity.class, "DATA_CUSTOM_NAME"));
+      known.add(accessor(Entity.class, "DATA_CUSTOM_NAME_VISIBLE"));
       if (type == EntityTypes.CREEPER) {
          known.add(accessor(net.minecraft.world.entity.monster.Creeper.class, "DATA_SWELL_DIR"));
          known.add(accessor(net.minecraft.world.entity.monster.Creeper.class, "DATA_IS_POWERED"));

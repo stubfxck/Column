@@ -71,6 +71,10 @@ impl<T: Placed> Grid<T> {
         self.items.keys()
     }
 
+    pub(super) fn len(&self) -> usize {
+        self.items.len()
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.items.is_empty()
     }

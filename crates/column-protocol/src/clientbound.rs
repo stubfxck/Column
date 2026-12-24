@@ -496,6 +496,14 @@ pub mod play {
         w.into_vec()
     }
 
+    /// Кто за кого держится поводком; ноль это никто.
+    pub fn set_entity_link(source: i32, holder: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_ENTITY_LINK);
+        w.i32(source);
+        w.i32(holder);
+        w.into_vec()
+    }
+
     pub fn entity_event(entity_id: i32, event: u8) -> Vec<u8> {
         let mut w = Writer::packet(id::ENTITY_EVENT);
         w.i32(entity_id);
@@ -1224,6 +1232,9 @@ pub mod play {
         StaredAt(bool),
         /// Ведьма пьет.
         Drinking(bool),
+        /// Имя с бирки.
+        CustomName(Option<Tag>),
+        NameVisible(bool),
         /// Номер пойманной на крючок сущности плюс один, ноль значит никого.
         HookedEntity(i32),
         /// Клюет.
@@ -1262,6 +1273,7 @@ pub mod play {
         const BYTE: i32 = 0;
         const INT: i32 = 1;
         const FLOAT: i32 = 3;
+        const OPTIONAL_COMPONENT: i32 = 6;
         const BOOLEAN: i32 = 8;
         const ROTATIONS: i32 = 9;
         const DIRECTION: i32 = 12;
@@ -1356,6 +1368,19 @@ pub mod play {
                     w.u8(8);
                     w.varint(DIRECTION);
                     w.varint(side);
+                }
+                EntityData::CustomName(ref name) => {
+                    w.u8(2);
+                    w.varint(OPTIONAL_COMPONENT);
+                    w.bool(name.is_some());
+                    if let Some(name) = name {
+                        w.nbt(name);
+                    }
+                }
+                EntityData::NameVisible(visible) => {
+                    w.u8(3);
+                    w.varint(BOOLEAN);
+                    w.bool(visible);
                 }
                 EntityData::Framed(ref stack) => {
                     w.u8(9);

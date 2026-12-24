@@ -28,6 +28,8 @@ pub enum Content {
     Literal(String),
     /// Ключ из языкового файла клиента, `%s` в строке заменяются подстановками.
     Translate(String, Vec<Text>),
+    /// Готовый компонент как есть: имя с бирки.
+    Raw(Tag),
 }
 
 impl Text {
@@ -41,6 +43,10 @@ impl Text {
             item: None,
             extra: Vec::new(),
         }
+    }
+
+    pub fn raw(tag: Tag) -> Self {
+        Self::plain(Content::Raw(tag))
     }
 
     pub fn literal(text: impl Into<String>) -> Self {
@@ -90,6 +96,7 @@ impl Text {
     pub fn tag(&self) -> Tag {
         match &self.content {
             Content::Literal(text) if self.unstyled() => Tag::String(text.clone()),
+            Content::Raw(tag) if self.unstyled() => tag.clone(),
             _ => self.compound(),
         }
     }
@@ -98,6 +105,8 @@ impl Text {
         let mut fields = Vec::new();
         match &self.content {
             Content::Literal(text) => fields.push(("text".into(), Tag::String(text.clone()))),
+            Content::Raw(Tag::Compound(own)) => fields.extend(own.iter().cloned()),
+            Content::Raw(tag) => fields.push(("text".into(), tag.clone())),
             Content::Translate(key, args) => {
                 fields.push(("translate".into(), Tag::String(key.clone())));
                 if !args.is_empty() {

@@ -218,7 +218,7 @@ impl Game<'_> {
             entity: id,
             position: mob.position,
         };
-        self.remember_mob(target, kind);
+        self.remember_mob(target, mob.title(kind));
         if self
             .strike(target, Cause::Mob, damage, Some(attacker), service)
             .is_some()

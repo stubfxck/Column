@@ -189,6 +189,8 @@ pub enum Play {
         entity: i32,
         hand: i32,
         at: [f64; 3],
+        /// Крадется ли щелкающий (`usingSecondaryAction`).
+        sneaking: bool,
     },
     /// `ServerboundPlayerCommandPacket.Action`: 1 начал бежать, 2 перестал.
     PlayerCommand(i32),
@@ -437,6 +439,7 @@ pub fn play(packet: &[u8]) -> Result<Play> {
             entity: r.varint()?,
             hand: r.varint()?,
             at: r.lp_vec3()?,
+            sneaking: r.bool()?,
         },
         sb::CHANGE_GAME_MODE => Play::ChangeGameMode(r.varint()?),
         sb::PICK_ITEM_FROM_BLOCK => Play::PickBlock {

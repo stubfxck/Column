@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use column_protocol::text::{Content, Text};
 use column_worldgen::data::DataDir;
+use column_worldgen::nbt::Tag;
 
 #[derive(Debug, Default)]
 pub struct Language {
@@ -32,9 +33,34 @@ impl Language {
                     None => format!("{key} [{}]", args.join(", ")),
                 }
             }
+            Content::Raw(tag) => self.render_tag(tag),
         };
         for next in &text.extra {
             out.push_str(&self.render(next));
+        }
+        out
+    }
+
+    /// Компонент, пришедший тегом.
+    fn render_tag(&self, tag: &Tag) -> String {
+        let mut out = match tag {
+            Tag::String(text) => return text.clone(),
+            Tag::List(parts) => return parts.iter().map(|p| self.render_tag(p)).collect(),
+            _ => match (tag.get("translate").and_then(Tag::as_str), tag.get("text")) {
+                (Some(key), _) => {
+                    let args = match tag.get("with") {
+                        Some(Tag::List(args)) => args.iter().map(|a| self.render_tag(a)).collect(),
+                        _ => Vec::new(),
+                    };
+                    let line = self.lines.get(key).map_or(key, String::as_str);
+                    substitute(line, &args)
+                }
+                (None, Some(text)) => self.render_tag(text),
+                (None, None) => String::new(),
+            },
+        };
+        if let Some(Tag::List(extra)) = tag.get("extra") {
+            extra.iter().for_each(|p| out.push_str(&self.render_tag(p)));
         }
         out
     }

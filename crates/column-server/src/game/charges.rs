@@ -156,8 +156,7 @@ impl Game<'_> {
         let owner = shot
             .owner
             .and_then(|uuid| self.mob_by_uuid(uuid))
-            .and_then(|id| self.mob_kind_name(id))
-            .map(|name| format!("entity.{}", name.replace(':', ".")));
+            .and_then(|id| self.mob_title(id));
         if let Some(owner) = owner {
             let now = self.game_time;
             for player in self.players.values_mut() {
@@ -165,7 +164,7 @@ impl Game<'_> {
                     .map(|a| (player.position[a] - center[a]).powi(2))
                     .sum();
                 if apart <= 36.0 {
-                    player.vitals.remember(&owner, now);
+                    player.vitals.remember_named(owner.clone(), now);
                 }
             }
         }

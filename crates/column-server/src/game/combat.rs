@@ -402,6 +402,7 @@ impl Game<'_> {
     pub(super) fn attack(&mut self, id: u64, entity: i32, service: &ChunkService) {
         // рамки, картины, стойки, лодки и вагонетки бьются по своим правилам
         if self.deflect_charge(id, entity)
+            || self.hit_knot(id, entity)
             || self.hit_decor(id, entity, service)
             || self.hit_boat(id, entity)
             || self.hit_cart(id, entity)

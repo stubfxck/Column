@@ -81,6 +81,8 @@ pub(crate) enum Cause {
     EnderPearl,
     Thorns,
     Lightning,
+    /// Давка в толпе.
+    Cramming,
 }
 
 /// Кто ударил: номер его сущности и где он стоит.
@@ -123,6 +125,7 @@ impl Cause {
             Self::EnderPearl => "minecraft:ender_pearl",
             Self::Thorns => "minecraft:thorns",
             Self::Lightning => "minecraft:lightning_bolt",
+            Self::Cramming => "minecraft:cramming",
         }
     }
 
@@ -154,6 +157,7 @@ impl Cause {
             Self::Spear => "spear",
             Self::Thorns => "thorns",
             Self::Lightning => "lightningBolt",
+            Self::Cramming => "cramming",
         }
     }
 
@@ -193,6 +197,7 @@ impl Cause {
                 | Self::Kill
                 | Self::Magic
                 | Self::Wither
+                | Self::Cramming
         )
     }
 
@@ -450,8 +455,13 @@ impl Vitals {
 
     /// Последним обидел игрока тот, чье имя под ключом перевода `key`.
     pub(super) fn remember(&mut self, key: &str, now: i64) {
+        self.remember_named(Text::translate(key, Vec::new()), now);
+    }
+
+    /// Обидчик с готовым именем: существо с биркой.
+    pub(super) fn remember_named(&mut self, name: Text, now: i64) {
         self.foe = Some(Foe {
-            name: Text::translate(key, Vec::new()),
+            name,
             weapon: None,
             at: now,
         });

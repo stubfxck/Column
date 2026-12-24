@@ -72,12 +72,12 @@ impl Sent {
 }
 
 /// `Mth.packDegrees`.
-fn angle(degrees: f32) -> u8 {
+pub(super) fn angle(degrees: f32) -> u8 {
     (degrees * 256.0 / 360.0).floor() as i32 as u8
 }
 
 /// `VecDeltaCodec`: смещение в долях `1/4096` блока, если помещается в 16 бит.
-fn delta(from: [f64; 3], to: [f64; 3]) -> Option<[i16; 3]> {
+pub(super) fn delta(from: [f64; 3], to: [f64; 3]) -> Option<[i16; 3]> {
     let encode = |v: f64| (v * 4096.0).round() as i64;
     let mut out = [0; 3];
     for axis in 0..3 {

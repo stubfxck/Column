@@ -479,6 +479,11 @@ impl Game<'_> {
         let striker = holds("minecraft:flint_and_steel");
         let igniter = striker || holds("minecraft:fire_charge");
         let eye = holds("minecraft:ender_eye");
+        // вид, что родится из яйца; в мирной сложности монстры не выходят
+        let egg = held
+            .and_then(|item| self.shared.item_table.egg(item))
+            .and_then(|name| self.shared.kinds.find(name))
+            .filter(|&kind| !self.shared.kinds.get(kind).monster || self.shared.difficulty() > 0);
         // с щитом во второй руке топор в первой блок не трогает, если не красться
         let shield = self.shared.registries.id("item", "minecraft:shield");
         let guarded = click.hand == 0
@@ -532,6 +537,7 @@ impl Game<'_> {
         let center = chunk_of_block(placement::offset(click.position, face));
         let mut opened = None;
         let mut tooled = None;
+        let mut hatched = None;
         let result = service.edit(center, |view| {
             // динамит берет огонь на себя раньше, чем предмет в руке
             if igniter
@@ -545,6 +551,18 @@ impl Game<'_> {
                 return (false, None);
             }
             let spent = |view: &EditView, how| view.changed().then_some(how);
+            if let Some(egg) = egg {
+                let (x, y, z) = use_.pos;
+                // сквозь траву и цветы существо встает в саму клетку
+                let open = data.collision.boxes(view.get(x, y, z), use_.pos).is_empty();
+                let at = if open {
+                    use_.pos
+                } else {
+                    placement::offset(use_.pos, face)
+                };
+                hatched = Some((egg, at));
+                return (false, Some(Spent::One));
+            }
             if eye {
                 opened = placement::insert_eye(data, view, use_.pos, random).flatten();
                 return (false, spent(view, Spent::One));
@@ -611,6 +629,10 @@ impl Game<'_> {
             }
             if let Some(portal) = opened {
                 self.heard.push((PORTAL_OPENED, portal));
+            }
+            if let Some((kind, (x, y, z))) = hatched {
+                let at = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
+                self.spawn_mob(kind, at, false);
             }
             if sapling {
                 self.grow(service, click.position);

@@ -47,6 +47,8 @@ pub struct Items {
     modifiers: FxHashMap<i32, Vec<Worn>>,
     weapons: FxHashMap<i32, Weapon>,
     shields: FxHashMap<i32, Blocking>,
+    /// Яйца призыва: какое существо в предмете.
+    eggs: FxHashMap<i32, String>,
     guards: Vec<Option<Guard>>,
     /// Ячейка инвентаря, в которую предмет надевается.
     equips: Vec<Option<usize>>,
@@ -228,6 +230,7 @@ impl Items {
         let mut modifiers = FxHashMap::default();
         let mut weapons = FxHashMap::default();
         let mut shields = FxHashMap::default();
+        let mut eggs = FxHashMap::default();
         let (mut dyes, mut stencils) = (FxHashMap::default(), FxHashMap::default());
         let ids: FxHashMap<String, i32> = names.iter().cloned().zip(0..).collect();
         for name in &names {
@@ -264,6 +267,11 @@ impl Items {
                         .map_or(0.0, |v| v as f32),
                 };
                 weapons.insert(id, found);
+            }
+            if let Some(kind) = components["minecraft:entity_data"]["id"].as_str()
+                && name.ends_with("_spawn_egg")
+            {
+                eggs.insert(id, kind.to_string());
             }
             if let Some(found) = Blocking::of(&components["minecraft:blocks_attacks"]) {
                 shields.insert(id, found);
@@ -333,6 +341,7 @@ impl Items {
             modifiers,
             weapons,
             shields,
+            eggs,
             guards,
             equips,
             songs,
@@ -370,6 +379,10 @@ impl Items {
     }
 
     /// Чем отбиваются (компонент `blocks_attacks`).
+    pub fn egg(&self, item: i32) -> Option<&str> {
+        self.eggs.get(&item).map(String::as_str)
+    }
+
     pub fn blocking(&self, item: i32) -> Option<&Blocking> {
         self.shields.get(&item)
     }

@@ -71,6 +71,8 @@ pub(super) struct Boom {
     pub cause: Cause,
     /// Клетка, что держит взрыв, как вода.
     pub flooded: Option<Pos>,
+    /// Блоки не трогает.
+    pub harmless: bool,
 }
 
 /// Взведенный динамит в мире.
@@ -134,20 +136,21 @@ impl Lit {
 }
 
 #[derive(Clone, Copy)]
-enum Body {
+pub(super) enum Body {
     Player(u64),
     Item(i32),
     Tnt(i32),
+    Mob(i32),
 }
 
 /// Кого может задеть взрыв.
-struct Target {
-    body: Body,
-    position: [f64; 3],
+pub(super) struct Target {
+    pub body: Body,
+    pub position: [f64; 3],
     /// Высота глаз: к ним направлен толчок.
-    eyes: f64,
-    min: [f64; 3],
-    max: [f64; 3],
+    pub eyes: f64,
+    pub min: [f64; 3],
+    pub max: [f64; 3],
 }
 
 impl Game<'_> {
@@ -201,6 +204,7 @@ impl Game<'_> {
                     decay: self.shared.rules.on(Rule::TntExplosionDropDecay),
                     cause: Cause::Explosion,
                     flooded: None,
+                    harmless: false,
                 };
                 if self.shared.rules.on(Rule::TntExplodes) {
                     self.explode(&boom, service);
@@ -316,6 +320,7 @@ impl Game<'_> {
             fire,
             decay,
             flooded,
+            harmless,
             ..
         } = *boom;
         let shared = self.shared;
@@ -324,7 +329,11 @@ impl Game<'_> {
         let targets = self.blast_targets(center, radius);
         let random = &mut self.random;
         let looked = service.edit(chunk, |view| {
-            let blocks = placement::exploded(data, view, center, radius, flooded, random);
+            let blocks = if harmless {
+                Default::default()
+            } else {
+                placement::exploded(data, view, center, radius, flooded, random)
+            };
             let seen: Vec<f32> = targets
                 .iter()
                 .map(|t| placement::seen_percent(data, view, center, t.min, t.max))
@@ -400,6 +409,7 @@ impl Game<'_> {
         players
             .chain(items)
             .chain(tnt)
+            .chain(self.blast_mobs(low, high))
             .filter(|t| (0..3).all(|i| t.min[i] < high[i] && t.max[i] > low[i]))
             .collect()
     }
@@ -454,6 +464,10 @@ impl Game<'_> {
                     } else {
                         self.forget_drop(id, &item);
                     }
+                }
+                Body::Mob(id) => {
+                    let knockback = away.map(|v| v * strength);
+                    self.blast_mob(id, damage, knockback, service);
                 }
                 Body::Tnt(id) => {
                     if let Some(lit) = self.tnt.get_mut(&id) {

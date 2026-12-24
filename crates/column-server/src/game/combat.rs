@@ -10,7 +10,9 @@ use column_worldgen::service::ChunkService;
 use super::Game;
 use super::actions::{HOTBAR, OFFHAND};
 use super::entities::gear_slots;
+use super::grid::Placed;
 use super::health::{Attacker, Cause};
+use super::mobs::Blow;
 use super::survival::SPECTATOR;
 use crate::items::Stack;
 use crate::rules::Rule;
@@ -284,7 +286,8 @@ impl Game<'_> {
         };
         let at = player.position;
         let from = (at[0] - attacker.position[0], at[2] - attacker.position[2]);
-        let disables = self.players.get(&attacker.id).and_then(|p| {
+        let striker = attacker.id.and_then(|id| self.players.get(&id));
+        let disables = striker.and_then(|p| {
             let weapon = p.inventory[HOTBAR + p.held].as_ref()?;
             Some(shared.item_table.weapon(weapon.item)?.disables)
         });
@@ -293,7 +296,11 @@ impl Game<'_> {
             self.wear(id, raised.slot, wear);
         }
         // `blockedByItem`: отбивший отталкивает бившего
-        self.knock(attacker.id, RECOIL, from.0, from.1);
+        match attacker.id {
+            Some(striker) => self.knock(striker, RECOIL, from.0, from.1),
+            // бьющее существо сейчас вынуто из списка: отдача достанется ему после его тика
+            None => self.recoils.push((attacker.entity, from.0, from.1)),
+        }
         if ticks > 0 {
             if let Some(player) = self.players.get_mut(&id) {
                 player.combat.raised = None;
@@ -340,19 +347,25 @@ impl Game<'_> {
         {
             return;
         }
+        // бьют игрока или существо
         let mut others = self.players.iter();
-        let Some((&victim, target)) =
-            others.find(|(other, p)| **other != id && p.entity_id == entity)
-        else {
-            return;
+        let found = others.find(|(other, p)| **other != id && p.entity_id == entity);
+        let (victim, feet, size) = if let Some((&victim, target)) = found {
+            if target.won || !target.vitals.alive() {
+                return;
+            }
+            (Some(victim), target.position, target.size())
+        } else {
+            let Some(mob) = self.mobs.get(&entity).filter(|m| m.alive()) else {
+                return;
+            };
+            let kind = self.shared.kinds.get(mob.kind);
+            (None, mob.position(), (kind.width, kind.height))
         };
-        if target.won || !target.vitals.alive() {
-            return;
-        }
         let [x, y, z] = player.position;
         let eyes = [x, y + player.eye_height(), z];
         let reach = self.attribute(player, "minecraft:entity_interaction_range") + REACH_MARGIN;
-        if gap(eyes, target.position, target.size()) > reach {
+        if gap(eyes, feet, size) > reach {
             return;
         }
         let slot = HOTBAR + player.held;
@@ -394,7 +407,7 @@ impl Game<'_> {
         };
         let at = player.position;
         let attacker = Attacker {
-            id,
+            id: Some(id),
             entity: player.entity_id,
             position: at,
         };
@@ -419,6 +432,13 @@ impl Game<'_> {
             );
         }
 
+        let Some(victim) = victim else {
+            self.attack_mob(id, entity, &swing, &foe, sweep, critical, service);
+            if let Some(weapon) = weapon {
+                self.wear(id, slot, weapon.wear);
+            }
+            return;
+        };
         let Some(target) = self.players.get_mut(&victim) else {
             return;
         };
@@ -469,7 +489,14 @@ impl Game<'_> {
         }
 
         if sweep {
-            self.sweep(id, victim, &swing, &foe, service);
+            self.sweep(
+                id,
+                (Some(victim), None),
+                (feet, size),
+                &swing,
+                &foe,
+                service,
+            );
         }
         if critical {
             self.sound_at(at, "minecraft:entity.player.attack.crit", 1.0, 1.0, None);
@@ -535,27 +562,34 @@ impl Game<'_> {
     }
 
     /// `doSweepAttack`: задеты все рядом с целью.
-    fn sweep(&mut self, id: u64, main: u64, swing: &Swing, foe: &Foe, service: &ChunkService) {
-        let (Some(player), Some(target)) = (self.players.get(&id), self.players.get(&main)) else {
+    fn sweep(
+        &mut self,
+        id: u64,
+        main: (Option<u64>, Option<i32>),
+        (centre, size): ([f64; 3], (f64, f64)),
+        swing: &Swing,
+        foe: &Foe,
+        service: &ChunkService,
+    ) {
+        let Some(player) = self.players.get(&id) else {
             return;
         };
         let at = player.position;
         let height = player.size().1;
         let attacker = Attacker {
-            id,
+            id: Some(id),
             entity: player.entity_id,
             position: at,
         };
         let ratio = self.attribute(player, "minecraft:sweeping_damage_ratio") as f32;
         let damage = (1.0 + ratio * swing.damage + swing.boost) * swing.scale;
-        let (centre, size) = (target.position, target.size());
         let near: Vec<u64> = self
             .players
             .iter()
             .filter(|&(&other, p)| {
                 let apart: f64 = (0..3).map(|a| (p.position[a] - at[a]).powi(2)).sum();
                 other != id
-                    && other != main
+                    && Some(other) != main.0
                     && !p.won
                     && p.vitals.alive()
                     && apart < 9.0
@@ -583,9 +617,164 @@ impl Game<'_> {
                 self.send_motion(other);
             }
         }
+        self.sweep_mobs(id, main.1, (centre, size), (at, damage), swing, service);
         let front = [at[0] - sin, at[1] + height * 0.5, at[2] + cos];
         let spread = [-sin as f32, 0.0, cos as f32];
         self.particles("minecraft:sweep_attack", front, spread, 0.0, 0);
+    }
+
+    /// Удар по существу: то же, что по игроку, но броня и отброс его собственные.
+    #[expect(clippy::too_many_arguments)]
+    fn attack_mob(
+        &mut self,
+        id: u64,
+        entity: i32,
+        swing: &Swing,
+        foe: &Foe,
+        sweep: bool,
+        critical: bool,
+        service: &ChunkService,
+    ) {
+        let Some(at) = self.players.get(&id).map(|p| p.position) else {
+            return;
+        };
+        let Some(mut mob) = self.mobs.remove(&entity) else {
+            return;
+        };
+        let shared = self.shared;
+        let kind = shared.kinds.get(mob.kind);
+        let against = self.against(&swing.enchantments, kind.id);
+        let total = swing.damage + swing.magic + against * swing.scale;
+        let health = mob.health;
+        let blow = Blow {
+            player: Some(id),
+            from: Some(at),
+        };
+        if !self.harm_mob(entity, &mut mob, total, blow, true, service) {
+            self.mobs.insert(entity, mob);
+            let sound = "minecraft:entity.player.attack.nodamage";
+            self.sound_at(at, sound, 1.0, 1.0, None);
+            return;
+        }
+        let bonus: f32 = swing
+            .enchantments
+            .iter()
+            .map(|(name, level)| shared.enchants.knockback(name, *level))
+            .sum();
+        let knockback = self
+            .players
+            .get(&id)
+            .map_or(0.0, |p| self.attribute(p, "minecraft:attack_knockback"));
+        let rush = self.players.get(&id).is_some_and(|p| p.sprinting) && swing.scale > 0.9;
+        let power = (knockback + f64::from(bonus)) / 2.0 + if rush { RUSH } else { 0.0 };
+        if power > 0.0 {
+            let (sin, cos) = swing.facing;
+            self.shove(entity, &mut mob, power, sin, -cos);
+            if let Some(player) = self.players.get_mut(&id) {
+                player.sprinting = false;
+            }
+        }
+        mob.ignite(self.ignition(&swing.enchantments));
+        let (centre, size) = (mob.position(), (kind.width, kind.height));
+        let lost = health - mob.health;
+        self.mobs.insert(entity, mob);
+
+        if sweep {
+            self.sweep(
+                id,
+                (None, Some(entity)),
+                (centre, size),
+                swing,
+                foe,
+                service,
+            );
+        }
+        if critical {
+            self.sound_at(at, "minecraft:entity.player.attack.crit", 1.0, 1.0, None);
+            self.animate_hit(id, entity, CRITICAL);
+        } else if !sweep {
+            let sound = if swing.scale > 0.9 {
+                "minecraft:entity.player.attack.strong"
+            } else {
+                "minecraft:entity.player.attack.weak"
+            };
+            self.sound_at(at, sound, 1.0, 1.0, None);
+        }
+        if swing.magic > 0.0 || against > 0.0 {
+            self.animate_hit(id, entity, MAGIC_CRITICAL);
+        }
+        if lost > 2.0 {
+            let middle = [centre[0], centre[1] + size.1 * 0.5, centre[2]];
+            let spread = [0.1, 0.0, 0.1];
+            let count = (lost * 0.5) as i32;
+            self.particles("minecraft:damage_indicator", middle, spread, 0.2, count);
+        }
+        if let Some(player) = self.players.get_mut(&id)
+            && !player.creative()
+        {
+            player.vitals.exhaust(0.1);
+        }
+    }
+
+    /// Размах задевает и существ рядом с целью.
+    fn sweep_mobs(
+        &mut self,
+        id: u64,
+        spare: Option<i32>,
+        (centre, size): ([f64; 3], (f64, f64)),
+        (at, damage): ([f64; 3], f32),
+        swing: &Swing,
+        service: &ChunkService,
+    ) {
+        let near = self.mobs.around(at.map(|v| v - 3.0), at.map(|v| v + 3.0));
+        let (sin, cos) = swing.facing;
+        for entity in near {
+            if Some(entity) == spare {
+                continue;
+            }
+            let Some(mut mob) = self.mobs.remove(&entity) else {
+                continue;
+            };
+            let shared = self.shared;
+            let kind = shared.kinds.get(mob.kind);
+            let apart: f64 = (0..3).map(|a| (mob.position()[a] - at[a]).powi(2)).sum();
+            let other = (kind.width, kind.height);
+            let extra = self.against(&swing.enchantments, kind.id) * swing.scale;
+            let blow = Blow {
+                player: Some(id),
+                from: Some(at),
+            };
+            if apart < 9.0
+                && beside(centre, size, mob.position(), other)
+                && self.harm_mob(entity, &mut mob, damage + extra, blow, true, service)
+            {
+                self.shove(entity, &mut mob, KNOCKBACK, sin, -cos);
+                mob.ignite(self.ignition(&swing.enchantments));
+            }
+            self.mobs.insert(entity, mob);
+        }
+    }
+
+    /// Добавка чар против вида существа.
+    fn against(&self, enchantments: &[(String, i32)], kind: i32) -> f32 {
+        let registries = &self.shared.registries;
+        let fits = |tag: &str| {
+            let list = registries.tag("entity_type", tag);
+            list.is_some_and(|l| l.contains(&kind))
+        };
+        enchantments
+            .iter()
+            .map(|(name, level)| self.shared.enchants.damage_against(name, *level, fits))
+            .sum()
+    }
+
+    /// На сколько тиков поджигают чары оружия.
+    fn ignition(&self, enchantments: &[(String, i32)]) -> i32 {
+        let seconds: f32 = enchantments
+            .iter()
+            .map(|(name, level)| self.shared.enchants.ignite(name, *level))
+            .sum();
+        (seconds * 20.0) as i32
     }
 
     /// Что срабатывает после попадания (`post_attack`): шипы жертвы и поджог от оружия.
@@ -597,15 +786,12 @@ impl Game<'_> {
         service: &ChunkService,
     ) {
         self.prickle(victim, id, service);
-        let seconds: f32 = enchantments
-            .iter()
-            .map(|(name, level)| self.shared.enchants.ignite(name, *level))
-            .sum();
-        if seconds > 0.0
+        let ticks = self.ignition(enchantments);
+        if ticks > 0
             && let Some(target) = self.players.get_mut(&victim)
             && !target.creative()
         {
-            target.vitals.ignite((seconds * 20.0) as i32);
+            target.vitals.ignite(ticks);
         }
     }
 
@@ -629,7 +815,7 @@ impl Game<'_> {
             return;
         }
         let attacker = Attacker {
-            id: victim,
+            id: Some(victim),
             entity: wearer.entity_id,
             position: wearer.position,
         };
@@ -729,11 +915,24 @@ impl Game<'_> {
         pitch: f32,
         except: Option<u64>,
     ) {
+        self.sound_from(at, name, PLAYERS_SOURCE, volume, pitch, except);
+    }
+
+    /// Звук в точке мира из названного `SoundSource`.
+    pub(super) fn sound_from(
+        &mut self,
+        at: [f64; 3],
+        name: &str,
+        source: i32,
+        volume: f32,
+        pitch: f32,
+        except: Option<u64>,
+    ) {
         let Ok(sound) = self.shared.registries.id("sound_event", name) else {
             return;
         };
         let seed = self.random.next_long();
-        let packet = play::sound(sound, PLAYERS_SOURCE, at, volume, pitch, seed);
+        let packet = play::sound(sound, source, at, volume, pitch, seed);
         self.send_near_except(at, SOUND_RANGE, except, &packet);
     }
 

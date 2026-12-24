@@ -94,6 +94,7 @@ fn resources(registry: &str, name: &str) -> bool {
         "minecraft:world_clock" => &["overworld", "the_end"],
         "minecraft:timeline" => &["day", "early_game", "moon", "villager_schedule"],
         "minecraft:mob_effect" => &["speed", "poison", "instant_health", "instant_damage"],
+        "minecraft:entity_type" => &["cow", "zombie", "tnt", "player"],
         _ => &[],
     };
     name.strip_prefix("minecraft:")
@@ -125,6 +126,7 @@ fn value(data: &BlockData, step: &Step) -> Option<String> {
         Value::GameMode(mode) => crate::game::survival::MODES[usize::from(*mode)].to_string(),
         Value::Block(block) => data.reg.format_state(block.state),
         Value::Item(name) => name.clone(),
+        Value::Nbt(_) => "*".into(),
         Value::Selector(_) | Value::Message(_) | Value::Filter(_) | Value::ItemFilter(_) => {
             "*".to_string()
         }
@@ -290,7 +292,8 @@ fn selector_options() {
         })
     );
     assert_eq!((found.limit, found.sort), (Some(3), Some(Sort::Furthest)));
-    assert_eq!(found.types, vec![(TypeFilter::Other, true)]);
+    let zombie = TypeFilter::Other("minecraft:zombie".into());
+    assert_eq!(found.types, vec![(zombie, true)]);
     let found = query("kill @a[name=!\"Alex\",gamemode=!creative,level=2..,x=1,dz=-3]");
     assert_eq!(found.names, vec![("Alex".to_string(), true)]);
     assert_eq!(found.modes, vec![(1, true)]);

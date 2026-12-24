@@ -4835,7 +4835,9 @@ fn dropped_items_survive_unloading_and_restart() {
         let place = format!("setblock {} {y} {} {block}", x + 3, z + dz);
         done(&mut bot, &mut world, &place, "commands.setblock.success");
     }
-    play_until(&mut bot, &mut world, |w| w.entities.len() == 2);
+    let cow = format!("summon cow {} {y} {z} {{NoAI:1b,Health:7f}}", x - 2);
+    done(&mut bot, &mut world, &cow, "commands.summon.success");
+    play_until(&mut bot, &mut world, |w| w.entities.len() == 3);
     assert!(console.run(&away));
     play_until(&mut bot, &mut world, far);
     assert!(console.run("stop"));
@@ -4854,13 +4856,17 @@ fn dropped_items_survive_unloading_and_restart() {
         .filter_map(|record| Some(record.get("id")?.as_str()?.to_string()))
         .collect();
     saved.sort();
-    assert_eq!(saved, ["minecraft:item", "minecraft:tnt"]);
+    assert_eq!(saved, ["minecraft:cow", "minecraft:item", "minecraft:tnt"]);
 
     let (console, running, mut bot, mut world) = start(dir.clone());
     // без взрыва: предмет должен уцелеть
     assert!(console.run("gamerule tnt_explodes false"));
     assert!(console.run(&back));
-    play_until(&mut bot, &mut world, |w| lies(w) && w.entities.len() == 2);
+    play_until(&mut bot, &mut world, |w| lies(w) && w.entities.len() == 3);
+    // корова вернулась на то же место и с тем же здоровьем (поле 9)
+    let cow = spot(&mut bot, &mut world, "minecraft:cow");
+    assert_eq!(world.entities[&cow][1], f64::from(y));
+    play_until(&mut bot, &mut world, |w| w.data.get(&(cow, 9)) == Some(&7));
     assert!(console.run("stop"));
     running.join().unwrap().unwrap();
     if keep.is_none() {
@@ -6028,5 +6034,105 @@ fn selector_options_pick_players() {
         w.inventory.get(38) == Some(&Some((item("minecraft:gravel"), 1)))
     });
     assert_eq!(seen.inventory.get(38), Some(&None));
+    duel.finish();
+}
+
+/// Ждет, пока на глаза покажется существо названного вида, и отдает номер его сущности.
+fn spot(bot: &mut Bot, world: &mut World, name: &str) -> i32 {
+    let kind = report_id("minecraft:entity_type", name);
+    let seen = |w: &World| {
+        let mut shown = w.kinds.iter().filter(|k| *k.1 == kind);
+        shown.find(|k| w.entities.contains_key(k.0)).map(|k| *k.0)
+    };
+    play_until(bot, world, |w| seen(w).is_some());
+    seen(world).unwrap()
+}
+
+/// Существа: призыв, удар и смерть с добычей, погоня монстра и взрыв крипера.
+#[test]
+fn mobs_are_summoned_hunt_and_drop_loot() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("gamemode spectator Victim"));
+    assert!(console.run("gamerule mob_griefing false"));
+    // ровная площадка под открытым небом высоко над местностью
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    let floor = y + 30;
+    assert!(console.run(&format!(
+        "fill {} {} {} {} {} {} stone",
+        x - 8,
+        floor - 1,
+        z - 8,
+        x + 8,
+        floor - 1,
+        z + 8
+    )));
+    let at = [f64::from(x) + 0.5, f64::from(floor), f64::from(z) + 0.5];
+    assert!(console.run(&format!("tp Striker {} {} {}", at[0], at[1], at[2])));
+    assert!(console.run("give Striker diamond_sword"));
+    play_until(bot, world, |w| {
+        w.inventory.get(36).is_some_and(|s| s.is_some())
+    });
+    stand_at(bot, at);
+
+    let summon = |name: &str, away: f64| {
+        let line = format!("summon {name} {} {} {}", at[0] + away, at[1], at[2]);
+        assert!(console.run(&line));
+    };
+    summon("cow", 2.0);
+    let cow = spot(bot, world, "minecraft:cow");
+    // меч копит силу 12.5 тика
+    std::thread::sleep(Duration::from_millis(1200));
+    hit(bot, cow);
+    // здоровье (поле 9) было 10, меч снимает семь
+    play_until(bot, world, |w| w.data.get(&(cow, 9)) == Some(&3));
+    std::thread::sleep(Duration::from_millis(1200));
+    // корова убегает, поэтому добивает команда
+    assert!(console.run("kill @e[type=cow]"));
+    play_until(bot, world, |w| {
+        w.statuses.contains(&(cow, 3)) && w.statuses.contains(&(cow, 60))
+    });
+    play_until(bot, world, |w| !w.entities.contains_key(&cow));
+    let beef = report_id("minecraft:item", "minecraft:beef");
+    play_until(bot, world, |w| w.items.values().any(|s| s.0 == beef));
+
+    // зомби сам доходит до игрока и бьет: на легкой сложности из трех остается 2.5
+    summon("zombie", 6.0);
+    let zombie = spot(bot, world, "minecraft:zombie");
+    play_until(bot, world, |w| w.health == 17.5);
+    assert!(
+        world.entities[&zombie][0] < at[0] + 3.0,
+        "{:?}",
+        world.entities[&zombie]
+    );
+    assert!(console.run("kill @e[type=zombie]"));
+    play_until(bot, world, |w| !w.entities.contains_key(&zombie));
+
+    // крипер взводится рядом и взрывается; на тяжелой сложности насмерть, блоки по правилу целы
+    assert!(console.run("difficulty hard"));
+    world.blocks.clear();
+    summon("creeper", 2.5);
+    let creeper = spot(bot, world, "minecraft:creeper");
+    play_until(bot, world, |w| !w.deaths.is_empty());
+    let message = answer(bot, world, "death.attack.explosion");
+    assert_eq!(
+        message,
+        "death.attack.explosion.player(Striker, entity.minecraft.creeper)"
+    );
+    play_until(bot, world, |w| !w.entities.contains_key(&creeper));
+    // метка: все изменения блоков от взрыва пришли бы раньше нее
+    let mark = (x - 8, floor, z - 8);
+    let line = format!("setblock {} {} {} glass", mark.0, mark.1, mark.2);
+    assert!(console.run(&line));
+    play_until(bot, world, |w| w.blocks.contains_key(&mark));
+    let high: Vec<_> = world.blocks.keys().filter(|p| p.1 >= floor - 1).collect();
+    assert_eq!(high, vec![&mark]);
     duel.finish();
 }

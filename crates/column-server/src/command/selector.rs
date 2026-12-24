@@ -34,7 +34,7 @@ pub enum Sort {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeFilter {
     Player,
-    Other,
+    Other(String),
     Tag(String),
 }
 
@@ -343,7 +343,7 @@ fn value(r: &mut Reader, context: &Context, key: &str, query: &mut Query) -> Par
             } else if name == "minecraft:player" {
                 TypeFilter::Player
             } else {
-                TypeFilter::Other
+                TypeFilter::Other(name)
             };
             query.types.push((kind, not));
         }

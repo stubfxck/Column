@@ -7,6 +7,7 @@ use column_protocol::clientbound::play;
 use column_protocol::text::Text;
 use column_storage::{CLOCK_NAMES, WeatherData};
 use column_worldgen::dimension::Dimension;
+use column_worldgen::nbt::Tag;
 use column_worldgen::random::Random;
 use column_worldgen::service::{ChunkPos, ChunkService};
 
@@ -59,6 +60,13 @@ struct Found {
     mode: u8,
     level: i32,
     alive: bool,
+    /// Номер сущности существа и его вид; у игрока нет.
+    mob: Option<(i32, usize)>,
+}
+
+/// Ключи игроков идут с нуля, ключи существ в списке селектора считаются с конца.
+fn mob_key(entity: i32) -> u64 {
+    u64::MAX - entity.unsigned_abs() as u64
 }
 
 fn squared(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -267,6 +275,7 @@ impl Dimensions<'_, '_> {
                     mode: p.game_mode,
                     level: p.xp.level,
                     alive: p.vitals.alive(),
+                    mob: None,
                 })
             })
             .collect();
@@ -274,8 +283,51 @@ impl Dimensions<'_, '_> {
         out
     }
 
+    /// Все существа по номерам сущностей.
+    fn mobs_found(&self) -> Vec<Found> {
+        let kinds = &self.shared.kinds;
+        let mut out: Vec<Found> = self
+            .games
+            .iter()
+            .enumerate()
+            .flat_map(|(at, game)| game.mob_views().map(move |(entity, mob)| (at, entity, mob)))
+            .map(|(at, entity, mob)| Found {
+                game: at,
+                id: mob_key(entity),
+                uuid: mob.uuid,
+                name: self.shared.language.render(&kinds.get(mob.kind).title()),
+                position: mob.position,
+                rotation: mob.rotation,
+                mode: u8::MAX,
+                level: 0,
+                alive: mob.alive,
+                mob: Some((entity, mob.kind)),
+            })
+            .collect();
+        out.sort_by_key(|p| p.mob);
+        out
+    }
+
+    fn display(&self, found: &Found) -> Text {
+        match found.mob {
+            Some((_, kind)) => self.shared.kinds.get(kind).title(),
+            None => Text::literal(found.name.clone()),
+        }
+    }
+
     fn select(&mut self, source: &Source, selector: &Selector) -> Vec<Found> {
         let mut all = self.roster_found();
+        // существ находят только селекторы по сущностям и UUID
+        let any = match selector {
+            Selector::Entities | Selector::NearestEntity | Selector::Uuid(_) => true,
+            Selector::Query(query) => {
+                matches!(query.base, Selector::Entities | Selector::NearestEntity)
+            }
+            _ => false,
+        };
+        if any {
+            all.extend(self.mobs_found());
+        }
         match selector {
             Selector::Name(name) => all.retain(|p| p.name.eq_ignore_ascii_case(name)),
             Selector::Uuid(uuid) => all.retain(|p| p.uuid == *uuid),
@@ -320,18 +372,27 @@ impl Dimensions<'_, '_> {
                 (origin[i] + side.min(0.0), origin[i] + side.max(0.0) + 1.0)
             })
         });
-        let of_type = |kind: &TypeFilter| match kind {
-            TypeFilter::Player => true,
-            TypeFilter::Other => false,
+        let of_type = |kind: &TypeFilter, found: &Found| match kind {
+            TypeFilter::Player => found.mob.is_none(),
+            TypeFilter::Other(name) => found
+                .mob
+                .is_some_and(|(_, kind)| shared.kinds.get(kind).name == *name),
             TypeFilter::Tag(name) => {
-                let player = shared.registries.id("entity_type", "minecraft:player");
+                let id = match found.mob {
+                    Some((_, kind)) => Some(shared.kinds.get(kind).id),
+                    None => shared.registries.id("entity_type", "minecraft:player").ok(),
+                };
                 let list = shared.registries.tag("entity_type", name);
-                player.is_ok_and(|player| list.is_some_and(|l| l.contains(&player)))
+                id.is_some_and(|id| list.is_some_and(|l| l.contains(&id)))
             }
         };
         // команд и меток у игроков пока нет, поэтому сравнивается пустая строка и пустой список
         all.retain(|p| {
-            let body = [(-0.3, 0.3), (0.0, 1.8), (-0.3, 0.3)];
+            let (half, height) = p.mob.map_or((0.3, 1.8), |(_, kind)| {
+                let kind = shared.kinds.get(kind);
+                (kind.width / 2.0, kind.height)
+            });
+            let body = [(-half, half), (0.0, height), (-half, half)];
             let inside = area.is_none_or(|area| {
                 (0..3).all(|i| {
                     area[i].0 < p.position[i] + body[i].1 && area[i].1 > p.position[i] + body[i].0
@@ -370,7 +431,10 @@ impl Dimensions<'_, '_> {
                     .modes
                     .iter()
                     .all(|&(mode, not)| (p.mode == mode) != not)
-                && query.types.iter().all(|(kind, not)| of_type(kind) != *not)
+                && query
+                    .types
+                    .iter()
+                    .all(|(kind, not)| of_type(kind, p) != *not)
                 && query
                     .teams
                     .iter()
@@ -391,7 +455,8 @@ impl Dimensions<'_, '_> {
     }
 
     fn players(&mut self, source: &Source, selector: &Selector) -> Result<Vec<Found>, Text> {
-        let found = self.select(source, selector);
+        let mut found = self.select(source, selector);
+        found.retain(|f| f.mob.is_none());
         if found.is_empty() {
             return Err(error("argument.entity.notfound.player"));
         }
@@ -416,7 +481,8 @@ impl Dimensions<'_, '_> {
         for (from, to, selector) in &message.parts {
             out = out.append(message.text[written..*from].into());
             let names = self.select(source, selector);
-            out = out.append(list(names.into_iter().map(|p| p.name.into())));
+            let names: Vec<Text> = names.iter().map(|p| self.display(p)).collect();
+            out = out.append(list(names));
             written = *to;
         }
         out.append(message.text[written..].into())
@@ -449,6 +515,7 @@ impl Dimensions<'_, '_> {
             Command::Difficulty(level) => self.difficulty(source, level)?,
             Command::GameMode(mode, targets) => self.game_mode(source, mode, targets)?,
             Command::Kill(targets) => self.kill(source, targets)?,
+            Command::Summon(kind, pos, nbt) => self.summon(source, &kind, pos, nbt)?,
             Command::Experience(targets, action) => self.experience(source, &targets, action)?,
             Command::Effect(targets, effect, seconds, amplifier, particles) => {
                 let mut new = Instance::new(self.effect_id(&effect)?, 0, amplifier);
@@ -720,6 +787,12 @@ impl Dimensions<'_, '_> {
     /// Переносит игрока в точку измерения `to`.
     fn move_player(&mut self, player: &Found, to: usize, position: [f64; 3], rotation: (f32, f32)) {
         let service = self.services[player.game];
+        if let Some((entity, _)) = player.mob {
+            if let Some(mob) = self.games[player.game].take_mob(entity) {
+                self.games[to].put_mob(entity, mob, position, rotation);
+            }
+            return;
+        }
         self.games[player.game].wake(player.id, true, service);
         if to == player.game {
             self.games[to].teleport(player.id, position, rotation);
@@ -907,7 +980,8 @@ impl Dimensions<'_, '_> {
         seconds: Option<i32>,
         mut new: Instance,
     ) -> Outcome {
-        let targets = self.entities(source, targets)?;
+        let mut targets = self.entities(source, targets)?;
+        targets.retain(|t| t.mob.is_none());
         let held = self.shared.effects.get(new.effect);
         let instant = held.is_some_and(|e| e.work.instant());
         // мгновенным секунды идут тиками как есть
@@ -991,17 +1065,52 @@ impl Dimensions<'_, '_> {
         };
         for target in &targets {
             let service = self.services[target.game];
-            self.games[target.game].hurt(target.id, Cause::Kill, f32::MAX, service);
+            let game = &mut self.games[target.game];
+            match target.mob {
+                Some((entity, _)) => game.kill_mob(entity, service),
+                None => {
+                    game.hurt(target.id, Cause::Kill, f32::MAX, service);
+                }
+            }
         }
         let text = match targets.as_slice() {
             [one] => {
-                let args = vec![one.name.clone().into()];
+                let args = vec![self.display(one)];
                 translate("commands.kill.success.single", args)
             }
             many => translate("commands.kill.success.multiple", vec![number(many.len())]),
         };
         self.report(source, text);
         self.settle();
+        Ok(())
+    }
+
+    fn summon(
+        &mut self,
+        source: &Source,
+        kind: &str,
+        pos: Option<Coords>,
+        nbt: Option<Tag>,
+    ) -> Outcome {
+        let name = Text::translate(format!("entity.{}", kind.replace(':', ".")), Vec::new());
+        if kind == "minecraft:player" || kind == "minecraft:fishing_bobber" {
+            return Err(translate("entity.not_summonable", vec![name]));
+        }
+        let position = pos.map_or(source.position, |p| {
+            p.resolve(source.position, source.rotation)
+        });
+        let block = containing(position);
+        let inside = (-20_000_000..20_000_000).contains(&block.1)
+            && [block.0, block.2]
+                .iter()
+                .all(|v| (-30_000_000..30_000_000).contains(v));
+        if !inside {
+            return Err(error("commands.summon.invalidPosition"));
+        }
+        if !self.games[source.game].summon(kind, position, nbt) {
+            return Err(error("commands.summon.failed"));
+        }
+        self.report(source, translate("commands.summon.success", vec![name]));
         Ok(())
     }
 
@@ -1014,7 +1123,8 @@ impl Dimensions<'_, '_> {
             None if source.player.is_some() => self.entities(source, &Selector::Source)?,
             None => return Err(error("permissions.requires.entity")),
         };
-        let one = targets.first().map(|t| t.name.clone()).unwrap_or_default();
+        let one = targets.first().map(|t| self.display(t));
+        let one = one.unwrap_or_else(|| Text::literal(""));
         let many = targets.len();
         match teleport {
             Teleport::ToEntity { destination, .. } => {
@@ -1023,14 +1133,12 @@ impl Dimensions<'_, '_> {
                     self.move_player(target, found.game, found.position, found.rotation);
                 }
                 let (key, first) = if many == 1 {
-                    (
-                        "commands.teleport.success.entity.single",
-                        Text::literal(one),
-                    )
+                    ("commands.teleport.success.entity.single", one)
                 } else {
                     ("commands.teleport.success.entity.multiple", number(many))
                 };
-                self.report(source, translate(key, vec![first, found.name.into()]));
+                let name = self.display(&found);
+                self.report(source, translate(key, vec![first, name]));
             }
             Teleport::ToPos {
                 location,
@@ -1072,7 +1180,7 @@ impl Dimensions<'_, '_> {
                 }
                 let [x, y, z] = position.map(|v| Text::literal(format!("{v:.6}")));
                 let (key, first) = if many == 1 {
-                    ("commands.teleport.success.location.single", one.into())
+                    ("commands.teleport.success.location.single", one)
                 } else {
                     ("commands.teleport.success.location.multiple", number(many))
                 };

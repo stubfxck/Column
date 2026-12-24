@@ -40,6 +40,8 @@ pub enum Kind {
     BlockPos,
     Rotation,
     Anchor,
+    /// Составной тег в записи SNBT.
+    Nbt,
     BlockState,
     BlockPredicate,
     ItemStack,
@@ -104,6 +106,7 @@ pub fn parse(kind: &Kind, r: &mut Reader, context: &Context) -> Parsed<Value> {
             }
         }
         Kind::BlockState => Value::Block(block_input(r, context.data)?),
+        Kind::Nbt => Value::Nbt(super::snbt::compound(r)?),
         Kind::BlockPredicate => Value::Filter(block_filter(r, context.data)?),
         Kind::ItemStack => {
             let start = r.cursor();

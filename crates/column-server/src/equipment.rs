@@ -108,6 +108,8 @@ struct Enchant {
 #[derive(Default)]
 struct Strike {
     damage: Option<Level>,
+    /// Добавка против видов из тега: небесная кара и бич членистоногих.
+    versus: Vec<(String, Level)>,
     knockback: Option<Level>,
     /// Секунды горения жертвы.
     ignite: Option<Level>,
@@ -140,6 +142,14 @@ impl Strike {
             Level::parse(&entry["effect"]["value"])
         };
         found.damage = plain("minecraft:damage");
+        let list = effects["minecraft:damage"].as_array().into_iter().flatten();
+        found.versus = list
+            .filter_map(|e| {
+                let kinds = e["requirements"]["predicate"]["minecraft:entity_type"].as_str()?;
+                let level = Level::parse(&e["effect"]["value"])?;
+                Some((kinds.strip_prefix('#')?.to_string(), level))
+            })
+            .collect();
         found.knockback = plain("minecraft:knockback");
         for entry in effects["minecraft:post_attack"]
             .as_array()
@@ -222,6 +232,16 @@ impl Enchants {
     /// Что чара добавляет к урону удара.
     pub fn damage(&self, name: &str, level: i32) -> f32 {
         self.strike(name, |s| &s.damage, level)
+    }
+
+    /// Что чара добавляет против существ из тегов, что подходят под `fits`.
+    pub fn damage_against(&self, name: &str, level: i32, fits: impl Fn(&str) -> bool) -> f32 {
+        let versus = self.1.get(name).map_or(&[][..], |s| &s.versus);
+        versus
+            .iter()
+            .filter(|v| fits(&v.0))
+            .map(|v| v.1.at(level))
+            .sum()
     }
 
     /// Добавка к силе отбрасывания.

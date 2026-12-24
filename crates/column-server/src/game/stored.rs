@@ -1,5 +1,5 @@
-//! Сущности на диске: предметы, сферы опыта и взведенный динамит лежат в файлах своих чанков, пока чанк не
-//! нужен. Записи, которых сервер не понимает (мобы и прочее из мира ванили), сохраняются как есть.
+//! Сущности на диске: предметы, сферы опыта, взведенный динамит и существа лежат в файлах своих
+//! чанков, пока чанк не нужен. Записи, которых сервер не понимает, сохраняются как есть.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -12,6 +12,7 @@ use column_worldgen::service::ChunkPos;
 
 use super::drops::Dropped;
 use super::grid::Placed;
+use super::mobs::Mob;
 use super::orbs::Orb;
 use super::tnt::Lit;
 use super::{Game, chunk_of};
@@ -117,24 +118,38 @@ impl Game<'_> {
             foreign: Vec::new(),
             written: !records.is_empty(),
         };
-        let table = &self.shared.item_table;
         for record in records {
-            let id = record.get("id").and_then(Tag::as_str);
-            let taken = match id {
-                Some("minecraft:item") => Dropped::load(&record, table)
-                    .map(|item| self.drops.insert(self.shared.entity_id(), item)),
-                Some("minecraft:experience_orb") => {
-                    Orb::load(&record).map(|orb| self.orbs.insert(self.shared.entity_id(), orb))
-                }
-                Some("minecraft:tnt") => Lit::load(&record)
-                    .map(|lit| drop(self.tnt.insert(self.shared.entity_id(), lit))),
-                _ => None,
-            };
-            if taken.is_none() {
+            if !self.raise(&record) {
                 kept.foreign.push(record);
             }
         }
-        stored.chunks.insert(pos, kept);
+        if let Some(stored) = &mut self.stored {
+            stored.chunks.insert(pos, kept);
+        }
+    }
+
+    /// Оживляет сущность по ее записи. `false`, если такой сервер не знает или запись негодная.
+    pub(super) fn raise(&mut self, record: &Tag) -> bool {
+        let shared = self.shared;
+        match record.get("id").and_then(Tag::as_str) {
+            Some("minecraft:item") => Dropped::load(record, &shared.item_table)
+                .map(|item| self.drops.insert(shared.entity_id(), item))
+                .is_some(),
+            Some("minecraft:experience_orb") => Orb::load(record)
+                .map(|orb| self.orbs.insert(shared.entity_id(), orb))
+                .is_some(),
+            Some("minecraft:tnt") => Lit::load(record)
+                .map(|lit| self.tnt.insert(shared.entity_id(), lit))
+                .is_some(),
+            Some(name) => shared.kinds.find(name).is_some_and(|kind| {
+                let Some(mob) = Mob::load(record, kind, shared.kinds.get(kind)) else {
+                    return false;
+                };
+                self.mobs.insert(shared.entity_id(), mob);
+                true
+            }),
+            None => false,
+        }
     }
 
     /// Чанки из `wanted`, в которых сейчас есть сущности, которые пора записать.
@@ -142,9 +157,11 @@ impl Game<'_> {
         let items = self.drops.iter().map(|(_, item)| item.position());
         let orbs = self.orbs.iter().map(|(_, orb)| orb.position());
         let tnt = self.tnt.values().map(Lit::position);
+        let mobs = self.mobs.iter().map(|(_, mob)| mob.position());
         items
             .chain(orbs)
             .chain(tnt)
+            .chain(mobs)
             .map(chunk_of)
             .filter(|pos| wanted.is_none_or(|w| w.contains(pos)))
             .collect()
@@ -177,6 +194,14 @@ impl Game<'_> {
             let pos = chunk_of(lit.position());
             if wanted.is_none_or(|w| w.contains(&pos)) {
                 records.entry(pos).or_default().push(lit.save());
+            }
+        }
+        for (_, mob) in self.mobs.iter() {
+            let pos = chunk_of(mob.position());
+            // падающее замертво на диск не идет
+            if mob.alive() && wanted.is_none_or(|w| w.contains(&pos)) {
+                let kind = self.shared.kinds.get(mob.kind);
+                records.entry(pos).or_default().push(mob.save(kind));
             }
         }
         let Some(stored) = &mut self.stored else {
@@ -234,6 +259,17 @@ impl Game<'_> {
         for id in orbs {
             if let Some(orb) = self.orbs.remove(&id) {
                 self.forget_orb(id, &orb);
+            }
+        }
+        let mobs: Vec<i32> = self
+            .mobs
+            .iter()
+            .filter(|(_, mob)| inside(mob.position()))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in mobs {
+            if let Some(mob) = self.mobs.remove(&id) {
+                self.send_to_all(&mob.watchers, &play::remove_entities(&[id]));
             }
         }
         let tnt: Vec<i32> = self

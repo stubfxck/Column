@@ -19,6 +19,7 @@ mod language;
 mod loot;
 mod menu;
 mod mining;
+mod mobs;
 mod ops;
 mod placement;
 mod profile;
@@ -171,6 +172,8 @@ struct Shared {
     effects: effects::Effects,
     enchants: equipment::Enchants,
     goods: hopper::Goods,
+    /// Виды существ.
+    kinds: mobs::Kinds,
     online: AtomicUsize,
     /// Отметки тика для замеров, если они включены.
     pulse: Option<Arc<profile::Pulse>>,
@@ -337,6 +340,7 @@ impl Server {
             .blocks
             .record_signals
             .get_or_init(|| goods.record_signals.clone());
+        let kinds = mobs::Kinds::load(&world.data, &registries);
         let pulse = config.profile.then(profile::Pulse::watched);
         let fail = |e: std::io::Error| format!("{}: {e}", config.address);
         let listener = TcpListener::bind(&config.address).map_err(fail)?;
@@ -376,6 +380,7 @@ impl Server {
                 effects,
                 enchants,
                 goods,
+                kinds,
                 online: AtomicUsize::new(0),
                 pulse,
                 connections: AtomicUsize::new(0),

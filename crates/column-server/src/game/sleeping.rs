@@ -64,12 +64,13 @@ fn bad_respawn(pos: Pos, flooded: Option<Pos>, decay: bool) -> Boom {
         decay,
         cause: Cause::BadRespawn,
         flooded,
+        harmless: false,
     }
 }
 
 impl Game<'_> {
     /// Темно ли настолько, что можно спать (`isDarkOutside`).
-    fn dark(&self) -> bool {
+    pub(super) fn dark(&self) -> bool {
         let (rain, thunder) = self.weather.levels();
         let daytime = self.shared.world.blocks.daytime(self.day_time());
         daytime.sky_darken(rain, thunder) >= DARK
@@ -197,7 +198,15 @@ impl Game<'_> {
         if !self.dark() {
             return self.overlay(id, "block.minecraft.bed.no_sleep");
         }
-        // монстров рядом пока не бывает
+        let bed = [
+            f64::from(head.0) + 0.5,
+            f64::from(head.1),
+            f64::from(head.2) + 0.5,
+        ];
+        let creative = self.players.get(&id).is_some_and(|p| p.creative());
+        if !creative && self.monsters_near(bed) {
+            return self.overlay(id, "block.minecraft.bed.not_safe");
+        }
         self.drop_window(id);
         self.set_occupied(head, true, service);
         let Some(player) = self.players.get_mut(&id) else {

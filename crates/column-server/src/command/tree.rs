@@ -147,6 +147,15 @@ fn fill() -> Spec {
         .then(argument("from", Kind::BlockPos).then(argument("to", Kind::BlockPos).then(block)))
 }
 
+fn summon() -> Spec {
+    let nbt = argument("nbt", Kind::Nbt).runs();
+    let pos = argument("pos", Kind::Vec3).runs().then(nbt);
+    let entity = argument("entity", resource("minecraft:entity_type"))
+        .runs()
+        .then(pos);
+    literal("summon").requires(GAMEMASTERS).then(entity)
+}
+
 fn teleport() -> Spec {
     let facing = literal("facing")
         .then(
@@ -371,6 +380,7 @@ fn commands() -> Vec<Spec> {
                 .runs()
                 .then(argument("rotation", Kind::Rotation).runs()),
         ),
+        summon(),
         teleport(),
         literal("tp").requires(GAMEMASTERS).redirect("teleport"),
         time(),
@@ -789,6 +799,7 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
         Kind::BlockPos => "minecraft:block_pos",
         Kind::Rotation => "minecraft:rotation",
         Kind::Anchor => "minecraft:entity_anchor",
+        Kind::Nbt => "minecraft:nbt_compound_tag",
         Kind::BlockState => "minecraft:block_state",
         Kind::BlockPredicate => "minecraft:block_predicate",
         Kind::GameMode => "minecraft:gamemode",
@@ -809,7 +820,7 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
 }
 
 /// Все имена разборщиков, которые встречаются в дереве.
-pub const PARSERS: [&str; 19] = [
+pub const PARSERS: [&str; 20] = [
     "brigadier:string",
     "brigadier:float",
     "minecraft:message",
@@ -829,4 +840,5 @@ pub const PARSERS: [&str; 19] = [
     "minecraft:gamemode",
     "brigadier:bool",
     "brigadier:integer",
+    "minecraft:nbt_compound_tag",
 ];

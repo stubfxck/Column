@@ -81,6 +81,8 @@ final class PacketCheck {
       java.util.Set<Integer> items = new java.util.HashSet<>();
       java.util.Set<Integer> primed = new java.util.HashSet<>();
       java.util.Set<Integer> orbs = new java.util.HashSet<>();
+      // существа по номерам: у видов свои поля данных
+      Map<Integer, net.minecraft.world.entity.EntityType<?>> mobs = new java.util.HashMap<>();
       for (String text : Files.readAllLines(file)) {
          line++;
          String[] parts = text.split(" ");
@@ -105,13 +107,18 @@ final class PacketCheck {
                dimension = dimensionOf(login.commonPlayerSpawnInfo());
                // у нового соединения свои номера сущностей: в дампе лежат разные серверы
                List.of(falling, items, primed, orbs).forEach(java.util.Set::clear);
+               mobs.clear();
             } else if (packet instanceof ClientboundRespawnPacket respawn) {
                dimension = dimensionOf(respawn.commonPlayerSpawnInfo());
                List.of(falling, items, primed, orbs).forEach(java.util.Set::clear);
+               mobs.clear();
             } else if (packet instanceof ClientboundAddEntityPacket add) {
                var type = add.getType();
-               check(type == EntityTypes.PLAYER || type == EntityTypes.FALLING_BLOCK || type == EntityTypes.ITEM
+               boolean mob = type != EntityTypes.PLAYER && net.minecraft.world.entity.ai.attributes.DefaultAttributes.hasSupplier(type);
+               check(mob || type == EntityTypes.PLAYER || type == EntityTypes.FALLING_BLOCK || type == EntityTypes.ITEM
                      || type == EntityTypes.TNT || type == EntityTypes.EXPERIENCE_ORB, "тип сущности " + type);
+               if (mob) mobs.put(add.getId(), type);
+               else mobs.remove(add.getId());
                if (type == EntityTypes.EXPERIENCE_ORB) orbs.add(add.getId());
                else orbs.remove(add.getId());
                if (type == EntityTypes.TNT) primed.add(add.getId());
@@ -124,6 +131,7 @@ final class PacketCheck {
                if (items.contains(data.id())) checkData(data, "предмета", List.of(accessor(net.minecraft.world.entity.item.ItemEntity.class, "DATA_ITEM")));
                else if (primed.contains(data.id())) checkData(data, "динамита", List.of(accessor(net.minecraft.world.entity.item.PrimedTnt.class, "DATA_FUSE_ID")));
                else if (orbs.contains(data.id())) checkData(data, "сферы опыта", List.of(accessor(net.minecraft.world.entity.ExperienceOrb.class, "DATA_VALUE")));
+               else if (mobs.containsKey(data.id())) checkMobData(data, mobs.get(data.id()));
                else checkPlayerData(data);
             } else if (packet instanceof ClientboundSetTimePacket time) {
                for (var clock : time.clockUpdates().keySet()) {
@@ -281,6 +289,15 @@ final class PacketCheck {
          accessor(net.minecraft.world.entity.LivingEntity.class, "DATA_EFFECT_AMBIENCE_ID"),
          accessor(net.minecraft.world.entity.player.Player.class, "DATA_PLAYER_ABSORPTION_ID"),
          accessor(Avatar.class, "DATA_PLAYER_MAIN_HAND"), accessor(Avatar.class, "DATA_PLAYER_MODE_CUSTOMISATION")));
+   }
+
+   /** Общие поля существа и свои у крипера и овцы. */
+   private static void checkMobData(ClientboundSetEntityDataPacket packet, net.minecraft.world.entity.EntityType<?> type) {
+      var known = new ArrayList<EntityDataAccessor<?>>(List.of(
+         accessor(Entity.class, "DATA_SHARED_FLAGS_ID"), accessor(net.minecraft.world.entity.LivingEntity.class, "DATA_HEALTH_ID")));
+      if (type == EntityTypes.CREEPER) known.add(accessor(net.minecraft.world.entity.monster.Creeper.class, "DATA_SWELL_DIR"));
+      if (type == EntityTypes.SHEEP) known.add(accessor(net.minecraft.world.entity.animal.sheep.Sheep.class, "DATA_WOOL_ID"));
+      checkData(packet, "существа " + type, known);
    }
 
    private static void checkData(ClientboundSetEntityDataPacket packet, String of, List<EntityDataAccessor<?>> known) {

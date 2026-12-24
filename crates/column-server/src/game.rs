@@ -18,6 +18,7 @@ mod grid;
 pub(crate) mod health;
 mod holders;
 mod hoppers;
+mod mobs;
 mod orbs;
 mod playerdata;
 pub(crate) mod signs;
@@ -314,6 +315,10 @@ pub struct Game<'a> {
     drops: drops::Drops,
     /// Сферы опыта по номерам сущностей.
     orbs: orbs::Orbs,
+    /// Существа по номерам сущностей.
+    mobs: mobs::Mobs,
+    /// Отдача от щита существам: номер и направление. Отдается после их тика.
+    recoils: Vec<(i32, f64, f64)>,
     /// Кто сейчас правит табличку на этом месте.
     sign_editors: FxHashMap<placement::Pos, u64>,
     hoppers: hoppers::Hoppers,
@@ -380,6 +385,8 @@ impl<'a> Game<'a> {
             tnt: BTreeMap::new(),
             drops: drops::Drops::default(),
             orbs: Default::default(),
+            mobs: Default::default(),
+            recoils: Vec::new(),
             sign_editors: Default::default(),
             hoppers: Default::default(),
             songs: Default::default(),
@@ -549,6 +556,8 @@ impl<'a> Game<'a> {
         lap.mark("предметы");
         self.tick_orbs();
         lap.mark("опыт");
+        self.tick_mobs(service);
+        lap.mark("существа");
         self.run_moving_blocks(service);
         lap.mark("поршни");
         self.tick_songs(service);

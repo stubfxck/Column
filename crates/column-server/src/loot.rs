@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 type Result<T> = std::result::Result<T, String>;
 
-const FOLDERS: [&str; 3] = ["chests", "dispensers", "blocks"];
+const FOLDERS: [&str; 4] = ["chests", "dispensers", "blocks", "entities"];
 
 enum Number {
     Constant(f32),
@@ -53,6 +53,55 @@ enum Condition {
     HasEntity,
     /// Блок уцелел при взрыве; без взрыва всегда.
     SurvivesExplosion,
+    /// Убил игрок.
+    KilledByPlayer,
+    /// Шанс по уровню чар убившего: зачарование, шанс без него, с первым уровнем и прибавка.
+    EnchantedChance(String, f32, f32, f32),
+    /// Что должно быть верно про убитое существо и оружие убившего.
+    Creature(Creature),
+}
+
+/// Условие `entity_properties` в таблицах существ. Всадников, рейдеров и размеров кубов пока
+/// нет, поэтому требующее их условие ложно.
+#[derive(Default)]
+struct Creature {
+    on_fire: Option<bool>,
+    baby: Option<bool>,
+    color: Option<String>,
+    sheared: Option<bool>,
+    /// Зачарования, одно из которых должно быть на оружии убившего.
+    weapon: Vec<String>,
+    never: bool,
+}
+
+/// Убитое существо: от этого зависит его добыча.
+#[derive(Default)]
+pub struct Slain {
+    pub on_fire: bool,
+    pub by_player: bool,
+    /// Зачарования оружия убившего.
+    pub enchantments: Vec<(String, i32)>,
+    /// Цвет шерсти и острижена ли она.
+    pub color: Option<&'static str>,
+    pub sheared: bool,
+}
+
+impl Slain {
+    fn level(&self, enchantment: &str) -> i32 {
+        let mut found = self.enchantments.iter();
+        found.find(|e| e.0 == enchantment).map_or(0, |e| e.1)
+    }
+
+    fn fits(&self, wanted: &Creature) -> bool {
+        !wanted.never
+            && wanted.on_fire.is_none_or(|v| v == self.on_fire)
+            // детенышей пока нет
+            && wanted.baby.is_none_or(|v| !v)
+            && wanted.color.as_deref().is_none_or(|v| Some(v) == self.color)
+            && wanted.sheared.is_none_or(|v| v == self.sheared)
+            && (wanted.weapon.is_empty()
+                || wanted.weapon.iter().any(|name| self.level(name) > 0))
+    }
 }
 
 /// Как удача увеличивает число.
@@ -80,6 +129,10 @@ enum Change {
     CopyState(Vec<String>),
     /// Взрыв отнимает часть вещей.
     ExplosionDecay,
+    /// Прибавка за каждый уровень чар убившего и предел числа.
+    EnchantedCount(String, Number, i32),
+    /// Выпадает уже пожаренным.
+    Smelt,
     /// Не меняет предмет: карта без поиска построек и блок-сущность, которой нет.
     CopyComponents(Vec<String>),
     Nothing,
@@ -218,6 +271,7 @@ struct Draft {
     state: Vec<(String, String)>,
     /// Компоненты, которые предмет берет из данных блока.
     copied: Vec<String>,
+    smelt: bool,
 }
 
 impl Draft {
@@ -234,6 +288,7 @@ impl Draft {
             amplifier: None,
             state: Vec::new(),
             copied: Vec::new(),
+            smelt: false,
         }
     }
 }
@@ -272,6 +327,7 @@ struct Context<'a, R> {
     random: &'a mut R,
     biome: Option<&'a str>,
     broken: Option<&'a Broken<'a>>,
+    slain: Option<&'a Slain>,
 }
 
 /// `Mth.nextInt`.
@@ -393,6 +449,17 @@ fn holds<R: Random>(condition: &Condition, context: &mut Context<R>) -> bool {
         Condition::Not(term) => !holds(term, context),
         Condition::Any(terms) => terms.iter().any(|term| holds(term, context)),
         Condition::All(terms) => pass(terms, context),
+        Condition::KilledByPlayer => context.slain.is_some_and(|slain| slain.by_player),
+        Condition::EnchantedChance(enchantment, plain, base, step) => {
+            let level = context.slain.map_or(0, |slain| slain.level(enchantment));
+            let chance = if level > 0 {
+                base + step * (level - 1) as f32
+            } else {
+                *plain
+            };
+            context.random.next_float() < chance
+        }
+        Condition::Creature(wanted) => context.slain.is_some_and(|slain| slain.fits(wanted)),
         // `ExplosionCondition`
         Condition::SurvivesExplosion => {
             let radius = context.broken.and_then(|b| b.explosion);
@@ -457,6 +524,7 @@ impl Loot {
             random: &mut random,
             biome,
             broken: None,
+            slain: None,
         };
         let mut produced = Vec::new();
         self.run(table, &mut context, &mut Vec::new(), &mut produced);
@@ -547,6 +615,46 @@ impl Loot {
         Some((name, self.tables.get(name)?))
     }
 
+    /// Добыча с убитого существа; `true` у вещи значит, что она выпадает уже пожаренной.
+    pub fn slay(
+        &self,
+        items: &Items,
+        table: &str,
+        slain: &Slain,
+        world_seed: i64,
+    ) -> Vec<(Stack, bool)> {
+        let name = full_id(table);
+        let Some(table) = self.tables.get(&name) else {
+            return Vec::new();
+        };
+        let name = table.sequence.as_deref().unwrap_or(&name);
+        let mut sequences = self
+            .sequences
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !sequences.contains_key(name) {
+            sequences.insert(name.to_string(), sequence(world_seed, name));
+        }
+        let Some(random) = sequences.get_mut(name) else {
+            return Vec::new();
+        };
+        let mut context = Context {
+            random,
+            biome: None,
+            broken: None,
+            slain: Some(slain),
+        };
+        let mut produced = Vec::new();
+        self.run(table, &mut context, &mut Vec::new(), &mut produced);
+        let drafts = split(items, produced).into_iter().filter(|d| d.count > 0);
+        drafts
+            .map(|draft| {
+                let smelt = draft.smelt;
+                (self.stack(draft), smelt)
+            })
+            .collect()
+    }
+
     /// `BlockBehaviour.getDrops`.
     fn block_drops(
         &self,
@@ -559,6 +667,7 @@ impl Loot {
             random,
             biome: None,
             broken: Some(broken),
+            slain: None,
         };
         let mut produced = Vec::new();
         self.run(table, &mut context, &mut Vec::new(), &mut produced);
@@ -655,7 +764,7 @@ impl Loot {
     }
 
     fn apply<R: Random>(&self, change: &Change, draft: &mut Draft, context: &mut Context<R>) {
-        let broken = context.broken;
+        let (broken, slain) = (context.broken, context.slain);
         let random = &mut *context.random;
         match change {
             Change::SetCount(count, add) => {
@@ -773,6 +882,17 @@ impl Loot {
                 for key in properties {
                     if let Some(value) = broken.data.reg.property(broken.state, key) {
                         draft.state.push((key.clone(), value.to_string()));
+                    }
+                }
+            }
+            Change::Smelt => draft.smelt = true,
+            Change::EnchantedCount(enchantment, count, limit) => {
+                let level = slain.map_or(0, |s| s.level(enchantment));
+                if level > 0 {
+                    let add = level as f32 * count.float(random);
+                    draft.count += (add + 0.5).floor() as i32;
+                    if *limit > 0 {
+                        draft.count = draft.count.min(*limit);
                     }
                 }
             }
@@ -1172,10 +1292,63 @@ impl Parser<'_> {
                 });
                 Condition::MatchTool(items, wanted.collect::<Result<_>>()?)
             }
-            "minecraft:entity_properties" => Condition::HasEntity,
+            "minecraft:entity_properties" => {
+                let predicate = &c["predicate"];
+                if predicate.as_object().is_none_or(|p| p.is_empty()) {
+                    Condition::HasEntity
+                } else {
+                    Condition::Creature(self.creature(c["entity"].as_str(), predicate)?)
+                }
+            }
+            "minecraft:killed_by_player" => Condition::KilledByPlayer,
+            // про вид урона: лягушек и скелетов-убийц пока нет
+            "minecraft:damage_source_properties" => Condition::Any(Vec::new()),
+            "minecraft:random_chance_with_enchanted_bonus" => {
+                let enchanted = &c["enchanted_chance"];
+                let number = |value: &Value| value.as_f64().unwrap_or(0.0) as f32;
+                let (base, step) = if enchanted.is_object() {
+                    let step = number(&enchanted["per_level_above_first"]);
+                    (number(&enchanted["base"]), step)
+                } else {
+                    (number(enchanted), 0.0)
+                };
+                let enchantment = full_id(c["enchantment"].as_str().unwrap_or(""));
+                let plain = number(&c["unenchanted_chance"]);
+                Condition::EnchantedChance(enchantment, plain, base, step)
+            }
             "minecraft:survives_explosion" => Condition::SurvivesExplosion,
             _ => return Err(format!("неизвестное условие {kind}")),
         })
+    }
+
+    fn creature(&self, entity: Option<&str>, predicate: &Value) -> Result<Creature> {
+        let mut out = Creature::default();
+        for (key, value) in predicate.as_object().into_iter().flatten() {
+            match (entity, full_id(key).as_str()) {
+                (Some("this"), "minecraft:flags") => {
+                    out.on_fire = value["is_on_fire"].as_bool();
+                    out.baby = value["is_baby"].as_bool();
+                }
+                (Some("this"), "minecraft:components") => {
+                    let color = value["minecraft:sheep/color"].as_str();
+                    out.never |= color.is_none();
+                    out.color = color.map(str::to_string);
+                }
+                (Some("this"), "minecraft:type_specific/sheep") => {
+                    out.sheared = value["sheared"].as_bool();
+                }
+                (Some("direct_attacker"), "minecraft:equipment") => {
+                    let list = &value["mainhand"]["predicates"]["minecraft:enchantments"];
+                    for entry in list.as_array().into_iter().flatten() {
+                        let found = names(self.data, "enchantment", &entry["enchantments"])?;
+                        out.weapon.extend(found);
+                    }
+                    out.never |= out.weapon.is_empty();
+                }
+                _ => out.never = true,
+            }
+        }
+        Ok(out)
     }
 
     fn enchantment_list(&self, value: &Value) -> Result<Vec<usize>> {
@@ -1255,6 +1428,16 @@ impl Parser<'_> {
                         )
                     }
                     "minecraft:copy_components" => Change::Nothing,
+                    "minecraft:furnace_smelt" => Change::Smelt,
+                    "minecraft:enchanted_count_increase" => {
+                        let enchantment = f["enchantment"].as_str().unwrap_or("");
+                        let limit = f["limit"].as_i64().unwrap_or(0) as i32;
+                        Change::EnchantedCount(
+                            full_id(enchantment),
+                            self.number(&f["count"])?,
+                            limit,
+                        )
+                    }
                     "minecraft:apply_bonus" => {
                         let parameters = &f["parameters"];
                         let formula = full_id(f["formula"].as_str().unwrap_or(""));
@@ -1310,6 +1493,8 @@ impl Parser<'_> {
                 let children = value["children"].as_array().into_iter().flatten();
                 Kind::Alternatives(children.map(|c| self.entry(c)).collect::<Result<_>>()?)
             }
+            // запись по тегу есть только у крипера: пластинка, когда его убил скелет, а стрел пока нет
+            "minecraft:tag" => Kind::Empty,
             "minecraft:loot_table" => match &value["value"] {
                 Value::String(name) => Kind::Table(full_id(name)),
                 inline => Kind::Inline(Box::new(self.table(inline)?)),

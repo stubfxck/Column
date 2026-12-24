@@ -71,14 +71,16 @@ pub(crate) enum Cause {
     Wither,
     /// Удар другого игрока и шипы на нем.
     Attack,
+    /// Удар существа.
+    Mob,
     Thorns,
 }
 
 /// Кто ударил: номер его сущности и где он стоит.
 #[derive(Clone, Copy)]
 pub(super) struct Attacker {
-    /// Ключ игрока и номер его сущности.
-    pub id: u64,
+    /// Ключ игрока (нет, если бьет существо) и номер его сущности.
+    pub id: Option<u64>,
     pub entity: i32,
     pub position: [f64; 3],
 }
@@ -106,6 +108,7 @@ impl Cause {
             Self::Magic => "minecraft:magic",
             Self::Wither => "minecraft:wither",
             Self::Attack => "minecraft:player_attack",
+            Self::Mob => "minecraft:mob_attack",
             Self::Thorns => "minecraft:thorns",
         }
     }
@@ -131,6 +134,7 @@ impl Cause {
             Self::Magic => "magic",
             Self::Wither => "wither",
             Self::Attack => "player",
+            Self::Mob => "mob",
             Self::Thorns => "thorns",
         }
     }
@@ -146,6 +150,7 @@ impl Cause {
             | Self::Explosion
             | Self::BadRespawn
             | Self::Attack
+            | Self::Mob
             | Self::Thorns => 0.1,
             _ => 0.0,
         }
@@ -400,6 +405,15 @@ impl Vitals {
         }
     }
 
+    /// Последним обидел игрока тот, чье имя под ключом перевода `key`.
+    pub(super) fn remember(&mut self, key: &str, now: i64) {
+        self.foe = Some(Foe {
+            name: Text::translate(key, Vec::new()),
+            weapon: None,
+            at: now,
+        });
+    }
+
     /// Ключ сообщения о смерти и подстановки после имени погибшего
     /// (`CombatTracker.getDeathMessage`).
     fn epitaph(&self, cause: Cause, now: i64) -> (String, Vec<Text>) {
@@ -423,7 +437,9 @@ impl Vitals {
         if cause != Cause::Fall {
             let key = format!("death.attack.{}", cause.message());
             return match foe {
-                Some(foe) if matches!(cause, Cause::Attack | Cause::Thorns) => named(key, foe),
+                Some(foe) if matches!(cause, Cause::Attack | Cause::Mob | Cause::Thorns) => {
+                    named(key, foe)
+                }
                 _ => plain(key),
             };
         }
@@ -441,7 +457,7 @@ impl Vitals {
                 ("death.fell.accident.generic".into(), Vec::new())
             }
             Some(push) if highest > DEADLY_FALL => match foe {
-                Some(foe) if matches!(push, Cause::Attack | Cause::Thorns) => {
+                Some(foe) if matches!(push, Cause::Attack | Cause::Mob | Cause::Thorns) => {
                     named("death.fell.assist".into(), foe)
                 }
                 _ => ("death.fell.killer".into(), Vec::new()),
@@ -452,7 +468,7 @@ impl Vitals {
 }
 
 /// `CombatRules.getDamageAfterAbsorb`.
-fn after_armor(damage: f32, armor: f32, toughness: f32) -> f32 {
+pub(super) fn after_armor(damage: f32, armor: f32, toughness: f32) -> f32 {
     let weakening = 2.0 + toughness / 4.0;
     let armor = (armor - damage / weakening).clamp(armor * 0.2, 20.0);
     damage * (1.0 - armor / 25.0)

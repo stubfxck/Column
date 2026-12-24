@@ -196,6 +196,7 @@ final class BlockFlagsDump {
       dayCycle(file.resolveSibling("day_cycle.txt"));
       fire(file.resolveSibling("fire.txt"));
       fuel(file.resolveSibling("fuel.txt"));
+      EntityOracle.dump(file.resolveSibling("entities.txt"));
    }
 
    /** Топливо печей: `имя тиков`. Нужны теги датапака, поэтому реестры берутся настоящие. */

@@ -713,6 +713,12 @@ public class Oracle {
          CommandOracle.run(out, Integer.parseInt(System.getenv().getOrDefault("CASES", "6000")));
          return;
       }
+      if ("mobs".equals(System.getenv("ORACLE_ONLY"))) {
+         net.minecraft.SharedConstants.tryDetectVersion();
+         net.minecraft.server.Bootstrap.bootStrap();
+         EntityOracle.dump(Path.of(args[1], "entities.txt"));
+         return;
+      }
       if ("spawn".equals(System.getenv("ORACLE_ONLY"))) {
          spawnSearch();
          Files.writeString(dir.resolve("spawn.txt"), OUT.toString());

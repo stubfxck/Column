@@ -4,6 +4,7 @@
 pub mod args;
 mod reader;
 pub mod selector;
+mod snbt;
 pub mod tree;
 
 #[cfg(test)]
@@ -12,6 +13,7 @@ mod tests;
 use column_protocol::text::{Content, Text};
 use column_worldgen::blocks::StateId;
 use column_worldgen::jmath::{mth_cos, mth_sin};
+use column_worldgen::nbt::Tag;
 
 use crate::game::health::DIFFICULTIES;
 use crate::rules::{RULES, Rule};
@@ -40,6 +42,7 @@ pub enum Value {
     Filter(BlockFilter),
     Item(String),
     ItemFilter(ItemFilter),
+    Nbt(Tag),
 }
 
 /// Действие `/whitelist`.
@@ -93,6 +96,8 @@ pub enum Command {
         action: TimeAction,
     },
     Weather(Sky, Option<i32>),
+    /// Вид, место (иначе у вызвавшего) и начальные поля.
+    Summon(String, Option<Coords>, Option<Tag>),
     /// Номер режима и кому его сменить; без них себе.
     GameMode(u8, Option<Selector>),
     /// Без целей погибает вызвавший.
@@ -542,6 +547,16 @@ fn build(name: &str, path: &[Step]) -> Command {
         }
         "setworldspawn" => Command::SetWorldSpawn(coords(path, "pos"), rotation(path)),
         "kill" => Command::Kill(selector(path, "targets")),
+        "summon" => {
+            let Some(Value::Text(kind)) = find(path, "entity") else {
+                unreachable!("{ARGUMENT}");
+            };
+            let nbt = match find(path, "nbt") {
+                Some(Value::Nbt(tag)) => Some(tag.clone()),
+                _ => None,
+            };
+            Command::Summon(kind.clone(), coords(path, "pos"), nbt)
+        }
         "gamemode" => {
             let Some(&Value::GameMode(mode)) = find(path, "gamemode") else {
                 unreachable!("{ARGUMENT}");

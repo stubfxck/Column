@@ -1,0 +1,1489 @@
+//! Существа в мире: кто их видит, движение по правилам `LivingEntity.travel`, повадки, урон,
+//! смерть и добыча. Повадки и поиск пути здесь свои и с ванилью побитово не сверяются.
+
+use std::collections::BTreeSet;
+
+use column_protocol::clientbound::play::{self, EntityData};
+use column_worldgen::nbt::Tag;
+use column_worldgen::random::Random;
+use column_worldgen::service::ChunkService;
+
+use super::drops::normalize;
+use super::entities::{angle, delta};
+use super::grid::{Grid, Placed};
+use super::health::{Attacker, Cause, after_armor};
+use super::stored::Common;
+use super::survival::{ADVENTURE, SPECTATOR, SURVIVAL};
+use super::tnt::{Body, Boom, Target};
+use super::{Game, chunk_of, ticking};
+use crate::furnace::Cooker;
+use crate::loot::Slain;
+use crate::mobs::{Kind, Temper};
+use crate::placement::Pos;
+use crate::rules::Rule;
+
+const GRAVITY: f64 = 0.08;
+const JUMP: f64 = 0.42;
+/// Тиков неуязвимости после удара: вторую половину проходит только превышение.
+const INVULNERABLE: i32 = 20;
+/// Столько длится падение убитого, потом он пропадает.
+const DYING: i32 = 20;
+/// Дальше этого от всех игроков монстр пропадает сразу.
+const FAR: f64 = 128.0;
+/// Дальше этого монстр со временем пропадает.
+const NEAR: f64 = 32.0;
+/// Расстояние, на котором крипер начинает взводиться и на котором остывает.
+const SWELL_FROM: f64 = 3.0;
+const SWELL_UNTIL: f64 = 7.0;
+const FUSE: i32 = 30;
+/// Насколько коробка бьющего шире своей (`DEFAULT_ATTACK_REACH`).
+const MELEE: f64 = 0.828;
+/// Пауза между ударами.
+const COOLDOWN: i32 = 20;
+/// Опыт остается, если игрок бил не раньше стольких тиков назад.
+const CREDIT: i64 = 100;
+/// Сколько клеток просматривает поиск пути.
+const EXPLORED: usize = 256;
+/// `SoundSource.HOSTILE` и `NEUTRAL`.
+const HOSTILE_SOUNDS: i32 = 5;
+const NEUTRAL_SOUNDS: i32 = 6;
+/// Цвета шерсти в порядке номеров.
+const COLORS: [&str; 16] = [
+    "white",
+    "orange",
+    "magenta",
+    "light_blue",
+    "yellow",
+    "lime",
+    "pink",
+    "gray",
+    "light_gray",
+    "cyan",
+    "purple",
+    "blue",
+    "brown",
+    "green",
+    "red",
+    "black",
+];
+/// Поля записи, которые сервер пишет сам; остальные берутся из прочитанного как есть.
+const OWN: [&str; 14] = [
+    "id",
+    "Pos",
+    "Motion",
+    "Rotation",
+    "fall_distance",
+    "Fire",
+    "Air",
+    "OnGround",
+    "Invulnerable",
+    "PortalCooldown",
+    "UUID",
+    "Health",
+    "Color",
+    "PersistenceRequired",
+];
+
+/// Что существо решило делать в этот тик.
+#[derive(Default)]
+struct Wish {
+    /// Скорость вперед; ноль значит стоять.
+    speed: f64,
+    jump: bool,
+}
+
+#[derive(Default)]
+struct Brain {
+    /// Клетки пути, ближайшая последней.
+    path: Vec<Pos>,
+    /// Множитель скорости на этом пути.
+    pace: f64,
+    target: Option<u64>,
+    panic: i32,
+    /// Откуда убегать.
+    scare: [f64; 3],
+    watching: Option<u64>,
+    watch: i32,
+    cooldown: i32,
+    swell: i32,
+    repath: i32,
+    ambient: i32,
+}
+
+/// Что о существе уже разослано.
+struct Sent {
+    position: [f64; 3],
+    yaw: u8,
+    pitch: u8,
+    head: u8,
+    on_ground: bool,
+    since_sync: i32,
+    fire: bool,
+    swelling: bool,
+    health: f32,
+}
+
+pub(super) struct Mob {
+    pub kind: usize,
+    uuid: u128,
+    position: [f64; 3],
+    velocity: [f64; 3],
+    yaw: f32,
+    head: f32,
+    pitch: f32,
+    on_ground: bool,
+    pub health: f32,
+    shield: i32,
+    last_hurt: f32,
+    death: i32,
+    fire: i32,
+    fall: f64,
+    age: i32,
+    brain: Brain,
+    sent: Sent,
+    pub(super) watchers: BTreeSet<u64>,
+    /// Игрок, что бил последним, и когда.
+    hit_by: Option<(u64, i64)>,
+    /// Не пропадает вдали от игроков.
+    persistent: bool,
+    /// `NoAI`: стоит на месте, где поставили, и ни на что не откликается.
+    inert: bool,
+    color: u8,
+    record: Vec<(String, Tag)>,
+}
+
+impl Placed for Mob {
+    fn position(&self) -> [f64; 3] {
+        self.position
+    }
+}
+
+pub(super) type Mobs = Grid<Mob>;
+
+fn squared(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum()
+}
+
+fn cell(position: [f64; 3]) -> Pos {
+    let [x, y, z] = position.map(|v| v.floor() as i32);
+    (x, y, z)
+}
+
+/// Поворот в сторону `goal` не больше чем на `step` градусов.
+fn turn(from: f32, goal: f32, step: f32) -> f32 {
+    let difference = (goal - from + 180.0).rem_euclid(360.0) - 180.0;
+    from + difference.clamp(-step, step)
+}
+
+/// Куда смотреть из `from`, чтобы видеть `to`: поворот и наклон.
+fn facing(from: [f64; 3], to: [f64; 3]) -> (f32, f32) {
+    let [dx, dy, dz]: [f64; 3] = std::array::from_fn(|i| to[i] - from[i]);
+    let yaw = dz.atan2(dx).to_degrees() as f32 - 90.0;
+    let pitch = -dy.atan2(dx.hypot(dz)).to_degrees() as f32;
+    (yaw, pitch)
+}
+
+impl Mob {
+    fn new(kind: usize, look: &Kind, uuid: u128, position: [f64; 3], yaw: f32) -> Self {
+        Self {
+            kind,
+            uuid,
+            position,
+            velocity: [0.0; 3],
+            yaw,
+            head: yaw,
+            pitch: 0.0,
+            on_ground: false,
+            health: look.health,
+            shield: 0,
+            last_hurt: 0.0,
+            death: 0,
+            fire: 0,
+            fall: 0.0,
+            age: 0,
+            brain: Brain::default(),
+            sent: Sent {
+                position,
+                yaw: angle(yaw),
+                pitch: 0,
+                head: angle(yaw),
+                on_ground: false,
+                since_sync: 0,
+                fire: false,
+                swelling: false,
+                health: look.health,
+            },
+            watchers: BTreeSet::new(),
+            hit_by: None,
+            persistent: false,
+            inert: false,
+            color: 0,
+            record: Vec::new(),
+        }
+    }
+
+    pub(super) fn alive(&self) -> bool {
+        self.health > 0.0
+    }
+
+    pub(super) fn ignite(&mut self, ticks: i32) {
+        self.fire = self.fire.max(ticks);
+    }
+
+    /// Нижний и верхний углы коробки.
+    pub(super) fn bounds(&self, kind: &Kind) -> ([f64; 3], [f64; 3]) {
+        let [x, y, z] = self.position;
+        let half = kind.width / 2.0;
+        (
+            [x - half, y, z - half],
+            [x + half, y + kind.height, z + half],
+        )
+    }
+
+    pub(super) fn eyes(&self, kind: &Kind) -> [f64; 3] {
+        let [x, y, z] = self.position;
+        [x, y + kind.eye, z]
+    }
+
+    /// Запись в файле сущностей: свои поля поверх прочитанных.
+    pub(super) fn save(&self, kind: &Kind) -> Tag {
+        let common = Common {
+            uuid: self.uuid,
+            position: self.position,
+            velocity: self.velocity,
+            on_ground: self.on_ground,
+        };
+        let mut own = vec![
+            ("Health", Tag::Float(self.health)),
+            ("PersistenceRequired", Tag::Byte(i8::from(self.persistent))),
+        ];
+        if kind.name == "minecraft:sheep" {
+            own.push(("Color", Tag::Byte(self.color as i8)));
+        }
+        let mut tag = common.write(&kind.name, own);
+        if let Tag::Compound(fields) = &mut tag {
+            for (name, value) in fields.iter_mut() {
+                match name.as_str() {
+                    "Rotation" => {
+                        *value = Tag::List(vec![Tag::Float(self.yaw), Tag::Float(self.pitch)]);
+                    }
+                    "Fire" => *value = Tag::Short(self.fire as i16),
+                    "fall_distance" => *value = Tag::Double(self.fall),
+                    _ => {}
+                }
+            }
+            fields.extend(self.record.iter().cloned());
+        }
+        tag
+    }
+
+    /// Запись из файла; `kind` уже найден по ее `id`.
+    pub(super) fn load(record: &Tag, kind: usize, look: &Kind) -> Option<Self> {
+        let common = Common::read(record)?;
+        let yaw = match record.get("Rotation").and_then(Tag::as_list) {
+            Some([Tag::Float(yaw), _]) if yaw.is_finite() => *yaw,
+            _ => 0.0,
+        };
+        let mut mob = Self::new(kind, look, common.uuid, common.position, yaw);
+        mob.velocity = common.velocity;
+        mob.on_ground = common.on_ground;
+        let number = |name: &str| record.get(name).and_then(Tag::as_int);
+        if let Some(Tag::Float(health)) = record.get("Health") {
+            mob.health = *health;
+        }
+        mob.fire = number("Fire").unwrap_or(0).max(0);
+        mob.persistent = number("PersistenceRequired") == Some(1);
+        mob.inert = number("NoAI") == Some(1);
+        mob.color = number("Color").unwrap_or(0).clamp(0, 15) as u8;
+        if let Tag::Compound(fields) = record {
+            let foreign = fields.iter().filter(|f| !OWN.contains(&f.0.as_str()));
+            mob.record = foreign.cloned().collect();
+        }
+        Some(mob)
+    }
+}
+
+/// Что о существе знает команда.
+pub(super) struct View {
+    pub kind: usize,
+    pub uuid: u128,
+    pub position: [f64; 3],
+    pub rotation: (f32, f32),
+    pub alive: bool,
+}
+
+/// Кто бьет существо.
+#[derive(Clone, Copy)]
+pub(super) struct Blow {
+    pub player: Option<u64>,
+    /// Откуда удар: от этой точки отбрасывает и отсюда убегают.
+    pub from: Option<[f64; 3]>,
+}
+
+impl Game<'_> {
+    /// Новое существо вида `kind`. `persistent` значит, что вдали оно не пропадет.
+    pub(super) fn spawn_mob(&mut self, kind: usize, position: [f64; 3], persistent: bool) -> i32 {
+        let shared = self.shared;
+        let look = shared.kinds.get(kind);
+        let uuid = self.new_uuid();
+        let yaw = self.random.next_float() * 360.0 - 180.0;
+        let mut mob = Mob::new(kind, look, uuid, position, yaw);
+        mob.persistent = persistent;
+        if look.name == "minecraft:sheep" {
+            // `Sheep.getRandomSheepColor` для умеренных краев
+            let roll = self.random.next_int_bounded(1000);
+            mob.color = match roll {
+                0..50 => 15,
+                50..100 => 7,
+                100..150 => 8,
+                150..180 => 12,
+                180..182 => 6,
+                _ => 0,
+            };
+        }
+        let id = shared.entity_id();
+        self.mobs.insert(id, mob);
+        id
+    }
+
+    /// Существа для селекторов команд.
+    pub(super) fn mob_views(&self) -> impl Iterator<Item = (i32, View)> {
+        self.mobs.iter().map(|(&id, mob)| {
+            let view = View {
+                kind: mob.kind,
+                uuid: mob.uuid,
+                position: mob.position,
+                rotation: (mob.yaw, mob.pitch),
+                alive: mob.alive(),
+            };
+            (id, view)
+        })
+    }
+
+    /// `/kill`: смерть мимо брони и окна неуязвимости.
+    pub(super) fn kill_mob(&mut self, id: i32, service: &ChunkService) {
+        let Some(mut mob) = self.mobs.remove(&id) else {
+            return;
+        };
+        let blow = Blow {
+            player: None,
+            from: None,
+        };
+        self.harm_mob(id, &mut mob, f32::MAX, blow, false, service);
+        self.mobs.insert(id, mob);
+    }
+
+    /// Забирает существо из измерения, убирая его у зрителей.
+    pub(super) fn take_mob(&mut self, id: i32) -> Option<Mob> {
+        let mut mob = self.mobs.remove(&id)?;
+        self.send_to_all(&mob.watchers, &play::remove_entities(&[id]));
+        mob.watchers.clear();
+        mob.brain = Brain::default();
+        Some(mob)
+    }
+
+    pub(super) fn put_mob(&mut self, id: i32, mut mob: Mob, at: [f64; 3], rotation: (f32, f32)) {
+        mob.position = at;
+        mob.velocity = [0.0; 3];
+        (mob.yaw, mob.head, mob.pitch) = (rotation.0, rotation.0, rotation.1);
+        mob.fall = 0.0;
+        self.mobs.insert(id, mob);
+    }
+
+    /// `/summon`: вид по имени и начальные поля. `false`, если такое сервер создать не может.
+    pub(super) fn summon(&mut self, name: &str, position: [f64; 3], nbt: Option<Tag>) -> bool {
+        let shared = self.shared;
+        let kind = shared.kinds.find(name);
+        if kind.is_none()
+            && !matches!(
+                name,
+                "minecraft:tnt" | "minecraft:item" | "minecraft:experience_orb"
+            )
+        {
+            return false;
+        }
+        // без доводов существо рождается как в мире: например, овца получает случайный цвет
+        if nbt.is_none()
+            && let Some(kind) = kind
+        {
+            let id = self.spawn_mob(kind, position, false);
+            if let Some(mob) = self.mobs.get_mut(&id) {
+                mob.yaw = 0.0;
+                mob.head = 0.0;
+            }
+            return true;
+        }
+        let common = Common {
+            uuid: self.new_uuid(),
+            position,
+            velocity: [0.0; 3],
+            on_ground: false,
+        };
+        let mut record = common.write(name, Vec::new());
+        if let (Tag::Compound(fields), Some(Tag::Compound(given))) = (&mut record, nbt) {
+            for (key, value) in given {
+                if key == "id" || key == "Pos" {
+                    continue;
+                }
+                fields.retain(|f| f.0 != key);
+                fields.push((key, value));
+            }
+        }
+        if name == "minecraft:tnt"
+            && record.get("fuse").is_none()
+            && let Tag::Compound(fields) = &mut record
+        {
+            fields.push(("fuse".into(), Tag::Short(80)));
+        }
+        self.raise(&record)
+    }
+
+    fn new_uuid(&mut self) -> u128 {
+        (self.random.next_long() as u64 as u128) << 64 | u128::from(self.random.next_long() as u64)
+    }
+
+    pub(super) fn tick_mobs(&mut self, service: &ChunkService) {
+        if self.mobs.is_empty() {
+            return;
+        }
+        let ids: Vec<i32> = self.mobs.keys().copied().collect();
+        for id in ids {
+            let Some(mut mob) = self.mobs.remove(&id) else {
+                continue;
+            };
+            let chunk = chunk_of(mob.position);
+            let stays = !ticking(&self.slots, chunk) || self.advance_mob(id, &mut mob, service);
+            // отдача от щита за этот тик
+            while let Some(at) = self.recoils.iter().position(|r| r.0 == id) {
+                let (_, xd, zd) = self.recoils.swap_remove(at);
+                self.shove(id, &mut mob, 0.5, xd, zd);
+            }
+            if stays {
+                self.mobs.insert(id, mob);
+            } else {
+                self.send_to_all(&mob.watchers, &play::remove_entities(&[id]));
+            }
+        }
+        self.recoils.clear();
+        self.sync_mobs();
+    }
+
+    /// Тик одного существа; `false`, если оно пропало.
+    fn advance_mob(&mut self, id: i32, mob: &mut Mob, service: &ChunkService) -> bool {
+        let shared = self.shared;
+        let kind = shared.kinds.get(mob.kind);
+        mob.age += 1;
+        mob.shield = (mob.shield - 1).max(0);
+        mob.brain.cooldown = (mob.brain.cooldown - 1).max(0);
+        if !mob.alive() {
+            mob.death += 1;
+            if mob.death >= DYING {
+                // клуб дыма на месте тела
+                self.send_to_all(&mob.watchers, &play::entity_event(id, 60));
+                return false;
+            }
+            self.drive(mob, kind, &Wish::default());
+            return true;
+        }
+        if kind.monster && (shared.difficulty() == 0 || self.despawns(mob)) {
+            return false;
+        }
+        if mob.inert {
+            mob.velocity = [0.0; 3];
+        } else {
+            let wish = self.think(id, mob, kind, service);
+            if mob.brain.swell >= FUSE {
+                self.detonate(mob, kind, service);
+                return false;
+            }
+            self.drive(mob, kind, &wish);
+        }
+        self.suffer(id, mob, kind, service);
+        mob.position[1] > f64::from(self.dimension.vert.min_y) - 64.0
+    }
+
+    /// `checkDespawn`: монстр вдали от всех игроков пропадает.
+    fn despawns(&mut self, mob: &Mob) -> bool {
+        if mob.persistent {
+            return false;
+        }
+        let players = self.players.values().filter(|p| p.game_mode != SPECTATOR);
+        let nearest = players
+            .map(|p| squared(p.position, mob.position))
+            .min_by(f64::total_cmp);
+        nearest.is_some_and(|d| {
+            d > FAR * FAR
+                || d > NEAR * NEAR && mob.age > 600 && self.random.next_int_bounded(800) == 0
+        })
+    }
+
+    /// Кого монстр может выбрать целью.
+    fn prey(&self, id: u64) -> Option<[f64; 3]> {
+        let player = self.players.get(&id)?;
+        let mode = player.game_mode;
+        let fits = (mode == SURVIVAL || mode == ADVENTURE)
+            && player.vitals.alive()
+            && !player.won
+            && self.shared.difficulty() > 0;
+        fits.then_some(player.position)
+    }
+
+    /// Виден ли `to` из `from`: по пути нет формы блока.
+    fn sees(&self, from: [f64; 3], to: [f64; 3]) -> bool {
+        let steps = (squared(from, to).sqrt() / 0.25).ceil().max(1.0) as i32;
+        (1..steps).all(|i| {
+            let t = f64::from(i) / f64::from(steps);
+            let point: [f64; 3] = std::array::from_fn(|a| from[a] + (to[a] - from[a]) * t);
+            !self.solid_at(point)
+        })
+    }
+
+    fn solid_at(&self, point: [f64; 3]) -> bool {
+        let at = cell(point);
+        let boxes = self.shared.world.blocks.collision.boxes(self.block(at), at);
+        let local = [
+            point[0] - f64::from(at.0),
+            point[1] - f64::from(at.1),
+            point[2] - f64::from(at.2),
+        ];
+        boxes
+            .iter()
+            .any(|b| (0..3).all(|a| local[a] >= b[a] && local[a] <= b[a + 3]))
+    }
+
+    fn think(&mut self, id: i32, mob: &mut Mob, kind: &Kind, service: &ChunkService) -> Wish {
+        self.mutter(mob, kind);
+        // бросить цель, которая больше не годится или ушла слишком далеко
+        if let Some(target) = mob.brain.target {
+            let limit = (kind.follow.max(16.0) * 1.5).powi(2);
+            let kept = self
+                .prey(target)
+                .is_some_and(|at| squared(at, mob.position) <= limit);
+            if !kept {
+                mob.brain.target = None;
+                mob.brain.path.clear();
+            }
+        }
+        let aggressive = matches!(kind.temper, Temper::Hostile | Temper::Exploding);
+        if aggressive && mob.brain.target.is_none() && (mob.age + id) % 10 == 0 {
+            mob.brain.target = self.look_for_prey(mob, kind);
+        }
+        if let Some(target) = mob.brain.target
+            && let Some(at) = self.prey(target)
+        {
+            return self.hunt(id, mob, kind, target, at, service);
+        }
+        mob.brain.swell = (mob.brain.swell - 1).max(0);
+        self.roam(mob, kind)
+    }
+
+    /// Голос, который существо подает само по себе (`Mob.baseTick`).
+    fn mutter(&mut self, mob: &mut Mob, kind: &Kind) {
+        if self.random.next_int_bounded(1000) < mob.brain.ambient {
+            mob.brain.ambient = if kind.monster { -80 } else { -120 };
+            self.voice(mob, kind, "ambient");
+        }
+        mob.brain.ambient += 1;
+    }
+
+    fn voice(&mut self, mob: &Mob, kind: &Kind, what: &str) {
+        let pitch = (self.random.next_float() - self.random.next_float()) * 0.2 + 1.0;
+        let source = if kind.monster {
+            HOSTILE_SOUNDS
+        } else {
+            NEUTRAL_SOUNDS
+        };
+        self.sound_from(mob.position, &kind.sound(what), source, 1.0, pitch, None);
+    }
+
+    fn look_for_prey(&self, mob: &Mob, kind: &Kind) -> Option<u64> {
+        // паук днем на свету никого не трогает
+        if kind.name.ends_with("spider") && !self.dark() && self.open_sky(mob.position) {
+            return None;
+        }
+        let range = kind.follow.max(16.0).powi(2);
+        let eyes = mob.eyes(kind);
+        let mut found: Vec<(f64, u64)> = self
+            .players
+            .keys()
+            .filter_map(|&id| Some((squared(self.prey(id)?, mob.position), id)))
+            .filter(|&(distance, _)| distance <= range)
+            .collect();
+        found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        found.into_iter().map(|(_, id)| id).find(|id| {
+            let player = &self.players[id];
+            let [x, y, z] = player.position;
+            self.sees(eyes, [x, y + player.eye_height(), z])
+        })
+    }
+
+    /// Нет ли над местом ничего, что закрывает небо. Нужно только днем под открытым небом.
+    fn open_sky(&self, position: [f64; 3]) -> bool {
+        if !self.dimension.sky_light {
+            return false;
+        }
+        let (x, y, z) = cell(position);
+        // колонка короткая: от головы до верха мира, воздух проверяется одним чтением
+        let top = self.dimension.vert.min_y + self.dimension.vert.height;
+        let air = self.shared.world.blocks.air;
+        (y + 1..top).all(|y| self.block((x, y, z)) == air)
+    }
+
+    /// Погоня за игроком и удар.
+    fn hunt(
+        &mut self,
+        id: i32,
+        mob: &mut Mob,
+        kind: &Kind,
+        target: u64,
+        at: [f64; 3],
+        service: &ChunkService,
+    ) -> Wish {
+        let player = &self.players[&target];
+        let eyes = [at[0], at[1] + player.eye_height(), at[2]];
+        let (width, height) = player.size();
+        let visible = self.sees(mob.eyes(kind), eyes);
+        let (yaw, pitch) = facing(mob.eyes(kind), eyes);
+        mob.head = turn(mob.head, yaw, 30.0);
+        mob.pitch = pitch.clamp(-40.0, 40.0);
+        let distance = squared(at, mob.position).sqrt();
+
+        if kind.temper == Temper::Exploding {
+            let near = if mob.brain.swell > 0 {
+                SWELL_UNTIL
+            } else {
+                SWELL_FROM
+            };
+            if visible && distance < near {
+                if mob.brain.swell == 0 {
+                    self.voice_named(mob, "minecraft:entity.creeper.primed", 0.5);
+                }
+                mob.brain.swell += 1;
+                mob.yaw = turn(mob.yaw, yaw, 90.0);
+                return Wish::default();
+            }
+            mob.brain.swell = (mob.brain.swell - 1).max(0);
+        } else {
+            let [x, y, z] = mob.position;
+            let reach = kind.width / 2.0 + MELEE + width / 2.0;
+            let close = (at[0] - x).abs() < reach
+                && (at[2] - z).abs() < reach
+                && at[1] < y + kind.height
+                && at[1] + height > y;
+            if close && visible && mob.brain.cooldown == 0 {
+                mob.brain.cooldown = COOLDOWN;
+                self.bite(id, mob, kind, target, service);
+            }
+            if close {
+                mob.yaw = turn(mob.yaw, yaw, 90.0);
+                return Wish::default();
+            }
+        }
+
+        mob.brain.repath -= 1;
+        if mob.brain.repath <= 0 || mob.brain.path.is_empty() {
+            mob.brain.repath = 10 + self.random.next_int_bounded(5);
+            mob.brain.path = self.find_path(mob.position, at, kind);
+        }
+        mob.brain.pace = 1.0;
+        let mut wish = self.follow_path(mob, kind);
+        // вплотную идет прямо на цель
+        if mob.brain.path.is_empty() && visible {
+            mob.yaw = turn(mob.yaw, yaw, 90.0);
+            wish.speed = kind.speed;
+        }
+        wish
+    }
+
+    fn voice_named(&mut self, mob: &Mob, name: &str, pitch: f32) {
+        self.sound_from(mob.position, name, HOSTILE_SOUNDS, 1.0, pitch, None);
+    }
+
+    /// Удар по игроку (`Mob.doHurtTarget`); сила зависит от сложности.
+    fn bite(&mut self, id: i32, mob: &Mob, kind: &Kind, target: u64, service: &ChunkService) {
+        self.send_to_all(&mob.watchers, &play::animate(id, 0));
+        let damage = scaled(kind.damage, self.shared.difficulty());
+        let attacker = Attacker {
+            id: None,
+            entity: id,
+            position: mob.position,
+        };
+        self.remember_mob(target, kind);
+        self.strike(target, Cause::Mob, damage, Some(attacker), service);
+    }
+
+    /// Кто обидел игрока: для сообщения о смерти.
+    fn remember_mob(&mut self, player: u64, kind: &Kind) {
+        let now = self.game_time;
+        let name = kind.name.replace(':', ".");
+        if let Some(player) = self.players.get_mut(&player) {
+            player.vitals.remember(&format!("entity.{name}"), now);
+        }
+    }
+
+    /// Без цели: убегает, гуляет, оглядывается на игроков.
+    fn roam(&mut self, mob: &mut Mob, kind: &Kind) -> Wish {
+        if mob.brain.panic > 0 {
+            mob.brain.panic -= 1;
+            if mob.brain.path.is_empty() {
+                mob.brain.path = self.wander(mob, kind, Some(mob.brain.scare));
+                if let Temper::Passive(pace) = kind.temper {
+                    mob.brain.pace = pace;
+                }
+            }
+        } else if mob.brain.path.is_empty() && self.random.next_int_bounded(120) == 0 {
+            mob.brain.path = self.wander(mob, kind, None);
+            mob.brain.pace = kind.stroll();
+        }
+        let wish = self.follow_path(mob, kind);
+        self.gaze(mob, kind, wish.speed > 0.0);
+        wish
+    }
+
+    /// Путь в случайную точку поблизости; `away` задает, от чего уходить.
+    fn wander(&mut self, mob: &Mob, kind: &Kind, away: Option<[f64; 3]>) -> Vec<Pos> {
+        for _ in 0..10 {
+            let dx = self.random.next_int_bounded(21) - 10;
+            let dz = self.random.next_int_bounded(21) - 10;
+            let dy = self.random.next_int_bounded(15) - 7;
+            let [x, y, z] = mob.position;
+            let goal = [x + f64::from(dx), y + f64::from(dy), z + f64::from(dz)];
+            if away.is_some_and(|from| squared(goal, from) < squared(mob.position, from) + 16.0) {
+                continue;
+            }
+            let (gx, gy, gz) = cell(goal);
+            let height = kind.height.ceil() as i32;
+            let found = (0..8)
+                .map(|down| (gx, gy - down, gz))
+                .find(|&at| self.standable(at, height));
+            if let Some(at) = found {
+                let goal = [
+                    f64::from(at.0) + 0.5,
+                    f64::from(at.1),
+                    f64::from(at.2) + 0.5,
+                ];
+                return self.find_path(mob.position, goal, kind);
+            }
+        }
+        Vec::new()
+    }
+
+    /// Взгляд: на ближнего игрока или по сторонам.
+    fn gaze(&mut self, mob: &mut Mob, kind: &Kind, walking: bool) {
+        let range: f64 = if kind.monster { 8.0 } else { 6.0 };
+        if mob.brain.watch == 0 && self.random.next_float() < 0.02 {
+            let near = self
+                .players
+                .iter()
+                .filter(|(_, p)| p.game_mode != SPECTATOR)
+                .filter(|(_, p)| squared(p.position, mob.position) <= range * range)
+                .min_by(|a, b| {
+                    squared(a.1.position, mob.position)
+                        .total_cmp(&squared(b.1.position, mob.position))
+                });
+            mob.brain.watching = near.map(|(&id, _)| id);
+            mob.brain.watch = 40 + self.random.next_int_bounded(40);
+            if mob.brain.watching.is_none() {
+                mob.head = mob.yaw + (self.random.next_float() - 0.5) * 140.0;
+                mob.brain.watch = 20 + self.random.next_int_bounded(20);
+            }
+        }
+        mob.brain.watch = (mob.brain.watch - 1).max(0);
+        let watched = mob
+            .brain
+            .watching
+            .filter(|_| mob.brain.watch > 0)
+            .and_then(|id| self.players.get(&id));
+        if let Some(player) = watched {
+            let [x, y, z] = player.position;
+            let (yaw, pitch) = facing(mob.eyes(kind), [x, y + player.eye_height(), z]);
+            mob.head = turn(mob.head, yaw, 10.0);
+            mob.pitch = pitch.clamp(-40.0, 40.0);
+        } else {
+            mob.pitch = 0.0;
+            if walking {
+                mob.head = turn(mob.head, mob.yaw, 10.0);
+            }
+        }
+        // тело доворачивается за головой, когда шея вывернута
+        let neck = (mob.head - mob.yaw + 180.0).rem_euclid(360.0) - 180.0;
+        if !walking && neck.abs() > 50.0 {
+            mob.yaw = turn(mob.yaw, mob.head, 5.0);
+        }
+    }
+
+    /// Шаг по пути: поворот к следующей клетке и прыжок, если она выше.
+    fn follow_path(&mut self, mob: &mut Mob, kind: &Kind) -> Wish {
+        while let Some(&next) = mob.brain.path.last() {
+            let goal = [f64::from(next.0) + 0.5, f64::from(next.2) + 0.5];
+            let (dx, dz) = (goal[0] - mob.position[0], goal[1] - mob.position[2]);
+            let flat = dx.hypot(dz);
+            let rise = f64::from(next.1) - mob.position[1];
+            if flat < (kind.width / 2.0).max(0.35) && rise.abs() < 1.0 {
+                mob.brain.path.pop();
+                continue;
+            }
+            // сбился с пути: клетка уже слишком далеко
+            if flat > 4.0 {
+                break;
+            }
+            let yaw = dz.atan2(dx).to_degrees() as f32 - 90.0;
+            mob.yaw = turn(mob.yaw, yaw, 90.0);
+            if mob.brain.watch == 0 {
+                mob.head = turn(mob.head, mob.yaw, 30.0);
+            }
+            return Wish {
+                speed: kind.speed * mob.brain.pace,
+                jump: rise > kind.step && flat < 1.5,
+            };
+        }
+        mob.brain.path.clear();
+        Wish::default()
+    }
+
+    /// Можно ли пройти сквозь клетку.
+    fn passable(&self, at: Pos) -> bool {
+        let data = &self.shared.world.blocks;
+        let state = self.block(at);
+        data.collision.boxes(state, at).is_empty()
+            && !matches!(
+                data.reg.name(state),
+                "minecraft:lava" | "minecraft:fire" | "minecraft:soul_fire"
+            )
+    }
+
+    /// Стоит ли существо ростом `height` клеток ногами в `at`.
+    fn standable(&self, at: Pos, height: i32) -> bool {
+        let data = &self.shared.world.blocks;
+        if !(0..height).all(|up| self.passable((at.0, at.1 + up, at.2))) {
+            return false;
+        }
+        if data.reg.name(self.block(at)) == "minecraft:water" {
+            return true;
+        }
+        let below = (at.0, at.1 - 1, at.2);
+        let boxes = data.collision.boxes(self.block(below), below);
+        // забор и стена выше клетки: на них не взойти
+        !boxes.is_empty() && boxes.iter().all(|b| b[4] <= 1.0)
+    }
+
+    /// Поиск пути по клеткам: шаг вбок и по диагонали, на блок вверх и до трех вниз. Если до
+    /// цели не дойти, путь ведет в ближайшую к ней клетку из просмотренных.
+    fn find_path(&self, from: [f64; 3], to: [f64; 3], kind: &Kind) -> Vec<Pos> {
+        use std::cmp::Reverse;
+        use std::collections::{BTreeMap, BinaryHeap};
+
+        let height = kind.height.ceil().max(1.0) as i32;
+        let start = cell(from);
+        let goal = cell(to);
+        let distance = |at: Pos| -> f64 {
+            let [dx, dy, dz] = [at.0 - goal.0, at.1 - goal.1, at.2 - goal.2].map(f64::from);
+            (dx * dx + dy * dy + dz * dz).sqrt()
+        };
+        let cost = |value: f64| (value * 1000.0) as i64;
+        let mut seen: BTreeMap<Pos, (f64, Pos)> = BTreeMap::from([(start, (0.0, start))]);
+        let mut queue = BinaryHeap::from([Reverse((cost(distance(start)), start))]);
+        let mut best = (distance(start), start);
+        let mut explored = 0;
+        while let Some(Reverse((_, at))) = queue.pop() {
+            let left = distance(at);
+            if left < best.0 {
+                best = (left, at);
+            }
+            explored += 1;
+            if at == goal || explored > EXPLORED {
+                break;
+            }
+            let walked = seen[&at].0;
+            for (dx, dz) in [
+                (1, 0),
+                (-1, 0),
+                (0, 1),
+                (0, -1),
+                (1, 1),
+                (1, -1),
+                (-1, 1),
+                (-1, -1),
+            ] {
+                let diagonal = dx != 0 && dz != 0;
+                // угол не срезают
+                if diagonal
+                    && !(self.standable((at.0 + dx, at.1, at.2), height)
+                        && self.standable((at.0, at.1, at.2 + dz), height))
+                {
+                    continue;
+                }
+                let (x, z) = (at.0 + dx, at.2 + dz);
+                let level = (x, at.1, z);
+                let next = if self.standable(level, height) {
+                    Some(level)
+                } else if !diagonal
+                    && self.standable((x, at.1 + 1, z), height)
+                    && self.passable((at.0, at.1 + height, at.2))
+                {
+                    Some((x, at.1 + 1, z))
+                } else if (0..height).all(|up| self.passable((x, at.1 + up, z))) {
+                    (1..=3)
+                        .map(|down| (x, at.1 - down, z))
+                        .find(|&low| self.standable(low, height))
+                } else {
+                    None
+                };
+                let Some(next) = next else {
+                    continue;
+                };
+                let step = walked + if diagonal { 1.414 } else { 1.0 };
+                if seen.get(&next).is_none_or(|&(old, _)| step < old) {
+                    seen.insert(next, (step, at));
+                    queue.push(Reverse((cost(step + distance(next)), next)));
+                }
+            }
+        }
+        let mut path = Vec::new();
+        let mut at = best.1;
+        while at != start {
+            path.push(at);
+            at = seen[&at].1;
+        }
+        path
+    }
+
+    /// `LivingEntity.travel`: разгон, столкновения, подъем на ступеньку, тяжесть и трение.
+    fn drive(&mut self, mob: &mut Mob, kind: &Kind, wish: &Wish) {
+        let (min, max) = mob.bounds(kind);
+        let mut v = mob.velocity.map(|a| if a.abs() < 0.003 { 0.0 } else { a });
+        let inner = (min.map(|a| a + 0.001), max.map(|a| a - 0.001));
+        let [water, lava] = self.wade_box(inner.0, inner.1, mob.position[1], &mut v);
+        let swimming = water.height > 0.0 || lava.height > 0.0;
+        if swimming && (water.height > 0.4 || lava.height > 0.4 || wish.jump) {
+            // `FloatGoal`: держится на поверхности
+            v[1] += f64::from(0.04f32);
+        } else if wish.jump && mob.on_ground {
+            v[1] = JUMP;
+        }
+
+        let friction = if mob.on_ground {
+            f64::from(self.friction(mob.position))
+        } else {
+            1.0
+        };
+        if wish.speed > 0.0 {
+            let accel = if swimming {
+                0.02
+            } else if mob.on_ground {
+                wish.speed * (0.216 / friction.powi(3))
+            } else {
+                0.02
+            };
+            let push = (wish.speed * 0.98).min(1.0) * accel;
+            let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
+            v[0] -= sin * push;
+            v[2] += cos * push;
+        }
+
+        let mut moved = self.collide(min, max, v);
+        let blocked = moved[0] != v[0] || moved[2] != v[2];
+        let landing = moved[1] != v[1] && v[1] < 0.0;
+        if blocked && (mob.on_ground || landing) && kind.step > 0.0 {
+            // подъем на ступеньку: вверх, вперед и снова на опору
+            let up = self.collide(min, max, [0.0, kind.step, 0.0]);
+            let lift =
+                |p: [f64; 3], by: [f64; 3]| -> [f64; 3] { std::array::from_fn(|i| p[i] + by[i]) };
+            let (a, b) = (lift(min, up), lift(max, up));
+            let across = self.collide(a, b, [v[0], 0.0, v[2]]);
+            let (c, d) = (lift(a, across), lift(b, across));
+            let down = self.collide(c, d, [0.0, -up[1], 0.0]);
+            let gain = across[0] * across[0] + across[2] * across[2];
+            if gain > moved[0] * moved[0] + moved[2] * moved[2] {
+                moved = [across[0], up[1] + down[1], across[2]];
+            }
+        }
+        for axis in 0..3 {
+            mob.position[axis] += moved[axis];
+        }
+        let wanted_down = v[1] < 0.0;
+        mob.on_ground = wanted_down && moved[1] > v[1];
+        if moved[0] != v[0] {
+            v[0] = 0.0;
+        }
+        if moved[2] != v[2] {
+            v[2] = 0.0;
+        }
+        if mob.on_ground || (moved[1] != v[1] && v[1] > 0.0) {
+            v[1] = 0.0;
+        }
+
+        if swimming {
+            let drag = if water.height > 0.0 { 0.8 } else { 0.5 };
+            v = v.map(|a| a * drag);
+            v[1] -= GRAVITY / 16.0;
+            mob.fall = 0.0;
+        } else {
+            v[1] = (v[1] - GRAVITY) * 0.98;
+            let drag = friction * 0.91;
+            v[0] *= drag;
+            v[2] *= drag;
+            // курица планирует и не разбивается
+            if kind.name == "minecraft:chicken" {
+                if v[1] < 0.0 {
+                    v[1] *= 0.6;
+                }
+                mob.fall = 0.0;
+            } else if moved[1] < 0.0 {
+                mob.fall -= moved[1];
+            }
+        }
+        // прыжок после упора: чтобы перебраться через блок без пути
+        if blocked && mob.on_ground && wish.speed > 0.0 {
+            v[1] = JUMP;
+        }
+        mob.velocity = v;
+    }
+
+    /// Урон от окружения: падение, лава, огонь, кактус и солнце.
+    fn suffer(&mut self, id: i32, mob: &mut Mob, kind: &Kind, service: &ChunkService) {
+        let around = Blow {
+            player: None,
+            from: None,
+        };
+        if mob.on_ground && mob.fall > 0.0 {
+            let damage = (mob.fall - 3.0).ceil();
+            mob.fall = 0.0;
+            if damage > 0.0 && self.shared.rules.on(Rule::FallDamage) {
+                self.harm_mob(id, mob, damage as f32, around, false, service);
+            }
+        }
+        let (min, max) = mob.bounds(kind);
+        let (min, max) = (min.map(|a| a + 1.0e-5), max.map(|a| a - 1.0e-5));
+        let [water, lava] = self.wade_box(min, max, mob.position[1], &mut [0.0; 3]);
+        if !kind.fire_immune {
+            if lava.height > 0.0 {
+                mob.fire = mob.fire.max(300);
+                self.harm_mob(id, mob, 4.0, around, false, service);
+            }
+            let touched = self.harm(min, max, true);
+            if touched > 0 && lava.height == 0.0 {
+                self.harm_mob(id, mob, touched as f32, around, false, service);
+                if self.harm(min, max, true) > self.harm(min, max, false) {
+                    mob.fire = mob.fire.max(160);
+                }
+            }
+        }
+        if water.height > 0.0 {
+            mob.fire = 0;
+        }
+        if kind.burns_in_sun()
+            && (mob.age + id) % 20 == 0
+            && water.height == 0.0
+            && !self.dark()
+            && self.open_sky(mob.eyes(kind))
+        {
+            mob.fire = mob.fire.max(160);
+        }
+        if mob.fire > 0 {
+            if mob.fire % 20 == 0 && !kind.fire_immune {
+                self.harm_mob(id, mob, 1.0, around, false, service);
+            }
+            mob.fire -= 1;
+        }
+    }
+
+    /// Урон существу: броня, окно неуязвимости, отброс, ответ и смерть. `false`, если удар
+    /// ничего не дал.
+    pub(super) fn harm_mob(
+        &mut self,
+        id: i32,
+        mob: &mut Mob,
+        amount: f32,
+        blow: Blow,
+        armored: bool,
+        service: &ChunkService,
+    ) -> bool {
+        let shared = self.shared;
+        let kind = shared.kinds.get(mob.kind);
+        if !mob.alive() || amount <= 0.0 {
+            return false;
+        }
+        let amount = if armored {
+            after_armor(amount, kind.armor, kind.toughness)
+        } else {
+            amount
+        };
+        let fresh = mob.shield <= INVULNERABLE / 2;
+        let taken = if fresh {
+            mob.shield = INVULNERABLE;
+            amount
+        } else if amount > mob.last_hurt {
+            amount - mob.last_hurt
+        } else {
+            return false;
+        };
+        mob.last_hurt = amount;
+        mob.health -= taken;
+        if let Some(player) = blow.player {
+            mob.hit_by = Some((player, self.game_time));
+        }
+        if fresh {
+            let cause = if blow.player.is_some() {
+                "minecraft:player_attack"
+            } else {
+                "minecraft:generic"
+            };
+            if let Ok(cause) = shared.registries.id("damage_type", cause) {
+                let source = blow
+                    .player
+                    .and_then(|p| self.players.get(&p))
+                    .map(|p| p.entity_id);
+                let packet = play::damage_event(id, cause, source);
+                self.send_to_all(&mob.watchers, &packet);
+            }
+            if let Some(from) = blow.from {
+                let (xd, zd) = (from[0] - mob.position[0], from[2] - mob.position[2]);
+                self.shove(id, mob, 0.4, xd, zd);
+                mob.brain.scare = from;
+            }
+            if mob.alive() {
+                self.voice(mob, kind, "hurt");
+            }
+        }
+        if !mob.alive() {
+            self.slay(id, mob, blow, service);
+            return true;
+        }
+        match kind.temper {
+            Temper::Passive(_) if blow.from.is_some() => {
+                mob.brain.panic = 60 + self.random.next_int_bounded(40);
+                mob.brain.path.clear();
+            }
+            Temper::Passive(_) => {}
+            _ => {
+                if let Some(player) = blow.player {
+                    mob.brain.target = self.prey(player).map(|_| player);
+                }
+            }
+        }
+        true
+    }
+
+    /// Есть ли у кровати монстр, при котором не уснуть (`isPreventingPlayerRest`).
+    pub(super) fn monsters_near(&self, bed: [f64; 3]) -> bool {
+        let reach = [8.0, 5.0, 8.0];
+        let low = std::array::from_fn(|i| bed[i] - reach[i]);
+        let high = std::array::from_fn(|i| bed[i] + reach[i]);
+        self.mobs.around(low, high).into_iter().any(|id| {
+            self.mobs.get(&id).is_some_and(|mob| {
+                let kind = self.shared.kinds.get(mob.kind);
+                let (min, max) = mob.bounds(kind);
+                let inside = (0..3).all(|i| min[i] < high[i] && max[i] > low[i]);
+                // спокойные нейтралы спать не мешают
+                let angry = kind.temper != Temper::Neutral || mob.brain.target.is_some();
+                kind.monster && mob.alive() && inside && angry
+            })
+        })
+    }
+
+    /// Существа, которых может задеть взрыв.
+    pub(super) fn blast_mobs(&self, low: [f64; 3], high: [f64; 3]) -> Vec<Target> {
+        let near = self
+            .mobs
+            .around(low.map(|v| v - 2.0), high.map(|v| v + 2.0));
+        near.into_iter()
+            .filter_map(|id| {
+                let mob = self.mobs.get(&id)?;
+                let kind = self.shared.kinds.get(mob.kind);
+                let (min, max) = mob.bounds(kind);
+                mob.alive().then_some(Target {
+                    body: Body::Mob(id),
+                    position: mob.position,
+                    eyes: mob.eyes(kind)[1],
+                    min,
+                    max,
+                })
+            })
+            .collect()
+    }
+
+    pub(super) fn blast_mob(
+        &mut self,
+        id: i32,
+        damage: f32,
+        knockback: [f64; 3],
+        service: &ChunkService,
+    ) {
+        let Some(mut mob) = self.mobs.remove(&id) else {
+            return;
+        };
+        let sturdy = self.shared.kinds.get(mob.kind).sturdy;
+        let blow = Blow {
+            player: None,
+            from: None,
+        };
+        self.harm_mob(id, &mut mob, damage, blow, true, service);
+        for (speed, push) in mob.velocity.iter_mut().zip(knockback) {
+            *speed += push * (1.0 - sturdy);
+        }
+        self.mobs.insert(id, mob);
+    }
+
+    /// Отброс (`LivingEntity.knockback`).
+    pub(super) fn shove(&mut self, id: i32, mob: &mut Mob, power: f64, mut xd: f64, mut zd: f64) {
+        let resistance = self.shared.kinds.get(mob.kind).sturdy;
+        let power = power * (1.0 - resistance);
+        if power <= 0.0 {
+            return;
+        }
+        while xd * xd + zd * zd < 1.0e-5 {
+            xd = (self.random.next_double() - self.random.next_double()) * 0.01;
+            zd = (self.random.next_double() - self.random.next_double()) * 0.01;
+        }
+        let toward = normalize([xd, 0.0, zd]);
+        let [vx, vy, vz] = mob.velocity;
+        let up = if mob.on_ground {
+            (vy / 2.0 + power).min(0.4)
+        } else {
+            vy
+        };
+        mob.velocity = [
+            vx / 2.0 - toward[0] * power,
+            up,
+            vz / 2.0 - toward[2] * power,
+        ];
+        let packet = play::set_entity_motion(id, mob.velocity);
+        self.send_to_all(&mob.watchers, &packet);
+    }
+
+    /// Смерть: голос, падение набок, добыча и опыт.
+    fn slay(&mut self, id: i32, mob: &mut Mob, blow: Blow, service: &ChunkService) {
+        let shared = self.shared;
+        let kind = shared.kinds.get(mob.kind);
+        mob.health = 0.0;
+        mob.brain = Brain::default();
+        self.voice(mob, kind, "death");
+        self.send_to_all(&mob.watchers, &play::entity_event(id, 3));
+        let credited = mob
+            .hit_by
+            .filter(|&(_, at)| self.game_time - at <= CREDIT)
+            .map(|(player, _)| player);
+        if !shared.rules.on(Rule::MobDrops) {
+            return;
+        }
+        let weapon = blow
+            .player
+            .and_then(|p| self.players.get(&p))
+            .and_then(|p| p.inventory[super::actions::HOTBAR + p.held].as_ref());
+        let slain = Slain {
+            on_fire: mob.fire > 0,
+            by_player: credited.is_some(),
+            enchantments: weapon.map_or_else(Vec::new, |s| shared.loot.enchantments(s)),
+            color: (kind.name == "minecraft:sheep").then(|| COLORS[usize::from(mob.color)]),
+            sheared: false,
+        };
+        let drops = kind.loot.as_deref().map_or_else(Vec::new, |table| {
+            shared
+                .loot
+                .slay(&shared.item_table, table, &slain, shared.world.seed)
+        });
+        for (mut stack, smelt) in drops {
+            if smelt && let Some(cooked) = shared.recipes.cooking(Cooker::Furnace, &stack) {
+                let count = stack.count;
+                stack = cooked.result.clone();
+                stack.count = count;
+            }
+            let mut side = || self.random.next_double() * 0.2 - 0.1;
+            let velocity = [side(), 0.2, side()];
+            self.drop_item(mob.position, velocity, stack, 10);
+        }
+        if credited.is_some() {
+            let points = if kind.monster {
+                5
+            } else {
+                1 + self.random.next_int_bounded(3)
+            };
+            self.award(mob.position, points);
+        }
+        let _ = service;
+    }
+
+    /// Взрыв крипера.
+    fn detonate(&mut self, mob: &Mob, kind: &Kind, service: &ChunkService) {
+        let center = [
+            mob.position[0],
+            mob.position[1] + kind.height / 2.0,
+            mob.position[2],
+        ];
+        let name = kind.name.replace(':', ".");
+        let now = self.game_time;
+        for player in self.players.values_mut() {
+            if squared(player.position, center) <= 64.0 {
+                player.vitals.remember(&format!("entity.{name}"), now);
+            }
+        }
+        let boom = Boom {
+            center,
+            radius: 3.0,
+            fire: false,
+            decay: true,
+            cause: Cause::Explosion,
+            flooded: None,
+            harmless: !self.shared.rules.on(Rule::MobGriefing),
+        };
+        self.explode(&boom, service);
+    }
+
+    /// Показывает существ тем, у кого есть их чанк, и рассылает движение.
+    fn sync_mobs(&mut self) {
+        let shared = self.shared;
+        let limit = shared.config.view_distance.max(2);
+        for (&id, mob) in self.mobs.iter_mut() {
+            let kind = shared.kinds.get(mob.kind);
+            let chunk = chunk_of(mob.position);
+            let now: BTreeSet<u64> = self
+                .players
+                .iter()
+                .filter(|(_, p)| {
+                    let view = p.view_distance.clamp(2, limit);
+                    let range = kind.range.min(f64::from(view * 16));
+                    let dx = p.position[0] - mob.position[0];
+                    let dz = p.position[2] - mob.position[2];
+                    !p.won && p.tracker.has_sent(chunk) && dx * dx + dz * dz <= range * range
+                })
+                .map(|(&viewer, _)| viewer)
+                .collect();
+            let mut updates = Vec::new();
+            if mob.age % kind.interval.max(1) == 0 || mob.shield == INVULNERABLE {
+                movement(id, mob, &mut updates);
+            }
+            let burning = mob.fire > 0;
+            let swelling = mob.brain.swell > 0;
+            let mut data = Vec::new();
+            if burning != mob.sent.fire {
+                mob.sent.fire = burning;
+                data.push(EntityData::SharedFlags(u8::from(burning)));
+            }
+            if swelling != mob.sent.swelling {
+                mob.sent.swelling = swelling;
+                data.push(EntityData::SwellDirection(if swelling { 1 } else { -1 }));
+            }
+            if mob.health != mob.sent.health {
+                mob.sent.health = mob.health;
+                data.push(EntityData::Health(mob.health));
+            }
+            if !data.is_empty() {
+                updates.push(play::set_entity_data(id, &data));
+            }
+            for viewer in mob.watchers.difference(&now) {
+                if let Some(other) = self.players.get(viewer) {
+                    other.out.packet(play::remove_entities(&[id]));
+                }
+            }
+            for viewer in &now {
+                let Some(other) = self.players.get(viewer) else {
+                    continue;
+                };
+                if mob.watchers.contains(viewer) {
+                    for packet in &updates {
+                        other.out.packet(packet.clone());
+                    }
+                    continue;
+                }
+                other.out.packet(play::bundle_delimiter());
+                // место то, от которого считаются следующие смещения
+                other.out.packet(play::add_entity(&play::AddEntity {
+                    entity_id: id,
+                    uuid: mob.uuid,
+                    kind: kind.id,
+                    position: mob.sent.position,
+                    velocity: mob.velocity,
+                    pitch: mob.sent.pitch,
+                    yaw: mob.sent.yaw,
+                    head_yaw: mob.sent.head,
+                    data: 0,
+                }));
+                let mut data = Vec::new();
+                if burning {
+                    data.push(EntityData::SharedFlags(1));
+                }
+                if mob.health != kind.health {
+                    data.push(EntityData::Health(mob.health));
+                }
+                if kind.name == "minecraft:sheep" {
+                    data.push(EntityData::Wool(mob.color));
+                }
+                if swelling {
+                    data.push(EntityData::SwellDirection(1));
+                }
+                if !data.is_empty() {
+                    other.out.packet(play::set_entity_data(id, &data));
+                }
+                other.out.packet(play::bundle_delimiter());
+            }
+            mob.watchers = now;
+        }
+    }
+}
+
+/// Сдвиг и поворот с прошлой рассылки.
+fn movement(id: i32, mob: &mut Mob, out: &mut Vec<Vec<u8>>) {
+    let (yaw, pitch, head) = (angle(mob.yaw), angle(mob.pitch), angle(mob.head));
+    let sent = &mut mob.sent;
+    let turned = yaw != sent.yaw || pitch != sent.pitch;
+    let moved = squared(mob.position, sent.position) >= 1.0 / (128.0 * 128.0);
+    sent.since_sync += 1;
+    let step = delta(sent.position, mob.position);
+    let sync = step.is_none() || sent.since_sync > 100 || sent.on_ground != mob.on_ground;
+    if sync {
+        sent.since_sync = 0;
+        out.push(play::entity_position_sync(
+            id,
+            mob.position,
+            mob.velocity,
+            (mob.yaw, mob.pitch),
+            mob.on_ground,
+        ));
+    } else if moved || turned {
+        out.push(play::move_entity(
+            id,
+            step.filter(|_| moved),
+            turned.then_some((yaw, pitch)),
+            mob.on_ground,
+        ));
+    }
+    if sync || moved {
+        sent.position = mob.position;
+    }
+    if head != sent.head {
+        out.push(play::rotate_head(id, head));
+    }
+    (sent.yaw, sent.pitch, sent.head, sent.on_ground) = (yaw, pitch, head, mob.on_ground);
+}
+
+/// Урон от монстра при сложности `difficulty` (`Player.hurtServer`).
+pub(super) fn scaled(amount: f32, difficulty: u8) -> f32 {
+    match difficulty {
+        0 => 0.0,
+        1 => (amount / 2.0 + 1.0).min(amount),
+        3 => amount * 1.5,
+        _ => amount,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mobs_turn_the_short_way() {
+        assert_eq!(turn(170.0, -170.0, 90.0), 190.0);
+        assert_eq!(turn(0.0, 100.0, 30.0), 30.0);
+        let (yaw, pitch) = facing([0.0; 3], [0.0, 0.0, 5.0]);
+        assert_eq!((yaw, pitch), (0.0, -0.0));
+        assert_eq!(facing([0.0; 3], [-5.0, 0.0, 0.0]).0, 90.0);
+    }
+
+    #[test]
+    fn monster_damage_follows_difficulty() {
+        assert_eq!(scaled(3.0, 1), 2.5);
+        assert_eq!(scaled(3.0, 2), 3.0);
+        assert_eq!(scaled(3.0, 3), 4.5);
+    }
+}

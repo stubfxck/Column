@@ -1047,6 +1047,10 @@ pub mod play {
         Fuse(i32),
         /// Сколько опыта в сфере.
         Experience(i32),
+        /// Крипер взводится (1) или остывает (-1).
+        SwellDirection(i32),
+        /// Цвет шерсти овцы и бит стрижки.
+        Wool(u8),
         /// Изголовье кровати, в которой лежат.
         SleepingPos(Option<(i32, i32, i32)>),
     }
@@ -1063,6 +1067,9 @@ pub mod play {
         const OPTIONAL_BLOCK_POS: i32 = 11;
         const POSE: i32 = 20;
         const HUMANOID_ARM: i32 = 42;
+        // номера полей из `SynchedEntityData`, проверяются `PacketCheck`
+        const CREEPER_SWELL: u8 = 16;
+        const SHEEP_WOOL: u8 = 18;
         let mut w = Writer::packet(id::SET_ENTITY_DATA);
         w.varint(entity_id);
         for value in values {
@@ -1076,6 +1083,16 @@ pub mod play {
                     w.u8(8);
                     w.varint(ITEM_STACK);
                     ItemStack::write(&mut w, Some(stack));
+                }
+                EntityData::SwellDirection(direction) => {
+                    w.u8(CREEPER_SWELL);
+                    w.varint(INT);
+                    w.varint(direction);
+                }
+                EntityData::Wool(wool) => {
+                    w.u8(SHEEP_WOOL);
+                    w.varint(BYTE);
+                    w.u8(wool);
                 }
                 EntityData::SharedFlags(flags) => {
                     w.u8(0);

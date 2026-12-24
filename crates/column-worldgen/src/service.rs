@@ -1022,11 +1022,13 @@ impl BlockView for EditView<'_> {
     fn drop_resources(&mut self, pos: (i32, i32, i32), state: StateId) {
         let (x, y, z) = pos;
         let (above, below) = (self.get(x, y + 1, z), self.get(x, y - 1, z));
+        let nbt = self.block_entity(pos);
         self.destroyed.push(Destroyed {
             pos,
             state,
             above,
             below,
+            nbt,
         });
     }
 
@@ -1245,6 +1247,8 @@ pub struct Destroyed {
     pub state: StateId,
     pub above: StateId,
     pub below: StateId,
+    /// Данные блока в этот миг: часть из них уносит выпавший предмет.
+    pub nbt: Option<Arc<Tag>>,
 }
 
 #[derive(Default)]

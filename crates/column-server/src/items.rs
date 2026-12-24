@@ -26,6 +26,7 @@ pub struct Items {
     labels: Vec<(String, &'static str)>,
     /// Чем чинится каждый предмет.
     repairable: Vec<Vec<i32>>,
+    banner_patterns: Vec<String>,
     repair_cost_type: i32,
     custom_name_type: i32,
     /// Прочность вещей, которые изнашиваются.
@@ -194,6 +195,7 @@ impl Items {
         let repair_cost_type = kind("minecraft:repair_cost")?;
         let custom_name_type = kind("minecraft:custom_name")?;
         Ok(Self {
+            banner_patterns: by_id(registries, "banner_pattern"),
             repairable,
             repair_cost_type,
             custom_name_type,
@@ -320,6 +322,12 @@ impl Items {
     }
 
     /// Номер типа компонента по имени.
+    /// Имя типа компонента без пространства имен.
+    pub fn component_name(&self, kind: i32) -> Option<&str> {
+        let name = self.components.get(usize::try_from(kind).ok()?)?;
+        Some(name.strip_prefix("minecraft:").unwrap_or(name))
+    }
+
     pub fn component_kind(&self, name: &str) -> Option<i32> {
         let at = self.components.iter().position(|c| c == name)?;
         Some(at as i32)
@@ -375,6 +383,11 @@ impl Items {
             .ok()
             .and_then(|i| *self.max_damage.get(i)?)
             .unwrap_or(0)
+    }
+
+    /// Узоры знамен по номерам.
+    pub fn banner_patterns(&self) -> &[String] {
+        &self.banner_patterns
     }
 
     /// Чинится ли предмет этим материалом (`repairable`).
@@ -497,7 +510,7 @@ impl Items {
         Tag::Compound(fields)
     }
 
-    fn component_name(&self, id: i32) -> Tag {
+    fn name_tag(&self, id: i32) -> Tag {
         let name = usize::try_from(id)
             .ok()
             .and_then(|i| self.components.get(i));
@@ -517,16 +530,12 @@ impl Items {
             .iter()
             .map(|(id, value)| {
                 Tag::Compound(vec![
-                    ("type".into(), self.component_name(*id)),
+                    ("type".into(), self.name_tag(*id)),
                     ("value".into(), Tag::ByteArray(value.clone())),
                 ])
             })
             .collect();
-        let removed = patch
-            .removed
-            .iter()
-            .map(|&id| self.component_name(id))
-            .collect();
+        let removed = patch.removed.iter().map(|&id| self.name_tag(id)).collect();
         Tag::Compound(vec![
             ("added".into(), Tag::List(added)),
             ("removed".into(), Tag::List(removed)),

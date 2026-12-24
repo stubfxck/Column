@@ -81,6 +81,7 @@ enum Change {
     /// Взрыв отнимает часть вещей.
     ExplosionDecay,
     /// Не меняет предмет: карта без поиска построек и блок-сущность, которой нет.
+    CopyComponents(Vec<String>),
     Nothing,
 }
 
@@ -215,6 +216,8 @@ struct Draft {
     amplifier: Option<i32>,
     /// Свойства блока, унесенные предметом.
     state: Vec<(String, String)>,
+    /// Компоненты, которые предмет берет из данных блока.
+    copied: Vec<String>,
 }
 
 impl Draft {
@@ -230,6 +233,7 @@ impl Draft {
             names: Vec::new(),
             amplifier: None,
             state: Vec::new(),
+            copied: Vec::new(),
         }
     }
 }
@@ -244,6 +248,8 @@ pub struct Broken<'a> {
     pub by: Option<&'a Held>,
     /// Радиус взрыва, если он отнимает часть добычи.
     pub explosion: Option<f32>,
+    /// Данные блока: с них предмет берет имя, содержимое и прочее.
+    pub nbt: Option<&'a Tag>,
 }
 
 /// Предмет в руке игрока и зачарования на нем.
@@ -559,7 +565,14 @@ impl Loot {
         split(items, produced)
             .into_iter()
             .filter(|draft| draft.count > 0)
-            .map(|draft| self.stack(draft))
+            .map(|mut draft| {
+                let copied = std::mem::take(&mut draft.copied);
+                let mut stack = self.stack(draft);
+                if let Some(nbt) = broken.nbt {
+                    items.collect(nbt, &copied, &mut stack);
+                }
+                stack
+            })
             .collect()
     }
 
@@ -771,6 +784,7 @@ impl Loot {
                     draft.count = kept.count() as i32;
                 }
             }
+            Change::CopyComponents(include) => draft.copied.extend(include.iter().cloned()),
             Change::Nothing => {}
         }
     }
@@ -1233,7 +1247,14 @@ impl Parser<'_> {
                         Change::SetOminousAmplifier(self.number(&f["amplifier"])?)
                     }
                     "minecraft:explosion_decay" => Change::ExplosionDecay,
-                    "minecraft:exploration_map" | "minecraft:copy_components" => Change::Nothing,
+                    "minecraft:exploration_map" => Change::Nothing,
+                    "minecraft:copy_components" if f["source"].as_str() == Some("block_entity") => {
+                        let list = f["include"].as_array().into_iter().flatten();
+                        Change::CopyComponents(
+                            list.filter_map(Value::as_str).map(full_id).collect(),
+                        )
+                    }
+                    "minecraft:copy_components" => Change::Nothing,
                     "minecraft:apply_bonus" => {
                         let parameters = &f["parameters"];
                         let formula = full_id(f["formula"].as_str().unwrap_or(""));
@@ -1561,6 +1582,55 @@ mod tests {
     }
 
     #[test]
+    fn broken_blocks_keep_their_contents_and_names() {
+        let Some(data) = DataDir::vanilla() else {
+            eprintln!("reference/vanilla-data не найден, тест пропущен");
+            return;
+        };
+        let registries = Registries::load(&data).unwrap();
+        let items = Items::load(&data, &registries).unwrap();
+        let loot = Loot::load(&data, &registries, &items).unwrap();
+        let blocks = BlockData::load(&data).unwrap();
+        let stone = Stack::new(items.id("minecraft:stone").unwrap(), 5);
+        let nbt = Tag::Compound(vec![
+            ("CustomName".into(), Tag::String("Box".into())),
+            ("Items".into(), Tag::List(vec![items.write(4, &stone)])),
+        ]);
+        for block in ["minecraft:shulker_box", "minecraft:red_shulker_box"] {
+            let state = blocks.reg.default_state(block).unwrap();
+            let broken = Broken {
+                data: &blocks,
+                state,
+                above: blocks.air,
+                below: blocks.air,
+                by: None,
+                explosion: None,
+                nbt: Some(&nbt),
+            };
+            let drops = loot.break_block(&items, &broken, 1);
+            assert_eq!(drops.len(), 1, "{block}");
+            let fields = items.block_fields("shulker_box", &drops[0]);
+            let names: Vec<_> = fields.iter().map(|f| f.0).collect();
+            assert_eq!(names, ["CustomName", "Items"], "{block}");
+            assert_eq!(Some(&fields[1].1), nbt.get("Items"), "{block}");
+        }
+        // сундук высыпает вещи сам, а предмет уносит только имя
+        let state = blocks.reg.default_state("minecraft:chest").unwrap();
+        let broken = Broken {
+            data: &blocks,
+            state,
+            above: blocks.air,
+            below: blocks.air,
+            by: None,
+            explosion: None,
+            nbt: Some(&nbt),
+        };
+        let drops = loot.break_block(&items, &broken, 1);
+        let fields = items.block_fields("chest", &drops[0]);
+        assert_eq!(fields, vec![("CustomName", Tag::String("Box".into()))]);
+    }
+
+    #[test]
     fn chest_loot_matches_vanilla() {
         let Some(data) = DataDir::vanilla() else {
             eprintln!("reference/vanilla-data не найден, тест пропущен");
@@ -1708,6 +1778,7 @@ mod tests {
                 below,
                 by: held.as_ref(),
                 explosion: None,
+                nbt: None,
             };
             let stacks = loot
                 .block_table(&broken)

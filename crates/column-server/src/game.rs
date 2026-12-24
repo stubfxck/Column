@@ -1215,7 +1215,10 @@ impl<'a> Game<'a> {
                 self.send_to_watchers(id, &play::animate(entity, action));
             }
             Play::PlayerLoaded => player.vitals.loading = 0,
-            Play::PickBlock { position, .. } => self.pick_block(id, position),
+            Play::PickBlock {
+                position,
+                include_data,
+            } => self.pick_block(id, position, include_data),
             // переключатель F3+F4: то же, что команда gamemode, включая сообщения
             Play::ChangeGameMode(mode) => {
                 let uuid = player.uuid;

@@ -141,6 +141,7 @@ pub fn blow_up(
                 state,
                 above: at(view, offset(pos, UP)),
                 below: at(view, offset(pos, DOWN)),
+                nbt: view.entity_data(pos.0, pos.1, pos.2),
             });
         }
         replace(data, view, pos, data.air, random);

@@ -332,6 +332,7 @@ impl Game<'_> {
                 below: block.below,
                 by,
                 explosion: None,
+                nbt: block.nbt.as_deref(),
             };
             let loot = &shared.loot;
             for stack in loot.break_block(&shared.item_table, &broken, shared.world.seed) {
@@ -353,6 +354,28 @@ impl Game<'_> {
         ];
         let velocity = [side(0.1), 0.2, side(0.1)];
         self.drop_item(position, velocity, stack, DROP_DELAY);
+    }
+
+    /// Непустой шалкер и в творческом оставляет себя с содержимым (`playerWillDestroy`).
+    pub(super) fn drop_packed(&mut self, pos: Pos, state: StateId, nbt: Option<&Tag>) {
+        let data = &self.shared.world.blocks;
+        if placement::kind(data, state) != "shulker_box" {
+            return;
+        }
+        let filled = |nbt: &&Tag| matches!(nbt.get("Items"), Some(Tag::List(l)) if !l.is_empty());
+        let Some(nbt) = nbt.filter(filled) else {
+            return;
+        };
+        let table = &self.shared.item_table;
+        let Some(item) = table.id(data.reg.name(state)) else {
+            return;
+        };
+        let mut stack = Stack::new(item, 1);
+        table.collect(nbt, &crate::block_data::carried(), &mut stack);
+        let center = [pos.0, pos.1, pos.2].map(|v| f64::from(v) + 0.5);
+        let mut side = || self.random.next_double() * 0.2 - 0.1;
+        let velocity = [side(), 0.2, side()];
+        self.drop_item(center, velocity, stack, DROP_DELAY);
     }
 
     /// `Entity.spawnAtLocation`: сам блок предметом, с паузой перед подбором.

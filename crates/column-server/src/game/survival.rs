@@ -275,10 +275,11 @@ impl Game<'_> {
         let name = data.reg.name(state);
         let random = &mut self.random;
         let result = service.edit(chunk_of_block(pos), |view| {
+            let nbt = view.block_entity(pos);
             placement::disturb_tnt(data, view, pos, random);
-            placement::remove(data, view, pos, false, random)
+            (placement::remove(data, view, pos, false, random), nbt)
         });
-        let Some((Some(_), edited)) = result else {
+        let Some(((Some(_), nbt), edited)) = result else {
             return self.resend(id, pos);
         };
         if let Some(player) = self.players.get_mut(&id) {
@@ -318,6 +319,7 @@ impl Game<'_> {
                 state,
                 above,
                 below,
+                nbt,
             };
             self.drop_loot(vec![destroyed], Some(&Held { item, enchantments }));
         }

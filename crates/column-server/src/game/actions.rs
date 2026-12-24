@@ -172,13 +172,14 @@ fn pick(
 }
 
 impl Game<'_> {
-    /// Колесико по блоку.
-    pub(super) fn pick_block(&mut self, id: u64, pos: Pos) {
+    /// Колесико по блоку; в творческом с Ctrl предмет берет и данные блока.
+    pub(super) fn pick_block(&mut self, id: u64, pos: Pos, include_data: bool) {
         let state = self.block(pos);
         let Some(&item) = self.shared.pick_items.get(&state) else {
             return;
         };
         let dimension = self.dimension;
+        let data = self.block_entity_at(pos).flatten();
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
@@ -191,7 +192,10 @@ impl Game<'_> {
         }
         let creative = player.creative();
         let table = &self.shared.item_table;
-        let stack = Stack::new(item, 1);
+        let mut stack = Stack::new(item, 1);
+        if let Some(data) = data.filter(|_| include_data && creative) {
+            table.collect(&data, &crate::block_data::carried(), &mut stack);
+        }
         pick(
             table,
             &mut player.inventory,
@@ -250,9 +254,14 @@ impl Game<'_> {
             let data = &self.shared.world.blocks;
             let random = &mut self.random;
             let result = service.edit(chunk_of_block(pos), |view| {
-                placement::dig(data, view, pos, random)
+                let nbt = view.block_entity(pos);
+                (placement::dig(data, view, pos, random), nbt)
             });
-            if let Some((broken, edited)) = result {
+            if let Some(((broken, nbt), edited)) = result {
+                let packed = broken
+                    .iter()
+                    .find(|&&(at, _)| at == pos)
+                    .map(|&(_, old)| old);
                 // копавший свои разрушения слышит сам, остальным они идут раньше изменений, а
                 // шипение погасшего огня слышат все
                 for (at, old) in broken {
@@ -265,6 +274,9 @@ impl Game<'_> {
                     self.send_to_viewers(chunk_of_block(at), &event, except);
                 }
                 self.publish(edited);
+                if let Some(old) = packed {
+                    self.drop_packed(pos, old, nbt.as_deref());
+                }
             }
         }
         if breaking {
@@ -566,6 +578,18 @@ impl Game<'_> {
             (matches!(fed.0, Some(Effect::Grow)), Some(Spent::One))
         });
         if let Some(((sapling, spent), edited)) = result {
+            // поставленный блок: что в клетке у щелчка стал тем, что ставит предмет
+            let data = &self.shared.world.blocks;
+            let clicked = [click.position, placement::offset(click.position, face)];
+            let put = item.and_then(|item| {
+                let blocks = [Some(item.block), item.wall.map(|wall| wall.0)];
+                let blocks = blocks.map(|state| state.map(|s| data.reg.block_index_of(s)));
+                edited.blocks.iter().find(|&&(pos, state)| {
+                    clicked.contains(&pos) && blocks.contains(&Some(data.reg.block_index_of(state)))
+                })
+            });
+            let put = put.map(|&(pos, _)| pos);
+            let carried = put.and_then(|_| self.players.get(&id)?.inventory[slot].clone());
             // поставленная табличка сразу открывается на правку
             let data = &self.shared.world.blocks;
             let placed = item.filter(|item| signs::is_sign(placement::kind(data, item.block)));
@@ -577,6 +601,9 @@ impl Game<'_> {
             });
             let sign = sign.map(|&(pos, _)| pos);
             self.publish_by(edited, Some(id));
+            if let Some((pos, stack)) = put.zip(carried) {
+                self.apply_item_data(pos, &stack, service);
+            }
             if let Some(pos) = sign {
                 self.open_sign_editor(id, pos, true);
             }

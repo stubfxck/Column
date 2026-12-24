@@ -535,6 +535,7 @@ impl Game<'_> {
                 below: block.below,
                 by: None,
                 explosion: radius,
+                nbt: block.nbt.as_deref(),
             };
             let loot = &shared.loot;
             for stack in loot.break_block(&shared.item_table, &broken, shared.world.seed) {

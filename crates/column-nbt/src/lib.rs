@@ -272,6 +272,16 @@ pub fn write_named(tag: &Tag, out: &mut Vec<u8>) {
     write_payload(tag, out);
 }
 
+/// Длина сетевого тега без имени в начале `data`.
+pub fn network_len(data: &[u8]) -> Result<usize> {
+    let mut r = Reader { data, at: 0 };
+    let kind = r.u8()?;
+    if kind != 0 {
+        r.payload(kind, 0)?;
+    }
+    Ok(r.at)
+}
+
 /// Корневой тег несжатого NBT (имя корня отбрасывается).
 pub fn parse(data: &[u8]) -> Result<Tag> {
     let mut r = Reader { data, at: 0 };

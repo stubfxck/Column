@@ -2,9 +2,11 @@
 //! мир, отдает его вокруг игроков и хранит на диске.
 
 mod access;
+mod block_data;
 mod campfire;
 mod chunk;
 mod command;
+mod component_wire;
 mod connection;
 mod furnace;
 mod game;

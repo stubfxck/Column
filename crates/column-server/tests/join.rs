@@ -805,10 +805,19 @@ fn read_worn(r: &mut Reader) -> (Option<(i32, i32)>, i32) {
                 let len = r.u16().unwrap();
                 r.take(usize::from(len)).unwrap();
             }
-            // чары: пары номер и уровень
-            13 | 42 => {
+            // чары и узоры знамени: пары чисел
+            13 | 42 | 72 => {
                 for _ in 0..r.varint().unwrap() * 2 {
                     r.varint().unwrap();
+                }
+            }
+            // содержимое ящика: ячейки до последней занятой, предметы без своих компонентов
+            75 => {
+                for _ in 0..r.varint().unwrap() {
+                    if r.bool().unwrap() {
+                        let stack: [i32; 4] = std::array::from_fn(|_| r.varint().unwrap());
+                        assert_eq!(stack[2..], [0, 0]);
+                    }
                 }
             }
             kind => {
@@ -3431,6 +3440,151 @@ fn anvils_and_grindstones_take_levels_and_give_experience_back() {
     play_until(&mut bot, &mut world, |w| {
         held(w, 0).is_none() && w.total > before && w.events.contains(&(1042, wheel, 0))
     });
+    close_screen(&mut bot, &mut world);
+
+    drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
+}
+
+#[test]
+fn boxes_and_banners_keep_their_data_as_items_and_blocks() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        seed: Some(12345),
+        view_distance: VIEW,
+        simulation_distance: 2,
+        random_tick_speed: Some(0),
+        ..Config::default()
+    })
+    .unwrap();
+    let address = server.address();
+    let stopper = server.stopper();
+    let console = server.console();
+    let running = std::thread::spawn(move || server.run());
+
+    let mut bot = Bot::join(address, "Packer");
+    bot.expect(ids::play_cb::LOGIN);
+    let mut world = new_world();
+    play_until(&mut bot, &mut world, |w| {
+        w.loaded.len() == visible((0, 0)).len()
+    });
+    bot.send(Writer::packet(ids::play_sb::PLAYER_LOADED));
+    assert!(console.run("op Packer"));
+    answer(&mut bot, &mut world, "chat.type.admin");
+    let report = std::fs::read_to_string(format!("{data_dir}/reports/registries.json"));
+    let report: serde_json::Value = serde_json::from_str(&report.unwrap()).unwrap();
+    let id = |registry: &str, name: &str| {
+        let entry = &report[registry]["entries"][name]["protocol_id"];
+        entry.as_i64().unwrap() as i32
+    };
+    let item = |name: &str| id("minecraft:item", name);
+    let (stone, ingot) = (item("minecraft:stone"), item("minecraft:iron_ingot"));
+    let (shulker, banner) = (
+        item("minecraft:shulker_box"),
+        item("minecraft:white_banner"),
+    );
+    let component = |name: &str| id("minecraft:data_component_type", name);
+    let menu = id("minecraft:menu", "minecraft:shulker_box");
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    let home = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
+    let floor = format!(
+        "fill {} {} {} {} {} {} stone",
+        x - 3,
+        y - 1,
+        z - 3,
+        x + 3,
+        y - 1,
+        z + 3
+    );
+    done(&mut bot, &mut world, &floor, "commands.fill.success");
+    // на уровне ног тут растет дерево
+    let air = format!(
+        "fill {} {y} {} {} {} {} air",
+        x - 3,
+        z - 3,
+        x + 3,
+        y + 2,
+        z + 3
+    );
+    world.chat.clear();
+    done(&mut bot, &mut world, &air, "commands.fill.success");
+    stand_at(&mut bot, home);
+
+    // ящик из творческого набора: имя, камень в ячейке 0 и слитки в ячейке 2
+    let name = [8u8, 0, 3, b'B', b'o', b'x'];
+    let mut inside = Writer::new();
+    inside.varint(3);
+    for stack in [Some((stone, 5)), None, Some((ingot, 3))] {
+        inside.bool(stack.is_some());
+        if let Some((item, count)) = stack {
+            inside.varint(item);
+            inside.varint(count);
+            inside.varint(0);
+            inside.varint(0);
+        }
+    }
+    let inside = inside.into_vec();
+    let components = [
+        (component("minecraft:custom_name"), &name[..]),
+        (component("minecraft:container"), &inside[..]),
+    ];
+    creative_made(&mut bot, 36, shulker, 1, &components);
+    // знамя с одним красным узором, первым по номеру
+    let patterns = [1u8, 1, 14];
+    let components = [(component("minecraft:banner_patterns"), &patterns[..])];
+    creative_made(&mut bot, 37, banner, 1, &components);
+
+    let held = |w: &World, slot: usize| w.window.get(slot).copied().flatten();
+    let filled = |w: &World| {
+        w.screen.is_some_and(|s| s.1 == menu)
+            && w.window.len() == 63
+            && held(w, 0) == Some((stone, 5))
+            && held(w, 1).is_none()
+            && held(w, 2) == Some((ingot, 3))
+    };
+    let (chest, flag) = ((x + 2, y, z + 2), (x - 2, y, z + 2));
+    hold_slot(&mut bot, 0);
+    click_top(&mut bot, (chest.0, chest.1 - 1, chest.2), 1);
+    play_until(&mut bot, &mut world, |w| w.acks.contains(&1));
+    click_top(&mut bot, chest, 2);
+    play_until(&mut bot, &mut world, filled);
+    close_screen(&mut bot, &mut world);
+
+    hold_slot(&mut bot, 1);
+    click_top(&mut bot, (flag.0, flag.1 - 1, flag.2), 3);
+    play_until(&mut bot, &mut world, |w| {
+        w.block_entities.contains_key(&flag)
+    });
+    let shown = &world.block_entities[&flag].1;
+    let Some(Tag::List(layers)) = shown.get("patterns") else {
+        panic!("у знамени нет узоров: {shown:?}");
+    };
+    assert_eq!(layers.len(), 1);
+    assert_eq!(layers[0].get("color"), Some(&Tag::String("red".into())));
+
+    // в творческом непустой ящик не пропадает, а падает со всем содержимым
+    creative_slot(&mut bot, 36, stone, 1);
+    hold_slot(&mut bot, 0);
+    dig(&mut bot, chest, 4);
+    fetch(&mut bot, &mut world, shulker);
+    let at = world
+        .inventory
+        .iter()
+        .position(|s| *s == Some((shulker, 1)));
+    let at = at.expect("ящик в инвентаре") as i16;
+    stand_at(&mut bot, home);
+    hold_slot(&mut bot, at - 36);
+    click_top(&mut bot, (chest.0, chest.1 - 1, chest.2), 5);
+    play_until(&mut bot, &mut world, |w| w.acks.contains(&5));
+    click_top(&mut bot, chest, 6);
+    play_until(&mut bot, &mut world, filled);
     close_screen(&mut bot, &mut world);
 
     drop(bot);

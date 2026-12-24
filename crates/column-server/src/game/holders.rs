@@ -317,6 +317,32 @@ impl Game<'_> {
         }
     }
 
+    /// Поставленный блок берет свое из предмета (`BlockItem.updateBlockEntityComponents`).
+    pub(super) fn apply_item_data(&mut self, pos: Pos, stack: &Stack, service: &ChunkService) {
+        let fields = self
+            .shared
+            .item_table
+            .block_fields(self.kind_at(pos), stack);
+        let fields: Vec<_> = fields.into_iter().map(|(n, v)| (n, Some(v))).collect();
+        if fields.is_empty() {
+            return;
+        }
+        let result = service.edit(chunk_of_block(pos), |view| set_fields(view, pos, fields));
+        if let Some(((), edited)) = result {
+            self.publish(edited);
+        }
+        let state = self.block(pos);
+        let blocks = &self.shared.world.blocks;
+        let block = blocks.reg.block_index_of(state);
+        if let Some(Some(nbt)) = self.block_entity_at(pos)
+            && let Some(shown) = self.shared.encoder.drawn(block, Some(&nbt))
+            && let Some(kind) = self.shared.encoder.block_entity_kind(blocks, state)
+        {
+            let data = play::block_entity_data(pos, kind, &shown);
+            self.send_to_viewers(chunk_of_block(pos), &data, None);
+        }
+    }
+
     /// Отправляет смотрящим данные блока.
     fn show_block_entity(&mut self, pos: Pos) {
         let state = self.block(pos);

@@ -9,6 +9,7 @@ use column_protocol::wire::Writer;
 use column_worldgen::dimension::Dimension;
 use column_worldgen::features::level::{BlockData, Heightmap};
 use column_worldgen::fxhash::FxHashMap;
+use column_worldgen::nbt::Tag;
 use column_worldgen::service::FullChunk;
 
 use crate::Result;
@@ -34,6 +35,8 @@ pub struct ChunkEncoder {
     campfires: Vec<u32>,
     /// Номера блоков-табличек: клиенту нужен их текст.
     signs: Vec<u32>,
+    /// Прочие блоки, часть данных которых рисует клиент: номер и эти поля.
+    drawn: Vec<(u32, &'static [&'static str])>,
 }
 
 impl ChunkEncoder {
@@ -53,6 +56,7 @@ impl ChunkEncoder {
         let mut block_entities = FxHashMap::default();
         let mut campfires = Vec::new();
         let mut signs = Vec::new();
+        let mut drawn = Vec::new();
         for line in world.data.derived("block_entities")?.lines() {
             let (name, kind) = line
                 .split_once(' ')
@@ -72,6 +76,20 @@ impl ChunkEncoder {
             if name.ends_with("_sign") {
                 signs.push(block);
             }
+            let fields: &[&str] = if name.ends_with("_banner") {
+                &["patterns", "CustomName"]
+            } else if name.ends_with("_skull")
+                || name.ends_with("_head") && name != "minecraft:piston_head"
+            {
+                &["profile", "note_block_sound", "custom_name"]
+            } else if name == "minecraft:decorated_pot" {
+                &["sherds"]
+            } else {
+                &[]
+            };
+            if !fields.is_empty() {
+                drawn.push((block, fields));
+            }
         }
         Ok(Self {
             biomes,
@@ -79,7 +97,19 @@ impl ChunkEncoder {
             block_entities,
             campfires,
             signs,
+            drawn,
         })
+    }
+
+    /// Что из данных знамени, головы или горшка видит клиент (`getUpdateTag`).
+    pub fn drawn(&self, block: u32, nbt: Option<&Tag>) -> Option<Tag> {
+        let (_, fields) = self.drawn.iter().find(|entry| entry.0 == block)?;
+        let Some(Tag::Compound(all)) = nbt else {
+            return None;
+        };
+        let kept = all.iter().filter(|f| fields.contains(&f.0.as_str()));
+        let kept: Vec<_> = kept.cloned().collect();
+        (!kept.is_empty()).then_some(Tag::Compound(kept))
     }
 
     /// Номер типа блок-сущности у этого состояния.
@@ -112,7 +142,7 @@ impl ChunkEncoder {
             } else if self.signs.contains(&block) {
                 Some(signs::shown(nbt()))
             } else {
-                None
+                self.drawn(block, nbt())
             };
             block_entities.push(BlockEntity {
                 x,

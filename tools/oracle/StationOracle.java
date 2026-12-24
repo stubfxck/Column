@@ -109,7 +109,7 @@ final class StationOracle {
       return new Item[] {Items.DIRT, Items.STICK, Items.IRON_INGOT, Items.COBBLESTONE, Items.STONE};
    }
 
-   private static void fill(Random r, AbstractContainerMenu menu, MenuOracle.Clicker player, int main,
+   static void fill(Random r, AbstractContainerMenu menu, MenuOracle.Clicker player, int main,
          java.util.function.Supplier<ItemStack> pocket) {
       int density = 1 + r.nextInt(8);
       for (int i = main; i < main + 36; i++) {
@@ -316,7 +316,7 @@ final class StationOracle {
       });
    }
 
-   private static void play(PrintWriter w, int n, Random r, AbstractContainerMenu menu, MenuOracle.Clicker player, int inputs,
+   static void play(PrintWriter w, int n, Random r, AbstractContainerMenu menu, MenuOracle.Clicker player, int inputs,
          java.util.function.IntSupplier data, int initial, java.util.function.IntSupplier button) {
       AnvilMenu forge = menu instanceof AnvilMenu a ? a : null;
       int levels = player.experienceLevel;

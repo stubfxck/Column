@@ -114,6 +114,12 @@ impl Yard for World<'_, '_, '_, '_> {
             self.game.fill_furnace(pos, &bin.slots, self.service);
             return;
         }
+        if bin.kind == Kind::Brewing {
+            // счетчики варки живут в мире: стойка принимает вещи сама
+            self.game.fill_stand(pos, &bin.slots, self.service);
+            self.game.refresh_windows(&[pos]);
+            return;
+        }
         if let Some(holder) = Holder::of(self.game.kind_at(pos)) {
             self.game.store_holder(holder, pos, bin, self.service);
             return;

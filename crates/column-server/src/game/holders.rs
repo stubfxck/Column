@@ -224,15 +224,6 @@ impl Game<'_> {
                         placement::replace(data, view, pos, new, random);
                     }
                 }
-                Holder::Brewing => {
-                    let new = (0..3).fold(state, |state, i| {
-                        let property = format!("has_bottle_{i}");
-                        with(state, &property, flag(bin.slots[i].is_some()))
-                    });
-                    if new != state {
-                        placement::replace_quietly(data, view, pos, new, random);
-                    }
-                }
                 _ => {}
             }
             placement::contents_changed(data, view, pos, random);
@@ -331,6 +322,9 @@ impl Game<'_> {
         if let Some(((), edited)) = result {
             self.publish(edited);
         }
+        // с содержимым печь и стойка начинают работать сразу
+        self.watch_furnace(pos);
+        self.watch_stand(pos);
         let state = self.block(pos);
         let blocks = &self.shared.world.blocks;
         let block = blocks.reg.block_index_of(state);

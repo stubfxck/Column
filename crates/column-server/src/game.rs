@@ -21,6 +21,7 @@ mod playerdata;
 pub(crate) mod signs;
 mod sleeping;
 mod spawn;
+mod stands;
 mod stored;
 pub(crate) mod survival;
 mod tnt;
@@ -294,6 +295,7 @@ pub struct Game<'a> {
     unfinished: Unfinished,
     /// Печи под присмотром тика.
     furnaces: FxHashMap<Pos, furnaces::Live>,
+    stands: FxHashMap<Pos, stands::Live>,
     campfires: FxHashMap<Pos, campfires::Live>,
     spawn: [f64; 3],
     spawn_angle: (f32, f32),
@@ -362,6 +364,7 @@ impl<'a> Game<'a> {
             slots: HashMap::default(),
             unfinished: Unfinished::default(),
             furnaces: FxHashMap::default(),
+            stands: FxHashMap::default(),
             campfires: FxHashMap::default(),
             requested: HashSet::default(),
             dirty: Vec::new(),
@@ -494,6 +497,7 @@ impl<'a> Game<'a> {
         }
         if self.game_time % AUTOSAVE_EVERY == 0 {
             self.flush_furnaces(None, service);
+            self.flush_stands(None, service);
             self.flush_campfires(None, service);
             self.autosaving = true;
         }
@@ -549,11 +553,14 @@ impl<'a> Game<'a> {
         lap.mark("воронки");
         self.tick_furnaces(service);
         lap.mark("печи");
+        self.tick_stands(service);
+        lap.mark("варка");
         self.tick_campfires(service);
         lap.mark("костры");
         self.tick_sleep(service);
         lap.mark("сон");
         self.send_furnace_data();
+        self.send_stand_data();
         self.check_windows(service);
         lap.mark("окна");
         self.sync_requests(service);
@@ -628,6 +635,7 @@ impl<'a> Game<'a> {
             // множество: чанки уходят сотнями, и каждую печь или воронку ищут среди них
             let gone: FxHashSet<ChunkPos> = release.iter().copied().collect();
             self.flush_furnaces(Some(&gone), service);
+            self.flush_stands(Some(&gone), service);
             self.forget_hoppers(&gone);
             self.forget_songs(&gone);
             self.flush_campfires(Some(&gone), service);
@@ -649,6 +657,7 @@ impl<'a> Game<'a> {
             slot.chunk = Some(Arc::new(CachedChunk::new(full, self.dimension)));
         }
         self.wake_furnaces(pos);
+        self.wake_stands(pos);
         self.wake_hoppers(pos);
         self.wake_songs(pos);
         self.wake_campfires(pos);

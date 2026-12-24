@@ -342,13 +342,18 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
     while !done(world) {
         assert!(
             started.elapsed() < Duration::from_secs(60),
-            "не дождались: чат {:?}, сущности {:?}, головы {:?}, данные {:?}, вещи {:?}, взмахи {:?}",
+            "не дождались: чат {:?}, сущности {:?}, головы {:?}, данные {:?}, вещи {:?}, взмахи {:?}, \
+             окно {:?} {:?}, полоски {:?}, события {:?}",
             world.chat,
             world.entities,
             world.heads,
             world.data,
             world.gear,
-            world.swings
+            world.swings,
+            world.screen,
+            world.window,
+            world.bars,
+            world.events
         );
         let (id, body) = bot.recv();
         let mut r = Reader::new(&body);
@@ -820,12 +825,23 @@ fn read_worn(r: &mut Reader) -> (Option<(i32, i32)>, i32) {
                     }
                 }
             }
-            kind => {
-                let value = r.varint().unwrap();
-                if kind == 3 {
-                    damage = value;
+            // зелье без своего цвета, эффектов и имени
+            51 => {
+                if r.bool().unwrap() {
+                    r.varint().unwrap();
                 }
+                assert!(!r.bool().unwrap());
+                assert_eq!(r.varint().unwrap(), 0);
+                assert!(!r.bool().unwrap());
             }
+            // износ
+            3 => damage = r.varint().unwrap(),
+            // надбавка за прежние починки
+            19 => {
+                r.varint().unwrap();
+            }
+            // незнакомое молча не пропускается: за ним съехали бы все следующие ячейки
+            kind => panic!("бот не разбирает компонент {kind}"),
         }
     }
     (Some((item, count)), damage)
@@ -5311,4 +5327,142 @@ fn whitelist_and_bans_keep_players_out() {
     stopper.stop();
     running.join().unwrap().unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn brewing_stand_brews_what_a_hopper_brings() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        seed: Some(12345),
+        view_distance: VIEW,
+        simulation_distance: 2,
+        random_tick_speed: Some(0),
+        ..Config::default()
+    })
+    .unwrap();
+    let address = server.address();
+    let stopper = server.stopper();
+    let console = server.console();
+    let running = std::thread::spawn(move || server.run());
+
+    let mut bot = Bot::join(address, "Brewer");
+    bot.expect(ids::play_cb::LOGIN);
+    let mut world = new_world();
+    play_until(&mut bot, &mut world, |w| {
+        w.loaded.len() == visible((0, 0)).len()
+    });
+    bot.send(Writer::packet(ids::play_sb::PLAYER_LOADED));
+    assert!(console.run("op Brewer"));
+    answer(&mut bot, &mut world, "chat.type.admin");
+    let report = std::fs::read_to_string(format!("{data_dir}/reports/registries.json"));
+    let report: serde_json::Value = serde_json::from_str(&report.unwrap()).unwrap();
+    let id = |registry: &str, name: &str| {
+        let entry = &report[registry]["entries"][name]["protocol_id"];
+        entry.as_i64().unwrap() as i32
+    };
+    let item = |name: &str| id("minecraft:item", name);
+    let (potion, powder, wart) = (
+        item("minecraft:potion"),
+        item("minecraft:blaze_powder"),
+        item("minecraft:nether_wart"),
+    );
+    let contents = id("minecraft:data_component_type", "minecraft:potion_contents");
+    let menu = id("minecraft:menu", "minecraft:brewing_stand");
+    let blocks = std::fs::read_to_string(format!("{data_dir}/reports/blocks.json"));
+    let blocks: serde_json::Value = serde_json::from_str(&blocks.unwrap()).unwrap();
+    let states = blocks["minecraft:brewing_stand"]["states"]
+        .as_array()
+        .unwrap();
+    let one_bottle = states
+        .iter()
+        .find(|s| {
+            let p = &s["properties"];
+            p["has_bottle_0"] == "true"
+                && p["has_bottle_1"] == "false"
+                && p["has_bottle_2"] == "false"
+        })
+        .map(|s| s["id"].as_i64().unwrap() as i32)
+        .unwrap();
+
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    let home = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
+    let floor = format!(
+        "fill {} {} {} {} {} {} stone",
+        x - 3,
+        y - 1,
+        z - 3,
+        x + 3,
+        y - 1,
+        z + 3
+    );
+    done(&mut bot, &mut world, &floor, "commands.fill.success");
+    let air = format!(
+        "fill {} {y} {} {} {} {} air",
+        x - 3,
+        z - 3,
+        x + 3,
+        y + 3,
+        z + 3
+    );
+    command(&mut bot, &air);
+    let (stand, hopper) = ((x + 3, y, z + 3), (x + 3, y + 1, z + 3));
+    for (pos, block) in [(stand, "brewing_stand"), (hopper, "hopper")] {
+        let line = format!("setblock {} {} {} {block}", pos.0, pos.1, pos.2);
+        done(&mut bot, &mut world, &line, "commands.setblock.success");
+    }
+    stand_at(&mut bot, home);
+    let mut water = Writer::new();
+    water.bool(true);
+    water.varint(id("minecraft:potion", "minecraft:water"));
+    water.bool(false);
+    water.varint(0);
+    water.bool(false);
+    creative_made(&mut bot, 36, potion, 1, &[(contents, &water.into_vec())]);
+    creative_slot(&mut bot, 37, powder, 2);
+    creative_slot(&mut bot, 38, wart, 1);
+
+    // пузырек и порошок кладутся щелчками: порошок сразу уходит в топливо
+    click_top(&mut bot, stand, 1);
+    play_until(&mut bot, &mut world, |w| {
+        w.screen.is_some_and(|s| s.1 == menu) && w.window.len() == 41
+    });
+    let held = |w: &World, slot: usize| w.window.get(slot).copied().flatten();
+    click_slot(&mut bot, &world, 32, 0, 1);
+    play_until(&mut bot, &mut world, |w| {
+        held(w, 0) == Some((potion, 1)) && w.blocks.get(&stand) == Some(&one_bottle)
+    });
+    click_slot(&mut bot, &world, 33, 0, 1);
+    play_until(&mut bot, &mut world, |w| {
+        held(w, 4) == Some((powder, 1)) && w.bars[1] == 20
+    });
+    close_screen(&mut bot, &mut world);
+
+    // нарост приносит воронка сверху, и варка начинается сама
+    click_top(&mut bot, hopper, 2);
+    play_until(&mut bot, &mut world, |w| {
+        w.screen.is_some() && w.window.len() == 41
+    });
+    click_slot(&mut bot, &world, 34, 0, 1);
+    play_until(&mut bot, &mut world, |w| held(w, 0).is_none());
+    close_screen(&mut bot, &mut world);
+    click_top(&mut bot, stand, 3);
+    play_until(&mut bot, &mut world, |w| {
+        w.screen.is_some_and(|s| s.1 == menu)
+            && held(w, 3) == Some((wart, 1))
+            && w.bars[1] == 19
+            && w.bars[0] > 0
+    });
+    play_until(&mut bot, &mut world, |w| {
+        held(w, 3).is_none() && w.bars[0] == 0 && w.events.contains(&(1035, stand, 0))
+    });
+    assert_eq!(held(&world, 0), Some((potion, 1)));
+
+    stopper.stop();
+    running.join().unwrap().unwrap();
 }

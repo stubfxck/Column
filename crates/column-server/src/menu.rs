@@ -4,6 +4,7 @@
 //!
 //! Слоты идут в порядке ванили, смотри [`Layout`].
 
+use crate::brewing;
 use crate::furnace::{self, Cooker};
 use crate::items::Stack;
 use crate::stations::Forge;
@@ -80,6 +81,8 @@ pub enum Layout {
     Anvil(Forge),
     /// `LoomMenu`: знамя, краска, шаблон, итог, инвентарь, полоска.
     Loom(Weave),
+    /// `BrewingStandMenu`: три пузырька, ингредиент, топливо, инвентарь, полоска.
+    Brewing,
 }
 
 /// Что выбрано в ткацком станке.
@@ -120,6 +123,7 @@ impl Layout {
             Self::Stonecutter(_) => 2,
             Self::Smithing | Self::Loom(_) => 4,
             Self::Grindstone | Self::Anvil(_) => 3,
+            Self::Brewing => brewing::SLOTS,
         }
     }
 
@@ -130,7 +134,7 @@ impl Layout {
             Self::Stonecutter(_) => Some(1),
             Self::Smithing | Self::Loom(_) => Some(3),
             Self::Grindstone | Self::Anvil(_) => Some(2),
-            Self::Storage(_) | Self::Furnace(_) => None,
+            Self::Storage(_) | Self::Furnace(_) | Self::Brewing => None,
         }
     }
 
@@ -199,6 +203,10 @@ pub trait Rules {
     fn grind(&self, _top: Option<&Stack>, _bottom: Option<&Stack>) -> Option<Stack> {
         None
     }
+    /// Что принимает слот варочной стойки.
+    fn brews(&self, _slot: usize, _stack: &Stack) -> bool {
+        false
+    }
     /// Итог наковальни и его цена.
     fn forge(&self, _parts: &[Option<Stack>], _creative: bool) -> (Option<Stack>, Forge) {
         (None, Forge::default())
@@ -260,6 +268,7 @@ impl Menu<'_> {
         let single = match self.layout {
             Layout::Inventory => ARMOR.contains(&slot),
             Layout::Furnace(_) => slot == furnace::FUEL && self.rules.bucket(stack),
+            Layout::Brewing => slot < brewing::INGREDIENT,
             _ => false,
         };
         if single { own.min(1) } else { own }
@@ -295,6 +304,7 @@ impl Menu<'_> {
                 3 => false,
                 _ => true,
             },
+            Layout::Brewing => slot >= brewing::SLOTS || self.rules.brews(slot, stack),
         }
     }
 
@@ -602,6 +612,26 @@ impl Menu<'_> {
                     Some(i) => self.move_to(stack, i..i + 1, false),
                     None if slot < hotbar => self.move_to(stack, hotbar..end, false),
                     None => self.move_to(stack, main..hotbar, false),
+                }
+            }
+            Layout::Brewing if slot < main => self.move_to(stack, main..end, true),
+            Layout::Brewing => {
+                let goes = |slot| stack.as_ref().is_some_and(|s| self.rules.brews(slot, s));
+                let (burns, goes_in) = (goes(brewing::FUEL), goes(brewing::INGREDIENT));
+                let bottle = goes(0);
+                if burns {
+                    // ушедшее в топливо ваниль считает концом: остаток этим щелчком не переносится
+                    !self.move_to(stack, brewing::FUEL..brewing::SLOTS, false)
+                        && goes_in
+                        && self.move_to(stack, brewing::INGREDIENT..brewing::FUEL, false)
+                } else if goes_in {
+                    self.move_to(stack, brewing::INGREDIENT..brewing::FUEL, false)
+                } else if bottle {
+                    self.move_to(stack, 0..brewing::INGREDIENT, false)
+                } else if slot < hotbar {
+                    self.move_to(stack, hotbar..end, false)
+                } else {
+                    self.move_to(stack, main..hotbar, false)
                 }
             }
             // у наковальни в инвентаре сдвиг всегда пробует только входные слоты

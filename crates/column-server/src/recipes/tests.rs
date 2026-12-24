@@ -1,4 +1,5 @@
 use super::*;
+use crate::brewing::Stand;
 use crate::campfire::Campfire;
 use crate::furnace::Furnace;
 use crate::language::Language;
@@ -87,6 +88,22 @@ impl Vanilla {
                                 .add_banner_layer(&mut stack, pattern.unwrap(), color);
                         added.unwrap();
                     }
+                }
+                "p" => {
+                    let name = full_id(value);
+                    let mut wire = Writer::new();
+                    wire.bool(true);
+                    wire.varint(self.registries.id("potion", &name).unwrap());
+                    wire.bool(false);
+                    wire.varint(0);
+                    wire.bool(false);
+                    set_component(
+                        &mut stack,
+                        self.kind("minecraft:potion_contents"),
+                        "minecraft:potion_contents",
+                        wire.into_vec(),
+                        Tag::Compound(vec![("potion".to_string(), Tag::String(name))]),
+                    );
                 }
                 "t" => {
                     let (material, pattern) = value.split_once(':').unwrap();
@@ -200,6 +217,14 @@ impl Vanilla {
                         })
                         .collect();
                     extra.push(format!("b{}", layers.join(";")));
+                }
+                "potion_contents" => {
+                    // только одно зелье: цвета, эффектов и имени в эталонах нет
+                    let mut r = Reader::new(value);
+                    assert!(r.bool().unwrap());
+                    let name = self.name_of("potion", r.varint().unwrap());
+                    assert_eq!(r.take(r.remaining()).unwrap(), [0, 0, 0]);
+                    extra.push(format!("p{name}"));
                 }
                 "suspicious_stew_effects" => {
                     for _ in 0..number() {
@@ -389,6 +414,7 @@ enum Station {
     Grindstone,
     Anvil,
     Loom,
+    Brewing,
 }
 
 impl Station {
@@ -399,6 +425,7 @@ impl Station {
             Self::Grindstone => include_str!("../../tests/golden/grindstone_menus.txt"),
             Self::Anvil => include_str!("../../tests/golden/anvil_menus.txt"),
             Self::Loom => include_str!("../../tests/golden/loom_menus.txt"),
+            Self::Brewing => include_str!("../../tests/golden/brewing_menus.txt"),
         }
     }
 
@@ -407,8 +434,81 @@ impl Station {
             Self::Cutter => 38,
             Self::Smithing | Self::Loom => 40,
             Self::Grindstone | Self::Anvil => 39,
+            Self::Brewing => 41,
         }
     }
+}
+
+/// Стойка в виде эталона: слоты, время, топливо.
+fn stand_slots(game: &Vanilla, stand: &Stand) -> String {
+    let mut out: Vec<String> = stand.items.iter().map(|s| game.text(s.as_ref())).collect();
+    out.push(stand.time.to_string());
+    out.push(stand.fuel.to_string());
+    out.join(" ")
+}
+
+#[test]
+fn brewing_ticks_match_vanilla() {
+    let Some(game) = Vanilla::load() else {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    };
+    let golden = include_str!("../../tests/golden/brewing_ticks.txt");
+    let mut failures = Vec::new();
+    for (case, line) in golden.lines().enumerate() {
+        // `слоты время топливо | действие : состояние ; ...`
+        let (start, steps) = line.split_once(" |").unwrap();
+        let fields: Vec<&str> = start.split_whitespace().collect();
+        let mut stand = Stand::default();
+        for slot in 0..5 {
+            stand.items[slot] = game.stack(fields[slot]);
+        }
+        stand.time = fields[5].parse().unwrap();
+        stand.fuel = fields[6].parse().unwrap();
+        if stand.time > 0 {
+            stand.brewing = stand.items[3].as_ref().map(|s| s.item);
+        }
+        // вид блока меняется только тиком
+        let mut shown = [false; 3];
+        for (step, entry) in steps.split(" ;").filter(|s| !s.is_empty()).enumerate() {
+            let (action, want) = entry.split_once(" : ").unwrap();
+            let action: Vec<&str> = action.split_whitespace().collect();
+            let (mut events, mut dropped) = (0, Vec::new());
+            match action[..] {
+                ["t", ticks] => {
+                    for _ in 0..ticks.parse::<u32>().unwrap() {
+                        let remainder = |item| game.recipes.remainder(item);
+                        let ticked = stand.tick(&game.items, &game.recipes.brewing, remainder);
+                        events += i32::from(ticked.brewed);
+                        dropped.extend(ticked.dropped);
+                        shown = stand.bottles();
+                    }
+                }
+                ["s", slot, stack] => {
+                    stand.items[slot.parse::<usize>().unwrap()] = game.stack(stack);
+                }
+                _ => panic!("действие {action:?}"),
+            }
+            let bits: String = shown.iter().map(|&b| if b { '1' } else { '0' }).collect();
+            let mut got = format!("{} {bits} {events}", stand_slots(&game, &stand));
+            for stack in &dropped {
+                got.push(' ');
+                got.push_str(&game.text(Some(stack)));
+            }
+            if got != want.trim() {
+                failures.push(format!(
+                    "случай {case} |{start} шаг {step} {action:?}\n  ваниль {want}\n  сервер {got}"
+                ));
+                break;
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "расхождений {}:\n{}",
+        failures.len(),
+        failures[..failures.len().min(8)].join("\n")
+    );
 }
 
 #[test]
@@ -424,6 +524,7 @@ fn station_clicks_match_vanilla() {
         Station::Grindstone,
         Station::Anvil,
         Station::Loom,
+        Station::Brewing,
     ];
     for station in stations {
         for line in station.golden().lines() {
@@ -482,6 +583,7 @@ fn replay_station(game: &Vanilla, station: Station, line: &str, failures: &mut V
     let mut field: Option<String> = None;
     let mut layout = match station {
         Station::Smithing => Layout::Smithing,
+        Station::Brewing => Layout::Brewing,
         Station::Cutter => Layout::Stonecutter(Cut {
             item: slots[0].as_ref().map(|s: &Stack| s.item),
             selected: number,
@@ -586,7 +688,7 @@ fn replay_station(game: &Vanilla, station: Station, line: &str, failures: &mut V
         let got_number = match layout {
             Layout::Stonecutter(cut) => cut.selected,
             Layout::Anvil(forge) => forge.cost,
-            Layout::Grindstone => 0,
+            Layout::Grindstone | Layout::Brewing => 0,
             Layout::Loom(weave) => weave.selected,
             _ => {
                 let full = slots[..3].iter().all(Option::is_some);

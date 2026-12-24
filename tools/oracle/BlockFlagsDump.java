@@ -185,6 +185,7 @@ final class BlockFlagsDump {
       blockItems(file.resolveSibling("block_items.txt"));
       pickItems(file.resolveSibling("pick_items.txt"));
       holders(file.resolveSibling("holders.txt"));
+      brewing(file.resolveSibling("brewing.txt"));
       lootTables(file.resolveSibling("loot_tables.txt"));
       mining(file.resolveSibling("mining.txt"));
       sounds(file.resolveSibling("sounds.txt"));
@@ -408,6 +409,49 @@ final class BlockFlagsDump {
          }
       }
       Files.writeString(file, out.toString());
+   }
+
+   /**
+    * Что варит стойка (`PotionBrewing`), в порядке ванили, первый подходящий рецепт выигрывает:
+    * `bottle предмет`, `swap из ингредиент в` (меняет предмет), `mix из ингредиент в` (меняет зелье).
+    */
+   private static void brewing(Path file) throws IOException {
+      var brewing = net.minecraft.world.item.alchemy.PotionBrewing.bootstrap(net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS);
+      StringBuilder out = new StringBuilder();
+      for (Object bottle : (java.util.List<?>) member(brewing, "containers")) {
+         ((net.minecraft.world.item.crafting.Ingredient) bottle).items()
+               .forEach(item -> out.append("bottle ").append(item.getRegisteredName()).append('\n'));
+      }
+      for (var kind : new String[][] {{"swap", "containerMixes"}, {"mix", "potionMixes"}}) {
+         for (Object mix : (java.util.List<?>) member(brewing, kind[1])) {
+            var from = (net.minecraft.core.Holder<?>) called(mix, "from");
+            var to = (net.minecraft.core.Holder<?>) called(mix, "to");
+            ((net.minecraft.world.item.crafting.Ingredient) called(mix, "ingredient")).items()
+                  .forEach(item -> out.append(kind[0]).append(' ').append(from.getRegisteredName()).append(' ')
+                        .append(item.getRegisteredName()).append(' ').append(to.getRegisteredName()).append('\n'));
+         }
+      }
+      Files.writeString(file, out.toString());
+   }
+
+   private static Object member(Object owner, String name) {
+      try {
+         var field = owner.getClass().getDeclaredField(name);
+         field.setAccessible(true);
+         return field.get(owner);
+      } catch (ReflectiveOperationException e) {
+         throw new IllegalStateException(e);
+      }
+   }
+
+   private static Object called(Object owner, String name) {
+      try {
+         var method = owner.getClass().getDeclaredMethod(name);
+         method.setAccessible(true);
+         return method.invoke(owner);
+      } catch (ReflectiveOperationException e) {
+         throw new IllegalStateException(e);
+      }
    }
 
    /**

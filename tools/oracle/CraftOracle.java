@@ -12,6 +12,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponentInitializers;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
@@ -70,6 +71,14 @@ final class CraftOracle {
       RecipeManager recipes;
       net.minecraft.world.level.block.entity.FuelValues fuel;
       private net.minecraft.world.item.alchemy.PotionBrewing brewing;
+
+      /** Сколько раз стойка сообщила о готовой варке. */
+      int events;
+
+      @Override
+      public void levelEvent(net.minecraft.world.entity.Entity source, int type, net.minecraft.core.BlockPos pos, int data) {
+         if (type == 1035) events++;
+      }
 
       /** Ткацкому станку: узоры из реестра. */
       @Override
@@ -358,6 +367,12 @@ final class CraftOracle {
    }
 
    /** `имя,число[,отличия]`: отличия это то, что у стопки не как у нового предмета. */
+   /** Одно зелье без своих эффектов, цвета и имени: только такие участвуют в эталонах. */
+   private static boolean plain(PotionContents contents) {
+      return contents.potion().isPresent() && contents.customColor().isEmpty() && contents.customEffects().isEmpty()
+            && contents.customName().isEmpty();
+   }
+
    static String text(ItemStack stack) {
       if (stack.isEmpty()) return "-";
       List<String> extra = new ArrayList<>();
@@ -386,6 +401,8 @@ final class CraftOracle {
                layers.add(path(layer.pattern().unwrapKey().orElseThrow().identifier()) + ":" + layer.color().getName());
             }
             extra.add("b" + String.join(";", layers));
+         } else if (type == DataComponents.POTION_CONTENTS && plain((PotionContents) value.get())) {
+            extra.add("p" + path(((PotionContents) value.get()).potion().orElseThrow().unwrapKey().orElseThrow().identifier()));
          } else if (type == DataComponents.TRIM) {
             var trim = stack.get(DataComponents.TRIM);
             extra.add("t" + path(trim.material().unwrapKey().orElseThrow().identifier()) + ":"

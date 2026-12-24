@@ -3,6 +3,7 @@
 
 mod access;
 mod block_data;
+mod brewing;
 mod campfire;
 mod chunk;
 mod command;

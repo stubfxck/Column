@@ -310,6 +310,7 @@ impl Game<'_> {
                 && (self.open_table(id, pos, service)
                     || self.open_station(id, pos, service)
                     || self.open_furnace(id, pos, service)
+                    || self.open_stand(id, pos, service)
                     || self.open_storage(id, pos, service)
                     || self.use_bed(id, pos, service));
             // табличка отзывается на обе руки: вторая может держать краску

@@ -4,6 +4,7 @@
 //! Рецепты перебираются в порядке имен, как в ванили, первый подошедший дает итог. Из особых
 //! рецептов есть починка сложением и покраска, остальные пока пропускаются.
 
+use crate::brewing::{self, Mixes};
 use crate::furnace::Cooker;
 use crate::items::{Items, Stack};
 use crate::language::Language;
@@ -164,6 +165,8 @@ pub struct Recipes {
     enchantments_type: i32,
     /// Проклятия: номер и имя зачарования.
     curses: Vec<(i32, String)>,
+    /// Что варит варочная стойка.
+    pub brewing: Mixes,
 }
 
 /// Итог раскладывается по предметам: каждому ингредиенту свой.
@@ -611,6 +614,7 @@ impl Recipes {
                 .collect::<Result<_, String>>()?,
             dyed_color_type: kind("minecraft:dyed_color")?,
             enchantments_type: kind("minecraft:enchantments")?,
+            brewing: Mixes::load(data, registries)?,
             curses: {
                 let tagged = registries.tag("enchantment", "minecraft:curse");
                 let tagged = tagged.ok_or("нет тега проклятий")?;
@@ -938,6 +942,10 @@ impl Rules for Rulebook<'_> {
     fn stonecut(&self, input: &Stack, selected: i32) -> Option<Stack> {
         let at = usize::try_from(selected).ok()?;
         self.recipes.cuts(input).nth(at).cloned()
+    }
+
+    fn brews(&self, slot: usize, stack: &Stack) -> bool {
+        slot < brewing::SLOTS && self.recipes.brewing.takes(slot, stack.item)
     }
 
     fn smithing_part(&self, part: usize, stack: &Stack) -> bool {

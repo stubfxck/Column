@@ -6,6 +6,7 @@
 use super::actions::{HOTBAR, OFFHAND, chunk_of_block};
 use super::holders::{Holder, write_single};
 use super::{Game, Outbox, Player};
+use crate::brewing;
 use crate::furnace::{self, Cooker};
 use crate::items::{Items, Stack};
 use crate::menu::Rules;
@@ -93,6 +94,11 @@ pub(super) enum Screen {
         pos: [Pos; 1],
         cooker: Cooker,
         data: [Option<i16>; 4],
+    },
+    /// Варочная стойка и числа ее полосок, известные клиенту.
+    Brewing {
+        pos: [Pos; 1],
+        data: [Option<i16>; 2],
     },
     /// Камнерез: сырье, итог и выбранный рецепт.
     Stonecutter {
@@ -190,6 +196,7 @@ impl Window {
             Screen::Own => &[],
             Screen::Table { pos, .. }
             | Screen::Furnace { pos, .. }
+            | Screen::Brewing { pos, .. }
             | Screen::Stonecutter { pos, .. }
             | Screen::Smithing { pos, .. }
             | Screen::Loom { pos, .. }
@@ -447,6 +454,10 @@ impl Game<'_> {
                 let found = self.furnace_state(pos[0])?;
                 found.items.iter().chain(main).cloned().collect()
             }
+            Screen::Brewing { pos, .. } => {
+                let found = self.stand_state(pos[0])?;
+                found.items.iter().chain(main).cloned().collect()
+            }
         })
     }
 
@@ -502,6 +513,97 @@ impl Game<'_> {
         }
         self.send_furnace_data();
         true
+    }
+
+    /// Щелчок по варочной стойке. `true`, если он потрачен на нее.
+    pub(super) fn open_stand(&mut self, id: u64, pos: Pos, service: &ChunkService) -> bool {
+        let Some(player) = self.players.get(&id) else {
+            return false;
+        };
+        let holding =
+            player.inventory[HOTBAR + player.held].is_some() || player.inventory[OFFHAND].is_some();
+        if self.kind_at(pos) != "brewing_stand" || player.sneaking && holding {
+            return false;
+        }
+        self.close_window(id, service);
+        if !self.watch_stand(pos) {
+            return true;
+        }
+        let title = self
+            .block_entity_at(pos)
+            .flatten()
+            .and_then(|nbt| nbt.get("CustomName").cloned())
+            .unwrap_or_else(|| Text::translate("container.brewing", Vec::new()).tag());
+        let menu = self.shared.registries.id("menu", "minecraft:brewing_stand");
+        let menu = menu.unwrap_or(0);
+        let Some(player) = self.players.get_mut(&id) else {
+            return true;
+        };
+        player.windows = player.windows % 100 + 1;
+        let screen = Screen::Brewing {
+            pos: [pos],
+            data: [None; 2],
+        };
+        let mut window = Window::new(player.windows, screen);
+        player
+            .out
+            .packet(play::open_screen(window.id, menu, &title));
+        let player = &self.players[&id];
+        let Some(slots) = self.shown(player, &window.screen) else {
+            return true;
+        };
+        send_all(&mut window, &player.out, &player.carried, slots);
+        if let Some(player) = self.players.get_mut(&id) {
+            player.window = Some(window);
+        }
+        self.send_stand_data();
+        true
+    }
+
+    /// Досылает время варки и запас топлива всем, кто смотрит в стойку.
+    pub(super) fn send_stand_data(&mut self) {
+        let mut updates = Vec::new();
+        for (&id, player) in &self.players {
+            let Some(Window {
+                screen: Screen::Brewing { pos, .. },
+                ..
+            }) = &player.window
+            else {
+                continue;
+            };
+            if let Some(found) = self.stand_state(pos[0]) {
+                updates.push((id, [found.time, found.fuel].map(|v| v as i16)));
+            }
+        }
+        for (id, values) in updates {
+            let Some(player) = self.players.get_mut(&id) else {
+                continue;
+            };
+            let Some(Window {
+                id: number,
+                screen: Screen::Brewing { data, .. },
+                ..
+            }) = &mut player.window
+            else {
+                continue;
+            };
+            for (i, value) in values.into_iter().enumerate() {
+                if data[i].replace(value) != Some(value) {
+                    player
+                        .out
+                        .packet(play::container_set_data(*number, i as i16, value));
+                }
+            }
+        }
+    }
+
+    /// Смотрит ли кто-нибудь в эту стойку.
+    pub(super) fn watched_stand(&self, pos: Pos) -> bool {
+        self.players.values().any(|p| {
+            p.window.as_ref().is_some_and(|w| {
+                matches!(&w.screen, Screen::Brewing { .. }) && w.blocks().contains(&pos)
+            })
+        })
     }
 
     /// Досылает числа полосок всем, кто смотрит в печь.
@@ -1367,6 +1469,9 @@ impl Game<'_> {
         if let Screen::Furnace { pos, .. } = &window.screen {
             self.watch_furnace(pos[0]);
         }
+        if let Screen::Brewing { pos, .. } = &window.screen {
+            self.watch_stand(pos[0]);
+        }
         let player = &self.players[&id];
         let Some(mut slots) = self.shown(player, &window.screen) else {
             if let Some(player) = self.players.get_mut(&id) {
@@ -1382,6 +1487,7 @@ impl Game<'_> {
                 *storage == Storage::ShulkerBox,
             ),
             Screen::Furnace { cooker, .. } => (Layout::Furnace(*cooker), false),
+            Screen::Brewing { .. } => (Layout::Brewing, false),
             Screen::Stonecutter { cut, .. } => (Layout::Stonecutter(*cut), false),
             Screen::Smithing { .. } => (Layout::Smithing, false),
             Screen::Loom { weave, .. } => (Layout::Loom(*weave), false),
@@ -1444,6 +1550,7 @@ impl Game<'_> {
             .then(|| player.carried.clone());
 
         let mut changed_furnace = None;
+        let mut changed_stand = None;
         let mut used_station = None;
         let (mut ground, mut forged, mut woven) = (None, None, None);
         let now = self.game_time;
@@ -1546,6 +1653,13 @@ impl Game<'_> {
                 });
                 None
             }
+            Screen::Brewing { pos, .. } => {
+                let size = brewing::SLOTS;
+                player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(&slots[size..]);
+                changed_stand =
+                    (slots[..size] != before[..size]).then(|| (pos[0], slots[..size].to_vec()));
+                None
+            }
         };
         if click.state != window.state {
             send_all(&mut window, &player.out, &player.carried, slots);
@@ -1579,6 +1693,9 @@ impl Game<'_> {
                 self.furnace_reward(&used, at);
             }
             self.save_furnace(pos, None, service);
+        }
+        if let Some((pos, items)) = changed_stand {
+            self.fill_stand(pos, &items, service);
         }
         for stack in dropped {
             self.throw(id, stack);
@@ -1642,6 +1759,7 @@ impl Game<'_> {
                 let same = match &window.screen {
                     Screen::Storage { storage, .. } => Storage::of(kind) == Some(*storage),
                     Screen::Furnace { cooker, .. } => Cooker::of(kind) == Some(*cooker),
+                    Screen::Brewing { .. } => kind == "brewing_stand",
                     Screen::Stonecutter { .. } => kind == "stonecutter",
                     Screen::Smithing { .. } => kind == "smithing_table",
                     Screen::Loom { .. } => kind == "loom",

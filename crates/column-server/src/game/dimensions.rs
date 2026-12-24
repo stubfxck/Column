@@ -340,6 +340,7 @@ impl Dimensions<'_, '_> {
         for (game, service) in self.games.iter_mut().zip(self.services) {
             game.settle_falling(service);
             game.flush_furnaces(None, service);
+            game.flush_stands(None, service);
             game.flush_campfires(None, service);
             game.save_portals();
             game.save_entities();

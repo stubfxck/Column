@@ -442,6 +442,14 @@ pub mod play {
         w.into_vec()
     }
 
+    /// Перезарядка группы предметов в тиках; ноль значит, что она кончилась.
+    pub fn cooldown(group: &str, ticks: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::COOLDOWN);
+        w.string(group);
+        w.varint(ticks);
+        w.into_vec()
+    }
+
     /// Наклон камеры получившего удар: угол, с какой стороны били.
     pub fn hurt_animation(entity_id: i32, yaw: f32) -> Vec<u8> {
         let mut w = Writer::packet(id::HURT_ANIMATION);

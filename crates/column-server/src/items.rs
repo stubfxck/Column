@@ -46,6 +46,7 @@ pub struct Items {
     /// Добавки атрибутов от самого предмета.
     modifiers: FxHashMap<i32, Vec<Worn>>,
     weapons: FxHashMap<i32, Weapon>,
+    shields: FxHashMap<i32, Blocking>,
     guards: Vec<Option<Guard>>,
     /// Ячейка инвентаря, в которую предмет надевается.
     equips: Vec<Option<usize>>,
@@ -78,6 +79,61 @@ pub struct Weapon {
     pub wear: i32,
     /// Копья бьют насквозь своим пакетом, обычный удар ими не проходит.
     pub piercing: bool,
+    /// На сколько секунд сбивает поднятый щит.
+    pub disables: f32,
+}
+
+/// Щит: что он принимает на себя и как изнашивается (`BlocksAttacks`).
+pub struct Blocking {
+    /// Тиков от поднятия до того, как щит начнет защищать.
+    pub delay: i32,
+    pub cooldown_scale: f32,
+    /// Половина угла защиты в градусах, постоянная часть и доля урона.
+    pub reductions: Vec<(f32, f32, f32)>,
+    /// Износ: порог урона, постоянная часть и доля.
+    pub wear: (f32, f32, f32),
+    /// Тег типов урона, от которых щит не спасает.
+    pub bypassed: Option<String>,
+    pub block_sound: Option<String>,
+    pub disabled_sound: Option<String>,
+}
+
+impl Blocking {
+    fn of(component: &serde_json::Value) -> Option<Self> {
+        component.as_object()?;
+        let number = |value: &serde_json::Value, or: f32| value.as_f64().map_or(or, |v| v as f32);
+        let text = |key: &str| component[key].as_str().map(str::to_string);
+        let mut reductions: Vec<_> = component["damage_reductions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| r["type"].is_null())
+            .map(|r| {
+                (
+                    number(&r["horizontal_blocking_angle"], 90.0),
+                    number(&r["base"], 0.0),
+                    number(&r["factor"], 0.0),
+                )
+            })
+            .collect();
+        if component["damage_reductions"].is_null() {
+            reductions.push((90.0, 0.0, 1.0));
+        }
+        let wear = &component["item_damage"];
+        Some(Self {
+            delay: (number(&component["block_delay_seconds"], 0.0) * 20.0).round() as i32,
+            cooldown_scale: number(&component["disable_cooldown_scale"], 1.0),
+            reductions,
+            wear: (
+                number(&wear["threshold"], 1.0),
+                number(&wear["base"], 0.0),
+                number(&wear["factor"], 1.0),
+            ),
+            bypassed: text("bypassed_by").map(|t| t.trim_start_matches('#').to_string()),
+            block_sound: text("block_sound"),
+            disabled_sound: text("disabled_sound"),
+        })
+    }
 }
 
 /// Защита брони из `attribute_modifiers`.
@@ -171,6 +227,7 @@ impl Items {
         let mut consumes = FxHashMap::default();
         let mut modifiers = FxHashMap::default();
         let mut weapons = FxHashMap::default();
+        let mut shields = FxHashMap::default();
         let (mut dyes, mut stencils) = (FxHashMap::default(), FxHashMap::default());
         let ids: FxHashMap<String, i32> = names.iter().cloned().zip(0..).collect();
         for name in &names {
@@ -201,8 +258,15 @@ impl Items {
                 let found = Weapon {
                     wear: wear.map_or(1, |n| n as i32),
                     piercing: !components["minecraft:piercing_weapon"].is_null(),
+                    disables: weapon
+                        .get("disable_blocking_for_seconds")
+                        .and_then(|v| v.as_f64())
+                        .map_or(0.0, |v| v as f32),
                 };
                 weapons.insert(id, found);
+            }
+            if let Some(found) = Blocking::of(&components["minecraft:blocks_attacks"]) {
+                shields.insert(id, found);
             }
             if let Some(color) = components["minecraft:dye"].as_str() {
                 dyes.insert(id, color.to_string());
@@ -268,6 +332,7 @@ impl Items {
             consumes,
             modifiers,
             weapons,
+            shields,
             guards,
             equips,
             songs,
@@ -302,6 +367,11 @@ impl Items {
 
     pub fn consumes(&self, item: i32) -> &[Consume] {
         self.consumes.get(&item).map_or(&[], Vec::as_slice)
+    }
+
+    /// Чем отбиваются (компонент `blocks_attacks`).
+    pub fn blocking(&self, item: i32) -> Option<&Blocking> {
+        self.shields.get(&item)
     }
 
     pub fn weapon(&self, item: i32) -> Option<Weapon> {

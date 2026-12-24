@@ -8,7 +8,7 @@ use column_worldgen::random::Random;
 use column_worldgen::service::ChunkService;
 
 use super::Game;
-use super::actions::HOTBAR;
+use super::actions::{HOTBAR, OFFHAND};
 use super::entities::gear_slots;
 use super::health::{Attacker, Cause};
 use super::survival::SPECTATOR;
@@ -19,6 +19,8 @@ use crate::rules::Rule;
 const REACH_MARGIN: f64 = 3.0;
 /// Отброс любого удара и размашистого.
 const KNOCKBACK: f64 = 0.4;
+/// Отдача бившего от щита.
+const RECOIL: f64 = 0.5;
 /// Прибавка отброса за удар с разбега.
 const RUSH: f64 = 0.5;
 const PLAYERS_SOURCE: i32 = 7;
@@ -53,9 +55,30 @@ pub(super) struct Combat {
     moved: bool,
     /// Сколько пролетел вниз. В отличие от урона от падения, копится в любом режиме.
     fall: f64,
+    /// Поднятый щит.
+    raised: Option<Raised>,
+    /// Перезаряжающиеся предметы и сколько тиков им осталось.
+    cooldowns: Vec<(i32, i32)>,
+}
+
+#[derive(Clone, Copy)]
+struct Raised {
+    slot: usize,
+    item: i32,
+    ticks: i32,
 }
 
 impl Combat {
+    /// Какой рукой держат поднятый щит: `true` значит второй.
+    pub(super) fn raised_hand(&self) -> Option<bool> {
+        self.raised.map(|r| r.slot == OFFHAND)
+    }
+
+    /// Отпустили правую кнопку.
+    pub(super) fn lower(&mut self) {
+        self.raised = None;
+    }
+
     pub(super) fn swing(&mut self) {
         self.ticker = 0;
     }
@@ -97,6 +120,7 @@ impl Combat {
         self.velocity = [0.0; 3];
         self.movement = [0.0; 3];
         self.fall = 0.0;
+        self.raised = None;
     }
 
     fn tick(&mut self, held: Option<i32>) {
@@ -114,6 +138,17 @@ impl Combat {
             v[1] = 0.0;
         }
     }
+}
+
+/// Угол между взглядом (по горизонтали) и направлением от `feet` на `source`.
+fn facing_angle(yaw: f32, feet: [f64; 3], source: [f64; 3]) -> f64 {
+    let (sin, cos) = f64::from(yaw).to_radians().sin_cos();
+    let (dx, dz) = (source[0] - feet[0], source[2] - feet[2]);
+    let length = (dx * dx + dz * dz).sqrt();
+    if length < 1.0e-5 {
+        return std::f64::consts::FRAC_PI_2;
+    }
+    ((dz * cos - dx * sin) / length).clamp(-1.0, 1.0).acos()
 }
 
 /// Расстояние от точки до тела, стоящего в `feet`.
@@ -156,6 +191,141 @@ impl Game<'_> {
             .as_ref()
             .map(|s| s.item);
         player.combat.tick(held);
+        // щит опускается, если пропал из руки или хозяин погиб
+        if let Some(raised) = &mut player.combat.raised {
+            raised.ticks += 1;
+            let same = player.inventory[raised.slot]
+                .as_ref()
+                .is_some_and(|s| s.item == raised.item);
+            let in_hand = raised.slot == OFFHAND || raised.slot == HOTBAR + player.held;
+            if !same || !in_hand || !player.vitals.alive() {
+                player.combat.raised = None;
+            }
+        }
+        let cooldowns = &mut player.combat.cooldowns;
+        cooldowns.iter_mut().for_each(|c| c.1 -= 1);
+        for &(item, _) in cooldowns.iter().filter(|c| c.1 <= 0) {
+            let group = self.shared.item_table.name(item);
+            player.out.packet(play::cooldown(group, 0));
+        }
+        cooldowns.retain(|c| c.1 > 0);
+    }
+
+    /// Правая кнопка с щитом в руке: `true`, если в этой ячейке щит.
+    pub(super) fn raise_shield(&mut self, id: u64, slot: usize) -> bool {
+        let shared = self.shared;
+        let Some(player) = self.players.get_mut(&id) else {
+            return false;
+        };
+        let Some(item) = player.inventory[slot].as_ref().map(|s| s.item) else {
+            return false;
+        };
+        if shared.item_table.blocking(item).is_none() {
+            return false;
+        }
+        if player.vitals.alive() && !player.combat.cooldowns.iter().any(|c| c.0 == item) {
+            player.vitals.eating = None;
+            player.combat.raised = Some(Raised {
+                slot,
+                item,
+                ticks: 0,
+            });
+        }
+        true
+    }
+
+    /// `applyItemBlocking`: сколько урона принял на себя поднятый щит. Принявший удар изнашивает
+    /// щит, отталкивает бившего, а топор щит сбивает.
+    pub(super) fn parry(
+        &mut self,
+        id: u64,
+        cause: Cause,
+        amount: f32,
+        attacker: Option<Attacker>,
+    ) -> f32 {
+        let shared = self.shared;
+        let (Some(player), Some(attacker)) = (self.players.get(&id), attacker) else {
+            return 0.0;
+        };
+        let Some(raised) = player.combat.raised else {
+            return 0.0;
+        };
+        let Some(shield) = shared.item_table.blocking(raised.item) else {
+            return 0.0;
+        };
+        if amount <= 0.0 || raised.ticks < shield.delay {
+            return 0.0;
+        }
+        let kind = shared.registries.id("damage_type", cause.kind());
+        let bypasses = shield.bypassed.as_deref().is_some_and(|tag| {
+            let list = shared.registries.tag("damage_type", tag);
+            kind.is_ok_and(|kind| list.is_some_and(|l| l.contains(&kind)))
+        });
+        if bypasses {
+            return 0.0;
+        }
+        // угол между взглядом по горизонтали и направлением на ударившего
+        let angle = facing_angle(player.rotation.0, player.position, attacker.position);
+        let blocked: f32 = shield
+            .reductions
+            .iter()
+            .filter(|r| angle <= f64::from(r.0).to_radians())
+            .map(|r| (r.1 + r.2 * amount).clamp(0.0, amount))
+            .sum::<f32>()
+            .min(amount);
+        if blocked <= 0.0 {
+            return 0.0;
+        }
+        let (threshold, base, factor) = shield.wear;
+        let wear = if blocked < threshold {
+            0
+        } else {
+            (base + factor * blocked).floor() as i32
+        };
+        let at = player.position;
+        let from = (at[0] - attacker.position[0], at[2] - attacker.position[2]);
+        let disables = self.players.get(&attacker.id).and_then(|p| {
+            let weapon = p.inventory[HOTBAR + p.held].as_ref()?;
+            Some(shared.item_table.weapon(weapon.item)?.disables)
+        });
+        let ticks = (disables.unwrap_or(0.0) * shield.cooldown_scale * 20.0).round() as i32;
+        if wear > 0 {
+            self.wear(id, raised.slot, wear);
+        }
+        // `blockedByItem`: отбивший отталкивает бившего
+        self.knock(attacker.id, RECOIL, from.0, from.1);
+        if ticks > 0 {
+            if let Some(player) = self.players.get_mut(&id) {
+                player.combat.raised = None;
+                player.combat.cooldowns.retain(|c| c.0 != raised.item);
+                player.combat.cooldowns.push((raised.item, ticks));
+                let group = shared.item_table.name(raised.item);
+                player.out.packet(play::cooldown(group, ticks));
+            }
+            if let Some(sound) = &shield.disabled_sound {
+                let pitch = 0.8 + self.random.next_float() * 0.4;
+                self.sound_at(at, sound, 0.8, pitch, None);
+            }
+        }
+        blocked
+    }
+
+    /// Стук удара по щиту.
+    pub(super) fn shield_thud(&mut self, id: u64) {
+        let shared = self.shared;
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        // сбитый топором уже опущен: его стук заменяет звук поломки
+        let shield = player
+            .combat
+            .raised
+            .and_then(|r| shared.item_table.blocking(r.item));
+        let at = player.position;
+        if let Some(sound) = shield.and_then(|s| s.block_sound.as_deref()) {
+            let pitch = 0.8 + self.random.next_float() * 0.4;
+            self.sound_at(at, sound, 1.0, pitch, None);
+        }
     }
 
     /// `handleAttack` и `Player.attack` по другому игроку.
@@ -224,6 +394,7 @@ impl Game<'_> {
         };
         let at = player.position;
         let attacker = Attacker {
+            id,
             entity: player.entity_id,
             position: at,
         };
@@ -239,7 +410,13 @@ impl Game<'_> {
             return;
         }
         if rush {
-            self.sound_at(at, "minecraft:entity.player.attack.knockback", 1.0, None);
+            self.sound_at(
+                at,
+                "minecraft:entity.player.attack.knockback",
+                1.0,
+                1.0,
+                None,
+            );
         }
 
         let Some(target) = self.players.get_mut(&victim) else {
@@ -256,7 +433,13 @@ impl Game<'_> {
             if let Some(target) = self.players.get_mut(&victim) {
                 target.vitals.foe = previous;
             }
-            self.sound_at(at, "minecraft:entity.player.attack.nodamage", 1.0, None);
+            self.sound_at(
+                at,
+                "minecraft:entity.player.attack.nodamage",
+                1.0,
+                1.0,
+                None,
+            );
             return;
         };
 
@@ -289,7 +472,7 @@ impl Game<'_> {
             self.sweep(id, victim, &swing, &foe, service);
         }
         if critical {
-            self.sound_at(at, "minecraft:entity.player.attack.crit", 1.0, None);
+            self.sound_at(at, "minecraft:entity.player.attack.crit", 1.0, 1.0, None);
             self.animate_hit(id, entity, CRITICAL);
         } else if !sweep {
             let sound = if full {
@@ -297,7 +480,7 @@ impl Game<'_> {
             } else {
                 "minecraft:entity.player.attack.weak"
             };
-            self.sound_at(at, sound, 1.0, None);
+            self.sound_at(at, sound, 1.0, 1.0, None);
         }
         if swing.magic > 0.0 {
             self.animate_hit(id, entity, MAGIC_CRITICAL);
@@ -359,6 +542,7 @@ impl Game<'_> {
         let at = player.position;
         let height = player.size().1;
         let attacker = Attacker {
+            id,
             entity: player.entity_id,
             position: at,
         };
@@ -379,7 +563,7 @@ impl Game<'_> {
             })
             .map(|(&other, _)| other)
             .collect();
-        self.sound_at(at, "minecraft:entity.player.attack.sweep", 1.0, None);
+        self.sound_at(at, "minecraft:entity.player.attack.sweep", 1.0, 1.0, None);
         let (sin, cos) = swing.facing;
         for other in near {
             let Some(target) = self.players.get_mut(&other) else {
@@ -445,6 +629,7 @@ impl Game<'_> {
             return;
         }
         let attacker = Attacker {
+            id: victim,
             entity: wearer.entity_id,
             position: wearer.position,
         };
@@ -468,14 +653,15 @@ impl Game<'_> {
         }
     }
 
-    /// `dealDefaultKnockback` и `indicateDamage`: толчок от ударившего и наклон камеры.
-    pub(super) fn repel(&mut self, id: u64, from: [f64; 3]) {
+    /// `dealDefaultKnockback` и `indicateDamage`: толчок от ударившего и наклон камеры, если
+    /// удар не принял щит.
+    pub(super) fn repel(&mut self, id: u64, from: [f64; 3], tilt: bool) {
         let Some(player) = self.players.get(&id) else {
             return;
         };
         let (xd, zd) = (from[0] - player.position[0], from[2] - player.position[2]);
         self.knock(id, KNOCKBACK, xd, zd);
-        if let Some(player) = self.players.get(&id) {
+        if tilt && let Some(player) = self.players.get(&id) {
             let yaw = zd.atan2(xd).to_degrees() as f32 - player.rotation.0;
             player
                 .out
@@ -535,12 +721,19 @@ impl Game<'_> {
     }
 
     /// Звук игрока в точке мира.
-    pub(super) fn sound_at(&mut self, at: [f64; 3], name: &str, pitch: f32, except: Option<u64>) {
+    pub(super) fn sound_at(
+        &mut self,
+        at: [f64; 3],
+        name: &str,
+        volume: f32,
+        pitch: f32,
+        except: Option<u64>,
+    ) {
         let Ok(sound) = self.shared.registries.id("sound_event", name) else {
             return;
         };
         let seed = self.random.next_long();
-        let packet = play::sound(sound, PLAYERS_SOURCE, at, 1.0, pitch, seed);
+        let packet = play::sound(sound, PLAYERS_SOURCE, at, volume, pitch, seed);
         self.send_near_except(at, SOUND_RANGE, except, &packet);
     }
 
@@ -577,6 +770,16 @@ mod tests {
         assert_eq!(gap([0.0, 1.62, 0.0], [0.0, 0.0, 0.0], body), 0.0);
         assert!((gap([3.3, 1.0, 0.0], [0.0, 0.0, 0.0], body) - 3.0).abs() < 1e-9);
         assert!((gap([0.0, 4.8, 0.0], [0.0, 0.0, 0.0], body) - 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_shield_faces_where_its_owner_looks() {
+        let at = [0.0; 3];
+        // взгляд на юг (плюс по z)
+        assert!(facing_angle(0.0, at, [0.0, 0.0, 2.0]) < 1e-9);
+        assert!((facing_angle(0.0, at, [0.0, 0.0, -2.0]) - std::f64::consts::PI).abs() < 1e-9);
+        assert!(facing_angle(0.0, at, [2.0, 0.0, 0.1]) < std::f64::consts::FRAC_PI_2);
+        assert!(facing_angle(90.0, at, [-2.0, 0.0, 0.0]) < 1e-9);
     }
 
     #[test]

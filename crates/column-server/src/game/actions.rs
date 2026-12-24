@@ -218,10 +218,11 @@ impl Game<'_> {
             3 => return self.throw_held(id, true),
             4 => return self.throw_held(id, false),
             6 => return self.swap_hands(id),
-            // отпустил кнопку: есть перестал
+            // отпустил кнопку: есть перестал и щит опустил
             5 => {
                 if let Some(player) = self.players.get_mut(&id) {
                     player.vitals.eating = None;
+                    player.combat.lower();
                 }
                 return;
             }
@@ -346,7 +347,7 @@ impl Game<'_> {
                 0 => HOTBAR + p.held,
                 _ => OFFHAND,
             });
-        if !slot.is_some_and(|slot| self.start_eating(id, slot)) {
+        if !slot.is_some_and(|slot| self.start_eating(id, slot) || self.raise_shield(id, slot)) {
             self.use_bucket(id, &used, service);
         }
         if let Some(player) = self.players.get(&id) {

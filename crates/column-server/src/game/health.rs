@@ -77,13 +77,15 @@ pub(crate) enum Cause {
 /// Кто ударил: номер его сущности и где он стоит.
 #[derive(Clone, Copy)]
 pub(super) struct Attacker {
+    /// Ключ игрока и номер его сущности.
+    pub id: u64,
     pub entity: i32,
     pub position: [f64; 3],
 }
 
 impl Cause {
     /// Имя в реестре `damage_type`.
-    fn kind(self) -> &'static str {
+    pub(super) fn kind(self) -> &'static str {
         match self {
             Self::Fall => "minecraft:fall",
             Self::Stalagmite => "minecraft:stalagmite",
@@ -534,9 +536,13 @@ impl Game<'_> {
         }
         // урон будит
         self.wake(id, true, service);
+        let amount = amount.max(0.0);
+        let parried = self.parry(id, cause, amount, attacker);
+        let amount = amount - parried;
+        // принятый щитом целиком удар не считается ударом: ни боли, ни толчка клиенту
+        let landed = parried <= 0.0 || amount > 0.0;
         let player = self.players.get_mut(&id)?;
         let vitals = &mut player.vitals;
-        let amount = amount.max(0.0);
         let fresh = vitals.invulnerable <= INVULNERABLE / 2;
         let amount = if fresh {
             vitals.last_hurt = amount;
@@ -550,22 +556,28 @@ impl Game<'_> {
             vitals.last_hurt = amount;
             more
         };
-        self.wound(id, cause, amount);
+        if amount > 0.0 || parried <= 0.0 {
+            self.wound(id, cause, amount);
+        }
         let dead = self
             .players
             .get(&id)
             .is_some_and(|p| p.vitals.health <= 0.0);
         if fresh {
-            self.show_damage(id, cause, attacker.map(|a| a.entity));
+            if parried > 0.0 {
+                self.shield_thud(id);
+            } else {
+                self.show_damage(id, cause, attacker.map(|a| a.entity));
+            }
             if let Some(attacker) = attacker {
-                self.repel(id, attacker.position);
+                self.repel(id, attacker.position, parried <= 0.0);
             }
             self.cry(id, cause, dead);
         }
         if dead {
             self.die(id, cause);
         }
-        Some(fresh)
+        landed.then_some(fresh)
     }
 
     /// `actuallyHurt`: броня и зачарования смягчают удар, остаток отнимает здоровье.
@@ -655,7 +667,7 @@ impl Game<'_> {
             _ => "minecraft:entity.player.hurt",
         };
         let pitch = (self.random.next_float() - self.random.next_float()) * 0.2 + 1.0;
-        self.sound_at(at, sound, pitch, Some(id));
+        self.sound_at(at, sound, 1.0, pitch, Some(id));
     }
 
     /// Вспышка и звук боли у самого игрока и у зрителей.

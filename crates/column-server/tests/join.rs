@@ -275,6 +275,8 @@ struct World {
     /// Кому прислали скорость и наклон камеры от удара.
     pushed: Vec<i32>,
     tilted: Vec<i32>,
+    /// Перезарядки предметов: группа и тики.
+    cooldowns: Vec<(String, i32)>,
     /// Измерение после последней смены мира.
     dimension: String,
     /// Появившиеся падающие блоки: номер сущности, состояние блока и клетка, где начал падать.
@@ -499,6 +501,10 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
             }
             cb::SET_ENTITY_MOTION => world.pushed.push(r.varint().unwrap()),
             cb::HURT_ANIMATION => world.tilted.push(r.varint().unwrap()),
+            cb::COOLDOWN => {
+                let group = r.string(256).unwrap();
+                world.cooldowns.push((group, r.varint().unwrap()));
+            }
             cb::DAMAGE_EVENT => {
                 let id = r.varint().unwrap();
                 world.damaged.push((id, r.varint().unwrap()));
@@ -806,6 +812,7 @@ fn new_world() -> World {
         swings: Vec::new(),
         pushed: Vec::new(),
         tilted: Vec::new(),
+        cooldowns: Vec::new(),
         dimension: "minecraft:overworld".into(),
         falling: Vec::new(),
         trees: Vec::new(),
@@ -5774,59 +5781,103 @@ fn hit(bot: &mut Bot, target: i32) {
     bot.send(w);
 }
 
+/// Сервер и два бота на выживании без лечения: жертва стоит там же, где бивший.
+struct Duel {
+    bot: Bot,
+    world: World,
+    foe: Bot,
+    seen: World,
+    foe_id: i32,
+    console: column_server::Console,
+    stopper: column_server::Stopper,
+    running: std::thread::JoinHandle<column_server::Result<()>>,
+}
+
+impl Duel {
+    /// `None`, если данных ванили нет и проверять нечем.
+    fn start() -> Option<Self> {
+        let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+        if !std::path::Path::new(data_dir).join("data").is_dir() {
+            eprintln!("reference/vanilla-data не найден, тест пропущен");
+            return None;
+        }
+        let server = Server::bind(Config {
+            address: "127.0.0.1:0".into(),
+            data_dir: data_dir.into(),
+            seed: Some(12345),
+            view_distance: VIEW,
+            simulation_distance: 2,
+            random_tick_speed: Some(0),
+            ..Config::default()
+        })
+        .unwrap();
+        let address = server.address();
+        let stopper = server.stopper();
+        let console = server.console();
+        let running = std::thread::spawn(move || server.run());
+
+        let enter = |name: &str| {
+            let mut bot = Bot::join(address, name);
+            let login = bot.expect(ids::play_cb::LOGIN);
+            let id = Reader::new(&login).i32().unwrap();
+            let mut world = new_world();
+            play_until(&mut bot, &mut world, |w| {
+                w.loaded.len() == visible((0, 0)).len()
+            });
+            bot.send(Writer::packet(ids::play_sb::PLAYER_LOADED));
+            (bot, world, id)
+        };
+        let (bot, world, _) = enter("Striker");
+        let (foe, seen, foe_id) = enter("Victim");
+        assert!(console.run("gamemode survival @a"));
+        assert!(console.run("gamerule natural_health_regeneration false"));
+        assert!(console.run("tp Victim Striker"));
+        Some(Self {
+            bot,
+            world,
+            foe,
+            seen,
+            foe_id,
+            console,
+            stopper,
+            running,
+        })
+    }
+
+    fn finish(self) {
+        self.stopper.stop();
+        self.running.join().unwrap().unwrap();
+    }
+}
+
 /// Бой двух игроков: урон мечом, толчок, крит в падении, износ и сообщение о смерти.
 #[test]
 fn players_fight_with_cooldown_crits_and_death_messages() {
-    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
-    if !std::path::Path::new(data_dir).join("data").is_dir() {
-        eprintln!("reference/vanilla-data не найден, тест пропущен");
+    let Some(mut duel) = Duel::start() else {
         return;
-    }
-    let server = Server::bind(Config {
-        address: "127.0.0.1:0".into(),
-        data_dir: data_dir.into(),
-        seed: Some(12345),
-        view_distance: VIEW,
-        simulation_distance: 2,
-        random_tick_speed: Some(0),
-        ..Config::default()
-    })
-    .unwrap();
-    let address = server.address();
-    let stopper = server.stopper();
-    let console = server.console();
-    let running = std::thread::spawn(move || server.run());
-
-    let enter = |name: &str| {
-        let mut bot = Bot::join(address, name);
-        let login = bot.expect(ids::play_cb::LOGIN);
-        let id = Reader::new(&login).i32().unwrap();
-        let mut world = new_world();
-        play_until(&mut bot, &mut world, |w| {
-            w.loaded.len() == visible((0, 0)).len()
-        });
-        bot.send(Writer::packet(ids::play_sb::PLAYER_LOADED));
-        (bot, world, id)
     };
-    let (mut bot, mut world, _) = enter("Striker");
-    let (mut foe, mut seen, foe_id) = enter("Victim");
-
-    // оба на выживании, без лечения, жертва стоит там же, где бивший
-    assert!(console.run("gamemode survival @a"));
-    assert!(console.run("gamerule natural_health_regeneration false"));
-    assert!(console.run("tp Victim Striker"));
+    let Duel {
+        bot,
+        world,
+        foe,
+        seen,
+        foe_id,
+        console,
+        ..
+    } = &mut duel;
+    let foe_id = *foe_id;
     assert!(console.run("give Striker diamond_sword"));
-    play_until(&mut bot, &mut world, |w| {
+    play_until(bot, world, |w| {
         w.inventory.get(36).is_some_and(|s| s.is_some())
     });
     let at = world.spawn;
-    stand_at(&mut bot, at);
+    stand_at(bot, at);
     // меч копит силу 12.5 тика
     std::thread::sleep(Duration::from_millis(1200));
 
-    hit(&mut bot, foe_id);
-    play_until(&mut foe, &mut seen, |w| w.health == 13.0);
-    play_until(&mut foe, &mut seen, |w| {
+    hit(bot, foe_id);
+    play_until(foe, seen, |w| w.health == 13.0);
+    play_until(foe, seen, |w| {
         w.damaged.iter().any(|d| d.0 == foe_id)
             && w.tilted.contains(&foe_id)
             && w.pushed.contains(&foe_id)
@@ -5836,26 +5887,99 @@ fn players_fight_with_cooldown_crits_and_death_messages() {
         "minecraft:sound_event",
         "minecraft:entity.player.attack.sweep",
     );
-    play_until(&mut bot, &mut world, |w| {
+    play_until(bot, world, |w| {
         w.sounds.contains(&sweep) && w.worn.get(36) == Some(&1)
     });
 
     // подпрыгнул и бьет, пока падает: крит в полтора раза
     std::thread::sleep(Duration::from_millis(1200));
-    move_to(&mut bot, [at[0], at[1] + 1.0, at[2]]);
-    move_to(&mut bot, [at[0], at[1] + 0.5, at[2]]);
-    hit(&mut bot, foe_id);
-    play_until(&mut foe, &mut seen, |w| w.health == 2.5);
-    play_until(&mut bot, &mut world, |w| w.swings.contains(&(foe_id, 4)));
-    stand_at(&mut bot, at);
+    move_to(bot, [at[0], at[1] + 1.0, at[2]]);
+    move_to(bot, [at[0], at[1] + 0.5, at[2]]);
+    hit(bot, foe_id);
+    play_until(foe, seen, |w| w.health == 2.5);
+    play_until(bot, world, |w| w.swings.contains(&(foe_id, 4)));
+    stand_at(bot, at);
 
     std::thread::sleep(Duration::from_millis(1200));
-    hit(&mut bot, foe_id);
-    let message = answer(&mut bot, &mut world, "death.attack.player");
+    hit(bot, foe_id);
+    let message = answer(bot, world, "death.attack.player");
     assert_eq!(message, "death.attack.player(Victim, Striker)");
-    play_until(&mut foe, &mut seen, |w| !w.deaths.is_empty());
-    play_until(&mut bot, &mut world, |w| w.worn.get(36) == Some(&3));
+    play_until(foe, seen, |w| !w.deaths.is_empty());
+    play_until(bot, world, |w| w.worn.get(36) == Some(&3));
 
-    stopper.stop();
-    running.join().unwrap().unwrap();
+    duel.finish();
+}
+
+/// Щелчок правой кнопкой по воздуху главной рукой.
+fn raise(bot: &mut Bot, sequence: i32) {
+    let mut w = Writer::packet(ids::play_sb::USE_ITEM);
+    w.varint(0);
+    w.varint(sequence);
+    w.f32(0.0);
+    w.f32(0.0);
+    bot.send(w);
+}
+
+/// Щит принимает удар спереди и изнашивается, топор сбивает его на пять секунд.
+#[test]
+fn shields_block_from_the_front_until_an_axe_breaks_them() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        foe,
+        seen,
+        foe_id,
+        console,
+        ..
+    } = &mut duel;
+    let foe_id = *foe_id;
+    assert!(console.run("give Victim shield"));
+    assert!(console.run("give Striker diamond_sword"));
+    assert!(console.run("give Striker diamond_axe"));
+    play_until(foe, seen, |w| {
+        w.inventory.get(36).is_some_and(|s| s.is_some())
+    });
+    play_until(bot, world, |w| {
+        w.inventory.get(37).is_some_and(|s| s.is_some())
+    });
+    // бивший перед щитом: жертва смотрит на юг
+    let at = world.spawn;
+    stand_at(bot, [at[0], at[1], at[2] + 1.0]);
+    raise(foe, 1);
+    std::thread::sleep(Duration::from_millis(1200));
+
+    let thud = report_id("minecraft:sound_event", "minecraft:item.shield.block");
+    let nodamage = report_id(
+        "minecraft:sound_event",
+        "minecraft:entity.player.attack.nodamage",
+    );
+    hit(bot, foe_id);
+    play_until(bot, world, |w| w.sounds.contains(&nodamage));
+    // меч бьет на семь: щит теряет единицу и еще семь
+    play_until(foe, seen, |w| {
+        w.sounds.contains(&thud) && w.worn.get(36) == Some(&8)
+    });
+    assert_eq!(seen.health, 20.0);
+    assert!(!seen.damaged.iter().any(|d| d.0 == foe_id));
+
+    // топор тоже не проходит, но щит сбит
+    hold_slot(bot, 1);
+    std::thread::sleep(Duration::from_millis(1500));
+    hit(bot, foe_id);
+    play_until(foe, seen, |w| {
+        w.cooldowns.contains(&("minecraft:shield".to_string(), 100))
+    });
+    assert_eq!(seen.health, 20.0);
+    raise(foe, 2);
+    std::thread::sleep(Duration::from_millis(1500));
+    hit(bot, foe_id);
+    play_until(foe, seen, |w| w.health == 11.0);
+    // перезарядка кончается сама
+    play_until(foe, seen, |w| {
+        w.cooldowns.contains(&("minecraft:shield".to_string(), 0))
+    });
+    duel.finish();
 }

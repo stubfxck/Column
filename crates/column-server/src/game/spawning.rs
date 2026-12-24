@@ -260,8 +260,15 @@ impl Game<'_> {
             .unwrap_or((15, 0))
     }
 
+    /// Насколько ночь и непогода убавляют свет неба.
+    pub(super) fn sky_darken(&self) -> i32 {
+        let (rain, thunder) = self.weather.levels();
+        let daytime = self.shared.world.blocks.daytime(self.day_time());
+        i32::from(daytime.sky_darken(rain, thunder))
+    }
+
     /// Биом клетки с тем же размытием границ, что у `BiomeManager`.
-    fn biome_at(&self, (x, y, z): Pos) -> &'static str {
+    pub(super) fn biome_at(&self, (x, y, z): Pos) -> &'static str {
         let (qx, qy, qz) = zoom_quart(obfuscate_seed(self.shared.world.seed), x, y, z);
         let (x, z) = (qx << 2, qz << 2);
         let Some(cached) = self
@@ -359,7 +366,8 @@ impl Game<'_> {
         let short = kind.name.trim_start_matches("minecraft:");
         match short {
             // свет не важен
-            "blaze" | "breeze" | "zoglin" => true,
+            "blaze" | "breeze" | "zoglin" | "magma_cube" => true,
+            "slime" => self.slime_spot(at),
             "zombified_piglin" | "piglin" | "hoglin" => under != "minecraft:nether_wart_block",
             // только под открытым небом
             "husk" | "stray" | "parched" | "camel_husk" => {
@@ -444,13 +452,8 @@ impl Game<'_> {
         if !nether && block > 0 {
             return false;
         }
-        let (rain, thunder) = self.weather.levels();
-        let daytime = self.shared.world.blocks.daytime(self.day_time());
-        let darken = if thunder > 0.9 {
-            10
-        } else {
-            i32::from(daytime.sky_darken(rain, thunder))
-        };
+        let (_, thunder) = self.weather.levels();
+        let darken = if thunder > 0.9 { 10 } else { self.sky_darken() };
         let brightness = (i32::from(sky) - darken).max(i32::from(block));
         let limit = if nether {
             7

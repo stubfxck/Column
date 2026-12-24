@@ -66,6 +66,43 @@ impl Kind {
         }
     }
 
+    /// Слизень или магмовый куб: прыгает, растет в размерах и делится.
+    pub fn cube(&self) -> bool {
+        matches!(
+            self.name.as_str(),
+            "minecraft:slime" | "minecraft:magma_cube"
+        )
+    }
+
+    pub fn magma(&self) -> bool {
+        self.name == "minecraft:magma_cube"
+    }
+
+    /// Тег `fall_damage_immune` среди существ, что есть у сервера.
+    pub fn light_footed(&self) -> bool {
+        matches!(
+            self.name.as_str(),
+            "minecraft:blaze"
+                | "minecraft:breeze"
+                | "minecraft:ghast"
+                | "minecraft:happy_ghast"
+                | "minecraft:phantom"
+                | "minecraft:magma_cube"
+                | "minecraft:shulker"
+                | "minecraft:chicken"
+                | "minecraft:bat"
+                | "minecraft:bee"
+                | "minecraft:allay"
+                | "minecraft:cat"
+                | "minecraft:ocelot"
+                | "minecraft:parrot"
+                | "minecraft:wither"
+                | "minecraft:iron_golem"
+                | "minecraft:snow_golem"
+                | "minecraft:copper_golem"
+        )
+    }
+
     /// Держится на месте: шалкер прирос к блоку, а стражи плавать пока не умеют.
     pub fn anchored(&self) -> bool {
         matches!(
@@ -125,15 +162,7 @@ pub(crate) struct Spawners {
 }
 
 /// Виды, чье движение сервер пока не умеет: прыгуны, летуны и водные.
-const UNABLE: [&str; 7] = [
-    "slime",
-    "magma_cube",
-    "ghast",
-    "happy_ghast",
-    "strider",
-    "phantom",
-    "shulker",
-];
+const UNABLE: [&str; 5] = ["ghast", "happy_ghast", "strider", "phantom", "shulker"];
 
 #[derive(Default)]
 pub(crate) struct Kinds {

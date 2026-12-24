@@ -1210,6 +1210,8 @@ pub mod play {
         CrystalBottom(bool),
         /// Детеныш.
         Baby(bool),
+        /// Размер слизня или магмового куба.
+        CubeSize(i32),
         /// Куда смотрит рамка или картина.
         HangingDirection(i32),
         /// Что вставлено в рамку.
@@ -1259,6 +1261,7 @@ pub mod play {
         const CREEPER_SWELL: u8 = 16;
         const CREEPER_POWERED: u8 = 17;
         const SHEEP_WOOL: u8 = 18;
+        const CUBE_SIZE: u8 = 18;
         let mut w = Writer::packet(id::SET_ENTITY_DATA);
         w.varint(entity_id);
         for value in values {
@@ -1386,6 +1389,11 @@ pub mod play {
                     w.u8(16);
                     w.varint(BOOLEAN);
                     w.bool(baby);
+                }
+                EntityData::CubeSize(size) => {
+                    w.u8(CUBE_SIZE);
+                    w.varint(INT);
+                    w.varint(size);
                 }
                 EntityData::MobFlags(flags) => {
                     w.u8(15);

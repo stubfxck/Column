@@ -69,6 +69,8 @@ struct Creature {
     baby: Option<bool>,
     color: Option<String>,
     sheared: Option<bool>,
+    /// Наименьший и наибольший размер куба.
+    size: Option<(i32, i32)>,
     /// Зачарования, одно из которых должно быть на оружии убившего.
     weapon: Vec<String>,
     never: bool,
@@ -84,6 +86,8 @@ pub struct Slain {
     /// Цвет шерсти и острижена ли она.
     pub color: Option<&'static str>,
     pub sheared: bool,
+    /// Размер слизня или магмового куба, у прочих единица.
+    pub size: i32,
 }
 
 impl Slain {
@@ -99,6 +103,7 @@ impl Slain {
             && wanted.baby.is_none_or(|v| !v)
             && wanted.color.as_deref().is_none_or(|v| Some(v) == self.color)
             && wanted.sheared.is_none_or(|v| v == self.sheared)
+            && wanted.size.is_none_or(|(min, max)| (min..=max).contains(&self.size))
             && (wanted.weapon.is_empty()
                 || wanted.weapon.iter().any(|name| self.level(name) > 0))
     }
@@ -1333,6 +1338,14 @@ impl Parser<'_> {
                     let color = value["minecraft:sheep/color"].as_str();
                     out.never |= color.is_none();
                     out.color = color.map(str::to_string);
+                }
+                (Some("this"), "minecraft:type_specific/cube_mob") => {
+                    let size = &value["size"];
+                    let exact = size.as_i64();
+                    let bound = |name: &str, fallback: i64| {
+                        exact.or_else(|| size[name].as_i64()).unwrap_or(fallback) as i32
+                    };
+                    out.size = Some((bound("min", 0), bound("max", i64::from(i32::MAX))));
                 }
                 (Some("this"), "minecraft:type_specific/sheep") => {
                     out.sheared = value["sheared"].as_bool();

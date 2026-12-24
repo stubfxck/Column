@@ -1,6 +1,7 @@
 //! Существа в мире: кто их видит, движение по правилам `LivingEntity.travel`, повадки, урон,
 //! смерть и добыча. Повадки и поиск пути здесь свои и с ванилью побитово не сверяются.
 
+mod cubes;
 mod husbandry;
 
 use std::collections::BTreeSet;
@@ -78,7 +79,7 @@ const COLORS: [&str; 16] = [
     "black",
 ];
 /// Поля записи, которые сервер пишет сам; остальные берутся из прочитанного как есть.
-const OWN: [&str; 8] = [
+const OWN: [&str; 10] = [
     "Health",
     "Tags",
     "Color",
@@ -87,6 +88,8 @@ const OWN: [&str; 8] = [
     "InLove",
     "Sheared",
     "powered",
+    "Size",
+    "wasOnGround",
 ];
 
 /// Что существо решило делать в этот тик.
@@ -124,6 +127,11 @@ struct Brain {
     strafe: Option<i32>,
     clockwise: bool,
     backwards: bool,
+    /// Прыгун: куда смотрит, когда сменит направление и сколько еще сидит.
+    heading: f32,
+    turning: i32,
+    crouch: i32,
+    airborne: bool,
 }
 
 /// Что о существе уже разослано.
@@ -142,6 +150,7 @@ struct Sent {
     baby: bool,
     charged: bool,
     wool: u8,
+    size: u8,
 }
 
 pub(super) struct Mob {
@@ -180,6 +189,8 @@ pub(super) struct Mob {
     sheared: bool,
     /// Крипер после удара молнии.
     charged: bool,
+    /// Размер слизня или магмового куба, у прочих единица.
+    size: u8,
     /// Метки `/tag`.
     pub(super) tags: BTreeSet<String>,
     record: Vec<(String, Tag)>,
@@ -255,6 +266,7 @@ impl Mob {
                 baby: false,
                 charged: false,
                 wool: 0,
+                size: 1,
             },
             watchers: BTreeSet::new(),
             hit_by: None,
@@ -266,6 +278,7 @@ impl Mob {
             courting: 0,
             sheared: false,
             charged: false,
+            size: 1,
             tags: BTreeSet::new(),
             record: Vec::new(),
             riding: None,
@@ -312,16 +325,23 @@ impl Mob {
     /// Нижний и верхний углы коробки.
     pub(super) fn bounds(&self, kind: &Kind) -> ([f64; 3], [f64; 3]) {
         let [x, y, z] = self.position;
-        let half = kind.width * self.scale() / 2.0;
-        (
-            [x - half, y, z - half],
-            [x + half, y + kind.height * self.scale(), z + half],
-        )
+        let (width, height) = self.dimensions(kind);
+        let half = width / 2.0;
+        ([x - half, y, z - half], [x + half, y + height, z + half])
     }
 
-    /// Детеныш вдвое меньше.
+    /// Ширина и высота этого существа.
+    pub(super) fn dimensions(&self, kind: &Kind) -> (f64, f64) {
+        (kind.width * self.scale(), kind.height * self.scale())
+    }
+
+    /// Детеныш вдвое меньше, а куб растет вместе с размером.
     fn scale(&self) -> f64 {
-        if self.growth < 0 { 0.5 } else { 1.0 }
+        if self.growth < 0 {
+            0.5
+        } else {
+            f64::from(self.size)
+        }
     }
 
     pub(super) fn eyes(&self, kind: &Kind) -> [f64; 3] {
@@ -347,6 +367,10 @@ impl Mob {
         if kind.name == "minecraft:sheep" {
             own.push(("Color", Tag::Byte(self.color as i8)));
             own.push(("Sheared", Tag::Byte(i8::from(self.sheared))));
+        }
+        if kind.cube() {
+            own.push(("Size", Tag::Int(i32::from(self.size) - 1)));
+            own.push(("wasOnGround", Tag::Byte(i8::from(self.on_ground))));
         }
         if !kind.monster {
             own.push(("Age", Tag::Int(self.growth)));
@@ -380,6 +404,9 @@ impl Mob {
         mob.velocity = common.velocity;
         mob.on_ground = common.on_ground;
         let number = |name: &str| record.get(name).and_then(Tag::as_int);
+        if look.cube() {
+            mob.resize(number("Size").unwrap_or(0).saturating_add(1), look);
+        }
         if let Some(Tag::Float(health)) = record.get("Health") {
             mob.health = *health;
         }
@@ -426,6 +453,10 @@ impl Game<'_> {
         let yaw = self.random.next_float() * 360.0 - 180.0;
         let mut mob = Mob::new(kind, look, uuid, position, yaw);
         mob.persistent = persistent;
+        if look.cube() {
+            let size = self.spawn_size();
+            mob.resize(size, look);
+        }
         if look.name == "minecraft:sheep" {
             // `Sheep.getRandomSheepColor` для умеренных краев
             let roll = self.random.next_int_bounded(1000);
@@ -594,6 +625,9 @@ impl Game<'_> {
             };
             let chunk = chunk_of(mob.position);
             let stays = !ticking(&self.slots, chunk) || self.advance_mob(id, &mut mob, service);
+            if !stays && !mob.alive() && mob.size > 1 {
+                self.split(&mob);
+            }
             // отдача от щита за этот тик
             while let Some(at) = self.recoils.iter().position(|r| r.0 == id) {
                 let (_, xd, zd) = self.recoils.swap_remove(at);
@@ -643,7 +677,11 @@ impl Game<'_> {
         if mob.inert || kind.anchored() {
             mob.velocity = [0.0; 3];
         } else {
-            let wish = self.think(id, mob, kind, service);
+            let wish = if kind.cube() {
+                self.hop(id, mob, kind, service)
+            } else {
+                self.think(id, mob, kind, service)
+            };
             if mob.brain.swell >= FUSE {
                 self.detonate(mob, kind, service);
                 return false;
@@ -1240,7 +1278,7 @@ impl Game<'_> {
             // `FloatGoal`: держится на поверхности
             v[1] += f64::from(0.04f32);
         } else if wish.jump && mob.on_ground {
-            v[1] = JUMP;
+            v[1] = mob.jump_power(kind);
         }
 
         let friction = if mob.on_ground {
@@ -1336,7 +1374,7 @@ impl Game<'_> {
         if mob.on_ground && mob.fall > 0.0 {
             let damage = (mob.fall - 3.0).ceil();
             mob.fall = 0.0;
-            if damage > 0.0 && self.shared.rules.on(Rule::FallDamage) {
+            if damage > 0.0 && !kind.light_footed() && self.shared.rules.on(Rule::FallDamage) {
                 self.harm_mob(id, mob, damage as f32, around, false, service);
             }
         }
@@ -1393,7 +1431,7 @@ impl Game<'_> {
             return false;
         }
         let amount = if armored {
-            after_armor(amount, kind.armor, kind.toughness)
+            after_armor(amount, mob.armor(kind), kind.toughness)
         } else {
             amount
         };
@@ -1432,7 +1470,9 @@ impl Game<'_> {
                 self.shove(id, mob, 0.4, xd, zd);
                 mob.brain.scare = from;
             }
-            if mob.alive() {
+            if mob.alive() && kind.cube() {
+                self.cube_voice(mob, kind, "hurt");
+            } else if mob.alive() {
                 self.voice(mob, kind, "hurt");
             }
         }
@@ -1701,7 +1741,11 @@ impl Game<'_> {
         let kind = shared.kinds.get(mob.kind);
         mob.health = 0.0;
         mob.brain = Brain::default();
-        self.voice(mob, kind, "death");
+        if kind.cube() {
+            self.cube_voice(mob, kind, "death");
+        } else {
+            self.voice(mob, kind, "death");
+        }
         self.send_to_all(&mob.watchers, &play::entity_event(id, 3));
         let credited = mob
             .hit_by
@@ -1721,6 +1765,7 @@ impl Game<'_> {
             enchantments: weapon.map_or_else(Vec::new, |s| shared.loot.enchantments(s)),
             color: (kind.name == "minecraft:sheep").then(|| COLORS[usize::from(mob.color)]),
             sheared: mob.sheared,
+            size: i32::from(mob.size),
         };
         let drops = kind.loot.as_deref().map_or_else(Vec::new, |table| {
             shared
@@ -1738,7 +1783,9 @@ impl Game<'_> {
             self.drop_item(mob.position, velocity, stack, 10);
         }
         if credited.is_some() {
-            let points = if kind.monster {
+            let points = if kind.cube() {
+                i32::from(mob.size)
+            } else if kind.monster {
                 5
             } else {
                 1 + self.random.next_int_bounded(3)
@@ -1834,6 +1881,10 @@ impl Game<'_> {
                 mob.sent.charged = mob.charged;
                 data.push(EntityData::Powered(mob.charged));
             }
+            if mob.size != mob.sent.size {
+                mob.sent.size = mob.size;
+                data.push(EntityData::CubeSize(i32::from(mob.size)));
+            }
             let baby = mob.growth < 0;
             if baby != mob.sent.baby {
                 mob.sent.baby = baby;
@@ -1890,6 +1941,9 @@ impl Game<'_> {
                 }
                 if mob.charged {
                     data.push(EntityData::Powered(true));
+                }
+                if kind.cube() {
+                    data.push(EntityData::CubeSize(i32::from(mob.size)));
                 }
                 if swelling {
                     data.push(EntityData::SwellDirection(1));

@@ -436,7 +436,7 @@ impl Game<'_> {
                 return;
             };
             let kind = self.shared.kinds.get(mob.kind);
-            (None, mob.position(), (kind.width, kind.height))
+            (None, mob.position(), mob.dimensions(kind))
         };
         let [x, y, z] = player.position;
         let eyes = [x, y + player.eye_height(), z];
@@ -801,7 +801,7 @@ impl Game<'_> {
             }
         }
         mob.ignite(self.ignition(&swing.enchantments));
-        let (centre, size) = (mob.position(), (kind.width, kind.height));
+        let (centre, size) = (mob.position(), mob.dimensions(kind));
         let lost = health - mob.health;
         self.mobs.insert(entity, mob);
 
@@ -864,7 +864,7 @@ impl Game<'_> {
             let shared = self.shared;
             let kind = shared.kinds.get(mob.kind);
             let apart: f64 = (0..3).map(|a| (mob.position()[a] - at[a]).powi(2)).sum();
-            let other = (kind.width, kind.height);
+            let other = mob.dimensions(kind);
             let extra = self.against(&swing.enchantments, kind.id) * swing.scale;
             let blow = Blow {
                 player: Some(id),

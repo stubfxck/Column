@@ -6506,6 +6506,51 @@ fn mobs_are_summoned_hunt_and_drop_loot() {
     duel.finish();
 }
 
+/// Слизень допрыгивает до игрока и ранит касанием, а убитый распадается на меньших.
+#[test]
+fn slimes_hop_reach_the_player_and_split() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let line = format!(
+        "summon slime {} {} {} {{Size:3}}",
+        at[0] + 5.0,
+        at[1],
+        at[2]
+    );
+    assert!(console.run(&line));
+    let big = spot(bot, world, "minecraft:slime");
+    // размер клиент берет из поля 18
+    play_until(bot, world, |w| w.data.get(&(big, 18)) == Some(&4));
+    // сила слизня равна размеру, на легкой сложности из четырех остается три
+    play_until(bot, world, |w| w.health == 17.0);
+    assert!(
+        world.entities[&big][0] < at[0] + 4.0,
+        "{:?}",
+        world.entities[&big]
+    );
+    assert!(console.run("gamemode creative Striker"));
+    assert!(console.run("kill @e[type=slime]"));
+    play_until(bot, world, |w| !w.entities.contains_key(&big));
+    let slime = report_id("minecraft:entity_type", "minecraft:slime");
+    let halves = |w: &World| {
+        let alive = w.entities.keys();
+        alive
+            .filter(|&id| w.kinds.get(id) == Some(&slime) && w.data.get(&(*id, 18)) == Some(&2))
+            .count()
+    };
+    play_until(bot, world, |w| halves(w) >= 2);
+    assert!(halves(world) <= 4);
+    duel.finish();
+}
+
 /// Ночью вдали от игрока сами появляются чудовища, а `spawn_monsters` это отключает.
 #[test]
 fn monsters_appear_at_night() {

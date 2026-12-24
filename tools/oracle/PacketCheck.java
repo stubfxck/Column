@@ -115,11 +115,19 @@ final class PacketCheck {
                List.of(falling, items, primed, orbs).forEach(java.util.Set::clear);
                mobs.clear();
                shots.clear();
+               decors.clear();
+               boats.clear();
+               carts.clear();
+               clouds.clear();
             } else if (packet instanceof ClientboundRespawnPacket respawn) {
                dimension = dimensionOf(respawn.commonPlayerSpawnInfo());
                List.of(falling, items, primed, orbs).forEach(java.util.Set::clear);
                mobs.clear();
                shots.clear();
+               decors.clear();
+               boats.clear();
+               carts.clear();
+               clouds.clear();
             } else if (packet instanceof ClientboundAddEntityPacket add) {
                var type = add.getType();
                // у стойки свои поля, хоть она и живая
@@ -327,6 +335,11 @@ final class PacketCheck {
          known.add(accessor(net.minecraft.world.entity.monster.Creeper.class, "DATA_IS_POWERED"));
       }
       if (type == EntityTypes.SHEEP) known.add(accessor(net.minecraft.world.entity.animal.sheep.Sheep.class, "DATA_WOOL_ID"));
+      if (type == EntityTypes.SLIME || type == EntityTypes.MAGMA_CUBE) {
+         known.add(accessor(net.minecraft.world.entity.monster.cubemob.AbstractCubeMob.class, "ID_SIZE"));
+      }
+      if (type == EntityTypes.GHAST) known.add(accessor(net.minecraft.world.entity.monster.Ghast.class, "DATA_IS_CHARGING"));
+      if (type == EntityTypes.BLAZE) known.add(accessor(net.minecraft.world.entity.monster.Blaze.class, "DATA_FLAGS_ID"));
       // признак детеныша: детеныши пока только у этих
       if (type == EntityTypes.COW || type == EntityTypes.MOOSHROOM || type == EntityTypes.SHEEP
             || type == EntityTypes.PIG || type == EntityTypes.CHICKEN || type == EntityTypes.RABBIT) {
@@ -344,7 +357,8 @@ final class PacketCheck {
    private static boolean shot(net.minecraft.world.entity.EntityType<?> type) {
       return type == EntityTypes.ARROW || type == EntityTypes.SPECTRAL_ARROW || type == EntityTypes.SNOWBALL || type == EntityTypes.EGG
          || type == EntityTypes.ENDER_PEARL || type == EntityTypes.EXPERIENCE_BOTTLE || type == EntityTypes.SPLASH_POTION
-         || type == EntityTypes.TRIDENT || type == EntityTypes.LINGERING_POTION || type == EntityTypes.DRAGON_FIREBALL;
+         || type == EntityTypes.TRIDENT || type == EntityTypes.LINGERING_POTION || type == EntityTypes.DRAGON_FIREBALL
+         || type == EntityTypes.FIREBALL || type == EntityTypes.SMALL_FIREBALL;
    }
 
    /** Поля облака эффектов: радиус, ожидание и частица. */

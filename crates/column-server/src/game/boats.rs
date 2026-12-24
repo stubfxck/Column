@@ -520,7 +520,7 @@ impl Game<'_> {
                 continue;
             }
             let kind = shared.kinds.get(mob.kind);
-            if kind.width >= WIDTH || refused.is_some_and(|l| l.contains(&kind.id)) {
+            if mob.dimensions(kind).0 >= WIDTH || refused.is_some_and(|l| l.contains(&kind.id)) {
                 continue;
             }
             let (min, max) = mob.bounds(kind);

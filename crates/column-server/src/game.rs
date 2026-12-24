@@ -607,7 +607,7 @@ impl<'a> Game<'a> {
         self.tick_spawners(service);
         self.tick_mobs(service);
         self.tick_shots(service);
-        self.tick_decor();
+        self.tick_decor(service);
         self.tick_boats();
         self.tick_carts(service);
         self.tick_bolts(service);

@@ -5,17 +5,21 @@ use std::collections::BTreeSet;
 use column_protocol::clientbound::play::{self, EntityData};
 use column_protocol::item::ItemStack;
 use column_worldgen::data::DataDir;
+use column_worldgen::dimension::Dimension;
 use column_worldgen::features::level::flag;
 use column_worldgen::nbt::Tag;
 use column_worldgen::random::Random;
+use column_worldgen::service::ChunkService;
 
 use super::actions::{HOTBAR, OFFHAND};
 use super::grid::Placed;
+use super::health::Cause;
 use super::stored::Common;
 use super::survival::{ADVENTURE, SPECTATOR};
+use super::tnt::Boom;
 use super::{Game, chunk_of, ticking};
 use crate::items::{Items, Stack};
-use crate::placement::Pos;
+use crate::placement::{self, Pos};
 use crate::registries::Registries;
 use crate::rules::Rule;
 
@@ -23,6 +27,9 @@ const FRAME: &str = "minecraft:item_frame";
 const GLOW: &str = "minecraft:glow_item_frame";
 const PAINTING: &str = "minecraft:painting";
 const STAND: &str = "minecraft:armor_stand";
+const CRYSTAL: &str = "minecraft:end_crystal";
+/// Сила взрыва разбитого кристалла.
+const CRYSTAL_BLAST: f32 = 6.0;
 
 /// Шаги шести сторон в порядке `Direction.get3DDataValue`.
 const STEPS: [[i32; 3]; 6] = [
@@ -60,7 +67,7 @@ const SHAKE: u8 = 32;
 const HIDDEN: u8 = 0x20;
 
 /// Поля записи, которые сервер читает сам.
-const OWN: [&str; 18] = [
+const OWN: [&str; 20] = [
     "block_pos",
     "Facing",
     "facing",
@@ -79,6 +86,8 @@ const OWN: [&str; 18] = [
     "equipment",
     "Health",
     "NoGravity",
+    "beam_target",
+    "ShowBottom",
 ];
 
 /// Картина, которую можно повесить.
@@ -175,6 +184,12 @@ pub(super) enum Form {
         height: i32,
     },
     Stand(Box<Stand>),
+    /// Кристалл Края: луч, подставка и неуязвимость.
+    Crystal {
+        beam: Option<Pos>,
+        bottom: bool,
+        guarded: bool,
+    },
 }
 
 impl Form {
@@ -184,6 +199,7 @@ impl Form {
             Self::Frame { glow: true, .. } => GLOW,
             Self::Painting { .. } => PAINTING,
             Self::Stand(_) => STAND,
+            Self::Crystal { .. } => CRYSTAL,
         }
     }
 }
@@ -325,6 +341,10 @@ impl Decor {
                 let [x, y, z] = self.position;
                 ([x - half, y, z - half], [x + half, y + height, z + half])
             }
+            Form::Crystal { .. } => {
+                let [x, y, z] = self.position;
+                ([x - 1.0, y, z - 1.0], [x + 1.0, y + 2.0, z + 1.0])
+            }
         }
     }
 
@@ -338,7 +358,7 @@ impl Decor {
     }
 
     fn hanging(&self) -> bool {
-        !matches!(self.form, Form::Stand(_))
+        matches!(self.form, Form::Frame { .. } | Form::Painting { .. })
     }
 
     pub(super) fn save(&self, table: &Items) -> Tag {
@@ -410,10 +430,20 @@ impl Decor {
                     own.push(("equipment", Tag::Compound(gear)));
                 }
             }
+            Form::Crystal { beam, bottom, .. } => {
+                own.push(("ShowBottom", flag(*bottom)));
+                if let Some((x, y, z)) = *beam {
+                    own.push(("beam_target", Tag::IntArray(vec![x, y, z])));
+                }
+            }
         }
         let mut tag = common.write(self.form.name(), own);
         if let Tag::Compound(fields) = &mut tag {
+            let guarded = matches!(self.form, Form::Crystal { guarded: true, .. });
             for (name, value) in fields.iter_mut() {
+                if name == "Invulnerable" {
+                    *value = flag(guarded);
+                }
                 if name == "Rotation" {
                     let pitch = pitch_of(self.facing);
                     let pitch = if self.hanging() { pitch } else { 0.0 };
@@ -512,6 +542,18 @@ impl Decor {
                 }
                 (Form::Stand(Box::new(stand)), 3)
             }
+            CRYSTAL => {
+                let beam = match record.get("beam_target") {
+                    Some(Tag::IntArray(at)) if at.len() == 3 => Some((at[0], at[1], at[2])),
+                    _ => None,
+                };
+                let form = Form::Crystal {
+                    beam,
+                    bottom: number("ShowBottom") != Some(0),
+                    guarded: flag("Invulnerable"),
+                };
+                (form, 3)
+            }
             _ => return None,
         };
         let mut decor = Self::new(uuid, form);
@@ -551,6 +593,10 @@ impl Decor {
                 for (part, angles) in stand.pose.iter().enumerate() {
                     data.push(EntityData::StandPose(part as u8, *angles));
                 }
+            }
+            Form::Crystal { beam, bottom, .. } => {
+                data.push(EntityData::CrystalBeam(*beam));
+                data.push(EntityData::CrystalBottom(*bottom));
             }
         }
         data
@@ -638,11 +684,14 @@ impl Game<'_> {
         let player = self.players.get(&id)?;
         let item = player.inventory[slot].as_ref()?.item;
         let name = self.shared.item_table.name(item);
-        let kind = [FRAME, GLOW, PAINTING, STAND]
+        let kind = [FRAME, GLOW, PAINTING, STAND, CRYSTAL]
             .into_iter()
             .find(|&k| k == name)?;
         if matches!(player.game_mode, ADVENTURE | SPECTATOR) || face > 5 {
             return Some(false);
+        }
+        if kind == CRYSTAL {
+            return Some(self.place_crystal(id, slot, clicked));
         }
         let yaw = player.rotation.0;
         let step = STEPS[usize::from(face)];
@@ -942,8 +991,85 @@ impl Game<'_> {
         player.vitals.alive() && gap <= reach * reach
     }
 
+    /// Кристалл Края предметом (`EndCrystalItem`): на обсидиан или коренную породу с пустым
+    /// местом над ней.
+    fn place_crystal(&mut self, id: u64, slot: usize, clicked: Pos) -> bool {
+        let data = &self.shared.world.blocks;
+        let base = data.reg.name(self.block(clicked));
+        let above = (clicked.0, clicked.1 + 1, clicked.2);
+        let holds = matches!(base, "minecraft:obsidian" | "minecraft:bedrock");
+        if !holds || !data.is_air_state(self.block(above)) {
+            return false;
+        }
+        let low = [above.0, above.1, above.2].map(f64::from);
+        let high = [low[0] + 1.0, low[1] + 2.0, low[2] + 1.0];
+        if self.occupied_by_entity(low, high) {
+            return false;
+        }
+        let uuid = self.new_uuid();
+        let mut decor = Decor::new(
+            uuid,
+            Form::Crystal {
+                beam: None,
+                bottom: false,
+                guarded: false,
+            },
+        );
+        decor.position = [low[0] + 0.5, low[1], low[2] + 0.5];
+        self.add_decor(decor);
+        self.consume(id, slot);
+        true
+    }
+
+    pub(super) fn decor_position(&self, id: i32) -> Option<[f64; 3]> {
+        self.decor.get(&id).map(Placed::position)
+    }
+
+    /// Кристаллы на отрезке полета снаряда.
+    pub(super) fn crystals_around(
+        &self,
+        low: [f64; 3],
+        high: [f64; 3],
+    ) -> Vec<(i32, [f64; 3], [f64; 3])> {
+        self.decor
+            .around(low, high)
+            .into_iter()
+            .filter_map(|id| {
+                let decor = self.decor.get(&id)?;
+                let crystal = matches!(decor.form, Form::Crystal { .. });
+                let (min, max) = decor.bounds();
+                crystal.then_some((id, min, max))
+            })
+            .collect()
+    }
+
+    /// Кристалл разбит: пропадает и взрывается, если его разбил не взрыв.
+    pub(super) fn burst_crystal(&mut self, entity: i32, explode: bool, service: &ChunkService) {
+        let guarded = |d: &Decor| matches!(d.form, Form::Crystal { guarded: true, .. });
+        if self.decor.get(&entity).is_none_or(guarded) {
+            return;
+        }
+        let Some(decor) = self.decor.remove(&entity) else {
+            return;
+        };
+        self.send_to_all(&decor.watchers, &play::remove_entities(&[entity]));
+        if explode {
+            let boom = Boom {
+                center: decor.position,
+                radius: CRYSTAL_BLAST,
+                fire: false,
+                decay: self.shared.rules.on(Rule::BlockExplosionDropDecay),
+                cause: Cause::Explosion,
+                flooded: None,
+                harmless: false,
+                spare_rails: false,
+            };
+            self.explode(&boom, service);
+        }
+    }
+
     /// Удар игрока по украшению. `false`, если это не оно.
-    pub(super) fn hit_decor(&mut self, id: u64, entity: i32) -> bool {
+    pub(super) fn hit_decor(&mut self, id: u64, entity: i32, service: &ChunkService) -> bool {
         if self.decor.get(&entity).is_none() {
             return false;
         }
@@ -989,6 +1115,7 @@ impl Game<'_> {
                 }
                 self.sync_decor(entity);
             }
+            Form::Crystal { .. } => self.burst_crystal(entity, true, service),
             Form::Stand(stand) => {
                 if decor.invisible || stand.flags & MARKER != 0 {
                     return true;
@@ -1034,6 +1161,8 @@ impl Game<'_> {
             Form::Frame { glow: true, .. } => "minecraft:entity.glow_item_frame.break",
             Form::Painting { .. } => "minecraft:entity.painting.break",
             Form::Stand(_) => "minecraft:entity.armor_stand.break",
+            // кристалл не ломается, а взрывается: см. `burst_crystal`
+            Form::Crystal { .. } => return,
         };
         self.sound_at(decor.position, sound, 1.0, 1.0, None);
         if drops && self.shared.rules.on(Rule::EntityDrops) {
@@ -1050,7 +1179,7 @@ impl Game<'_> {
                     }
                 }
                 Form::Stand(stand) => left.extend(stand.gear.iter().flatten().cloned()),
-                Form::Painting { .. } => {}
+                Form::Painting { .. } | Form::Crystal { .. } => {}
             }
             for stack in left {
                 self.shed(entity, stack);
@@ -1062,7 +1191,7 @@ impl Game<'_> {
     }
 
     /// Взрыв сметает все, что не защищено.
-    pub(super) fn blast_decor(&mut self, center: [f64; 3], radius: f64) {
+    pub(super) fn blast_decor(&mut self, center: [f64; 3], radius: f64, service: &ChunkService) {
         let low = center.map(|v| v - radius);
         let high = center.map(|v| v + radius);
         for entity in self.decor.around(low, high) {
@@ -1076,15 +1205,20 @@ impl Game<'_> {
                 Form::Frame { fixed, .. } => *fixed,
                 Form::Stand(stand) => decor.invisible || stand.flags & MARKER != 0,
                 Form::Painting { .. } => false,
+                Form::Crystal { guarded, .. } => *guarded,
             };
             if square <= radius * radius && !guarded {
-                self.shatter(entity, true);
+                if matches!(decor.form, Form::Crystal { .. }) {
+                    self.burst_crystal(entity, false, service);
+                } else {
+                    self.shatter(entity, true);
+                }
             }
         }
     }
 
     /// Опора висящего, падение стоек и рассылка тем, кто подошел или отошел.
-    pub(super) fn tick_decor(&mut self) {
+    pub(super) fn tick_decor(&mut self, service: &ChunkService) {
         if self.decor.is_empty() {
             return;
         }
@@ -1101,12 +1235,34 @@ impl Game<'_> {
                     self.shatter(id, true);
                     continue;
                 }
-            } else if live {
+            } else if live && matches!(decor.form, Form::Stand(_)) {
                 self.drop_stand(id);
+            } else if live {
+                self.light_under(id, service);
             }
             if turn % 10 == 0 {
                 self.sync_decor(id);
             }
+        }
+    }
+
+    /// В Крае под кристаллом всегда горит огонь.
+    fn light_under(&mut self, id: i32, service: &ChunkService) {
+        let Some(decor) = self.decor.get(&id) else {
+            return;
+        };
+        let at = decor.position.map(|v| v.floor() as i32);
+        let at = (at[0], at[1], at[2]);
+        let data = &self.shared.world.blocks;
+        if self.dimension.id != Dimension::END.id || !data.is_air_state(self.block(at)) {
+            return;
+        }
+        let random = &mut self.random;
+        let result = service.edit((at.0 >> 4, at.2 >> 4), |view| {
+            placement::kindle(data, view, at, random);
+        });
+        if let Some(((), edited)) = result {
+            self.publish(edited);
         }
     }
 

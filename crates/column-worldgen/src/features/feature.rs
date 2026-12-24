@@ -298,7 +298,7 @@ impl ConfiguredFeature {
             Self::EndPlatform(c) => c.place(level, origin),
             Self::EndIsland(c) => c.place(level, random, origin),
             Self::EndGateway(c) => c.place(level, origin),
-            Self::EndSpike(c) => c.place(level, origin),
+            Self::EndSpike(c) => c.place(level, random, origin),
             Self::ChorusPlant(c) => c.place(level, random, origin),
             Self::GlowstoneBlob(c) => c.place(level, random, origin),
             Self::BasaltPillar(c) => c.place(level, random, origin),

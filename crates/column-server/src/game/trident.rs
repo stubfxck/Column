@@ -181,6 +181,7 @@ impl Game<'_> {
         let kind = match target {
             Target::Player(_) => Some("minecraft:player"),
             Target::Mob(victim) => self.mob_kind_name(victim),
+            Target::Crystal(_) => Some("minecraft:end_crystal"),
         };
         let kind = kind.and_then(|name| self.shared.registries.id("entity_type", name).ok());
         let boost: f32 = enchantments
@@ -195,6 +196,11 @@ impl Game<'_> {
         let speed = shot.velocity;
         let behind = |at: [f64; 3]| [at[0] - speed[0], at[1], at[2] - speed[2]];
         let (hurt, place) = match target {
+            Target::Crystal(crystal) => {
+                let at = self.decor_position(crystal);
+                self.burst_crystal(crystal, true, service);
+                (true, at)
+            }
             Target::Player(victim) => match self.players.get(&victim).map(|p| p.position) {
                 Some(at) => {
                     let attacker = Attacker {

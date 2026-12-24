@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use super::FRandom;
 use super::level::{BlockData, FeatureLevel};
+use super::spawned;
 use crate::blocks::StateId;
 use crate::data::Result;
 use crate::random::{LegacyRandom, Random};
@@ -205,7 +206,7 @@ impl EndSpike {
         })
     }
 
-    pub fn place(&self, level: &mut FeatureLevel, (ox, _, oz): Pos) -> bool {
+    pub fn place(&self, level: &mut FeatureLevel, random: &mut FRandom, (ox, _, oz): Pos) -> bool {
         let spikes = if self.spikes.is_empty() {
             spikes_for_seed(level.seed)
         } else {
@@ -213,13 +214,13 @@ impl EndSpike {
         };
         for spike in spikes {
             if spike.center_x >> 4 == ox >> 4 && spike.center_z >> 4 == oz >> 4 {
-                self.place_spike(level, spike);
+                self.place_spike(level, random, spike);
             }
         }
         true
     }
 
-    fn place_spike(&self, level: &mut FeatureLevel, spike: Spike) {
+    fn place_spike(&self, level: &mut FeatureLevel, random: &mut FRandom, spike: Spike) {
         let r = spike.radius;
         for z in spike.center_z - r..=spike.center_z + r {
             for y in level.min_y()..=spike.height + 10 {
@@ -267,8 +268,16 @@ impl EndSpike {
                 }
             }
         }
-        // Кристалл стоит на бедроке, под ним огонь (сама сущность не создается).
+        // Кристалл стоит на бедроке, под ним огонь.
         let (cx, cy, cz) = (spike.center_x, spike.height + 1, spike.center_z);
+        let pos = [f64::from(cx) + 0.5, f64::from(cy), f64::from(cz) + 0.5];
+        let yaw = random.next_float() * 360.0;
+        level.add_entity(spawned::record(
+            "minecraft:end_crystal",
+            pos,
+            yaw,
+            Vec::new(),
+        ));
         level.set(cx, cy - 1, cz, self.bedrock);
         level.set(cx, cy, cz, self.fire);
     }

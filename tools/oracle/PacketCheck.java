@@ -369,14 +369,18 @@ final class PacketCheck {
 
    private static boolean decor(net.minecraft.world.entity.EntityType<?> type) {
       return type == EntityTypes.ITEM_FRAME || type == EntityTypes.GLOW_ITEM_FRAME || type == EntityTypes.PAINTING
-         || type == EntityTypes.ARMOR_STAND;
+         || type == EntityTypes.ARMOR_STAND || type == EntityTypes.END_CRYSTAL;
    }
 
-   /** Поля рамки, картины и стойки для брони. */
+   /** Поля рамки, картины, стойки для брони и кристалла Края. */
    private static void checkDecorData(ClientboundSetEntityDataPacket packet, net.minecraft.world.entity.EntityType<?> type) {
       var known = new ArrayList<EntityDataAccessor<?>>();
       known.add(accessor(Entity.class, "DATA_SHARED_FLAGS_ID"));
-      if (type == EntityTypes.ARMOR_STAND) {
+      if (type == EntityTypes.END_CRYSTAL) {
+         var crystal = net.minecraft.world.entity.boss.enderdragon.EndCrystal.class;
+         known.add(accessor(crystal, "DATA_BEAM_TARGET"));
+         known.add(accessor(crystal, "DATA_SHOW_BOTTOM"));
+      } else if (type == EntityTypes.ARMOR_STAND) {
          var stand = net.minecraft.world.entity.decoration.ArmorStand.class;
          for (String name : List.of("DATA_CLIENT_FLAGS", "DATA_HEAD_POSE", "DATA_BODY_POSE", "DATA_LEFT_ARM_POSE",
                "DATA_RIGHT_ARM_POSE", "DATA_LEFT_LEG_POSE", "DATA_RIGHT_LEG_POSE")) {

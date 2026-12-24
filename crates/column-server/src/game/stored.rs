@@ -206,7 +206,8 @@ impl Game<'_> {
                 "minecraft:item_frame"
                 | "minecraft:glow_item_frame"
                 | "minecraft:painting"
-                | "minecraft:armor_stand",
+                | "minecraft:armor_stand"
+                | "minecraft:end_crystal",
             ) => {
                 let uuid = Common::read(record).map(|c| c.uuid);
                 uuid.and_then(|uuid| {

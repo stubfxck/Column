@@ -1094,6 +1094,10 @@ pub mod play {
         TridentLoyalty(u8),
         /// Блеск зачарованного трезубца.
         TridentFoil(bool),
+        /// Куда тянется луч кристалла Края.
+        CrystalBeam(Option<(i32, i32, i32)>),
+        /// Стоит ли кристалл на подставке из коренной породы.
+        CrystalBottom(bool),
         /// Детеныш.
         Baby(bool),
         /// Куда смотрит рамка или картина.
@@ -1324,6 +1328,19 @@ pub mod play {
                     w.u8(8);
                     w.varint(BLOCK_POS);
                     w.position(x, y, z);
+                }
+                EntityData::CrystalBeam(pos) => {
+                    w.u8(8);
+                    w.varint(OPTIONAL_BLOCK_POS);
+                    w.bool(pos.is_some());
+                    if let Some((x, y, z)) = pos {
+                        w.position(x, y, z);
+                    }
+                }
+                EntityData::CrystalBottom(bottom) => {
+                    w.u8(9);
+                    w.varint(BOOLEAN);
+                    w.bool(bottom);
                 }
                 EntityData::SleepingPos(pos) => {
                     w.u8(14);

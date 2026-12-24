@@ -2091,6 +2091,24 @@ fn end_portals_lead_to_the_end_and_back() {
     assert_ne!(column[48 << 8 | 4], 0);
     assert_eq!(column[49 << 8 | 4], 0);
 
+    // на вершинах обсидиановых шипов стоят кристаллы с подставками
+    let spike = column_worldgen::features::end::spikes_for_seed(12345)[0];
+    command(
+        &mut bot,
+        &format!(
+            "tp {} {} {}",
+            spike.center_x,
+            spike.height + 6,
+            spike.center_z
+        ),
+    );
+    let crystal = appeared(&mut bot, &mut world, "end_crystal");
+    play_until(&mut bot, &mut world, |w| {
+        w.data.get(&(crystal, 9)) == Some(&1)
+    });
+    command(&mut bot, "tp 100 49 0");
+    play_until(&mut bot, &mut world, |w| w.loaded.contains(&(6, 0)));
+
     // из Края выход через титры, пока их не видели
     done(
         &mut bot,
@@ -7151,6 +7169,75 @@ fn mobs_climb_into_boats() {
 }
 
 /// Молния заряжает громоотвод, чистит медь, превращает свинью, заряжает крипера и ранит.
+#[test]
+fn end_crystals_explode_and_are_placed() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("gamemode creative Striker"));
+    world.game_events.clear();
+    play_until(bot, world, |w| w.game_events.contains(&(3, 1.0)));
+    let line = format!("summon end_crystal {} {} {}", at[0] + 3.0, at[1], at[2]);
+    assert!(console.run(&line));
+    let crystal = appeared(bot, world, "end_crystal");
+    // у призванного подставка есть, луча нет
+    play_until(bot, world, |w| w.data.get(&(crystal, 9)) == Some(&1));
+    assert_eq!(world.data.get(&(crystal, 8)), Some(&0));
+
+    // удар разбивает кристалл взрывом силы шесть
+    world.blasts.clear();
+    hit(bot, crystal);
+    play_until(bot, world, |w| {
+        !w.entities.contains_key(&crystal) && !w.blasts.is_empty()
+    });
+    assert_eq!(world.blasts[0].0, 6.0);
+
+    // предметом кристалл ставится только на обсидиан или коренную породу
+    stand_at(bot, [at[0] - 3.0, at[1], at[2]]);
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    let base = (x - 5, y - 1, z);
+    assert!(console.run(&format!(
+        "setblock {} {} {} obsidian",
+        base.0, base.1, base.2
+    )));
+    play_until(bot, world, |w| w.blocks.contains_key(&base));
+    creative_slot(
+        bot,
+        36,
+        report_id("minecraft:item", "minecraft:end_crystal"),
+        1,
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    click_top(bot, base, 3);
+    let placed = appeared(bot, world, "end_crystal");
+    // поставленный игроком стоит без подставки
+    play_until(bot, world, |w| w.data.get(&(placed, 9)) == Some(&0));
+
+    // снежок разбивает его издалека
+    let item = report_id("minecraft:item", "minecraft:snowball");
+    hold(bot, item);
+    std::thread::sleep(Duration::from_millis(300));
+    world.blasts.clear();
+    let eye = [at[0] - 3.0, at[1] + 1.62, at[2]];
+    let target = [
+        f64::from(base.0) + 0.5,
+        at[1] + 1.0,
+        f64::from(base.2) + 0.5,
+    ];
+    use_at(bot, eye, target, 4);
+    play_until(bot, world, |w| {
+        !w.entities.contains_key(&placed) && !w.blasts.is_empty()
+    });
+    duel.finish();
+}
+
 #[test]
 fn lightning_strikes_things() {
     let Some(mut duel) = Duel::start() else {

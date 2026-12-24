@@ -52,7 +52,7 @@ pub use falling::Falling;
 pub(crate) fn falls(data: &BlockData, state: StateId) -> bool {
     fall_delay(data, state).is_some()
 }
-pub use fire::{ignite, is_fire};
+pub use fire::{ignite, is_fire, kindle};
 pub use fluid::fluid_tick;
 pub use forcer::{
     Rectangle, arrival, build as build_portal, find_spot, other_side, portal_x_axis, rectangle,

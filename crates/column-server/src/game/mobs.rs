@@ -502,6 +502,7 @@ impl Game<'_> {
                     | "minecraft:glow_item_frame"
                     | "minecraft:painting"
                     | "minecraft:armor_stand"
+                    | "minecraft:end_crystal"
             );
         if name == "minecraft:lightning_bolt" {
             self.strike_lightning(position, false);

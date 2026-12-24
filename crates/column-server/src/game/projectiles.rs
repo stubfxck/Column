@@ -192,6 +192,7 @@ pub(super) enum Struck {
 pub(super) enum Target {
     Player(u64),
     Mob(i32),
+    Crystal(i32),
 }
 
 fn length(v: [f64; 3]) -> f64 {
@@ -776,6 +777,9 @@ impl Game<'_> {
                 offer(Target::Mob(id), min, max);
             }
         }
+        for (id, min, max) in self.crystals_around(low, high) {
+            offer(Target::Crystal(id), min, max);
+        }
         best
     }
 
@@ -906,9 +910,18 @@ impl Game<'_> {
             }
             let number = match target {
                 Target::Player(victim) => self.players.get(&victim).map(|p| p.entity_id),
-                Target::Mob(victim) => Some(victim),
+                Target::Mob(victim) | Target::Crystal(victim) => Some(victim),
             };
             shot.pierced.extend(number);
+        }
+        if let Target::Crystal(crystal) = target {
+            self.burst_crystal(crystal, true, service);
+            self.arrow_thud(shot.position, shot.hit_sound());
+            return if shot.pierce > 0 {
+                Struck::Through
+            } else {
+                Struck::Ended
+            };
         }
         let speed = length(shot.velocity);
         let mut damage = (speed * shot.damage)
@@ -942,6 +955,7 @@ impl Game<'_> {
                 };
                 self.shot_mob(victim, damage as f32, blow, service)
             }
+            Target::Crystal(_) => return Struck::Ended,
         };
         if !hurt {
             // отскакивает назад и теряет почти всю скорость
@@ -967,6 +981,7 @@ impl Game<'_> {
                     self.add_effect(id, effect);
                 }
                 Target::Mob(id) => self.splash_mob(id, &effect, 1.0, shooter, service),
+                Target::Crystal(_) => {}
             }
         }
         self.arrow_thud(shot.position, shot.hit_sound());
@@ -989,6 +1004,7 @@ impl Game<'_> {
             match target {
                 Target::Player(victim) => self.ignite_player(victim, 100),
                 Target::Mob(victim) => self.ignite_mob(victim, 100),
+                Target::Crystal(_) => {}
             }
         }
         if shot.punch > 0 {
@@ -999,6 +1015,7 @@ impl Game<'_> {
                 match target {
                     Target::Player(victim) => self.push_player(victim, push),
                     Target::Mob(victim) => self.push_mob(victim, push),
+                    Target::Crystal(_) => {}
                 }
             }
         }
@@ -1111,6 +1128,12 @@ impl Game<'_> {
         service: &ChunkService,
     ) {
         let shooter = shot.owner.and_then(|uuid| self.player_by_uuid(uuid));
+        // попадание этих трех наносит урон, пусть и нулевой, а кристаллу хватает любого
+        if let Some(Target::Crystal(crystal)) = target
+            && matches!(shot.flies, Flies::Snowball | Flies::Egg | Flies::Pearl)
+        {
+            self.burst_crystal(crystal, true, service);
+        }
         if let Some(Target::Mob(victim)) = target
             && matches!(shot.flies, Flies::Snowball | Flies::Egg | Flies::Pearl)
         {
@@ -1227,6 +1250,7 @@ impl Game<'_> {
                 match target {
                     Target::Player(id) => self.splash_effect(id, effect.clone(), scale, service),
                     Target::Mob(id) => self.splash_mob(id, effect, scale, shooter, service),
+                    Target::Crystal(_) => {}
                 }
             }
         }

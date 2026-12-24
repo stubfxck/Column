@@ -371,7 +371,7 @@ impl Game<'_> {
         self.publish(edited);
         self.drop_exploded(destroyed, decay.then_some(radius));
         if !harmless {
-            self.blast_decor(center, 2.0 * f64::from(radius));
+            self.blast_decor(center, 2.0 * f64::from(radius), service);
             self.blast_boats(center, 2.0 * f64::from(radius));
             self.blast_carts(center, 2.0 * f64::from(radius));
         }

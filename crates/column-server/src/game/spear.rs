@@ -39,6 +39,7 @@ pub(super) struct Charging {
 enum Prey {
     Player(u64),
     Mob(i32),
+    Crystal(i32),
 }
 
 /// Что делает один укол помимо урона.
@@ -223,6 +224,7 @@ impl Game<'_> {
                 mob.riding
                     .map_or(mob.stride, |vehicle| self.vehicle_motion(vehicle))
             }),
+            Prey::Crystal(_) => [0.0; 3],
         }
     }
 
@@ -298,6 +300,11 @@ impl Game<'_> {
                 found.push((Prey::Mob(entity), entity));
             }
         }
+        for (entity, min, max) in self.crystals_around(low, high) {
+            if touches((min, max)) {
+                found.push((Prey::Crystal(entity), entity));
+            }
+        }
         found
     }
 
@@ -335,6 +342,10 @@ impl Game<'_> {
         let kind = match prey {
             Prey::Player(_) => shared.registries.id("entity_type", "minecraft:player").ok(),
             Prey::Mob(entity) => self.mobs.get(&entity).map(|m| shared.kinds.get(m.kind).id),
+            Prey::Crystal(_) => shared
+                .registries
+                .id("entity_type", "minecraft:end_crystal")
+                .ok(),
         };
         let sharp: f32 = enchantments
             .iter()
@@ -364,6 +375,13 @@ impl Game<'_> {
         };
 
         let entity = match prey {
+            Prey::Crystal(entity) => {
+                if !thrust.hurts {
+                    return false;
+                }
+                self.burst_crystal(entity, true, service);
+                entity
+            }
             Prey::Mob(entity) => {
                 let Some(mut mob) = self.mobs.remove(&entity) else {
                     return false;

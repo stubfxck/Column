@@ -273,14 +273,19 @@ impl Game<'_> {
                 self.shock_mob(id, service);
             }
         }
-        self.shock_things(low, high);
+        self.shock_things(low, high, service);
     }
 
     /// Предметы и сферы опыта сгорают (их здоровье 5), лодка ломается с одного удара.
-    fn shock_things(&mut self, low: [f64; 3], high: [f64; 3]) {
+    fn shock_things(&mut self, low: [f64; 3], high: [f64; 3], service: &ChunkService) {
         let near = |v: [f64; 3], by: f64| v.map(|v| v + by);
         let inside =
             |min: [f64; 3], max: [f64; 3]| (0..3).all(|a| min[a] < high[a] && max[a] > low[a]);
+        for (id, min, max) in self.crystals_around(near(low, -2.0), near(high, 2.0)) {
+            if inside(min, max) {
+                self.burst_crystal(id, true, service);
+            }
+        }
         for id in self.drops.around(near(low, -1.0), near(high, 1.0)) {
             let hit = self.drops.get(&id).is_some_and(|item| {
                 let (min, max) = item.bounds();

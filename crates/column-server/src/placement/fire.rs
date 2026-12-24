@@ -299,6 +299,14 @@ fn can_light(data: &BlockData, state: StateId) -> bool {
         && get(data, state, "waterlogged") != Some("true")
 }
 
+/// Огонь на месте воздуха в клетке `pos` (`BaseFireBlock.getState`).
+pub fn kindle(data: &BlockData, view: &mut impl BlockView, pos: Pos, random: &mut impl Random) {
+    if data.is_air_state(at(view, pos)) {
+        let state = state_for(data, view, pos);
+        replace(data, view, pos, state, random);
+    }
+}
+
 /// Огниво и огненный шар по блоку `pos` с грани `face`; `facing`: куда смотрит игрок по
 /// горизонтали, `striker`: в руке огниво. Ложь, если поджечь нечего.
 pub fn ignite(

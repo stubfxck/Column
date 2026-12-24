@@ -183,6 +183,23 @@ impl Game<'_> {
         unique
     }
 
+    /// Атрибут игрока со всеми добавками.
+    pub(super) fn attribute(&self, player: &Player, name: &str) -> f64 {
+        let Ok(kind) = self.shared.registries.id("attribute", name) else {
+            return 0.0;
+        };
+        let Some((_, attribute)) = self.shared.effects.attribute(kind) else {
+            return 0.0;
+        };
+        let own: Vec<_> = self
+            .modifiers(player)
+            .iter()
+            .filter(|m| m.attribute == kind)
+            .map(|m| (m.operation, m.amount))
+            .collect();
+        effects::value(&attribute, &own)
+    }
+
     /// Пересчитывает то, что зависит от атрибутов, и рассылает изменившиеся.
     pub(super) fn refit(&mut self, id: u64) {
         let Some(player) = self.players.get(&id) else {

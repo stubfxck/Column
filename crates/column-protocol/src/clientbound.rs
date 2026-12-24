@@ -428,14 +428,55 @@ pub mod play {
         w.into_vec()
     }
 
-    /// Урон вида `kind` из реестра `damage_type` без указания виновника и места.
-    pub fn damage_event(entity_id: i32, kind: i32) -> Vec<u8> {
+    /// Урон вида `kind` из реестра `damage_type`; `source` это номер ударившей сущности, место не
+    /// передается.
+    pub fn damage_event(entity_id: i32, kind: i32, source: Option<i32>) -> Vec<u8> {
         let mut w = Writer::packet(id::DAMAGE_EVENT);
         w.varint(entity_id);
         w.varint(kind);
-        w.varint(0);
-        w.varint(0);
+        // виновник и то, что ударило, здесь всегда одно; ноль значит никого
+        let source = source.map_or(0, |id| id + 1);
+        w.varint(source);
+        w.varint(source);
         w.u8(0);
+        w.into_vec()
+    }
+
+    /// Наклон камеры получившего удар: угол, с какой стороны били.
+    pub fn hurt_animation(entity_id: i32, yaw: f32) -> Vec<u8> {
+        let mut w = Writer::packet(id::HURT_ANIMATION);
+        w.varint(entity_id);
+        w.f32(yaw);
+        w.into_vec()
+    }
+
+    pub fn set_entity_motion(entity_id: i32, velocity: [f64; 3]) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_ENTITY_MOTION);
+        w.varint(entity_id);
+        w.lp_vec3(velocity);
+        w.into_vec()
+    }
+
+    /// Частицы без своих данных; номер из реестра `particle_type`.
+    pub fn level_particles(
+        particle: i32,
+        at: [f64; 3],
+        spread: [f32; 3],
+        speed: f32,
+        count: i32,
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(id::LEVEL_PARTICLES);
+        w.bool(false);
+        w.bool(false);
+        for axis in at {
+            w.f64(axis);
+        }
+        for axis in spread {
+            w.f32(axis);
+        }
+        w.f32(speed);
+        w.i32(count);
+        w.varint(particle);
         w.into_vec()
     }
 

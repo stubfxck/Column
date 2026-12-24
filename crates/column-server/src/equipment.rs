@@ -104,19 +104,94 @@ struct Enchant {
     operation: Operation,
 }
 
+/// Что чара добавляет удару.
+#[derive(Default)]
+struct Strike {
+    damage: Option<Level>,
+    knockback: Option<Level>,
+    /// Секунды горения жертвы.
+    ignite: Option<Level>,
+    thorns: Option<Thorns>,
+}
+
+/// Шипы: с таким шансом бьют обидчика и изнашиваются сами.
+struct Thorns {
+    chance: Level,
+    min: f32,
+    max: f32,
+    wear: i32,
+}
+
+/// Сработавшие бы шипы.
+pub struct Prickle {
+    pub chance: f32,
+    pub min: f32,
+    pub max: f32,
+    pub wear: i32,
+}
+
+impl Strike {
+    fn load(effects: &Value) -> Self {
+        let mut found = Self::default();
+        // с условиями остаются только чары против нежити и членистоногих, игроки не из них
+        let plain = |key: &str| {
+            let list = effects[key].as_array()?;
+            let entry = list.iter().find(|e| e["requirements"].is_null())?;
+            Level::parse(&entry["effect"]["value"])
+        };
+        found.damage = plain("minecraft:damage");
+        found.knockback = plain("minecraft:knockback");
+        for entry in effects["minecraft:post_attack"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let effect = &entry["effect"];
+            let sides = (entry["enchanted"].as_str(), entry["affected"].as_str());
+            match sides {
+                (Some("attacker"), Some("victim")) if effect["type"] == "minecraft:ignite" => {
+                    found.ignite = Level::parse(&effect["duration"]);
+                }
+                (Some("victim"), Some("attacker")) => found.thorns = Thorns::load(entry),
+                _ => {}
+            }
+        }
+        found
+    }
+}
+
+impl Thorns {
+    fn load(entry: &Value) -> Option<Self> {
+        let parts = entry["effect"]["effects"].as_array()?;
+        let part = |kind: &str| parts.iter().find(|p| p["type"] == kind);
+        let harm = part("minecraft:damage_entity")?;
+        let number = |v: &Value| v.as_f64().map(|v| v as f32);
+        Some(Self {
+            chance: Level::parse(&entry["requirements"]["chance"]["amount"])?,
+            min: number(&harm["min_damage"])?,
+            max: number(&harm["max_damage"])?,
+            wear: part("minecraft:change_item_damage")
+                .and_then(|p| number(&p["amount"]))
+                .map_or(0, |v| v as i32),
+        })
+    }
+}
+
 /// Добавки чар по их именам.
-pub struct Enchants(FxHashMap<String, Vec<Enchant>>);
+pub struct Enchants(FxHashMap<String, Vec<Enchant>>, FxHashMap<String, Strike>);
 
 impl Enchants {
     pub fn load(data: &DataDir, registries: &Registries) -> Result<Self> {
         let root = data.root().join("data/minecraft/enchantment");
         let mut found = FxHashMap::default();
+        let mut strikes = FxHashMap::default();
         for (name, _) in registries.entries("enchantment") {
             let path = name.strip_prefix("minecraft:").unwrap_or(name);
             let file = root.join(format!("{path}.json"));
             let broken = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
             let text = std::fs::read_to_string(&file).map_err(|e| broken(&e))?;
             let json: Value = serde_json::from_str(&text).map_err(|e| broken(&e))?;
+            strikes.insert(name.to_string(), Strike::load(&json["effects"]));
             // добавки, зависящие от места (скорость душ), сюда не входят
             let Some(list) = json["effects"]["minecraft:attributes"].as_array() else {
                 continue;
@@ -141,7 +216,38 @@ impl Enchants {
                 .collect();
             found.insert(name.to_string(), effects);
         }
-        Ok(Self(found))
+        Ok(Self(found, strikes))
+    }
+
+    /// Что чара добавляет к урону удара.
+    pub fn damage(&self, name: &str, level: i32) -> f32 {
+        self.strike(name, |s| &s.damage, level)
+    }
+
+    /// Добавка к силе отбрасывания.
+    pub fn knockback(&self, name: &str, level: i32) -> f32 {
+        self.strike(name, |s| &s.knockback, level)
+    }
+
+    /// Сколько секунд после удара горит жертва.
+    pub fn ignite(&self, name: &str, level: i32) -> f32 {
+        self.strike(name, |s| &s.ignite, level)
+    }
+
+    fn strike(&self, name: &str, part: fn(&Strike) -> &Option<Level>, level: i32) -> f32 {
+        let value = self.1.get(name).and_then(|s| part(s).as_ref());
+        value.map_or(0.0, |v| v.at(level))
+    }
+
+    /// Шипы этой чары, если они у нее есть.
+    pub fn thorns(&self, name: &str, level: i32) -> Option<Prickle> {
+        let thorns = self.1.get(name)?.thorns.as_ref()?;
+        Some(Prickle {
+            chance: thorns.chance.at(level),
+            min: thorns.min,
+            max: thorns.max,
+            wear: thorns.wear,
+        })
     }
 
     /// Добавки чары уровня `level` на вещи в ячейке с номером `slot`.
@@ -175,6 +281,46 @@ mod tests {
             Box::new(Level::Linear(2.0, 1.0)),
         );
         assert_eq!(sweep.at(3), 0.75);
+    }
+
+    #[test]
+    fn strikes_read_their_parts() {
+        let linear = |base: f64, step: f64| {
+            serde_json::json!({
+                "type": "minecraft:linear", "base": base, "per_level_above_first": step
+            })
+        };
+        let add =
+            |value| serde_json::json!({ "effect": { "type": "minecraft:add", "value": value } });
+        let mut against_undead = add(linear(2.5, 2.5));
+        against_undead["requirements"] =
+            serde_json::json!({ "condition": "minecraft:entity_properties" });
+        let effects = serde_json::json!({
+            "minecraft:damage": [against_undead],
+            "minecraft:knockback": [add(linear(1.0, 1.0))],
+            "minecraft:post_attack": [
+                {
+                    "enchanted": "attacker", "affected": "victim",
+                    "effect": { "type": "minecraft:ignite", "duration": linear(4.0, 4.0) }
+                },
+                {
+                    "enchanted": "victim", "affected": "attacker",
+                    "requirements": { "chance": { "amount": linear(0.15, 0.15) } },
+                    "effect": { "type": "minecraft:all_of", "effects": [
+                        { "type": "minecraft:damage_entity", "min_damage": 1.0, "max_damage": 5.0 },
+                        { "type": "minecraft:change_item_damage", "amount": 2.0 }
+                    ] }
+                }
+            ]
+        });
+        let strike = Strike::load(&effects);
+        // урон только против нежити к игроку не прибавляется
+        assert!(strike.damage.is_none());
+        assert_eq!(strike.knockback.unwrap().at(2), 2.0);
+        assert_eq!(strike.ignite.unwrap().at(2), 8.0);
+        let thorns = strike.thorns.unwrap();
+        assert_eq!((thorns.min, thorns.max, thorns.wear), (1.0, 5.0, 2));
+        assert!((thorns.chance.at(3) - 0.45).abs() < 1e-6);
     }
 
     #[test]

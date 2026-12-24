@@ -10,6 +10,7 @@ use column_worldgen::service::ChunkService;
 
 use super::Game;
 use super::actions::HOTBAR;
+use super::combat::Foe;
 use super::survival::{CREATIVE, SPECTATOR};
 use crate::effects::Instance;
 use crate::items::Stack;
@@ -68,6 +69,16 @@ pub(crate) enum Cause {
     /// Яд и зелья вреда.
     Magic,
     Wither,
+    /// Удар другого игрока и шипы на нем.
+    Attack,
+    Thorns,
+}
+
+/// Кто ударил: номер его сущности и где он стоит.
+#[derive(Clone, Copy)]
+pub(super) struct Attacker {
+    pub entity: i32,
+    pub position: [f64; 3],
 }
 
 impl Cause {
@@ -92,6 +103,8 @@ impl Cause {
             Self::BadRespawn => "minecraft:bad_respawn_point",
             Self::Magic => "minecraft:magic",
             Self::Wither => "minecraft:wither",
+            Self::Attack => "minecraft:player_attack",
+            Self::Thorns => "minecraft:thorns",
         }
     }
 
@@ -115,6 +128,8 @@ impl Cause {
             Self::BadRespawn => "badRespawnPoint",
             Self::Magic => "magic",
             Self::Wither => "wither",
+            Self::Attack => "player",
+            Self::Thorns => "thorns",
         }
     }
 
@@ -127,7 +142,9 @@ impl Cause {
             | Self::Cactus
             | Self::BerryBush
             | Self::Explosion
-            | Self::BadRespawn => 0.1,
+            | Self::BadRespawn
+            | Self::Attack
+            | Self::Thorns => 0.1,
             _ => 0.0,
         }
     }
@@ -194,6 +211,8 @@ pub(super) struct Vitals {
     /// Недавние удары: причина и высота падения на тот миг.
     log: Vec<(Cause, f64)>,
     hit_at: i64,
+    /// Кто из игроков бил последним.
+    pub foe: Option<Foe>,
     pub eating: Option<Eating>,
     /// Тиков до конца загрузки мира клиентом.
     pub loading: i32,
@@ -256,6 +275,7 @@ impl Default for Vitals {
             age: 0,
             log: Vec::new(),
             hit_at: 0,
+            foe: None,
             eating: None,
             loading: LOADING,
             dead: None,
@@ -293,6 +313,11 @@ impl Vitals {
         self.sent = None;
         self.sent_effects = SentEffects::default();
         self.sent_attributes.clear();
+    }
+
+    /// Поджечь не короче чем на `ticks`.
+    pub(super) fn ignite(&mut self, ticks: i32) {
+        self.fire = self.fire.max(self.ignited(ticks));
     }
 
     /// `igniteForTicks`: чары укорачивают горение.
@@ -373,10 +398,32 @@ impl Vitals {
         }
     }
 
-    /// Ключ сообщения о смерти (`CombatTracker.getDeathMessage`).
-    fn epitaph(&self, cause: Cause) -> String {
+    /// Ключ сообщения о смерти и подстановки после имени погибшего
+    /// (`CombatTracker.getDeathMessage`).
+    fn epitaph(&self, cause: Cause, now: i64) -> (String, Vec<Text>) {
+        let foe = self.foe.as_ref().filter(|f| now - f.at <= COMBAT_FORGOTTEN);
+        // имя обидчика и, если оно подписано, его оружие
+        let named = |key: String, foe: &Foe| {
+            let mut parts = vec![foe.name.clone()];
+            let key = match &foe.weapon {
+                Some(weapon) => {
+                    parts.push(weapon.clone());
+                    format!("{key}.item")
+                }
+                None => key,
+            };
+            (key, parts)
+        };
+        let plain = |key: String| match foe {
+            Some(foe) => (format!("{key}.player"), vec![foe.name.clone()]),
+            None => (key, Vec::new()),
+        };
         if cause != Cause::Fall {
-            return format!("death.attack.{}", cause.message());
+            let key = format!("death.attack.{}", cause.message());
+            return match foe {
+                Some(foe) if matches!(cause, Cause::Attack | Cause::Thorns) => named(key, foe),
+                _ => plain(key),
+            };
         }
         // самое высокое падение и то, что было перед ним
         let mut highest = 0.0;
@@ -389,10 +436,15 @@ impl Vitals {
         }
         match before {
             Some(push) if highest > DEADLY_FALL && push.is_fall() => {
-                "death.fell.accident.generic".into()
+                ("death.fell.accident.generic".into(), Vec::new())
             }
-            Some(_) if highest > DEADLY_FALL => "death.fell.killer".into(),
-            _ => "death.attack.fall".into(),
+            Some(push) if highest > DEADLY_FALL => match foe {
+                Some(foe) if matches!(push, Cause::Attack | Cause::Thorns) => {
+                    named("death.fell.assist".into(), foe)
+                }
+                _ => ("death.fell.killer".into(), Vec::new()),
+            },
+            _ => plain("death.attack.fall".into()),
         }
     }
 }
@@ -411,8 +463,8 @@ fn after_protection(damage: f32, protection: f32) -> f32 {
 
 /// Что вокруг тела игрока.
 #[derive(Default)]
-struct Surroundings {
-    water: bool,
+pub(super) struct Surroundings {
+    pub water: bool,
     lava: bool,
     /// Урон огня и костра в клетках тела.
     fire: Option<f32>,
@@ -442,7 +494,7 @@ impl Game<'_> {
             })
     }
 
-    /// `hurtServer`: урон с учетом передышки после прошлого удара; `true`, если он прошел.
+    /// Урон без обидчика; `true`, если он прошел.
     pub(super) fn hurt(
         &mut self,
         id: u64,
@@ -450,19 +502,39 @@ impl Game<'_> {
         amount: f32,
         service: &ChunkService,
     ) -> bool {
-        if !self.vulnerable(id, cause) {
+        let Some(fresh) = self.strike(id, cause, amount, None, service) else {
             return false;
+        };
+        // `markHurt`: клиент получает скорость, которую сервер за ним числит. Толчок взрыва
+        // уходит своим пакетом, захлебывание не толкает вовсе
+        if fresh && cause != Cause::Drown && !cause.is_explosion() {
+            self.send_motion(id);
+        }
+        true
+    }
+
+    /// `hurtServer`: урон с учетом передышки после прошлого удара. `None`, если он не прошел,
+    /// иначе был ли это новый удар, а не добавка к прошлому. Скорость после толчка рассылает
+    /// зовущий.
+    pub(super) fn strike(
+        &mut self,
+        id: u64,
+        cause: Cause,
+        amount: f32,
+        attacker: Option<Attacker>,
+        service: &ChunkService,
+    ) -> Option<bool> {
+        if !self.vulnerable(id, cause) {
+            return None;
         }
         let fireproof =
             |p: &super::Player| self.amplifier(p, "minecraft:fire_resistance").is_some();
         if cause.is_fire() && self.players.get(&id).is_some_and(fireproof) {
-            return false;
+            return None;
         }
         // урон будит
         self.wake(id, true, service);
-        let Some(player) = self.players.get_mut(&id) else {
-            return false;
-        };
+        let player = self.players.get_mut(&id)?;
         let vitals = &mut player.vitals;
         let amount = amount.max(0.0);
         let fresh = vitals.invulnerable <= INVULNERABLE / 2;
@@ -472,24 +544,28 @@ impl Game<'_> {
             amount
         } else {
             if amount <= vitals.last_hurt {
-                return false;
+                return None;
             }
             let more = amount - vitals.last_hurt;
             vitals.last_hurt = amount;
             more
         };
         self.wound(id, cause, amount);
-        if fresh {
-            self.show_damage(id, cause);
-        }
-        if self
+        let dead = self
             .players
             .get(&id)
-            .is_some_and(|p| p.vitals.health <= 0.0)
-        {
+            .is_some_and(|p| p.vitals.health <= 0.0);
+        if fresh {
+            self.show_damage(id, cause, attacker.map(|a| a.entity));
+            if let Some(attacker) = attacker {
+                self.repel(id, attacker.position);
+            }
+            self.cry(id, cause, dead);
+        }
+        if dead {
             self.die(id, cause);
         }
-        true
+        Some(fresh)
     }
 
     /// `actuallyHurt`: броня и зачарования смягчают удар, остаток отнимает здоровье.
@@ -565,15 +641,32 @@ impl Game<'_> {
         vitals.health = (vitals.health - amount).max(0.0);
     }
 
+    /// Крик боли или смерти для окружающих: у себя клиент играет его сам по `damage_event`.
+    fn cry(&mut self, id: u64, cause: Cause, dead: bool) {
+        let Some(at) = self.players.get(&id).map(|p| p.position) else {
+            return;
+        };
+        let sound = match cause {
+            _ if dead => "minecraft:entity.player.death",
+            Cause::Drown => "minecraft:entity.player.hurt_drown",
+            Cause::BerryBush => "minecraft:entity.player.hurt_sweet_berry_bush",
+            Cause::Thorns => "minecraft:enchant.thorns.hit",
+            _ if cause.is_fire() => "minecraft:entity.player.hurt_on_fire",
+            _ => "minecraft:entity.player.hurt",
+        };
+        let pitch = (self.random.next_float() - self.random.next_float()) * 0.2 + 1.0;
+        self.sound_at(at, sound, pitch, Some(id));
+    }
+
     /// Вспышка и звук боли у самого игрока и у зрителей.
-    fn show_damage(&self, id: u64, cause: Cause) {
+    fn show_damage(&self, id: u64, cause: Cause, source: Option<i32>) {
         let Some(player) = self.players.get(&id) else {
             return;
         };
         let Ok(kind) = self.shared.registries.id("damage_type", cause.kind()) else {
             return;
         };
-        let packet = play::damage_event(player.entity_id, kind);
+        let packet = play::damage_event(player.entity_id, kind, source);
         player.out.packet(packet.clone());
         self.send_to_watchers(id, &packet);
     }
@@ -582,6 +675,7 @@ impl Game<'_> {
     fn die(&mut self, id: u64, cause: Cause) {
         // открытое окно закрывается раньше, чтобы вещи из него тоже выпали
         self.drop_window(id);
+        let now = self.game_time;
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
@@ -590,7 +684,7 @@ impl Game<'_> {
         player.vitals.fire = -FIRE_GRACE;
         player.vitals.eating = None;
         player.digging = Default::default();
-        let mut key = player.vitals.epitaph(cause);
+        let (mut key, extra) = player.vitals.epitaph(cause, now);
         let mut parts: Vec<Text> = vec![player.name.clone().into()];
         // у этой смерти особое сообщение с припиской в скобках
         if cause == Cause::BadRespawn {
@@ -598,6 +692,8 @@ impl Game<'_> {
             key.push_str(".message");
             let link = Text::translate("chat.square_brackets", vec![link]);
             parts.push(link.linked(&DESIGN_BUG));
+        } else {
+            parts.extend(extra);
         }
         let shown = self.shared.rules.on(Rule::ShowDeathMessages);
         let message = if shown {
@@ -646,7 +742,7 @@ impl Game<'_> {
     }
 
     /// Вода, лава, огонь и колючки вокруг тела.
-    fn surroundings(&self, id: u64) -> Surroundings {
+    pub(super) fn surroundings(&self, id: u64) -> Surroundings {
         let mut around = Surroundings::default();
         let Some(player) = self.players.get(&id) else {
             return around;
@@ -736,6 +832,7 @@ impl Game<'_> {
                 self.chew(id, service);
             }
             self.fall_out(id, service);
+            self.combat_tick(id);
             self.watch_gear(id);
             self.report_vitals(id);
         }
@@ -902,6 +999,19 @@ impl Game<'_> {
     ) {
         let around = self.surroundings(id);
         let under_water = self.players.get(&id).is_some_and(|p| self.eyes_in_water(p));
+        let lift = self.players.get(&id).map(|p| {
+            let boost = self.amplifier(p, "minecraft:jump_boost");
+            0.42 + 0.1 * boost.map_or(0.0, |a| f64::from(a + 1))
+        });
+        if let Some(player) = self.players.get_mut(&id) {
+            let (to, on_ground) = (player.position, player.on_ground);
+            let held = player.flying || around.water;
+            player.combat.travel(from, to, on_ground, held);
+            if was_on_ground && !on_ground && to[1] > from[1] {
+                let yaw = player.sprinting.then_some(player.rotation.0);
+                player.combat.jump(lift.unwrap_or(0.42), yaw);
+            }
+        }
         let floating = self.players.get(&id).is_some_and(|p| {
             ["minecraft:slow_falling", "minecraft:levitation"]
                 .iter()
@@ -954,7 +1064,7 @@ impl Game<'_> {
         }
     }
 
-    fn climbable(&self, [x, y, z]: [f64; 3]) -> bool {
+    pub(super) fn climbable(&self, [x, y, z]: [f64; 3]) -> bool {
         let at = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
         matches!(
             self.shared.world.blocks.reg.name(self.block(at)),
@@ -1130,11 +1240,26 @@ mod tests {
             log: vec![(Cause::Fall, 30.0)],
             ..Default::default()
         };
-        assert_eq!(vitals.epitaph(Cause::Fall), "death.fell.accident.generic");
+        let key = |vitals: &Vitals, cause| vitals.epitaph(cause, 0).0;
+        assert_eq!(key(&vitals, Cause::Fall), "death.fell.accident.generic");
         vitals.log = vec![(Cause::Cactus, 0.0), (Cause::Fall, 30.0)];
-        assert_eq!(vitals.epitaph(Cause::Fall), "death.fell.killer");
+        assert_eq!(key(&vitals, Cause::Fall), "death.fell.killer");
         vitals.log = vec![(Cause::Fall, 4.0)];
-        assert_eq!(vitals.epitaph(Cause::Fall), "death.attack.fall");
-        assert_eq!(vitals.epitaph(Cause::Lava), "death.attack.lava");
+        assert_eq!(key(&vitals, Cause::Fall), "death.attack.fall");
+        assert_eq!(key(&vitals, Cause::Lava), "death.attack.lava");
+        vitals.foe = Some(Foe {
+            name: "Alex".into(),
+            weapon: None,
+            at: 0,
+        });
+        assert_eq!(key(&vitals, Cause::Lava), "death.attack.lava.player");
+        assert_eq!(key(&vitals, Cause::Attack), "death.attack.player");
+        vitals.log = vec![(Cause::Attack, 0.0), (Cause::Fall, 30.0)];
+        assert_eq!(key(&vitals, Cause::Fall), "death.fell.assist");
+        // давний обидчик забыт
+        assert_eq!(
+            vitals.epitaph(Cause::Lava, COMBAT_FORGOTTEN + 1).0,
+            "death.attack.lava"
+        );
     }
 }

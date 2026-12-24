@@ -4,6 +4,7 @@
 mod actions;
 mod campfires;
 mod clock;
+mod combat;
 mod commands;
 mod containers;
 mod dimensions;
@@ -194,6 +195,7 @@ struct Player {
     /// Кто этого игрока видит и что им о нем разослано.
     watchers: BTreeSet<u64>,
     sent: entities::Sent,
+    combat: combat::Combat,
     /// Сколько тиков портал еще не действует и ждет ли игрок перехода.
     portal_cooldown: i32,
     /// Сколько тиков игрок набрал в портале Нижнего мира.
@@ -935,6 +937,7 @@ impl<'a> Game<'a> {
             skin_parts: joined.settings.skin_parts,
             main_hand: joined.settings.main_hand,
             watchers: BTreeSet::new(),
+            combat: Default::default(),
             sent: entities::Sent::new(
                 self.spawn,
                 joined.settings.skin_parts,
@@ -1078,6 +1081,7 @@ impl<'a> Game<'a> {
         player.position = position;
         player.rotation = rotation;
         player.vitals.fall = 0.0;
+        player.combat.halt();
         player.teleport = Some(teleport);
         let (yaw, pitch) = rotation;
         player.out.packet(play::player_position(
@@ -1223,6 +1227,7 @@ impl<'a> Game<'a> {
                     player.creative() && flying || player.game_mode == survival::SPECTATOR;
             }
             Play::Swing(hand) => {
+                player.combat.swing();
                 let entity = player.entity_id;
                 let action = if hand == 0 { 0 } else { 3 };
                 self.send_to_watchers(id, &play::animate(entity, action));
@@ -1244,7 +1249,9 @@ impl<'a> Game<'a> {
                     self.commands.push((id, format!("gamemode {name}")));
                 }
             }
-            Play::PlayerCommand(_) | Play::TickEnd | Play::Other(_) => {}
+            Play::Attack(entity) => self.attack(id, entity, service),
+            Play::TickEnd => player.combat.tick_end(),
+            Play::PlayerCommand(_) | Play::Other(_) => {}
         }
     }
 }

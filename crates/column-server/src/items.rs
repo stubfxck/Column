@@ -45,6 +45,7 @@ pub struct Items {
     consumes: FxHashMap<i32, Vec<Consume>>,
     /// Добавки атрибутов от самого предмета.
     modifiers: FxHashMap<i32, Vec<Worn>>,
+    weapons: FxHashMap<i32, Weapon>,
     guards: Vec<Option<Guard>>,
     /// Ячейка инвентаря, в которую предмет надевается.
     equips: Vec<Option<usize>>,
@@ -68,6 +69,15 @@ pub struct Meal {
     pub ticks: i32,
     /// Что остается в руке: миска, пузырек.
     pub remainder: Option<i32>,
+}
+
+/// Оружие и инструменты (компонент `weapon`).
+#[derive(Clone, Copy)]
+pub struct Weapon {
+    /// Сколько прочности уходит на удар.
+    pub wear: i32,
+    /// Копья бьют насквозь своим пакетом, обычный удар ими не проходит.
+    pub piercing: bool,
 }
 
 /// Защита брони из `attribute_modifiers`.
@@ -160,6 +170,7 @@ impl Items {
         let mut songs = Vec::new();
         let mut consumes = FxHashMap::default();
         let mut modifiers = FxHashMap::default();
+        let mut weapons = FxHashMap::default();
         let (mut dyes, mut stencils) = (FxHashMap::default(), FxHashMap::default());
         let ids: FxHashMap<String, i32> = names.iter().cloned().zip(0..).collect();
         for name in &names {
@@ -182,6 +193,16 @@ impl Items {
             let own = equipment::of_item(components, registries);
             if !own.is_empty() {
                 modifiers.insert(id, own);
+            }
+            if let Some(weapon) = components["minecraft:weapon"].as_object() {
+                let wear = weapon
+                    .get("item_damage_per_attack")
+                    .and_then(|v| v.as_i64());
+                let found = Weapon {
+                    wear: wear.map_or(1, |n| n as i32),
+                    piercing: !components["minecraft:piercing_weapon"].is_null(),
+                };
+                weapons.insert(id, found);
             }
             if let Some(color) = components["minecraft:dye"].as_str() {
                 dyes.insert(id, color.to_string());
@@ -246,6 +267,7 @@ impl Items {
             meals,
             consumes,
             modifiers,
+            weapons,
             guards,
             equips,
             songs,
@@ -280,6 +302,10 @@ impl Items {
 
     pub fn consumes(&self, item: i32) -> &[Consume] {
         self.consumes.get(&item).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn weapon(&self, item: i32) -> Option<Weapon> {
+        self.weapons.get(&item).copied()
     }
 
     pub fn modifiers(&self, item: i32) -> &[Worn] {

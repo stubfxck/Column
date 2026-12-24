@@ -272,6 +272,9 @@ struct World {
     /// Вещи в руках: (номер сущности, ячейка) и предмет.
     gear: BTreeMap<(i32, u8), Option<i32>>,
     swings: Vec<(i32, u8)>,
+    /// Кому прислали скорость и наклон камеры от удара.
+    pushed: Vec<i32>,
+    tilted: Vec<i32>,
     /// Измерение после последней смены мира.
     dimension: String,
     /// Появившиеся падающие блоки: номер сущности, состояние блока и клетка, где начал падать.
@@ -494,6 +497,8 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                     .deaths
                     .push(component(&body[body.len() - r.remaining()..]));
             }
+            cb::SET_ENTITY_MOTION => world.pushed.push(r.varint().unwrap()),
+            cb::HURT_ANIMATION => world.tilted.push(r.varint().unwrap()),
             cb::DAMAGE_EVENT => {
                 let id = r.varint().unwrap();
                 world.damaged.push((id, r.varint().unwrap()));
@@ -799,6 +804,8 @@ fn new_world() -> World {
         data: BTreeMap::new(),
         gear: BTreeMap::new(),
         swings: Vec::new(),
+        pushed: Vec::new(),
+        tilted: Vec::new(),
         dimension: "minecraft:overworld".into(),
         falling: Vec::new(),
         trees: Vec::new(),
@@ -5753,6 +5760,102 @@ fn worn_items_and_enchantments_reach_the_client_as_attributes() {
     });
 
     drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
+}
+
+/// Левая кнопка по сущности, за ней взмах рукой, как делает клиент.
+fn hit(bot: &mut Bot, target: i32) {
+    let mut w = Writer::packet(ids::play_sb::ATTACK);
+    w.varint(target);
+    bot.send(w);
+    let mut w = Writer::packet(ids::play_sb::SWING);
+    w.varint(0);
+    bot.send(w);
+}
+
+/// Бой двух игроков: урон мечом, толчок, крит в падении, износ и сообщение о смерти.
+#[test]
+fn players_fight_with_cooldown_crits_and_death_messages() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        seed: Some(12345),
+        view_distance: VIEW,
+        simulation_distance: 2,
+        random_tick_speed: Some(0),
+        ..Config::default()
+    })
+    .unwrap();
+    let address = server.address();
+    let stopper = server.stopper();
+    let console = server.console();
+    let running = std::thread::spawn(move || server.run());
+
+    let enter = |name: &str| {
+        let mut bot = Bot::join(address, name);
+        let login = bot.expect(ids::play_cb::LOGIN);
+        let id = Reader::new(&login).i32().unwrap();
+        let mut world = new_world();
+        play_until(&mut bot, &mut world, |w| {
+            w.loaded.len() == visible((0, 0)).len()
+        });
+        bot.send(Writer::packet(ids::play_sb::PLAYER_LOADED));
+        (bot, world, id)
+    };
+    let (mut bot, mut world, _) = enter("Striker");
+    let (mut foe, mut seen, foe_id) = enter("Victim");
+
+    // оба на выживании, без лечения, жертва стоит там же, где бивший
+    assert!(console.run("gamemode survival @a"));
+    assert!(console.run("gamerule natural_health_regeneration false"));
+    assert!(console.run("tp Victim Striker"));
+    assert!(console.run("give Striker diamond_sword"));
+    play_until(&mut bot, &mut world, |w| {
+        w.inventory.get(36).is_some_and(|s| s.is_some())
+    });
+    let at = world.spawn;
+    stand_at(&mut bot, at);
+    // меч копит силу 12.5 тика
+    std::thread::sleep(Duration::from_millis(1200));
+
+    hit(&mut bot, foe_id);
+    play_until(&mut foe, &mut seen, |w| w.health == 13.0);
+    play_until(&mut foe, &mut seen, |w| {
+        w.damaged.iter().any(|d| d.0 == foe_id)
+            && w.tilted.contains(&foe_id)
+            && w.pushed.contains(&foe_id)
+    });
+    // стоя на месте с мечом бьют размашисто
+    let sweep = report_id(
+        "minecraft:sound_event",
+        "minecraft:entity.player.attack.sweep",
+    );
+    play_until(&mut bot, &mut world, |w| {
+        w.sounds.contains(&sweep) && w.worn.get(36) == Some(&1)
+    });
+
+    // подпрыгнул и бьет, пока падает: крит в полтора раза
+    std::thread::sleep(Duration::from_millis(1200));
+    move_to(&mut bot, [at[0], at[1] + 1.0, at[2]]);
+    move_to(&mut bot, [at[0], at[1] + 0.5, at[2]]);
+    hit(&mut bot, foe_id);
+    play_until(&mut foe, &mut seen, |w| w.health == 2.5);
+    play_until(&mut bot, &mut world, |w| w.swings.contains(&(foe_id, 4)));
+    stand_at(&mut bot, at);
+
+    std::thread::sleep(Duration::from_millis(1200));
+    hit(&mut bot, foe_id);
+    let message = answer(&mut bot, &mut world, "death.attack.player");
+    assert_eq!(message, "death.attack.player(Victim, Striker)");
+    play_until(&mut foe, &mut seen, |w| !w.deaths.is_empty());
+    play_until(&mut bot, &mut world, |w| w.worn.get(36) == Some(&3));
+
     stopper.stop();
     running.join().unwrap().unwrap();
 }

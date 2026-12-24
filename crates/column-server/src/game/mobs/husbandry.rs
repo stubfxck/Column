@@ -6,7 +6,7 @@ use column_worldgen::features::level::BlockView;
 use column_worldgen::random::Random;
 use column_worldgen::service::ChunkService;
 
-use super::{Mob, cell, squared};
+use super::{Mob, cell, squared, tame};
 use crate::game::Game;
 use crate::game::actions::{HOTBAR, OFFHAND, chunk_of_block, eye_position};
 use crate::game::survival::SPECTATOR;
@@ -91,7 +91,10 @@ impl Game<'_> {
             .map(|a| (min[a] - eyes[a]).max(eyes[a] - max[a]).max(0.0).powi(2))
             .sum();
         let reach = if player.creative() { 8.0_f64 } else { 6.0 };
-        if gap > reach * reach || self.tether(id, slot, entity) {
+        if gap > reach * reach
+            || self.tether(id, slot, entity)
+            || self.pet_interact(id, slot, entity)
+        {
             return;
         }
         // tether и пустой рукой снимает поводок, остальному нужен предмет
@@ -116,7 +119,9 @@ impl Game<'_> {
             if grown {
                 self.milk(id, slot, entity);
             }
-        } else if self.feeds(kind, item) {
+        } else if self.feeds(kind, item)
+            || tame::tameable(kind) && mob.pet.owner.is_some() && self.food_of(kind, item)
+        {
             self.feed(id, slot, entity);
         }
     }
@@ -239,7 +244,9 @@ impl Game<'_> {
                     && mate.kind == mob.kind
                     && mate.love > 0
                     && mate.growth == 0
-                    && mate.brain.panic == 0;
+                    && mate.brain.panic == 0
+                    // волки и кошки дают потомство только прирученными и стоя
+                    && (!tame::tameable(kind) || mate.pet.owner.is_some() && !mate.pet.sitting);
                 fits.then(|| (squared(mate.position, mob.position), other))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0));
@@ -264,16 +271,22 @@ impl Game<'_> {
         partner.love = 0;
         partner.courting = 0;
         let inherited = partner.color;
+        let (mate_pet, mate_variant) = (partner.pet, partner.variant.clone());
         mob.growth = REST;
         mob.love = 0;
         mob.courting = 0;
-        let color = if self.random.next_int_bounded(2) == 0 {
-            mob.color
+        let own = self.random.next_int_bounded(2) == 0;
+        let color = if own { mob.color } else { inherited };
+        // хозяин детеныша тот же, ошейник и окрас от одного из родителей
+        let mut pet = if own { mob.pet } else { mate_pet };
+        pet.sitting = false;
+        let variant = if own {
+            mob.variant.clone()
         } else {
-            inherited
+            mate_variant
         };
         if let Some(index) = self.shared.kinds.find(&kind.name) {
-            self.newborn(index, mob.position, color);
+            self.newborn(index, mob.position, color, pet, variant);
         }
         self.send_to_all(&mob.watchers, &play::entity_event(id, HEARTS));
         if self.shared.rules.on(Rule::MobDrops) {
@@ -283,11 +296,25 @@ impl Game<'_> {
     }
 
     /// Появляется детеныш.
-    fn newborn(&mut self, kind: usize, position: [f64; 3], color: u8) {
+    fn newborn(
+        &mut self,
+        kind: usize,
+        position: [f64; 3],
+        color: u8,
+        pet: tame::Pet,
+        variant: Option<String>,
+    ) {
         let id = self.spawn_mob(kind, position, false);
+        let look = self.shared.kinds.get(kind);
         if let Some(baby) = self.mobs.get_mut(&id) {
             baby.growth = BABY;
             baby.color = color;
+            baby.pet = pet;
+            baby.persistent |= pet.owner.is_some();
+            baby.health = tame::max_health(baby, look);
+            if variant.is_some() {
+                baby.variant = variant;
+            }
         }
     }
 
@@ -303,7 +330,7 @@ impl Game<'_> {
         };
         if let Some(chicken) = self.shared.kinds.find("minecraft:chicken") {
             for _ in 0..count {
-                self.newborn(chicken, position, 0);
+                self.newborn(chicken, position, 0, tame::Pet::default(), None);
             }
         }
     }

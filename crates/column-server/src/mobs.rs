@@ -185,6 +185,8 @@ pub(crate) struct Kinds {
     list: Vec<Kind>,
     by_name: FxHashMap<String, usize>,
     spawners: FxHashMap<String, Spawners>,
+    /// Окрасы животных по условиям появления.
+    pub variants: crate::variants::Variants,
 }
 
 impl Kinds {
@@ -194,7 +196,10 @@ impl Kinds {
         let Ok(text) = std::fs::read_to_string(path) else {
             return Self::default();
         };
-        let mut kinds = Self::default();
+        let mut kinds = Self {
+            variants: crate::variants::Variants::load(data),
+            ..Self::default()
+        };
         for line in text.lines() {
             let mut words = line.split(' ');
             let mut next = || words.next().unwrap_or("");

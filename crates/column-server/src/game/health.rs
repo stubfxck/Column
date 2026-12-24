@@ -594,6 +594,10 @@ impl Game<'_> {
         if !self.vulnerable(id, cause) {
             return None;
         }
+        // волки заступаются за хозяина перед тем, кто его бьет
+        if let Some(foe) = attacker.filter(|a| a.id.is_none()) {
+            self.call_wolves(id, foe.entity);
+        }
         let fireproof =
             |p: &super::Player| self.amplifier(p, "minecraft:fire_resistance").is_some();
         if cause.is_fire() && self.players.get(&id).is_some_and(fireproof) {

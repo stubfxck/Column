@@ -350,9 +350,32 @@ final class PacketCheck {
       if (type == EntityTypes.WITCH) known.add(accessor(net.minecraft.world.entity.monster.Witch.class, "DATA_USING_ITEM"));
       if (type == EntityTypes.GHAST) known.add(accessor(net.minecraft.world.entity.monster.Ghast.class, "DATA_IS_CHARGING"));
       if (type == EntityTypes.BLAZE) known.add(accessor(net.minecraft.world.entity.monster.Blaze.class, "DATA_FLAGS_ID"));
+      // хозяин, ошейник и злость у прирученных
+      if (type == EntityTypes.WOLF || type == EntityTypes.CAT) {
+         var tamable = net.minecraft.world.entity.TamableAnimal.class;
+         known.add(accessor(tamable, "DATA_FLAGS_ID"));
+         known.add(accessor(tamable, "DATA_OWNERUUID_ID"));
+      }
+      if (type == EntityTypes.WOLF) {
+         var wolf = net.minecraft.world.entity.animal.wolf.Wolf.class;
+         known.add(accessor(wolf, "DATA_COLLAR_COLOR"));
+         known.add(accessor(wolf, "DATA_ANGER_END_TIME"));
+         known.add(accessor(wolf, "DATA_VARIANT_ID"));
+      }
+      if (type == EntityTypes.CAT) {
+         var cat = net.minecraft.world.entity.animal.feline.Cat.class;
+         known.add(accessor(cat, "DATA_COLLAR_COLOR"));
+         known.add(accessor(cat, "DATA_VARIANT_ID"));
+      }
+      // окрасы прочих животных
+      if (type == EntityTypes.COW) known.add(accessor(net.minecraft.world.entity.animal.cow.Cow.class, "DATA_VARIANT_ID"));
+      if (type == EntityTypes.PIG) known.add(accessor(net.minecraft.world.entity.animal.pig.Pig.class, "DATA_VARIANT_ID"));
+      if (type == EntityTypes.CHICKEN) known.add(accessor(net.minecraft.world.entity.animal.chicken.Chicken.class, "DATA_VARIANT_ID"));
+      if (type == EntityTypes.FROG) known.add(accessor(net.minecraft.world.entity.animal.frog.Frog.class, "DATA_VARIANT_ID"));
       // признак детеныша: детеныши пока только у этих
       if (type == EntityTypes.COW || type == EntityTypes.MOOSHROOM || type == EntityTypes.SHEEP
-            || type == EntityTypes.PIG || type == EntityTypes.CHICKEN || type == EntityTypes.RABBIT) {
+            || type == EntityTypes.PIG || type == EntityTypes.CHICKEN || type == EntityTypes.RABBIT
+            || type == EntityTypes.WOLF || type == EntityTypes.CAT) {
          known.add(accessor(net.minecraft.world.entity.AgeableMob.class, "DATA_BABY_ID"));
       }
       known.add(accessor(net.minecraft.world.entity.Mob.class, "DATA_MOB_FLAGS_ID"));

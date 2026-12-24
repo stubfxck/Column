@@ -597,6 +597,21 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                         0 => i32::from(r.u8().unwrap()),
                         1 => r.varint().unwrap(),
                         3 => r.f32().unwrap() as i32,
+                        // до какого тика волк злится
+                        2 => {
+                            while r.u8().unwrap() & 0x80 != 0 {}
+                            0
+                        }
+                        // хозяин питомца
+                        13 => {
+                            let some = r.u8().unwrap() != 0;
+                            if some {
+                                r.take(16).unwrap();
+                            }
+                            i32::from(some)
+                        }
+                        // окрасы животных
+                        21 | 23 | 25 | 27 | 28 | 30 => r.varint().unwrap(),
                         // имя существа: строкой
                         6 => {
                             let some = r.u8().unwrap() != 0;
@@ -6836,6 +6851,100 @@ fn mobs_push_take_names_and_follow_leashes() {
     // селектор находит по имени с бирки
     assert!(console.run("kill @e[name=Buryonka]"));
     play_until(bot, world, |w| w.data.get(&(cow, 9)) == Some(&0));
+    duel.finish();
+}
+
+/// Волк берет кость и приручается, садится и встает по щелчку, прыгает к ушедшему хозяину,
+/// носит крашеный ошейник и заступается за него; кошка приручается рыбой.
+#[test]
+fn wolves_and_cats_are_tamed() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let near = |dx: f64, dz: f64, kind: &str| {
+        format!("summon {kind} {} {} {}", at[0] + dx, at[1], at[2] + dz)
+    };
+    // щелкает, пока не приручится; на каждую попытку сервер отвечает событием
+    let tame = |bot: &mut Bot, world: &mut World, pet: i32| {
+        for _ in 0..40 {
+            world.statuses.clear();
+            interact(bot, pet);
+            play_until(bot, world, |w| {
+                w.statuses
+                    .iter()
+                    .any(|&(id, e)| id == pet && (e == 6 || e == 7))
+            });
+            if world.statuses.contains(&(pet, 7)) {
+                return;
+            }
+        }
+        panic!("не приручился");
+    };
+    let flags = |pet: i32, value: i32| move |w: &World| w.data.get(&(pet, 18)) == Some(&value);
+
+    hand(console, bot, world, "bone", 64);
+    assert!(console.run(&near(3.0, 0.0, "wolf")));
+    let wolf = appeared(bot, world, "wolf");
+    tame(bot, world, wolf);
+    // приручен и сидит, здоровье сорок
+    play_until(bot, world, flags(wolf, 5));
+    play_until(bot, world, |w| w.data.get(&(wolf, 9)) == Some(&40));
+    interact(bot, wolf);
+    play_until(bot, world, flags(wolf, 4));
+
+    console.run("clear Striker");
+    assert!(console.run("give Striker blue_dye"));
+    play_until(bot, world, |w| holds(w, 36, "blue_dye", 1));
+    interact(bot, wolf);
+    play_until(bot, world, |w| w.data.get(&(wolf, 21)) == Some(&11));
+
+    // за двенадцать блоков от хозяина волк прыгает к нему
+    let away = [at[0] - 7.0, at[1], at[2] - 7.0];
+    assert!(console.run(&format!(
+        "tp Striker {} {} {}",
+        at[0] + 7.0,
+        at[1],
+        at[2] + 7.0
+    )));
+    play_until(bot, world, |w| {
+        let [x, _, z] = w.entities[&wolf];
+        (x - at[0] - 7.0).abs() < 5.0 && (z - at[2] - 7.0).abs() < 5.0
+    });
+    assert!(console.run(&format!("tp Striker {} {} {}", away[0], away[1], away[2])));
+    play_until(bot, world, |w| {
+        let [x, _, z] = w.entities[&wolf];
+        (x - away[0]).abs() < 5.0 && (z - away[2]).abs() < 5.0
+    });
+
+    // хозяин бьет корову, волк добивает
+    assert!(console.run("gamerule mob_drops false"));
+    assert!(console.run(&format!(
+        "summon cow {} {} {}",
+        away[0] + 2.0,
+        away[1],
+        away[2]
+    )));
+    let cow = appeared(bot, world, "cow");
+    hit(bot, cow);
+    play_until(bot, world, |w| w.data.get(&(cow, 9)) == Some(&0));
+
+    hand(console, bot, world, "cod", 64);
+    assert!(console.run(&format!(
+        "summon cat {} {} {}",
+        away[0] + 2.0,
+        away[1],
+        away[2] + 1.0
+    )));
+    let cat = appeared(bot, world, "cat");
+    tame(bot, world, cat);
+    play_until(bot, world, flags(cat, 5));
     duel.finish();
 }
 

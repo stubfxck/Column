@@ -1232,6 +1232,19 @@ pub mod play {
         StaredAt(bool),
         /// Ведьма пьет.
         Drinking(bool),
+        /// Прирученный: 1 сидит, 4 приручен.
+        TameFlags(u8),
+        Owner(Option<u128>),
+        /// Цвет ошейника в поле этого номера.
+        Collar(u8, i32),
+        /// До какого тика волк злится.
+        AngerEnd(i64),
+        /// Окрас из реестра вариантов: номера поля и сериализатора зависят от вида.
+        Variant {
+            field: u8,
+            serializer: i32,
+            id: i32,
+        },
         /// Имя с бирки.
         CustomName(Option<Tag>),
         NameVisible(bool),
@@ -1273,6 +1286,8 @@ pub mod play {
         const BYTE: i32 = 0;
         const INT: i32 = 1;
         const FLOAT: i32 = 3;
+        const LONG: i32 = 2;
+        const OPTIONAL_LIVING_ENTITY: i32 = 13;
         const OPTIONAL_COMPONENT: i32 = 6;
         const BOOLEAN: i32 = 8;
         const ROTATIONS: i32 = 9;
@@ -1368,6 +1383,38 @@ pub mod play {
                     w.u8(8);
                     w.varint(DIRECTION);
                     w.varint(side);
+                }
+                EntityData::TameFlags(flags) => {
+                    w.u8(18);
+                    w.varint(BYTE);
+                    w.u8(flags);
+                }
+                EntityData::Owner(owner) => {
+                    w.u8(19);
+                    w.varint(OPTIONAL_LIVING_ENTITY);
+                    w.bool(owner.is_some());
+                    if let Some(owner) = owner {
+                        w.uuid(owner);
+                    }
+                }
+                EntityData::Collar(field, color) => {
+                    w.u8(field);
+                    w.varint(INT);
+                    w.varint(color);
+                }
+                EntityData::AngerEnd(until) => {
+                    w.u8(22);
+                    w.varint(LONG);
+                    w.varlong(until);
+                }
+                EntityData::Variant {
+                    field,
+                    serializer,
+                    id,
+                } => {
+                    w.u8(field);
+                    w.varint(serializer);
+                    w.varint(id);
                 }
                 EntityData::CustomName(ref name) => {
                     w.u8(2);

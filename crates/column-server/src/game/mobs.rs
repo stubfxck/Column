@@ -7,6 +7,7 @@ mod ender;
 mod husbandry;
 pub(in crate::game) mod leash;
 mod nether;
+mod tame;
 mod witch;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,6 +32,7 @@ use super::stored::{self, Common};
 use super::survival::{ADVENTURE, SPECTATOR, SURVIVAL};
 use super::tnt::{Body, Boom, Target};
 use super::{Game, chunk_of, ticking};
+use crate::Shared;
 use crate::effects::{Instance, Work};
 use crate::furnace::Cooker;
 use crate::items::Stack;
@@ -132,6 +134,11 @@ struct Brain {
     /// Куда тянет поводок и под какую клетку проложен путь.
     heel: Option<[f64; 3]>,
     trail: Option<Pos>,
+    /// Существо, на которое бросается волк или кошка, идет ли он за хозяином и сколько еще
+    /// бежит от того, кого боится.
+    quarry: Option<i32>,
+    following: bool,
+    fleeing: i32,
     /// Сколько тиков натянут лук.
     draw: Option<i32>,
     reload: i32,
@@ -192,6 +199,11 @@ struct Sent {
     drinking: bool,
     name: Option<Tag>,
     link: i32,
+    /// Поле прирученного, хозяин, ошейник и злой ли вид у дикого волка.
+    pet: u8,
+    owner: Option<u128>,
+    collar: u8,
+    angry: bool,
 }
 
 pub(super) struct Mob {
@@ -240,6 +252,9 @@ pub(super) struct Mob {
     /// Имя с бирки или из `summon`.
     name: Option<Tag>,
     leash: Option<leash::Leash>,
+    pet: tame::Pet,
+    /// Окрас животного из реестра вариантов.
+    variant: Option<String>,
     /// Лодка, в которой сидит.
     pub(super) riding: Option<i32>,
     /// Только что высаженный не садится обратно столько тиков.
@@ -325,6 +340,10 @@ impl Mob {
                 drinking: false,
                 name: None,
                 link: 0,
+                pet: 0,
+                owner: None,
+                collar: tame::RED,
+                angry: false,
             },
             watchers: BTreeSet::new(),
             hit_by: None,
@@ -342,6 +361,8 @@ impl Mob {
             record: Vec::new(),
             name: None,
             leash: None,
+            pet: tame::Pet::default(),
+            variant: None,
             riding: None,
             boarding: 0,
         }
@@ -435,6 +456,12 @@ impl Mob {
         if let Some(name) = &self.name {
             own.push(("CustomName", name.clone()));
         }
+        if tame::tameable(kind) {
+            self.pet.write(&mut own);
+        }
+        if let Some(variant) = &self.variant {
+            own.push(("variant", Tag::String(variant.clone())));
+        }
         if kind.name == "minecraft:sheep" {
             own.push(("Color", Tag::Byte(self.color as i8)));
             own.push(("Sheared", Tag::Byte(i8::from(self.sheared))));
@@ -509,6 +536,16 @@ impl Mob {
         mob.carried = carried.and_then(|name| blocks.reg.default_state(name));
         mob.persistent |= mob.carried.is_some();
         mob.record = Common::foreign(record, &OWN);
+        // эти поля сервер пишет только за видами, которые их понимает
+        if tame::tameable(look) {
+            mob.pet = tame::Pet::read(record);
+            let pets = ["Owner", "Sitting", "CollarColor"];
+            mob.record.retain(|f| !pets.contains(&f.0.as_str()));
+        }
+        if let Some(variant) = record.get("variant").and_then(Tag::as_str) {
+            mob.variant = Some(variant.to_string());
+            mob.record.retain(|f| f.0 != "variant");
+        }
         Some(mob)
     }
 }
@@ -560,9 +597,33 @@ impl Game<'_> {
                 _ => 0,
             };
         }
+        mob.variant = self.pick_variant(&look.name, position);
         let id = shared.entity_id();
         self.mobs.insert(id, mob);
         id
+    }
+
+    /// Окрас для места появления.
+    fn pick_variant(&mut self, kind: &str, position: [f64; 3]) -> Option<String> {
+        let shared = self.shared;
+        let biome = self.biome_at(cell(position));
+        let registries = &shared.registries;
+        let here = registries.id("worldgen/biome", biome).ok();
+        let in_biome = |spec: &str| match spec.strip_prefix('#') {
+            Some(tag) => registries
+                .tag("worldgen/biome", tag)
+                .is_some_and(|list| here.is_some_and(|here| list.contains(&here))),
+            None => spec == biome,
+        };
+        // яркость луны по ее фазе: полнолуние раз в восемь суток
+        const MOON: [f64; 8] = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75];
+        let moon = MOON[(self.day_time().div_euclid(24_000).rem_euclid(8)) as usize];
+        let found = shared.kinds.variants.matching(kind, in_biome, moon);
+        if found.is_empty() {
+            return None;
+        }
+        let at = self.random.next_int_bounded(found.len() as i32);
+        Some(found[at as usize].to_string())
     }
 
     /// Существа для селекторов команд.
@@ -866,6 +927,14 @@ impl Game<'_> {
             kind.temper,
             Temper::Hostile | Temper::Shooting | Temper::Exploding
         );
+        if let Some(wish) = self.shy(id, mob, kind) {
+            return wish;
+        }
+        if tame::tameable(kind)
+            && let Some(wish) = self.pet_wish(id, mob, kind, service)
+        {
+            return wish;
+        }
         if aggressive && mob.brain.target.is_none() && (mob.age + id) % 10 == 0 {
             mob.brain.target = self.look_for_prey(mob, kind);
         }
@@ -1579,8 +1648,13 @@ impl Game<'_> {
         };
         mob.last_hurt = amount;
         mob.health -= taken;
+        // ушибленный питомец встает
+        mob.pet.sitting = false;
         if let Some(player) = blow.player {
             mob.hit_by = Some((player, self.game_time));
+            if fresh && !self.owns(player, mob) {
+                self.call_wolves(player, id);
+            }
         }
         if fresh {
             let cause = match blow.kind {
@@ -1626,8 +1700,13 @@ impl Game<'_> {
             }
             Temper::Passive(_) => {}
             _ => {
-                if let Some(player) = blow.player {
+                if let Some(player) = blow.player
+                    && !self.owns(player, mob)
+                {
                     mob.brain.target = self.prey(player).map(|_| player);
+                    if tame::wolf(kind) && mob.pet.owner.is_none() {
+                        self.call_pack(mob.position, player);
+                    }
                 }
             }
         }
@@ -1890,6 +1969,7 @@ impl Game<'_> {
             .hit_by
             .filter(|&(_, at)| self.game_time - at <= CREDIT)
             .map(|(player, _)| player);
+        self.mourn(mob, kind, blow.player);
         if shared.rules.on(Rule::MobDrops) {
             self.drop_carried(mob);
         }
@@ -1973,6 +2053,7 @@ impl Game<'_> {
             .ok()
             .map(|item| Stack::new(item, 1).wire());
         let limit = shared.config.view_distance.max(2);
+        let now_tick = self.game_time;
         let leashed = self.mobs.iter().filter(|(_, m)| m.leash.is_some());
         let links: BTreeMap<i32, i32> = leashed.map(|(&id, m)| (id, self.link_of(m))).collect();
         for (&id, mob) in self.mobs.iter_mut() {
@@ -2055,6 +2136,30 @@ impl Game<'_> {
                 mob.sent.size = mob.size;
                 data.push(EntityData::CubeSize(i32::from(mob.size)));
             }
+            let max = tame::max_health(mob, kind);
+            if mob.pet.flags() != mob.sent.pet {
+                mob.sent.pet = mob.pet.flags();
+                data.push(EntityData::TameFlags(mob.sent.pet));
+            }
+            if mob.pet.owner != mob.sent.owner {
+                mob.sent.owner = mob.pet.owner;
+                data.push(EntityData::Owner(mob.pet.owner));
+                if tame::wolf(kind) {
+                    updates.push(health_limit(shared, id, max));
+                }
+            }
+            if mob.pet.collar != mob.sent.collar {
+                mob.sent.collar = mob.pet.collar;
+                let field = collar_field(kind);
+                data.push(EntityData::Collar(field, i32::from(mob.pet.collar)));
+            }
+            let angry = tame::wolf(kind)
+                && mob.pet.owner.is_none()
+                && (mob.brain.target.is_some() || mob.brain.quarry.is_some());
+            if angry != mob.sent.angry {
+                mob.sent.angry = angry;
+                data.push(anger(angry, now_tick));
+            }
             if mob.name != mob.sent.name {
                 mob.sent.name = mob.name.clone();
                 data.push(EntityData::CustomName(mob.name.clone()));
@@ -2123,8 +2228,24 @@ impl Game<'_> {
                 {
                     data.push(EntityData::NameVisible(true));
                 }
-                if mob.health != kind.health {
+                if mob.health != kind.health || mob.pet.owner.is_some() {
                     data.push(EntityData::Health(mob.health));
+                }
+                if let Some(painted) = painted(shared, kind, mob) {
+                    data.push(painted);
+                }
+                if mob.pet.flags() != 0 {
+                    data.push(EntityData::TameFlags(mob.pet.flags()));
+                }
+                if let Some(owner) = mob.pet.owner {
+                    data.push(EntityData::Owner(Some(owner)));
+                }
+                if mob.pet.collar != tame::RED {
+                    let field = collar_field(kind);
+                    data.push(EntityData::Collar(field, i32::from(mob.pet.collar)));
+                }
+                if mob.sent.angry {
+                    data.push(anger(true, now_tick));
                 }
                 if sheep {
                     data.push(EntityData::Wool(husbandry::wool(mob)));
@@ -2175,11 +2296,59 @@ impl Game<'_> {
                 if link != 0 {
                     other.out.packet(play::set_entity_link(id, link));
                 }
+                if tame::wolf(kind) && mob.pet.owner.is_some() {
+                    let max = tame::max_health(mob, kind);
+                    other.out.packet(health_limit(shared, id, max));
+                }
                 other.out.packet(play::bundle_delimiter());
             }
             mob.watchers = now;
         }
     }
+}
+
+/// Новый предел здоровья прирученного волка: по нему клиент держит хвост.
+fn health_limit(shared: &Shared, id: i32, max: f32) -> Vec<u8> {
+    let attribute = shared.registries.id("attribute", "minecraft:max_health");
+    let value = play::Attribute {
+        id: attribute.unwrap_or(0),
+        base: f64::from(max),
+        modifiers: Vec::new(),
+    };
+    play::update_attributes(id, &[value])
+}
+
+fn collar_field(kind: &Kind) -> u8 {
+    if tame::cat(kind) { 23 } else { 21 }
+}
+
+/// Злым клиент видит волка, пока не вышел срок обиды.
+fn anger(angry: bool, now: i64) -> EntityData {
+    EntityData::AngerEnd(if angry { now + 24_000 } else { -1 })
+}
+
+/// Поле окраса: номер поля и сериализатора у каждого вида свои.
+fn painted(shared: &Shared, kind: &Kind, mob: &Mob) -> Option<EntityData> {
+    let name = kind.name.strip_prefix("minecraft:")?;
+    let (field, serializer) = match name {
+        "cat" => (20, 21),
+        "chicken" => (18, 30),
+        "cow" => (18, 23),
+        "frog" => (18, 27),
+        "pig" => (19, 28),
+        "wolf" => (23, 25),
+        _ => return None,
+    };
+    let registry = format!("{name}_variant");
+    let id = shared
+        .registries
+        .id(&registry, mob.variant.as_deref()?)
+        .ok()?;
+    Some(EntityData::Variant {
+        field,
+        serializer,
+        id,
+    })
 }
 
 fn lit(mob: &Mob, kind: &Kind) -> bool {

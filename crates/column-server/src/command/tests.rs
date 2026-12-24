@@ -3,6 +3,7 @@ use column_worldgen::data::DataDir;
 use column_worldgen::features::level::BlockData;
 
 use super::args::Context;
+use super::selector::{Range, Sort, TypeFilter};
 use super::tree::{Step, Tree, Value};
 use super::{Command, Coord, Coords, ParseError, Selector, Teleport, TimeAction, parse};
 use crate::registries::Registries;
@@ -10,7 +11,14 @@ use crate::registries::Registries;
 fn run(input: &str, level: u8) -> Option<Result<Command, (String, usize)>> {
     let data = BlockData::load(&DataDir::vanilla()?).unwrap();
     let resources = |_: &str, name: &str| {
-        ["minecraft:overworld", "minecraft:the_end", "minecraft:day"].contains(&name)
+        [
+            "minecraft:overworld",
+            "minecraft:the_end",
+            "minecraft:day",
+            "minecraft:player",
+            "minecraft:zombie",
+        ]
+        .contains(&name)
     };
     let context = Context {
         data: &data,
@@ -260,4 +268,81 @@ fn matches_the_vanilla_dispatcher() {
         wrong.len(),
         shown.join("\n")
     );
+}
+
+/// Настройки селектора: что получилось и какой отказ приходит на ошибочные.
+#[test]
+fn selector_options() {
+    if DataDir::vanilla().is_none() {
+        return;
+    }
+    let query = |input: &str| match run(input, 4) {
+        Some(Ok(Command::Kill(Some(Selector::Query(query))))) => *query,
+        other => panic!("{input}: {other:?}"),
+    };
+    let found = query("kill @e[type=!minecraft:zombie, distance=..5.5,limit=3 ,sort=furthest]");
+    assert_eq!(found.base, Selector::Entities);
+    assert_eq!(
+        found.distance,
+        Some(Range {
+            min: None,
+            max: Some(5.5)
+        })
+    );
+    assert_eq!((found.limit, found.sort), (Some(3), Some(Sort::Furthest)));
+    assert_eq!(found.types, vec![(TypeFilter::Other, true)]);
+    let found = query("kill @a[name=!\"Alex\",gamemode=!creative,level=2..,x=1,dz=-3]");
+    assert_eq!(found.names, vec![("Alex".to_string(), true)]);
+    assert_eq!(found.modes, vec![(1, true)]);
+    assert_eq!(
+        found.level,
+        Some(Range {
+            min: Some(2),
+            max: None
+        })
+    );
+    assert_eq!(
+        (found.origin, found.size),
+        ([Some(1.0), None, None], [None, None, Some(-3.0)])
+    );
+
+    let key = |input: &str| match run(input, 4) {
+        Some(Err((key, _))) => key,
+        other => panic!("{input}: {other:?}"),
+    };
+    for (input, expected) in [
+        ("kill @a[limit=0]", "argument.entity.options.limit.toosmall"),
+        ("kill @s[limit=1]", "argument.entity.options.inapplicable"),
+        (
+            "kill @a[type=zombie]",
+            "argument.entity.options.inapplicable",
+        ),
+        (
+            "kill @e[name=a,name=b]",
+            "argument.entity.options.inapplicable",
+        ),
+        (
+            "kill @e[distance=-1]",
+            "argument.entity.options.distance.negative",
+        ),
+        ("kill @e[distance=5..1]", "argument.range.swapped"),
+        ("kill @e[distance=]", "argument.range.empty"),
+        (
+            "kill @e[sort=best]",
+            "argument.entity.options.sort.irreversible",
+        ),
+        (
+            "kill @e[gamemode=hard]",
+            "argument.entity.options.mode.invalid",
+        ),
+        (
+            "kill @e[type=minecraft:nothing]",
+            "argument.entity.options.type.invalid",
+        ),
+        ("kill @e[colour=red]", "argument.entity.options.unknown"),
+        ("kill @e[limit]", "argument.entity.options.valueless"),
+        ("kill @e[limit=1", "argument.entity.options.unterminated"),
+    ] {
+        assert_eq!(key(input), expected, "{input}");
+    }
 }

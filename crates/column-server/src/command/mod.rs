@@ -3,6 +3,7 @@
 
 pub mod args;
 mod reader;
+pub mod selector;
 pub mod tree;
 
 #[cfg(test)]
@@ -190,21 +191,35 @@ pub enum Sky {
     Thunder,
 }
 
-/// Кого называют: имя, UUID или селектор без настроек в `[...]`.
+/// Кого называют: имя, UUID или селектор.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Selector {
     Name(String),
     Uuid(u128),
     /// `@s`
     Source,
-    /// `@p` и `@n`
+    /// `@p`
     Nearest,
+    /// `@n`: мертвых не берет.
+    NearestEntity,
     /// `@a`
     Players,
     /// `@r`
     Random,
     /// `@e`: пока из сущностей есть только игроки.
     Entities,
+    /// Селектор с настройками в `[...]`.
+    Query(Box<selector::Query>),
+}
+
+impl Selector {
+    /// `@s`, с настройками или без.
+    pub fn is_self(&self) -> bool {
+        match self {
+            Self::Query(query) => query.base == Self::Source,
+            other => *other == Self::Source,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

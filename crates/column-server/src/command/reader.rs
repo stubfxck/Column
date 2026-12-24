@@ -39,6 +39,18 @@ impl<'a> Reader<'a> {
         self.text[self.at..].chars().next()
     }
 
+    /// Все, что еще не прочитано, не сдвигая указатель.
+    pub fn remaining(&self) -> &'a str {
+        &self.text[self.at..]
+    }
+
+    /// `skipWhitespace`
+    pub fn skip_spaces(&mut self) {
+        while self.peek().is_some_and(char::is_whitespace) {
+            self.skip();
+        }
+    }
+
     pub fn skip(&mut self) {
         if let Some(c) = self.peek() {
             self.at += c.len_utf8();

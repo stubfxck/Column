@@ -5,6 +5,7 @@ use column_protocol::text::Text;
 use column_worldgen::features::level::BlockData;
 
 use super::reader::Reader;
+use super::selector;
 use super::{
     BlockFilter, BlockInput, Coord, Coords, ItemFilter, Message, ParseError, Selector, Value,
 };
@@ -65,11 +66,9 @@ pub fn parse(kind: &Kind, r: &mut Reader, context: &Context) -> Parsed<Value> {
     Ok(match kind {
         Kind::Greedy => Value::Text(r.rest().to_string()),
         Kind::Word => Value::Text(r.unquoted().to_string()),
-        Kind::Message => Value::Message(message(r, context.selectors)?),
-        &Kind::Entity { single, players } => {
-            Value::Selector(entity(r, context.selectors, single, players)?)
-        }
-        Kind::GameProfile => Value::Selector(game_profile(r, context.selectors)?),
+        Kind::Message => Value::Message(message(r, context)?),
+        &Kind::Entity { single, players } => Value::Selector(entity(r, context, single, players)?),
+        Kind::GameProfile => Value::Selector(game_profile(r, context)?),
         &Kind::Time { min } => Value::Int(ticks(r, min)?),
         &Kind::Float { min, max } => Value::Float(float(r, min, max)?),
         Kind::Resource { registry } => {
@@ -148,17 +147,17 @@ struct Selected {
 }
 
 /// Селектор после `@`.
-fn at_selector(r: &mut Reader) -> Parsed<Selected> {
+fn at_selector(r: &mut Reader, context: &Context) -> Parsed<Selected> {
     if !r.can_read() {
         return Err(r.error("argument.entity.selector.missing"));
     }
     let start = r.cursor();
     let kind = r.peek().expect("есть что читать");
     r.skip();
-    let (selector, many, entities) = match kind {
+    let (base, many, entities) = match kind {
         'a' => (Selector::Players, true, false),
         'e' => (Selector::Entities, true, true),
-        'n' => (Selector::Nearest, false, true),
+        'n' => (Selector::NearestEntity, false, true),
         'p' => (Selector::Nearest, false, false),
         'r' => (Selector::Random, false, false),
         's' => (Selector::Source, false, true),
@@ -171,30 +170,29 @@ fn at_selector(r: &mut Reader) -> Parsed<Selected> {
             ));
         }
     };
-    if r.peek() == Some('[') {
-        // настройки селекторов пока не разбираются
-        let args = vec!["[".into()];
-        return Err(ParseError::with(
-            "argument.entity.options.unknown",
-            args,
-            r.cursor(),
-        ));
+    if r.peek() != Some('[') {
+        return Ok(Selected {
+            selector: base,
+            many,
+            entities,
+        });
     }
+    let query = selector::options(r, context, base)?;
     Ok(Selected {
-        selector,
-        many,
-        entities,
+        many: query.limit.unwrap_or(query.default_limit()) > 1,
+        entities: entities && !query.narrows_to_players(),
+        selector: Selector::Query(Box::new(query)),
     })
 }
 
 /// `EntitySelectorParser.parse`: селектор, UUID или имя.
-fn selector(r: &mut Reader, allowed: bool) -> Parsed<Selected> {
+fn named(r: &mut Reader, context: &Context) -> Parsed<Selected> {
     if r.peek() == Some('@') {
-        if !allowed {
+        if !context.selectors {
             return Err(r.error("argument.entity.selector.not_allowed"));
         }
         r.skip();
-        return at_selector(r);
+        return at_selector(r, context);
     }
     let start = r.cursor();
     let name = r.string()?;
@@ -215,8 +213,8 @@ fn selector(r: &mut Reader, allowed: bool) -> Parsed<Selected> {
     })
 }
 
-fn entity(r: &mut Reader, allowed: bool, single: bool, players: bool) -> Parsed<Selector> {
-    let found = selector(r, allowed)?;
+fn entity(r: &mut Reader, context: &Context, single: bool, players: bool) -> Parsed<Selector> {
+    let found = named(r, context)?;
     // ваниль переставляет указатель в начало строки
     if found.many && single {
         let key = if players {
@@ -226,18 +224,18 @@ fn entity(r: &mut Reader, allowed: bool, single: bool, players: bool) -> Parsed<
         };
         return Err(ParseError::new(key, 0));
     }
-    if found.entities && players && found.selector != Selector::Source {
+    if found.entities && players && !found.selector.is_self() {
         return Err(ParseError::new("argument.player.entities", 0));
     }
     Ok(found.selector)
 }
 
 /// `GameProfileArgument`: селектор игроков или имя до пробела.
-fn game_profile(r: &mut Reader, allowed: bool) -> Parsed<Selector> {
+fn game_profile(r: &mut Reader, context: &Context) -> Parsed<Selector> {
     if r.peek() != Some('@') {
         return Ok(Selector::Name(r.word().to_string()));
     }
-    let found = selector(r, allowed)?;
+    let found = named(r, context)?;
     if found.entities {
         return Err(r.error("argument.player.entities"));
     }
@@ -245,7 +243,7 @@ fn game_profile(r: &mut Reader, allowed: bool) -> Parsed<Selector> {
 }
 
 /// `MessageArgument`: весь остаток, селекторы в нем потом заменяются именами.
-fn message(r: &mut Reader, allowed: bool) -> Parsed<Message> {
+fn message(r: &mut Reader, context: &Context) -> Parsed<Message> {
     let start = r.cursor();
     let text = &r.text()[start..];
     let length = text.encode_utf16().count();
@@ -254,14 +252,14 @@ fn message(r: &mut Reader, allowed: bool) -> Parsed<Message> {
         return Err(ParseError::with("argument.message.too_long", args, start));
     }
     let mut parts = Vec::new();
-    while allowed && r.can_read() {
+    while context.selectors && r.can_read() {
         if r.peek() != Some('@') {
             r.skip();
             continue;
         }
         let at = r.cursor();
         r.skip();
-        match at_selector(r) {
+        match at_selector(r, context) {
             Ok(found) => parts.push((at - start, r.cursor() - start, found.selector)),
             // незнакомая `@x` остается текстом
             Err(e) if e.is_unknown_selector() => r.rewind(at + 1),

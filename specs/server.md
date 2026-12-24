@@ -328,7 +328,8 @@
 Есть `help`, `list`, `me`, `say`, `msg`/`tell`/`w`, `seed`, `teleport`/`tp`, `time`, `weather`, `setblock`, `fill`, `setworldspawn`, `gamemode`, `gamerule`, `difficulty`, `experience`/`xp`, `effect`, `give`, `clear`, `ban`, `ban-ip`, `banlist`, `pardon`, `pardon-ip`, `whitelist`, `kill`, `kick`, `op`, `deop`, `save-all`, `stop`.
 
 - Права как у ванили: уровни 0-4, операторы в `ops.json` формата ванили, консоль имеет полные права. Игрок получает только доступную ему часть дерева.
-- Селекторы `@a`, `@p`, `@r`, `@s`, `@e`, `@n`, имена и UUID. Параметров в квадратных скобках пока нет, из сущностей есть только игроки.
+- Селекторы `@a`, `@p`, `@r`, `@s`, `@e`, `@n`, имена и UUID. Из сущностей есть только игроки.
+- В квадратных скобках работают `name`, `distance`, `level`, `x`, `y`, `z`, `dx`, `dy`, `dz`, `x_rotation`, `y_rotation`, `limit`, `sort`, `gamemode`, `type`, `tag`, `team` с отрицаниями и ограничениями ванили. Меток и команд у игроков еще нет, `nbt`, `scores` и `advancements` не разбираются.
 - `time` правит часы измерений (`game/clock.rs`): у Верхнего мира и Края свои, метки вроде `noon` берутся из `data/minecraft/timeline`. В Нижнем мире часов по умолчанию нет.
 - `setblock` и `fill` ставят блоки по правилам `BlockInput.place`, за раз не больше 32768 блоков. Данные блок-сущностей в фигурных скобках пока не принимаются, а при `destroy` предметы не выпадают.
 - `setworldspawn` работает только в Верхнем мире.

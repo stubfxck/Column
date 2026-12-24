@@ -5983,3 +5983,50 @@ fn shields_block_from_the_front_until_an_axe_breaks_them() {
     });
     duel.finish();
 }
+
+/// Настройки селекторов отбирают игроков по расстоянию, порядку, имени и режиму.
+#[test]
+fn selector_options_pick_players() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        foe,
+        seen,
+        console,
+        ..
+    } = &mut duel;
+    let item = |name: &str| report_id("minecraft:item", name);
+    let at = world.spawn;
+    let here = format!("x={},y={},z={}", at[0], at[1], at[2]);
+    assert!(console.run(&format!("tp Victim {} {} {}", at[0] + 10.0, at[1], at[2])));
+
+    // ближние получают палку, дальний камень
+    assert!(console.run(&format!("give @a[{here},distance=..3] stick")));
+    assert!(console.run(&format!("give @a[{here},sort=furthest,limit=1] stone")));
+    play_until(bot, world, |w| {
+        w.inventory.get(36) == Some(&Some((item("minecraft:stick"), 1)))
+    });
+    play_until(foe, seen, |w| {
+        w.inventory.get(36) == Some(&Some((item("minecraft:stone"), 1)))
+    });
+
+    assert!(console.run("gamemode creative Victim"));
+    assert!(console.run("give @e[type=player,gamemode=!creative] dirt 2"));
+    assert!(console.run("give @a[name=Victim] sand 3"));
+    play_until(bot, world, |w| {
+        w.inventory.get(37) == Some(&Some((item("minecraft:dirt"), 2)))
+    });
+    play_until(foe, seen, |w| {
+        w.inventory.get(37) == Some(&Some((item("minecraft:sand"), 3)))
+    });
+    // ящик на восток от точки возрождения захватывает только бившего
+    assert!(console.run(&format!("give @a[{here},dx=2] gravel")));
+    play_until(bot, world, |w| {
+        w.inventory.get(38) == Some(&Some((item("minecraft:gravel"), 1)))
+    });
+    assert_eq!(seen.inventory.get(38), Some(&None));
+    duel.finish();
+}

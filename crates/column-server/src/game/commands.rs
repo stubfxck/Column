@@ -16,6 +16,7 @@ use super::dimensions::Dimensions;
 use super::health::Cause;
 use crate::access::Ban;
 use crate::command::args::{Context, java_float};
+use crate::command::selector::{Query, Range, Sort, TypeFilter};
 use crate::command::{
     self, BlockFilter, BlockInput, Command, Coord, Coords, Facing, FillMode, ItemFilter, Message,
     Selector, SetMode, Sky, Teleport, TimeAction, Whitelist, XpAction,
@@ -55,6 +56,18 @@ struct Found {
     name: String,
     position: [f64; 3],
     rotation: (f32, f32),
+    mode: u8,
+    level: i32,
+    alive: bool,
+}
+
+fn squared(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum()
+}
+
+/// `Mth.wrapDegrees`: угол в промежутке от -180 до 180.
+fn wrap(angle: f32) -> f32 {
+    (angle + 180.0).rem_euclid(360.0) - 180.0
 }
 
 fn error(key: &str) -> Text {
@@ -251,6 +264,9 @@ impl Dimensions<'_, '_> {
                     name: p.name.clone(),
                     position: p.position,
                     rotation: p.rotation,
+                    mode: p.game_mode,
+                    level: p.xp.level,
+                    alive: p.vitals.alive(),
                 })
             })
             .collect();
@@ -264,26 +280,114 @@ impl Dimensions<'_, '_> {
             Selector::Name(name) => all.retain(|p| p.name.eq_ignore_ascii_case(name)),
             Selector::Uuid(uuid) => all.retain(|p| p.uuid == *uuid),
             Selector::Source => all.retain(|p| Some(p.id) == source.player),
-            Selector::Nearest => {
-                let distance = |p: &Found| -> f64 {
-                    (0..3)
-                        .map(|i| (p.position[i] - source.position[i]).powi(2))
-                        .sum()
-                };
-                all.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
+            Selector::Nearest | Selector::NearestEntity => {
+                if *selector == Selector::NearestEntity {
+                    all.retain(|p| p.alive);
+                }
+                all.sort_by(|a, b| {
+                    squared(a.position, source.position)
+                        .total_cmp(&squared(b.position, source.position))
+                });
                 all.truncate(1);
             }
             Selector::Random => {
-                if !all.is_empty() {
-                    let pick = self.games[source.game]
-                        .random
-                        .next_int_bounded(all.len() as i32);
-                    all = vec![all.swap_remove(pick as usize)];
-                }
+                self.shuffle(source.game, &mut all);
+                all.truncate(1);
             }
-            Selector::Players | Selector::Entities => {}
+            Selector::Players => {}
+            Selector::Entities => all.retain(|p| p.alive),
+            Selector::Query(query) => self.query(source, query, &mut all),
         }
         all
+    }
+
+    fn shuffle(&mut self, game: usize, list: &mut [Found]) {
+        for i in (1..list.len()).rev() {
+            let j = self.games[game].random.next_int_bounded(i as i32 + 1);
+            list.swap(i, j as usize);
+        }
+    }
+
+    /// `EntitySelector.findEntities`: отсеять, упорядочить и отрезать лишних.
+    fn query(&mut self, source: &Source, query: &Query, all: &mut Vec<Found>) {
+        let shared = self.shared;
+        let origin: [f64; 3] =
+            std::array::from_fn(|i| query.origin[i].unwrap_or(source.position[i]));
+        // ящик `dx`, `dy`, `dz` захватывает и блок самой точки
+        let area = query.size.iter().any(Option::is_some).then(|| {
+            std::array::from_fn::<(f64, f64), 3, _>(|i| {
+                let side = query.size[i].unwrap_or(0.0);
+                (origin[i] + side.min(0.0), origin[i] + side.max(0.0) + 1.0)
+            })
+        });
+        let of_type = |kind: &TypeFilter| match kind {
+            TypeFilter::Player => true,
+            TypeFilter::Other => false,
+            TypeFilter::Tag(name) => {
+                let player = shared.registries.id("entity_type", "minecraft:player");
+                let list = shared.registries.tag("entity_type", name);
+                player.is_ok_and(|player| list.is_some_and(|l| l.contains(&player)))
+            }
+        };
+        // команд и меток у игроков пока нет, поэтому сравнивается пустая строка и пустой список
+        all.retain(|p| {
+            let body = [(-0.3, 0.3), (0.0, 1.8), (-0.3, 0.3)];
+            let inside = area.is_none_or(|area| {
+                (0..3).all(|i| {
+                    area[i].0 < p.position[i] + body[i].1 && area[i].1 > p.position[i] + body[i].0
+                })
+            });
+            let far = squared(p.position, origin);
+            let near = query.distance.is_none_or(|d| {
+                d.min.is_none_or(|v| far >= v * v) && d.max.is_none_or(|v| far <= v * v)
+            });
+            let turned = |range: Option<Range<f32>>, angle: f32| {
+                range.is_none_or(|range| {
+                    let min = wrap(range.min.unwrap_or(0.0));
+                    let max = wrap(range.max.unwrap_or(359.0));
+                    let angle = wrap(angle);
+                    if min > max {
+                        angle >= min || angle <= max
+                    } else {
+                        angle >= min && angle <= max
+                    }
+                })
+            };
+            let alive = !matches!(query.base, Selector::Entities | Selector::NearestEntity);
+            (query.base != Selector::Source || Some(p.id) == source.player)
+                && (alive || p.alive)
+                && (!query.world_limited() || p.game == source.game)
+                && inside
+                && near
+                && turned(query.yaw, p.rotation.0)
+                && turned(query.pitch, p.rotation.1)
+                && query.level.is_none_or(|level| level.holds(p.level))
+                && query
+                    .names
+                    .iter()
+                    .all(|(name, not)| (p.name == *name) != *not)
+                && query
+                    .modes
+                    .iter()
+                    .all(|&(mode, not)| (p.mode == mode) != not)
+                && query.types.iter().all(|(kind, not)| of_type(kind) != *not)
+                && query
+                    .teams
+                    .iter()
+                    .all(|(team, not)| team.is_empty() != *not)
+                && query.tags.iter().all(|(tag, not)| tag.is_empty() != *not)
+        });
+        match query.sort.unwrap_or(query.default_sort()) {
+            Sort::Arbitrary => {}
+            Sort::Nearest => all.sort_by(|a, b| {
+                squared(a.position, origin).total_cmp(&squared(b.position, origin))
+            }),
+            Sort::Furthest => all.sort_by(|a, b| {
+                squared(b.position, origin).total_cmp(&squared(a.position, origin))
+            }),
+            Sort::Random => self.shuffle(source.game, all),
+        }
+        all.truncate(query.limit.unwrap_or(query.default_limit()));
     }
 
     fn players(&mut self, source: &Source, selector: &Selector) -> Result<Vec<Found>, Text> {

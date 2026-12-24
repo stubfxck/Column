@@ -103,8 +103,11 @@ final class PacketCheck {
             } else if (packet instanceof ClientboundLoginPacket login) {
                // вошедший возвращается в измерение, из которого вышел
                dimension = dimensionOf(login.commonPlayerSpawnInfo());
+               // у нового соединения свои номера сущностей: в дампе лежат разные серверы
+               List.of(falling, items, primed, orbs).forEach(java.util.Set::clear);
             } else if (packet instanceof ClientboundRespawnPacket respawn) {
                dimension = dimensionOf(respawn.commonPlayerSpawnInfo());
+               List.of(falling, items, primed, orbs).forEach(java.util.Set::clear);
             } else if (packet instanceof ClientboundAddEntityPacket add) {
                var type = add.getType();
                check(type == EntityTypes.PLAYER || type == EntityTypes.FALLING_BLOCK || type == EntityTypes.ITEM

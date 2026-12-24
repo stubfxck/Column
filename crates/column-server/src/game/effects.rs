@@ -1,9 +1,10 @@
 //! Эффекты игроков: наложение и снятие, тик, атрибуты и то, что видит клиент
 //! (`LivingEntity.addEffect`, `tickEffects`, `updateInvisibilityStatus`).
 
+use super::entities::{gear, gear_slots};
 use super::health::Cause;
 use super::{Game, Player};
-use crate::effects::{self, Consume, INFINITE, Instance, Work};
+use crate::effects::{self, Consume, INFINITE, Instance, Modifier, Operation, Work};
 use crate::items::Stack;
 use column_protocol::clientbound::play;
 use column_protocol::clientbound::play::EntityData;
@@ -16,11 +17,6 @@ const REMINDED_EVERY: i32 = 600;
 /// Прозрачность частиц фоновых эффектов (`MobEffect.AMBIENT_ALPHA`).
 const AMBIENT_ALPHA: i32 = 38;
 /// Добавка бега: клиент держит ее сам, но присланный атрибут должен ее нести.
-const SPRINTING: (&str, f64, effects::Operation) = (
-    "minecraft:sprinting",
-    0.3,
-    effects::Operation::MultipliedTotal,
-);
 /// Биты общих флагов сущности.
 const INVISIBLE: u8 = 0x20;
 const GLOWING: u8 = 0x40;
@@ -140,62 +136,78 @@ impl Game<'_> {
         !held.is_empty()
     }
 
-    /// Пересчитывает то, что зависит от атрибутов, и рассылает их.
+    /// Добавки от эффектов, вещей в руках и на теле и бега; одноименные заменяют друг друга.
+    fn modifiers(&self, player: &Player) -> Vec<Modifier> {
+        let shared = self.shared;
+        let mut all = Vec::new();
+        for held in &player.vitals.effects {
+            let own = shared.effects.get(held.effect);
+            let level = f64::from(held.amplifier + 1);
+            all.extend(
+                own.into_iter()
+                    .flat_map(|e| &e.modifiers)
+                    .map(|m| Modifier {
+                        amount: m.amount * level,
+                        ..m.clone()
+                    }),
+            );
+        }
+        for (slot, at) in gear_slots(player).into_iter().enumerate() {
+            let Some(stack) = &player.inventory[at] else {
+                continue;
+            };
+            let own = shared.item_table.modifiers(stack.item).iter();
+            let own = own.filter(|w| w.slots & (1 << slot) != 0);
+            all.extend(own.map(|w| w.modifier.clone()));
+            for (name, level) in shared.loot.enchantments(stack) {
+                all.extend(shared.enchants.of(&name, level, slot));
+            }
+        }
+        if player.sprinting
+            && let Ok(attribute) = shared
+                .registries
+                .id("attribute", "minecraft:movement_speed")
+        {
+            all.push(Modifier {
+                key: "minecraft:sprinting".to_string(),
+                attribute,
+                amount: f64::from(0.3_f32),
+                operation: Operation::MultipliedTotal,
+            });
+        }
+        let mut unique: Vec<Modifier> = Vec::with_capacity(all.len());
+        for new in all {
+            unique.retain(|m| m.attribute != new.attribute || m.key != new.key);
+            unique.push(new);
+        }
+        unique
+    }
+
+    /// Пересчитывает то, что зависит от атрибутов, и рассылает изменившиеся.
     pub(super) fn refit(&mut self, id: u64) {
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        let modifiers = self.modifiers(player);
+        let table = &self.shared.effects;
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
-        let table = &self.shared.effects;
-        let vitals = &player.vitals;
-        // атрибуты, которых эффекты касаются сейчас или касались раньше
-        let mut touched = vitals.touched.clone();
-        for held in &vitals.effects {
-            let modifiers = table.get(held.effect).map_or(&[][..], |e| &e.modifiers);
-            touched.extend(modifiers.iter().map(|m| m.attribute));
-        }
+        let vitals = &mut player.vitals;
+        // атрибуты, которых добавки касаются сейчас или касались раньше
+        let mut touched = std::mem::take(&mut vitals.touched);
+        touched.extend(modifiers.iter().map(|m| m.attribute));
         touched.sort_unstable();
         touched.dedup();
 
-        let mut sent = Vec::new();
-        let mut values = Vec::new();
+        let mut changed = Vec::new();
         for &kind in &touched {
             let Some((name, attribute)) = table.attribute(kind) else {
                 continue;
             };
-            let mut modifiers = Vec::new();
-            for held in &vitals.effects {
-                let Some(effect) = table.get(held.effect) else {
-                    continue;
-                };
-                for m in effect.modifiers.iter().filter(|m| m.attribute == kind) {
-                    let amount = m.amount * f64::from(held.amplifier + 1);
-                    modifiers.push((m.key.as_str(), amount, m.operation));
-                }
-            }
-            if name == "minecraft:movement_speed" && player.sprinting {
-                modifiers.push(SPRINTING);
-            }
-            let amounts: Vec<_> = modifiers.iter().map(|m| (m.2, m.1)).collect();
-            values.push((name, effects::value(&attribute, &amounts)));
-            if attribute.synced {
-                sent.push(play::Attribute {
-                    id: kind,
-                    base: attribute.base,
-                    modifiers: modifiers
-                        .into_iter()
-                        .map(|(key, amount, operation)| (key, amount, operation as u8))
-                        .collect(),
-                });
-            }
-        }
-        if !sent.is_empty() {
-            player
-                .out
-                .packet(play::update_attributes(player.entity_id, &sent));
-        }
-        let vitals = &mut player.vitals;
-        vitals.touched = touched;
-        for (name, value) in values {
+            let own = modifiers.iter().filter(|m| m.attribute == kind);
+            let amounts: Vec<_> = own.clone().map(|m| (m.operation, m.amount)).collect();
+            let value = effects::value(&attribute, &amounts);
             match name {
                 "minecraft:max_health" => {
                     vitals.max_health = value as f32;
@@ -206,8 +218,40 @@ impl Game<'_> {
                     vitals.absorption = vitals.absorption.min(vitals.max_absorption);
                 }
                 "minecraft:safe_fall_distance" => vitals.safe_fall = value,
+                "minecraft:burning_time" => vitals.burning = value,
                 _ => {}
             }
+            if !attribute.synced {
+                continue;
+            }
+            let list: Vec<_> = own
+                .map(|m| (m.key.clone(), m.amount, m.operation as u8))
+                .collect();
+            match vitals.sent_attributes.iter_mut().find(|a| a.0 == kind) {
+                Some(sent) if sent.1 == list => {}
+                Some(sent) => {
+                    sent.1 = list.clone();
+                    changed.push((kind, attribute.base, list));
+                }
+                None => {
+                    vitals.sent_attributes.push((kind, list.clone()));
+                    changed.push((kind, attribute.base, list));
+                }
+            }
+        }
+        vitals.touched = touched;
+        if !changed.is_empty() {
+            let attributes: Vec<_> = changed
+                .iter()
+                .map(|(kind, base, list)| play::Attribute {
+                    id: *kind,
+                    base: *base,
+                    modifiers: list.iter().map(|(k, a, o)| (k.as_str(), *a, *o)).collect(),
+                })
+                .collect();
+            player
+                .out
+                .packet(play::update_attributes(player.entity_id, &attributes));
         }
         let Some(player) = self.players.get(&id) else {
             return;
@@ -217,6 +261,24 @@ impl Game<'_> {
             player.vitals.haze = haze;
             player.vitals.aura = aura;
         }
+    }
+
+    /// Вещи и бег: сменились, значит атрибуты пора пересчитать (`detectEquipmentUpdates`).
+    pub(super) fn watch_gear(&mut self, id: u64) {
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        let slots = gear_slots(player);
+        let held = slots.iter().zip(&player.vitals.gear);
+        let same = held
+            .into_iter()
+            .all(|(&at, old)| player.inventory[at] == *old);
+        if same && player.sprinting == player.vitals.sprinting {
+            return;
+        }
+        player.vitals.gear = gear(player);
+        player.vitals.sprinting = player.sprinting;
+        self.refit(id);
     }
 
     /// Все эффекты заново: после входа, возрождения и перехода.

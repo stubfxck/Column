@@ -216,10 +216,20 @@ pub(super) struct Vitals {
     pub sent_effects: SentEffects,
     /// Тиков жизни: по ним тикают бесконечные эффекты.
     pub lived: i32,
+    /// Вещи и бег, с которыми считались атрибуты.
+    pub gear: super::entities::Gear,
+    pub sprinting: bool,
+    /// Что клиент знает о своих атрибутах: номер и добавки.
+    pub sent_attributes: Vec<(i32, Modifiers)>,
+    /// Доля времени горения (`burning_time`).
+    pub burning: f64,
     /// Частицы эффектов и флаги невидимости и свечения: пересчитываются при смене эффектов.
     pub haze: super::effects::Haze,
     pub aura: u8,
 }
+
+/// Добавки атрибута в том виде, в каком они уходят клиенту: имя, величина, действие.
+pub(super) type Modifiers = Vec<(String, f64, u8)>;
 
 /// Разосланное клиенту о нем самом.
 #[derive(Default)]
@@ -259,6 +269,10 @@ impl Default for Vitals {
             touched: Vec::new(),
             sent_effects: SentEffects::default(),
             lived: 0,
+            gear: Default::default(),
+            sprinting: false,
+            sent_attributes: Vec::new(),
+            burning: 1.0,
             haze: (Vec::new(), false),
             aura: 0,
         }
@@ -278,6 +292,12 @@ impl Vitals {
     pub(super) fn forget_sent(&mut self) {
         self.sent = None;
         self.sent_effects = SentEffects::default();
+        self.sent_attributes.clear();
+    }
+
+    /// `igniteForTicks`: чары укорачивают горение.
+    fn ignited(&self, ticks: i32) -> i32 {
+        (f64::from(ticks) * self.burning).ceil() as i32
     }
 
     pub(super) fn needs_food(&self) -> bool {
@@ -716,6 +736,7 @@ impl Game<'_> {
                 self.chew(id, service);
             }
             self.fall_out(id, service);
+            self.watch_gear(id);
             self.report_vitals(id);
         }
     }
@@ -793,7 +814,7 @@ impl Game<'_> {
         if around.water {
             vitals.fire = vitals.fire.min(0);
         } else if around.lava && !creative {
-            vitals.fire = vitals.fire.max(15 * 20);
+            vitals.fire = vitals.fire.max(vitals.ignited(15 * 20));
         } else if around.fire.is_some() && !creative {
             if vitals.fire < 0 {
                 vitals.fire += 1;
@@ -801,7 +822,7 @@ impl Game<'_> {
                 vitals.fire += self.random.next_int_between_inclusive(1, 2);
             }
             if vitals.fire >= 0 {
-                vitals.fire = vitals.fire.max(8 * 20);
+                vitals.fire = vitals.fire.max(vitals.ignited(8 * 20));
             }
         }
         if !touched && vitals.fire <= 0 {

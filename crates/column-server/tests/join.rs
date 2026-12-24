@@ -5668,3 +5668,91 @@ fn effects_change_the_player_and_survive_rejoining() {
     running.join().unwrap().unwrap();
     std::fs::remove_dir_all(&world_dir).unwrap();
 }
+
+#[test]
+fn worn_items_and_enchantments_reach_the_client_as_attributes() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        seed: Some(12345),
+        view_distance: VIEW,
+        simulation_distance: 2,
+        random_tick_speed: Some(0),
+        ..Config::default()
+    })
+    .unwrap();
+    let address = server.address();
+    let stopper = server.stopper();
+    let running = std::thread::spawn(move || server.run());
+    let item = |name| report_id("minecraft:item", name);
+    // номера чар идут по порядку имен, как в присланном реестре
+    let mut enchantments: Vec<_> =
+        std::fs::read_dir(format!("{data_dir}/data/minecraft/enchantment"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+    enchantments.sort();
+    let kind = report_id("minecraft:data_component_type", "minecraft:enchantments");
+    let enchanted = |name: &str, level: i32| {
+        let file = format!("{name}.json");
+        let at = enchantments.iter().position(|e| *e == file).unwrap();
+        let mut w = Writer::default();
+        w.varint(1);
+        w.varint(at as i32);
+        w.varint(level);
+        w.into_vec()
+    };
+
+    let mut bot = Bot::join(address, "Knight");
+    let login = bot.expect(ids::play_cb::LOGIN);
+    let me = i32::from_be_bytes(login[..4].try_into().unwrap());
+    let mut world = new_world();
+    play_until(&mut bot, &mut world, |w| {
+        w.loaded.len() == visible((0, 0)).len()
+    });
+    let has = |w: &World, name: &str, want: f64| {
+        let attribute = report_id("minecraft:attribute", name);
+        let found = w.attributes.get(&(me, attribute));
+        found.is_some_and(|v| (v - want).abs() < 1.0e-6)
+    };
+
+    // грудь в ячейке 6: полоску брони клиент рисует только по атрибуту
+    creative_slot(&mut bot, 6, item("minecraft:diamond_chestplate"), 1);
+    play_until(&mut bot, &mut world, |w| {
+        has(w, "minecraft:armor", 8.0) && has(w, "minecraft:armor_toughness", 2.0)
+    });
+    let sharp = enchanted("efficiency", 5);
+    let pickaxe = item("minecraft:diamond_pickaxe");
+    creative_made(&mut bot, 36, pickaxe, 1, &[(kind, &sharp)]);
+    play_until(&mut bot, &mut world, |w| {
+        has(w, "minecraft:mining_efficiency", 26.0)
+    });
+    let quiet = enchanted("swift_sneak", 3);
+    let leggings = item("minecraft:iron_leggings");
+    creative_made(&mut bot, 7, leggings, 1, &[(kind, &quiet)]);
+    play_until(&mut bot, &mut world, |w| {
+        has(w, "minecraft:sneaking_speed", 0.75) && has(w, "minecraft:armor", 13.0)
+    });
+
+    // снял и убрал из руки: атрибуты возвращаются к основе
+    let mut w = Writer::packet(ids::play_sb::SET_CREATIVE_MODE_SLOT);
+    w.i16(6);
+    w.varint(0);
+    bot.send(w);
+    play_until(&mut bot, &mut world, |w| {
+        has(w, "minecraft:armor", 5.0) && has(w, "minecraft:armor_toughness", 0.0)
+    });
+    hold_slot(&mut bot, 1);
+    play_until(&mut bot, &mut world, |w| {
+        has(w, "minecraft:mining_efficiency", 0.0)
+    });
+
+    drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
+}

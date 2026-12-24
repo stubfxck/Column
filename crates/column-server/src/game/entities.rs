@@ -30,7 +30,7 @@ const DYING: u32 = 20;
 const RIGHT_HAND: i32 = 1;
 
 /// Вещи на игроке по порядку `EquipmentSlot`: главная и вторая рука, ступни, ноги, грудь, голова.
-type Gear = [Option<Stack>; 6];
+pub(super) type Gear = [Option<Stack>; 6];
 
 /// Что об игроке уже разослано: зрители получают отличия от этого, новый зритель все сразу.
 pub(super) struct Sent {
@@ -132,10 +132,14 @@ fn dirty_data(player: &Player) -> bool {
         || player.vitals.haze != sent.haze
 }
 
-fn gear(player: &Player) -> Gear {
+/// Ячейки инвентаря в порядке `EquipmentSlot`.
+pub(super) fn gear_slots(player: &Player) -> [usize; 6] {
     // броня в окне инвентаря идет сверху вниз: голова 5, грудь 6, ноги 7, ступни 8
-    let slots = [actions::HOTBAR + player.held, actions::OFFHAND, 8, 7, 6, 5];
-    slots.map(|slot| player.inventory[slot].clone())
+    [actions::HOTBAR + player.held, actions::OFFHAND, 8, 7, 6, 5]
+}
+
+pub(super) fn gear(player: &Player) -> Gear {
+    gear_slots(player).map(|slot| player.inventory[slot].clone())
 }
 
 /// Пакет с ячейками, отмеченными в `wanted`, если такие есть.

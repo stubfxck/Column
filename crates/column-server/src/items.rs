@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use crate::effects::{self, Consume};
+use crate::equipment::{self, Worn};
 use crate::registries::Registries;
 use column_protocol::item::{ItemStack, Patch};
 use column_protocol::text::Text;
@@ -42,6 +43,8 @@ pub struct Items {
     meals: Vec<Option<Meal>>,
     /// Что делают съеденные и выпитые предметы.
     consumes: FxHashMap<i32, Vec<Consume>>,
+    /// Добавки атрибутов от самого предмета.
+    modifiers: FxHashMap<i32, Vec<Worn>>,
     guards: Vec<Option<Guard>>,
     /// Ячейка инвентаря, в которую предмет надевается.
     equips: Vec<Option<usize>>,
@@ -156,6 +159,7 @@ impl Items {
         let mut equips = Vec::with_capacity(names.len());
         let mut songs = Vec::new();
         let mut consumes = FxHashMap::default();
+        let mut modifiers = FxHashMap::default();
         let (mut dyes, mut stencils) = (FxHashMap::default(), FxHashMap::default());
         let ids: FxHashMap<String, i32> = names.iter().cloned().zip(0..).collect();
         for name in &names {
@@ -174,6 +178,10 @@ impl Items {
             let found = effects::consumes(components, registries);
             if !found.is_empty() {
                 consumes.insert(id, found);
+            }
+            let own = equipment::of_item(components, registries);
+            if !own.is_empty() {
+                modifiers.insert(id, own);
             }
             if let Some(color) = components["minecraft:dye"].as_str() {
                 dyes.insert(id, color.to_string());
@@ -237,6 +245,7 @@ impl Items {
             max_damage,
             meals,
             consumes,
+            modifiers,
             guards,
             equips,
             songs,
@@ -271,6 +280,10 @@ impl Items {
 
     pub fn consumes(&self, item: i32) -> &[Consume] {
         self.consumes.get(&item).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn modifiers(&self, item: i32) -> &[Worn] {
+        self.modifiers.get(&item).map_or(&[], Vec::as_slice)
     }
 
     pub fn armor(&self, item: i32) -> Option<Guard> {

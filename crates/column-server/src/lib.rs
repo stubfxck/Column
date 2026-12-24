@@ -10,6 +10,7 @@ mod command;
 mod component_wire;
 mod connection;
 mod effects;
+mod equipment;
 mod furnace;
 mod game;
 mod hopper;
@@ -168,6 +169,7 @@ struct Shared {
     mining: Mining,
     recipes: Recipes,
     effects: effects::Effects,
+    enchants: equipment::Enchants,
     goods: hopper::Goods,
     online: AtomicUsize,
     /// Отметки тика для замеров, если они включены.
@@ -329,6 +331,7 @@ impl Server {
         let mining = Mining::load(&world.data, &item_table)?;
         let recipes = Recipes::load(&world.data, &item_table, &registries)?;
         let effects = effects::Effects::load(&world.data, &registries)?;
+        let enchants = equipment::Enchants::load(&world.data, &registries)?;
         let goods = hopper::Goods::load(&world.data, &registries, &item_table)?;
         world
             .blocks
@@ -371,6 +374,7 @@ impl Server {
                 mining,
                 recipes,
                 effects,
+                enchants,
                 goods,
                 online: AtomicUsize::new(0),
                 pulse,

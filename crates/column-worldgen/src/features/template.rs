@@ -7,10 +7,12 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 
 use super::FRandom;
+use super::finalize;
 use super::jset::Pos;
 use super::level::Heightmap;
 use super::level::{BlockData, BlockView, FeatureLevel, flag};
 use super::predicate::block_table;
+use super::spawned;
 use super::tree::Bounds;
 use super::tree::shape::{update_from_neighbour_shapes, update_shape_at_edge};
 use crate::blocks::StateId;
@@ -157,7 +159,75 @@ pub struct Template {
     palettes: Vec<Vec<BlockInfo>>,
     /// Блоки-пазлы каждой палитры (`Palette.jigsaws`) в порядке палитры.
     jigsaws: Vec<Vec<JigsawBlock>>,
-    has_entities: bool,
+    entities: Vec<TemplateEntity>,
+}
+
+/// `StructureTemplate.StructureEntityInfo`.
+#[derive(Debug, Clone)]
+struct TemplateEntity {
+    pos: [f64; 3],
+    block: Pos,
+    nbt: Tag,
+}
+
+impl TemplateEntity {
+    fn load(tag: &Tag) -> Option<Self> {
+        let pos = match tag.get("pos")?.as_list()? {
+            [Tag::Double(x), Tag::Double(y), Tag::Double(z)] => [*x, *y, *z],
+            _ => return None,
+        };
+        let block = tag.get("blockPos")?;
+        let block = (
+            tag_int(block, 0).ok()?,
+            tag_int(block, 1).ok()?,
+            tag_int(block, 2).ok()?,
+        );
+        let nbt = tag.get("nbt")?.clone();
+        Some(Self { pos, block, nbt })
+    }
+}
+
+/// `StructureTemplate.transform(Vec3, ..)`: то же, что для клеток, но для точки.
+fn transform_point(pos: [f64; 3], mirror: Mirror, rotation: Rotation, pivot: Pos) -> [f64; 3] {
+    let [mut x, y, mut z] = pos;
+    match mirror {
+        Mirror::LeftRight => z = 1.0 - z,
+        Mirror::FrontBack => x = 1.0 - x,
+        Mirror::None => {}
+    }
+    let (px, pz) = (f64::from(pivot.0), f64::from(pivot.2));
+    match rotation {
+        Rotation::Counterclockwise90 => [px - pz + z, y, px + pz + 1.0 - x],
+        Rotation::Clockwise90 => [px + pz + 1.0 - z, y, pz - px + x],
+        Rotation::Clockwise180 => [px + px + 1.0 - x, y, pz + pz + 1.0 - z],
+        Rotation::None => [x, y, z],
+    }
+}
+
+/// `Entity.rotate` и `Entity.mirror` вместе, как их складывает `placeEntities`.
+fn turned(yaw: f32, mirror: Mirror, rotation: Rotation) -> f32 {
+    let wrapped = {
+        let a = yaw % 360.0;
+        if a >= 180.0 {
+            a - 360.0
+        } else if a < -180.0 {
+            a + 360.0
+        } else {
+            a
+        }
+    };
+    let rotated = match rotation {
+        Rotation::Clockwise180 => wrapped + 180.0,
+        Rotation::Counterclockwise90 => wrapped + 270.0,
+        Rotation::Clockwise90 => wrapped + 90.0,
+        Rotation::None => wrapped,
+    };
+    let mirrored = match mirror {
+        Mirror::FrontBack => -wrapped,
+        Mirror::LeftRight => 180.0 - wrapped,
+        Mirror::None => wrapped,
+    };
+    rotated + (mirrored - yaw)
 }
 
 /// `StructureTemplate.JigsawBlockInfo`: позиция, ориентация и данные блока-пазла.
@@ -242,7 +312,7 @@ impl Template {
             size: (0, 0, 0),
             palettes: Vec::new(),
             jigsaws: Vec::new(),
-            has_entities: false,
+            entities: Vec::new(),
         }
     }
 
@@ -291,15 +361,16 @@ impl Template {
                 jigsaws.push(Self::load_jigsaws(data, p, blocks)?);
             }
         }
-        let has_entities = root
+        let entities = root
             .get("entities")
             .and_then(Tag::as_list)
-            .is_some_and(|l| !l.is_empty());
+            .map(|list| list.iter().filter_map(TemplateEntity::load).collect())
+            .unwrap_or_default();
         Ok(Self {
             size,
             palettes,
             jigsaws,
-            has_entities,
+            entities,
         })
     }
 
@@ -1263,6 +1334,8 @@ pub struct PlaceSettings<'p> {
     pub shared_random: bool,
     pub apply_waterlogging: bool,
     pub ignore_entities: bool,
+    /// Мобам из шаблона зовут `finalizeSpawn` (элементы сборных построек).
+    pub finalize_entities: bool,
     pub known_shape: bool,
 }
 
@@ -1277,6 +1350,7 @@ impl<'p> PlaceSettings<'p> {
             shared_random: false,
             apply_waterlogging: true,
             ignore_entities: false,
+            finalize_entities: false,
             known_shape: false,
         }
     }
@@ -1400,7 +1474,7 @@ impl Template {
                 .next_int_bounded(self.palettes.len() as i32)
         } as usize;
         let palette = &self.palettes[palette_index];
-        if (palette.is_empty() && (settings.ignore_entities || !self.has_entities))
+        if (palette.is_empty() && (settings.ignore_entities || self.entities.is_empty()))
             || self.size.0 < 1
             || self.size.1 < 1
             || self.size.2 < 1
@@ -1570,7 +1644,32 @@ impl Template {
                 }
             }
         }
+        if !settings.ignore_entities {
+            self.place_entities(level, position, settings);
+        }
         true
+    }
+
+    /// `StructureTemplate.placeEntities`.
+    fn place_entities(&self, level: &mut FeatureLevel, position: Pos, settings: &PlaceSettings) {
+        let (mirror, rotation, pivot) = (settings.mirror, settings.rotation, settings.pivot);
+        for entity in &self.entities {
+            let at = transform_pos(entity.block, mirror, rotation, pivot);
+            let at = (at.0 + position.0, at.1 + position.1, at.2 + position.2);
+            if settings.bounding_box.is_some_and(|b| !b.contains(at)) {
+                continue;
+            }
+            let pos = transform_point(entity.pos, mirror, rotation, pivot);
+            let offset = [position.0, position.1, position.2].map(f64::from);
+            let pos = std::array::from_fn(|i| pos[i] + offset[i]);
+            let turn = |yaw| turned(yaw, mirror, rotation);
+            let record = spawned::moved(&entity.nbt, pos, turn);
+            if settings.finalize_entities {
+                finalize::add(level, record);
+            } else {
+                level.add_entity(record);
+            }
+        }
     }
 
     /// `StructureTemplate.filterBlocks`: блоки данного вида из палитры, выбранной для `position`

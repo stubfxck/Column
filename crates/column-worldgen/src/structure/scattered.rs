@@ -4,7 +4,9 @@ use super::bbox::BoundingBox;
 use super::piece::{Piece, PieceData};
 use super::toolkit::{Frame, Toolkit};
 use crate::features::FRandom;
+use crate::features::finalize;
 use crate::features::level::{FeatureLevel, Heightmap};
+use crate::features::spawned;
 use crate::features::template::Rotation;
 use crate::features::template::rotate_state;
 use crate::random::{LegacyRandom, PositionalRandom, Random};
@@ -322,7 +324,7 @@ pub fn jungle_temple(
     *flags(piece) = st;
 }
 
-/// `SwampHutPiece.postProcess` (ведьма и кошка это сущности, они пока не создаются).
+/// `SwampHutPiece.postProcess`: хижина, ведьма и кошка.
 pub fn swamp_hut(
     piece: &mut Piece,
     level: &mut FeatureLevel,
@@ -390,6 +392,12 @@ pub fn swamp_hut(
     for z in [2, 7] {
         for x in [1, 5] {
             tk.fill_column_down(log, x, -1, z);
+        }
+    }
+    let at = tk.world_pos(2, 2, 5);
+    if tk.chunk_bb.is_inside(at.0, at.1, at.2) {
+        for id in ["minecraft:witch", "minecraft:cat"] {
+            finalize::add(tk.level, spawned::resident(id, at));
         }
     }
 }

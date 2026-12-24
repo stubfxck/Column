@@ -1292,6 +1292,17 @@ impl State {
         full
     }
 
+    fn take_spawned(&mut self, pos: ChunkPos) -> Vec<Tag> {
+        let Some(cell) = self.cells.get_mut(&pos) else {
+            return Vec::new();
+        };
+        let Some(chunk) = cell.chunk.as_mut().filter(|c| !c.spawned.is_empty()) else {
+            return Vec::new();
+        };
+        cell.dirty = true;
+        std::mem::take(&mut Arc::make_mut(chunk).spawned)
+    }
+
     /// Готовые чанки 3x3 вокруг `center`, если все они есть.
     fn window(&self, center: ChunkPos) -> Option<[(Arc<ChunkData>, Arc<ChunkLight>); 9]> {
         let mut found = Vec::with_capacity(9);
@@ -1568,6 +1579,11 @@ impl ChunkService<'_> {
 
     /// Отдает в хранилище не более `limit` измененных чанков, не выгружая их (автосохранение).
     /// Возвращает, сколько отдано.
+    /// Отдает сущности, поставленные в чанк генератором: каждая оживает один раз.
+    pub fn take_spawned(&self, pos: ChunkPos) -> Vec<Tag> {
+        self.shared.lock().take_spawned(pos)
+    }
+
     pub fn save_dirty(&self, limit: usize) -> usize {
         let Some(store) = self.store else {
             return 0;

@@ -295,6 +295,29 @@ impl ChunkStore for Memory {
     }
 }
 
+/// Сущности постройки приезжают вместе с чанком и забираются из службы один раз.
+#[test]
+fn structure_entities_are_handed_out_once() {
+    let Some(f) = Fixture::new() else {
+        return;
+    };
+    let pipeline = f.pipeline();
+    pipeline.serve(4, |service| {
+        // пост разбойников с железным големом в клетке (сид 12345, по эталону размещения)
+        let pos = (18, -61);
+        service.request(&[pos]);
+        let got = by_pos(service.wait_idle());
+        let waiting = got[&pos].chunk.spawned.clone();
+        assert!(!waiting.is_empty(), "в чанке нет сущностей");
+        assert!(service.take_spawned(pos) == waiting);
+        assert!(service.take_spawned(pos).is_empty());
+        // повторный запрос отдает уже пустой чанк
+        service.request(&[pos]);
+        let again = service.poll();
+        assert!(again[0].chunk.spawned.is_empty());
+    });
+}
+
 #[test]
 fn moving_blocks_survive_unloading() {
     let Some(f) = Fixture::new() else {

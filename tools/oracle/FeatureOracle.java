@@ -105,6 +105,8 @@ final class FeatureOracle {
       final int centerX;
       final int centerZ;
       final Map<Long, ProtoChunk> chunks = new HashMap<>();
+      /** Сущности, которые поставил код ванили, по порядку. */
+      final java.util.List<net.minecraft.world.entity.Entity> spawned = new java.util.ArrayList<>();
       final net.minecraft.util.RandomSource random;
 
       Region(OracleWorld w, int centerX, int centerZ) {
@@ -251,6 +253,7 @@ final class FeatureOracle {
                return new net.minecraft.world.DifficultyInstance(net.minecraft.world.Difficulty.NORMAL, 0L, 0L, 0.0F);
             case "addFreshEntityWithPassengers":
             case "addFreshEntity":
+               spawned.add((net.minecraft.world.entity.Entity) a[0]);
                return true;
             case "isClientSide":
                return false;
@@ -326,6 +329,8 @@ final class FeatureOracle {
          setField(u, level, "levelData", levelData);
          setField(u, level, "structureManager", new StructureOracle.ListedStructures(new java.util.ArrayList<>(), w.seed));
          setField(u, level, "registryAccess", StructureOracle.registries());
+         // жителю при создании нужны расписания: пустая система отдает значения по умолчанию
+         setField(u, level, "environmentAttributes", net.minecraft.world.attribute.EnvironmentAttributeSystem.builder().build());
          return level;
       } catch (ReflectiveOperationException e) {
          throw new IllegalStateException(e);

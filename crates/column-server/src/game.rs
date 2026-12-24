@@ -603,7 +603,13 @@ impl<'a> Game<'a> {
         self.sync_requests(service);
         lap.mark("запросы чанков");
         for chunk in service.poll() {
+            let (pos, spawned) = (chunk.pos, !chunk.chunk.spawned.is_empty());
             self.chunk_ready(chunk);
+            // сущности построек отдаются только чанку, который сервер и правда взял
+            if spawned && self.slots.contains_key(&pos) {
+                let records = service.take_spawned(pos);
+                self.wake_spawned(pos, records);
+            }
         }
         lap.mark("приход чанков");
         self.post_process(service);

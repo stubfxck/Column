@@ -4,7 +4,9 @@ use super::bbox::{BoundingBox, Dir};
 use super::piece::{Piece, PieceData};
 use super::place::{PlaceEnv, bounds_of, place_template};
 use crate::features::FRandom;
+use crate::features::finalize;
 use crate::features::level::FeatureLevel;
+use crate::features::spawned;
 use crate::features::template::{PlaceSettings, Processor, rotate_dir, set_block};
 use crate::random::Random;
 
@@ -82,13 +84,19 @@ pub fn post_process(
                     }
                 }
             } else {
-                // Сущности не создаются; воздух на месте метки ставится как при успешном спауне.
-                let spawned = match marker {
-                    "Mage" | "Warrior" => 1,
-                    "Group of Allays" => level.region_random().next_int_bounded(3) + 1,
-                    _ => 0,
+                let (id, count) = match marker {
+                    "Mage" => ("minecraft:evoker", 1),
+                    "Warrior" => ("minecraft:vindicator", 1),
+                    "Group of Allays" => {
+                        let count = level.region_random().next_int_bounded(3) + 1;
+                        ("minecraft:allay", count)
+                    }
+                    _ => ("", 0),
                 };
-                if spawned > 0 {
+                if count > 0 {
+                    for _ in 0..count {
+                        finalize::add(level, spawned::resident(id, pos));
+                    }
                     let air = level.data.air;
                     set_block(level, pos, air, 2);
                 }

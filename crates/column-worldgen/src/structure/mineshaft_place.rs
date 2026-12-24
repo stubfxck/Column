@@ -11,7 +11,9 @@ use crate::blocks::StateId;
 use crate::data::full_id;
 use crate::features::FRandom;
 use crate::features::level::{FeatureLevel, flag};
+use crate::features::spawned;
 use crate::features::template::set_block;
+use crate::nbt::Tag;
 use crate::random::Random;
 
 type Pos = (i32, i32, i32);
@@ -261,7 +263,7 @@ fn place_double_support(tk: &mut Toolkit, wood: &Wood, x: i32, y: i32, z: i32) {
     }
 }
 
-/// `MineShaftCorridor.createChest`: рельс и вагонетка с сундуком (вагонетка пока не создается).
+/// `MineShaftCorridor.createChest`: рельс и вагонетка с сундуком.
 fn corridor_chest(tk: &mut Toolkit, random: &mut FRandom, x: i32, y: i32, z: i32) -> bool {
     let pos = tk.world_pos(x, y, z);
     if tk.chunk_bb.is_inside(pos.0, pos.1, pos.2)
@@ -275,7 +277,12 @@ fn corridor_chest(tk: &mut Toolkit, random: &mut FRandom, x: i32, y: i32, z: i32
         };
         let rail = tk.state(&format!("minecraft:rail[shape={shape}]"));
         tk.place_block(rail, x, y, z);
-        let _loot_seed = random.next_long();
+        let seed = random.next_long();
+        let at = [pos.0, pos.1, pos.2].map(|v| f64::from(v) + 0.5);
+        let table = Tag::String("minecraft:chests/abandoned_mineshaft".into());
+        let extra = vec![("LootTable", table), ("LootTableSeed", Tag::Long(seed))];
+        let cart = spawned::record("minecraft:chest_minecart", at, 0.0, extra);
+        tk.level.add_entity(cart);
         true
     } else {
         false

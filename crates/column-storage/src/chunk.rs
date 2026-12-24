@@ -391,6 +391,9 @@ impl ChunkFormat {
                 ]),
             ),
         ];
+        if !chunk.spawned.is_empty() {
+            out.push(("entities", Tag::List(chunk.spawned.clone())));
+        }
         if stored.light.is_some() {
             out.push(("isLightOn", Tag::Byte(1)));
         } else {
@@ -531,6 +534,7 @@ impl ChunkFormat {
                 chunk.save_fluid_tick(tick);
             }
         }
+        chunk.spawned = list(tag, "entities").to_vec();
         for entity in list(tag, "block_entities") {
             let pos = (int(entity, "x")?, int(entity, "y")?, int(entity, "z")?);
             let Tag::Compound(fields) = entity else {

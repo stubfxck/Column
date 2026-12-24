@@ -10,7 +10,9 @@ use super::generate::Generator;
 use super::jigsaw::{Element, Projection};
 use super::piece::{Piece, PieceData, TemplateExtra};
 use crate::features::FRandom;
+use crate::features::finalize;
 use crate::features::level::{BlockData, FeatureLevel, Heightmap};
+use crate::features::spawned;
 use crate::features::template::{
     Mirror, PlaceSettings, Processor, Rotation, Template, set_block, transform_pos,
 };
@@ -570,7 +572,7 @@ fn ocean_ruin(
                 level.set_loot_table(pos, table, random.next_long());
             }
             "drowned" => {
-                // Утопленник (сущность) пока не создается; блок под ним меняется как в ванили.
+                finalize::add(level, spawned::resident("minecraft:drowned", pos));
                 let name = if pos.1 > sea_level {
                     "minecraft:air"
                 } else {
@@ -836,6 +838,7 @@ fn place_element(
             settings.bounding_box = Some(bounds_of(chunk_bb));
             settings.known_shape = true;
             settings.shared_random = false;
+            settings.finalize_entities = true;
             settings.apply_waterlogging = match liquid.as_deref() {
                 Some(s) => s != "ignore_waterlogging",
                 None => liquid_apply,

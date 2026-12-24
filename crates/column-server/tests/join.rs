@@ -4879,6 +4879,8 @@ fn dropped_items_survive_unloading_and_restart() {
         .flat_map(|dx| (-2..=2).map(move |dz| (cx + dx, cz + dz)))
         .flat_map(|pos| files.read(pos).unwrap())
         .filter_map(|record| Some(record.get("id")?.as_str()?.to_string()))
+        // вагонетки из шахты под точкой появления поставила генерация
+        .filter(|id| id != "minecraft:chest_minecart")
         .collect();
     saved.sort();
     assert_eq!(saved, ["minecraft:cow", "minecraft:item", "minecraft:tnt"]);

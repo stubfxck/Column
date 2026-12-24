@@ -531,6 +531,8 @@ pub struct ChunkData {
     /// Данные блоков-сущностей из шаблонов построек: позиция -> NBT.
     pub block_entity_nbt:
         std::collections::HashMap<(i32, i32, i32), std::sync::Arc<crate::nbt::Tag>>,
+    /// Сущности, поставленные постройками и еще не оживленные сервером (записи как на диске).
+    pub spawned: Vec<crate::nbt::Tag>,
     /// Свет чанка: появляется, когда все блоки области 3x3 окончательны (стадия LIGHT).
     pub light: Option<Box<crate::light::ChunkLight>>,
 }
@@ -564,6 +566,7 @@ impl ChunkData {
             fluid_ticks: Vec::new(),
             loot: std::collections::HashMap::new(),
             block_entity_nbt: std::collections::HashMap::new(),
+            spawned: Vec::new(),
             light: None,
         };
         for section in 0..sections {
@@ -1571,6 +1574,21 @@ impl FeatureLevel<'_> {
     pub fn set_loot_raw(&mut self, pos: (i32, i32, i32), table: &str, seed: i64) {
         let idx = self.chunk_index(pos.0 >> 4, pos.2 >> 4);
         self.chunks[idx].loot.insert(pos, (table.to_string(), seed));
+    }
+
+    /// `addFreshEntity`: запись ложится в чанк, где стоит сущность; вне области не делает ничего.
+    pub fn add_entity(&mut self, record: crate::nbt::Tag) {
+        use crate::nbt::Tag;
+        let Some([Tag::Double(x), _, Tag::Double(z)]) = record.get("Pos").and_then(Tag::as_list)
+        else {
+            return;
+        };
+        let (cx, cz) = (x.floor() as i32 >> 4, z.floor() as i32 >> 4);
+        if (cx - self.center_x).abs().max((cz - self.center_z).abs()) > self.radius {
+            return;
+        }
+        let idx = self.chunk_index(cx, cz);
+        self.chunks[idx].spawned.push(record);
     }
 
     /// `RandomizableContainer.setLootTable(table, seed)` у блока-сущности в позиции.

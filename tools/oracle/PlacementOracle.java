@@ -232,7 +232,23 @@ final class PlacementOracle {
             hashes[9 + sections] = beHash;
             System.arraycopy(pre, 0, hashes, 10 + sections, 9);
             emit.accept("place " + seed + " " + cx + " " + cz + " " + covered.get(key), hashes);
+            if (!region.spawned.isEmpty()) emit.accept("ents " + seed + " " + cx + " " + cz + " " + covered.get(key), entities(region.spawned));
          }
       }
+   }
+
+   /** По пять чисел на сущность (вид, место, поворот) в порядке самих чисел. */
+   static long[] entities(java.util.List<net.minecraft.world.entity.Entity> spawned) {
+      var rows = new ArrayList<long[]>();
+      for (var e : spawned) {
+         // часовому шалкеру города Края поворот не задают: он остается случайным из конструктора
+         float yaw = e.getType() == net.minecraft.world.entity.EntityTypes.SHULKER ? 0 : e.getYRot();
+         rows.add(new long[]{
+            net.minecraft.world.entity.EntityType.getKey(e.getType()).toString().hashCode(),
+            Double.doubleToLongBits(e.getX()), Double.doubleToLongBits(e.getY()), Double.doubleToLongBits(e.getZ()),
+            Float.floatToIntBits(yaw)});
+      }
+      rows.sort(java.util.Arrays::compare);
+      return rows.stream().flatMapToLong(java.util.Arrays::stream).toArray();
    }
 }

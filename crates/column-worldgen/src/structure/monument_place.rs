@@ -3,7 +3,7 @@
 //! Геометрия описана через несколько примитивов [`Painter`]: объем, кольцо стен, затопление,
 //! заплатка потолка, проем. Симметричные детали задаются один раз и отражаются. Координаты
 //! локальные для части. Там, где объемы из разных материалов пересекаются, порядок вызовов важен.
-//! Стражи-старейшины не создаются: сущностей пока нет.
+//! Стражи-старейшины стоят в крыльях и надстройке.
 
 use std::ops::RangeInclusive;
 
@@ -13,7 +13,9 @@ use super::piece::{Piece, PieceData};
 use super::toolkit::{Frame, Toolkit};
 use crate::blocks::StateId;
 use crate::features::FRandom;
+use crate::features::finalize;
 use crate::features::level::FeatureLevel;
+use crate::features::spawned;
 use crate::random::Random;
 
 use Mat::{Dark, Gold, Gray, Lamp, Light, Sponge};
@@ -114,6 +116,15 @@ struct Painter<'a, 'l, 'p> {
 }
 
 impl Painter<'_, '_, '_> {
+    /// `OceanMonumentPiece.spawnElder`.
+    fn elder(&mut self, x: i32, y: i32, z: i32) {
+        let at = self.tk.frame.world_pos(x, y, z);
+        if self.tk.chunk_bb.is_inside(at.0, at.1, at.2) {
+            let elder = spawned::resident("minecraft:elder_guardian", at);
+            finalize::add(self.tk.level, elder);
+        }
+    }
+
     fn each(&mut self, x: Span, y: Span, z: Span, mut f: impl FnMut(&mut Self, i32, i32, i32)) {
         let x = self.x_map.apply(x);
         for py in y.0..=y.1 {
@@ -906,6 +917,7 @@ fn wing_room(p: &mut Painter, design: i32) {
             }
             p.pair_x(22, Light, 9, 7, 20);
             p.pair_x(22, Light, 6..=7, 0..=4, 21);
+            p.elder(11, 2, 16);
         }
         1 => {
             p.fill(Light, 9..=13, 3, 18..=20);
@@ -920,6 +932,7 @@ fn wing_room(p: &mut Painter, design: i32) {
             }
             p.quad((22, 21), Light, 8, 0..=2, 7);
             p.pair_x(22, Dark, 8, 3, 8..=13);
+            p.elder(11, 5, 13);
         }
         _ => {}
     }
@@ -948,6 +961,7 @@ fn penthouse(p: &mut Painter) {
     p.pair_x(13, Light, 5, 0..=2, 10);
     p.fill(Dark, 6..=7, -1, 7..=8);
     p.flood(6..=7, -1, 3..=4);
+    p.elder(6, 1, 6);
 }
 
 /// `MonumentBuilding.postProcess`: здание и комнаты, пересекающие чанк.

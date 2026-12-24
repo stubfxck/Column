@@ -171,6 +171,7 @@ fn assert_state(blocks: &BlockData, want: &StoredChunk, got: &StoredChunk) {
     assert!(a.block_ticks == b.block_ticks, "тики {pos:?}");
     assert!(a.fluid_ticks == b.fluid_ticks, "тики жидкостей {pos:?}");
     assert!(a.loot == b.loot, "добыча {pos:?}");
+    assert!(a.spawned == b.spawned, "сущности построек {pos:?}");
     assert_eq!(entity_data(a), entity_data(b), "блоки-сущности {pos:?}");
     for map in [
         Heightmap::WorldSurface,
@@ -312,6 +313,10 @@ fn unloading_and_restart_keep_the_world() {
         assert!(got.chunk.blocks == want.blocks, "блоки {pos:?}");
         assert!(got.chunk.biomes == want.biomes, "биомы {pos:?}");
         assert!(got.chunk.loot == want.loot, "добыча {pos:?}");
+        assert!(
+            got.chunk.spawned == want.spawned,
+            "сущности построек {pos:?}"
+        );
         assert!(got.chunk.block_ticks == want.block_ticks, "тики {pos:?}");
         assert!(
             got.chunk.fluid_ticks == want.fluid_ticks,

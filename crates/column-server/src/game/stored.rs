@@ -155,6 +155,27 @@ impl Game<'_> {
         }
     }
 
+    /// Оживляет то, что постройки поставили в только что пришедший чанк. Незнакомые виды
+    /// остаются записями и уходят в файл сущностей вместе с остальными.
+    pub(super) fn wake_spawned(&mut self, pos: ChunkPos, records: Vec<Tag>) {
+        for mut record in records {
+            // номер у постройки не задан
+            if let Tag::Compound(fields) = &mut record
+                && !fields.iter().any(|f| f.0 == "UUID")
+            {
+                let uuid = self.new_uuid();
+                let words = std::array::from_fn::<i32, 4, _>(|i| (uuid >> (96 - 32 * i)) as i32);
+                fields.push(("UUID".into(), Tag::IntArray(words.to_vec())));
+            }
+            if !self.raise(&record)
+                && let Some(stored) = &mut self.stored
+            {
+                let kept = stored.chunks.entry(pos).or_default();
+                kept.foreign.push(record);
+            }
+        }
+    }
+
     /// Оживляет сущность по ее записи. `false`, если такой сервер не знает или запись негодная.
     pub(super) fn raise(&mut self, record: &Tag) -> bool {
         let shared = self.shared;

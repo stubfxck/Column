@@ -1,12 +1,14 @@
 //! Город Края (`EndCityPieces`): дом, башни, мосты и корабль собираются из шаблонов.
 
-use super::bbox::BoundingBox;
+use super::bbox::{BoundingBox, Dir};
 use super::generate::{GenContext, Stub};
 use super::piece::{Piece, PieceData, TemplateExtra};
 use super::place::{PlaceEnv, bounds_of, place_template};
 use crate::features::FRandom;
 use crate::features::level::FeatureLevel;
-use crate::features::template::{Mirror, PlaceSettings, Processor, Rotation};
+use crate::features::spawned;
+use crate::features::template::{Mirror, PlaceSettings, Processor, Rotation, rotate_dir};
+use crate::nbt::Tag;
 use crate::random::Random;
 
 type Pos = (i32, i32, i32);
@@ -292,8 +294,41 @@ fn overwrites(data: &PieceData) -> bool {
     )
 }
 
+/// Метки `Sentry*` и `Elytra` у `EndCityPiece.handleDataMarker`: шалкер и рамка с элитрами.
+fn sentry_or_elytra(level: &mut FeatureLevel, marker: &str, at: (i32, i32, i32), turn: Rotation) {
+    if marker.starts_with("Sentry") {
+        let pos = [
+            f64::from(at.0) + 0.5,
+            f64::from(at.1),
+            f64::from(at.2) + 0.5,
+        ];
+        let extra = vec![("PersistenceRequired", Tag::Byte(1))];
+        level.add_entity(spawned::record("minecraft:shulker", pos, 0.0, extra));
+    } else if marker.starts_with("Elytra") {
+        // рамка смотрит туда, куда повернут юг, и стоит у противоположной грани клетки
+        let (step, facing, yaw) = match rotate_dir(Dir::South, turn) {
+            Dir::North => ((0, -1), 2, 180.0),
+            Dir::West => ((-1, 0), 4, 90.0),
+            Dir::East => ((1, 0), 5, 270.0),
+            _ => ((0, 1), 3, 0.0),
+        };
+        let center = |v: i32, step: i32| f64::from(v) + 0.5 - f64::from(step) * 0.46875;
+        let pos = [center(at.0, step.0), center(at.1, 0), center(at.2, step.1)];
+        let elytra = Tag::Compound(vec![
+            ("id".into(), Tag::String("minecraft:elytra".into())),
+            ("count".into(), Tag::Int(1)),
+        ]);
+        let extra = vec![
+            ("block_pos", Tag::IntArray(vec![at.0, at.1, at.2])),
+            ("Facing", Tag::Byte(facing)),
+            ("Item", elytra),
+        ];
+        level.add_entity(spawned::record("minecraft:item_frame", pos, yaw, extra));
+    }
+}
+
 /// `TemplateStructurePiece.postProcess` с метками `handleDataMarker`: сундукам достается таблица
-/// добычи. Шалкеров и рамку с элитрами ставить пока нечем.
+/// добычи.
 pub fn post_process(
     piece: &mut Piece,
     env: &PlaceEnv,
@@ -325,7 +360,13 @@ pub fn post_process(
         reference,
         &settings,
         |level, random, marker, (x, y, z)| {
-            if !marker.starts_with("Chest") || !chunk_bb.is_inside(x, y - 1, z) {
+            if !marker.starts_with("Chest") {
+                if chunk_bb.is_inside(x, y, z) {
+                    sentry_or_elytra(level, marker, (x, y, z), rotation);
+                }
+                return;
+            }
+            if !chunk_bb.is_inside(x, y - 1, z) {
                 return;
             }
             let below = level.get(x, y - 1, z);

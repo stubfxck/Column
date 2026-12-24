@@ -1,7 +1,8 @@
 //! Сверка размещения структур с настоящим `StructureStart.placeInChunk` ванили (`tools/oracle`,
 //! ORACLE_ONLY=placement). Фичи отключены: проверяется только структурная часть `applyBiomeDecoration`.
 //! Для каждой строки эталона строится 3x3 чанка (с бородой структур), центральный декорируется,
-//! сравниваются хеши блоков, таблицы добычи блоков-сущностей, отметки постобработки и тики.
+//! сравниваются хеши блоков, таблицы добычи блоков-сущностей, отметки постобработки и тики, а
+//! строки `ents` дают вид, место и поворот каждой поставленной сущности.
 
 mod common;
 
@@ -11,11 +12,36 @@ use column_worldgen::data::DataDir;
 use column_worldgen::features::Decorator;
 use column_worldgen::features::level::{BlockData, ChunkData, flag};
 use column_worldgen::features::providers::Vertical;
+use column_worldgen::nbt::Tag;
 use column_worldgen::noise_chunk::WorldNoise;
 use column_worldgen::pipeline::Pipeline;
 use column_worldgen::random::java_string_hash;
 use column_worldgen::structure::world::StructureWorld;
 use column_worldgen::surface::SurfaceWorld;
+
+/// По пять чисел на сущность (вид, место, поворот) в порядке самих чисел, как у оракула.
+fn entity_rows(chunks: &[ChunkData]) -> Vec<i64> {
+    let mut rows: Vec<[i64; 5]> = chunks
+        .iter()
+        .flat_map(|c| &c.spawned)
+        .map(|record| {
+            let list = |name: &str| record.get(name).and_then(Tag::as_list).unwrap();
+            let id = record.get("id").and_then(Tag::as_str).unwrap();
+            let [Tag::Double(x), Tag::Double(y), Tag::Double(z)] = list("Pos") else {
+                panic!("Pos у {id}");
+            };
+            let Tag::Float(yaw) = list("Rotation")[0] else {
+                panic!("Rotation у {id}");
+            };
+            let bits = |v: &f64| v.to_bits() as i64;
+            let kind = i64::from(java_string_hash(id));
+            let yaw = i64::from(yaw.to_bits() as i32);
+            [kind, bits(x), bits(y), bits(z), yaw]
+        })
+        .collect();
+    rows.sort_unstable();
+    rows.concat()
+}
 
 fn hashes(data: &BlockData, blocks: &[u16], names: &mut [i64]) -> Vec<i64> {
     let air = data.reg.default_state("minecraft:air").unwrap();
@@ -247,6 +273,22 @@ fn check_placement(
             );
             got.extend(pre);
             got.extend(common::meta_hashes(&blocks, &chunks));
+            let head = format!("ents {seed} {cx} {cz} {id} :");
+            let ents: Vec<i64> = text
+                .lines()
+                .find_map(|l| l.strip_prefix(&head))
+                .into_iter()
+                .flat_map(str::split_whitespace)
+                .map(|v| v.parse().unwrap())
+                .collect();
+            let placed = entity_rows(&chunks);
+            if placed != ents {
+                bad.push(format!(
+                    "{id} seed {seed} chunk ({cx},{cz}): сущности, ждали {}, получили {}",
+                    ents.len() / 5,
+                    placed.len() / 5
+                ));
+            }
             let diff: Vec<usize> = (0..want.len()).filter(|&i| got[i] != want[i]).collect();
             checked += 1;
             *by_structure.entry(id.clone()).or_default() += 1;

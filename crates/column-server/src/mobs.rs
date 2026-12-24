@@ -66,6 +66,14 @@ impl Kind {
         }
     }
 
+    /// Держится на месте: шалкер прирос к блоку, а стражи плавать пока не умеют.
+    pub fn anchored(&self) -> bool {
+        matches!(
+            self.name.as_str(),
+            "minecraft:shulker" | "minecraft:guardian" | "minecraft:elder_guardian"
+        )
+    }
+
     /// Горит под солнцем.
     pub fn burns_in_sun(&self) -> bool {
         matches!(

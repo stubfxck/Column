@@ -590,7 +590,7 @@ impl Game<'_> {
             return false;
         }
         self.ripen(id, mob, kind, service);
-        if mob.inert {
+        if mob.inert || kind.anchored() {
             mob.velocity = [0.0; 3];
         } else {
             let wish = self.think(id, mob, kind, service);

@@ -372,6 +372,7 @@ impl Game<'_> {
                 || self.use_trident(id, slot)
                 || self.use_spear(id, slot)
                 || self.throw_item(id, slot)
+                || self.use_rod(id, slot)
                 || self.launch_boat(id, slot)
         }) && !self.use_bottle(id, used.hand)
         {

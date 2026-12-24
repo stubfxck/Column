@@ -59,6 +59,8 @@ enum Condition {
     EnchantedChance(String, f32, f32, f32),
     /// Что должно быть верно про убитое существо и оружие убившего.
     Creature(Creature),
+    /// Поплавок в открытой воде или нет.
+    OpenWater(bool),
 }
 
 /// Условие `entity_properties` в таблицах существ. Всадников, рейдеров и размеров кубов пока
@@ -159,6 +161,8 @@ enum Kind {
 
 struct Entry {
     weight: i32,
+    /// Прибавка к весу за единицу удачи.
+    quality: i32,
     conditions: Vec<Condition>,
     functions: Vec<Function>,
     kind: Kind,
@@ -330,6 +334,9 @@ impl Broken<'_> {
 /// Случайные числа и место, с которыми разыгрывается таблица.
 struct Context<'a, R> {
     random: &'a mut R,
+    /// Удача и открытая ли вода у поплавка.
+    luck: f32,
+    open_water: Option<bool>,
     biome: Option<&'a str>,
     broken: Option<&'a Broken<'a>>,
     slain: Option<&'a Slain>,
@@ -465,6 +472,7 @@ fn holds<R: Random>(condition: &Condition, context: &mut Context<R>) -> bool {
             context.random.next_float() < chance
         }
         Condition::Creature(wanted) => context.slain.is_some_and(|slain| slain.fits(wanted)),
+        Condition::OpenWater(wanted) => context.open_water == Some(*wanted),
         // `ExplosionCondition`
         Condition::SurvivesExplosion => {
             let radius = context.broken.and_then(|b| b.explosion);
@@ -482,11 +490,11 @@ fn matches(data: &BlockData, state: StateId, blocks: &[String], properties: &Pro
             .all(|(key, value)| data.reg.property(state, key) == Some(value.as_str()))
 }
 
-/// Записи пула, чьи условия выполнены; из вариантов берется первый подошедший.
+/// Записи пула, чьи условия выполнены, с весом; из вариантов берется первый подошедший.
 fn expand<'t, R: Random>(
     entry: &'t Entry,
     context: &mut Context<R>,
-    valid: &mut Vec<&'t Entry>,
+    valid: &mut Vec<(&'t Entry, i32)>,
 ) -> bool {
     if !pass(&entry.conditions, context) {
         return false;
@@ -494,9 +502,9 @@ fn expand<'t, R: Random>(
     if let Kind::Alternatives(children) = &entry.kind {
         return children.iter().any(|child| expand(child, context, valid));
     }
-    // качество записи прибавляется к весу с удачей, а она здесь нулевая
-    if entry.weight > 0 {
-        valid.push(entry);
+    let weight = (entry.weight as f32 + entry.quality as f32 * context.luck).floor() as i32;
+    if weight > 0 {
+        valid.push((entry, weight));
     }
     true
 }
@@ -527,6 +535,8 @@ impl Loot {
         let mut random = LegacyRandom::new(seed);
         let mut context = Context {
             random: &mut random,
+            luck: 0.0,
+            open_water: None,
             biome,
             broken: None,
             slain: None,
@@ -645,6 +655,8 @@ impl Loot {
         };
         let mut context = Context {
             random,
+            luck: 0.0,
+            open_water: None,
             biome: None,
             broken: None,
             slain: Some(slain),
@@ -660,6 +672,44 @@ impl Loot {
             .collect()
     }
 
+    /// Улов (`BuiltInLootTables.FISHING`): `hook` это удача и открытая ли вода у поплавка.
+    pub fn fish(
+        &self,
+        items: &Items,
+        table: &str,
+        hook: (f32, bool),
+        biome: &str,
+        world_seed: i64,
+    ) -> Vec<Stack> {
+        let name = full_id(table);
+        let Some(table) = self.tables.get(&name) else {
+            return Vec::new();
+        };
+        let name = table.sequence.as_deref().unwrap_or(&name);
+        let mut sequences = self
+            .sequences
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !sequences.contains_key(name) {
+            sequences.insert(name.to_string(), sequence(world_seed, name));
+        }
+        let Some(random) = sequences.get_mut(name) else {
+            return Vec::new();
+        };
+        let mut context = Context {
+            random,
+            luck: hook.0,
+            open_water: Some(hook.1),
+            biome: Some(biome),
+            broken: None,
+            slain: None,
+        };
+        let mut produced = Vec::new();
+        self.run(table, &mut context, &mut Vec::new(), &mut produced);
+        let drafts = split(items, produced).into_iter().filter(|d| d.count > 0);
+        drafts.map(|draft| self.stack(draft)).collect()
+    }
+
     /// `BlockBehaviour.getDrops`.
     fn block_drops(
         &self,
@@ -670,6 +720,8 @@ impl Loot {
     ) -> Vec<Stack> {
         let mut context = Context {
             random,
+            luck: 0.0,
+            open_water: None,
             biome: None,
             broken: Some(broken),
             slain: None,
@@ -726,19 +778,19 @@ impl Loot {
         for entry in &pool.entries {
             expand(entry, context, &mut valid);
         }
-        let total: i32 = valid.iter().map(|entry| entry.weight).sum();
+        let total: i32 = valid.iter().map(|entry| entry.1).sum();
         if total == 0 {
             return;
         }
-        let entry = if let [only] = valid[..] {
+        let entry = if let [(only, _)] = valid[..] {
             only
         } else {
             let mut index = context.random.next_int_bounded(total);
             let found = valid.iter().find(|entry| {
-                index -= entry.weight;
+                index -= entry.1;
                 index < 0
             });
-            let Some(&entry) = found else {
+            let Some(&(entry, _)) = found else {
                 return;
             };
             entry
@@ -1299,8 +1351,11 @@ impl Parser<'_> {
             }
             "minecraft:entity_properties" => {
                 let predicate = &c["predicate"];
+                let hook = &predicate["minecraft:type_specific/fishing_hook"];
                 if predicate.as_object().is_none_or(|p| p.is_empty()) {
                     Condition::HasEntity
+                } else if let Some(open) = hook["in_open_water"].as_bool() {
+                    Condition::OpenWater(open)
                 } else {
                     Condition::Creature(self.creature(c["entity"].as_str(), predicate)?)
                 }
@@ -1516,6 +1571,7 @@ impl Parser<'_> {
         };
         Ok(Entry {
             weight: value["weight"].as_i64().map_or(1, |n| n as i32),
+            quality: value["quality"].as_i64().unwrap_or(0) as i32,
             conditions: self.conditions(value)?,
             functions: self.functions(value)?,
             kind,
@@ -1658,16 +1714,28 @@ impl Loot {
             enchantments: numbers,
         };
         let mut tables = FxHashMap::default();
+        let mut read = |name: String| -> Result<()> {
+            let json = read_json(&root.join("loot_table").join(format!("{name}.json")))?;
+            let name = format!("minecraft:{name}");
+            let table = parser.table(&json).map_err(|e| format!("{name}: {e}"))?;
+            tables.insert(name, table);
+            Ok(())
+        };
         for folder in FOLDERS {
-            let dir = root.join("loot_table").join(folder);
             let mut found = Vec::new();
-            files(&dir, "", &mut found)?;
+            files(&root.join("loot_table").join(folder), "", &mut found)?;
             for path in found {
-                let json = read_json(&dir.join(format!("{path}.json")))?;
-                let name = format!("minecraft:{folder}/{path}");
-                let table = parser.table(&json).map_err(|e| format!("{name}: {e}"))?;
-                tables.insert(name, table);
+                read(format!("{folder}/{path}"))?;
             }
+        }
+        // из остальных занятий пока есть только рыбалка
+        for name in [
+            "fishing",
+            "fishing/fish",
+            "fishing/junk",
+            "fishing/treasure",
+        ] {
+            read(format!("gameplay/{name}"))?;
         }
         Ok(Self {
             tables,

@@ -24,6 +24,7 @@ mod entities;
 mod experience;
 mod falling;
 mod fight;
+mod fishing;
 mod furnaces;
 pub(crate) mod gateway;
 mod grid;
@@ -330,6 +331,7 @@ pub struct Game<'a> {
     campfires: FxHashMap<Pos, campfires::Live>,
     spawners: spawners::Cages,
     shots: projectiles::Shots,
+    hooks: fishing::Hooks,
     /// Настройки ядра: чем оно отступает от ванили.
     tuning: crate::tuning::Tuning,
     spawn: [f64; 3],
@@ -424,6 +426,7 @@ impl<'a> Game<'a> {
             campfires: FxHashMap::default(),
             spawners: spawners::Cages::default(),
             shots: projectiles::Shots::new(),
+            hooks: fishing::Hooks::new(),
             tuning: crate::tuning::Tuning::VANILLA,
             requested: HashSet::default(),
             dirty: Vec::new(),
@@ -645,6 +648,7 @@ impl<'a> Game<'a> {
         self.tick_spawners(service);
         self.tick_mobs(service);
         self.tick_shots(service);
+        self.tick_hooks();
         self.tick_gateways(service);
         self.tick_decor(service);
         self.tick_boats();

@@ -1224,6 +1224,10 @@ pub mod play {
         StaredAt(bool),
         /// Ведьма пьет.
         Drinking(bool),
+        /// Номер пойманной на крючок сущности плюс один, ноль значит никого.
+        HookedEntity(i32),
+        /// Клюет.
+        Biting(bool),
         /// Куда смотрит рамка или картина.
         HangingDirection(i32),
         /// Что вставлено в рамку.
@@ -1280,6 +1284,8 @@ pub mod play {
         const ENDERMAN_CREEPY: u8 = 17;
         const ENDERMAN_STARED: u8 = 18;
         const WITCH_DRINKING: u8 = 17;
+        const HOOKED_ENTITY: u8 = 8;
+        const BITING: u8 = 9;
         const OPTIONAL_BLOCK_STATE: i32 = 15;
         let mut w = Writer::packet(id::SET_ENTITY_DATA);
         w.varint(entity_id);
@@ -1438,6 +1444,16 @@ pub mod play {
                     w.u8(WITCH_DRINKING);
                     w.varint(BOOLEAN);
                     w.bool(drinking);
+                }
+                EntityData::HookedEntity(entity) => {
+                    w.u8(HOOKED_ENTITY);
+                    w.varint(INT);
+                    w.varint(entity);
+                }
+                EntityData::Biting(biting) => {
+                    w.u8(BITING);
+                    w.varint(BOOLEAN);
+                    w.bool(biting);
                 }
                 EntityData::CubeSize(size) => {
                     w.u8(CUBE_SIZE);

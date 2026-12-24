@@ -298,6 +298,16 @@ fn triangle(random: &mut impl Random, mean: f64, spread: f64) -> f64 {
 }
 
 impl Game<'_> {
+    /// Дергает лежащий предмет.
+    pub(super) fn tug_drop(&mut self, id: i32, pull: [f64; 3]) {
+        if let Some(item) = self.drops.get_mut(&id) {
+            for (v, add) in item.velocity.iter_mut().zip(pull) {
+                *v += add;
+            }
+            item.jolted = true;
+        }
+    }
+
     pub(super) fn drop_item(
         &mut self,
         position: [f64; 3],

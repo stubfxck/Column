@@ -1075,7 +1075,14 @@ impl Game<'_> {
         self.send_near_except(at, SOUND_RANGE, except, &packet);
     }
 
-    fn particles(&self, name: &str, at: [f64; 3], spread: [f32; 3], speed: f32, count: i32) {
+    pub(super) fn particles(
+        &self,
+        name: &str,
+        at: [f64; 3],
+        spread: [f32; 3],
+        speed: f32,
+        count: i32,
+    ) {
         let Ok(particle) = self.shared.registries.id("particle_type", name) else {
             return;
         };

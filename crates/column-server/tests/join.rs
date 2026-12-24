@@ -6646,7 +6646,17 @@ fn endermen_hate_stares_and_witches_throw_potions() {
             .get(&ender)
             .is_none_or(|p| (p[0] - stood[0]).abs() + (p[2] - stood[2]).abs() > 4.0)
     });
-    set_block_at(console, (cell[0], cell[1], cell[2]), "air");
+    // вода успела растечься по помосту и унесла бы ведьму вниз
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    assert!(console.run(&format!(
+        "fill {} {} {} {} {} {} air replace water",
+        x - 8,
+        y,
+        z - 8,
+        x + 8,
+        y + 1,
+        z + 8
+    )));
     assert!(console.run("kill @e[type=enderman]"));
 
     // помост по восемь блоков в стороны
@@ -6656,6 +6666,70 @@ fn endermen_hate_stares_and_witches_throw_potions() {
     appeared(bot, world, "splash_potion");
     let poison = report_id("minecraft:mob_effect", "minecraft:poison");
     play_until(bot, world, |w| w.effects.keys().any(|k| k.1 == poison));
+    duel.finish();
+}
+
+/// Поплавок цепляет корову и тянет ее к рыбаку, а в воде дожидается поклевки и приносит улов.
+#[test]
+fn fishing_rod_hooks_a_cow_and_catches_something() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    // под бассейном дно, чтобы вода не ушла вниз
+    assert!(console.run(&format!(
+        "fill {} {} {} {} {} {} stone",
+        x + 2,
+        y - 2,
+        z - 3,
+        x + 8,
+        y - 2,
+        z + 3
+    )));
+    hand(console, bot, world, "fishing_rod", 1);
+    let eye = [at[0], at[1] + 1.62, at[2]];
+
+    // корова позади, чтобы ее добыча не попалась на крючок в бассейне
+    let line = format!("summon cow {} {} {}", at[0] - 4.0, at[1], at[2]);
+    assert!(console.run(&line));
+    let cow = spot(bot, world, "minecraft:cow");
+    let stood = world.entities[&cow];
+    use_at(bot, eye, [stood[0], stood[1] + 0.9, stood[2]], 1);
+    let hook = appeared(bot, world, "fishing_bobber");
+    play_until(bot, world, |w| w.data.get(&(hook, 8)) == Some(&(cow + 1)));
+    let caught = world.entities[&cow];
+    use_at(bot, eye, caught, 2);
+    play_until(bot, world, |w| {
+        !w.entities.contains_key(&hook) && w.entities[&cow][0] > caught[0] + 0.2
+    });
+    assert!(console.run("kill @e[type=cow]"));
+
+    assert!(console.run(&format!(
+        "fill {} {} {} {} {} {} water",
+        x + 2,
+        y - 1,
+        z - 2,
+        x + 7,
+        y - 1,
+        z + 2
+    )));
+    // заброс подальше от края бассейна: улов у стенки не выпрыгнет
+    use_at(bot, eye, [at[0] + 6.0, at[1], at[2]], 3);
+    let hook = appeared(bot, world, "fishing_bobber");
+    play_until(bot, world, |w| w.data.get(&(hook, 9)) == Some(&1));
+    use_at(bot, eye, [at[0] + 6.0, at[1], at[2]], 4);
+    // улов подлетает к ногам, опыт достается сразу
+    play_until(bot, world, |w| {
+        w.total > 0 && !w.entities.contains_key(&hook)
+    });
+    play_until(bot, world, |w| !w.taken.is_empty());
     duel.finish();
 }
 

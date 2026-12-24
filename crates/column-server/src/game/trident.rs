@@ -1,5 +1,6 @@
 //! Трезубец (`TridentItem`, `ThrownTrident`): бросок, возвращение, гром и рывок "тягуна".
 
+use column_worldgen::features::climate::Precipitation;
 use column_worldgen::features::level::{Heightmap, flag};
 use column_worldgen::random::Random;
 use column_worldgen::service::ChunkService;
@@ -67,11 +68,21 @@ impl Game<'_> {
         let cell = at.map(|v| v.floor() as i32);
         let state = self.block((cell[0], cell[1], cell[2]));
         self.shared.world.blocks.has(state, flag::WATER)
-            || self.weather.raining() && self.sees_sky((cell[0], cell[1], cell[2]))
+            || self.raining_at((cell[0], cell[1], cell[2]))
+    }
+
+    /// `Level.isRainingAt`: идет дождь, над клеткой небо, а биом не сухой и не снежный.
+    pub(super) fn raining_at(&self, pos: Pos) -> bool {
+        if !self.weather.raining() || !self.sees_sky(pos) {
+            return false;
+        }
+        let sea = self.shared.world.generation(self.dimension).sea_level;
+        let climates = &self.shared.world.blocks.climates;
+        climates.precipitation(self.biome_at(pos), pos, sea) == Precipitation::Rain
     }
 
     /// Нет ничего над клеткой.
-    fn sees_sky(&self, (x, y, z): Pos) -> bool {
+    pub(super) fn sees_sky(&self, (x, y, z): Pos) -> bool {
         self.column_top(Heightmap::MotionBlocking, x, z)
             .is_some_and(|top| top <= y)
     }

@@ -203,6 +203,8 @@ pub enum Play {
     UseItem(UseItem),
     /// Строки из окна правки таблички.
     SignUpdate(SignUpdate),
+    /// Имя из поля наковальни.
+    RenameItem(String),
     /// Выбранная ячейка пояса.
     SetCarriedItem(i16),
     /// Предмет в ячейку инвентаря в творческом режиме; `None` очищает ячейку.
@@ -363,6 +365,7 @@ pub fn play(packet: &[u8]) -> Result<Play> {
                 r.string(384)?,
             ],
         }),
+        sb::RENAME_ITEM => Play::RenameItem(r.string(32767)?.to_string()),
         sb::PLAYER_ACTION => Play::Action(PlayerAction {
             action: r.varint()?,
             position: r.position()?,

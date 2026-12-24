@@ -24,6 +24,10 @@ pub struct Items {
     max_stack: Vec<i32>,
     /// Ключ перевода имени и цвет по редкости.
     labels: Vec<(String, &'static str)>,
+    /// Чем чинится каждый предмет.
+    repairable: Vec<Vec<i32>>,
+    repair_cost_type: i32,
+    custom_name_type: i32,
     /// Прочность вещей, которые изнашиваются.
     max_damage: Vec<Option<i32>>,
     /// Что можно съесть или выпить и что защищает как броня.
@@ -107,6 +111,12 @@ impl Stack {
     }
 }
 
+fn varint(value: i32) -> Vec<u8> {
+    let mut w = column_protocol::wire::Writer::new();
+    w.varint(value);
+    w.into_vec()
+}
+
 fn by_id(registries: &Registries, registry: &str) -> Vec<String> {
     let mut entries: Vec<(&str, i32)> = registries.entries(registry).collect();
     entries.sort_by_key(|e| e.1);
@@ -129,6 +139,7 @@ impl Items {
         let components = by_id(registries, "data_component_type");
         let mut max_stack = Vec::with_capacity(names.len());
         let mut labels = Vec::with_capacity(names.len());
+        let mut repairable = Vec::with_capacity(names.len());
         let mut max_damage = Vec::with_capacity(names.len());
         let mut meals = Vec::with_capacity(names.len());
         let mut guards = Vec::with_capacity(names.len());
@@ -156,6 +167,20 @@ impl Items {
             };
             labels.push((key.unwrap_or_default().to_string(), color));
             guards.push(guard(components));
+            let materials = &components["minecraft:repairable"]["items"];
+            repairable.push(match materials.as_str() {
+                Some(tag) if tag.starts_with('#') => registries
+                    .tag("item", &tag[1..])
+                    .map(<[i32]>::to_vec)
+                    .unwrap_or_default(),
+                Some(one) => ids.get(one).copied().into_iter().collect(),
+                None => materials
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| ids.get(v.as_str()?).copied())
+                    .collect(),
+            });
             equips.push(equip(components));
             if let Some(song) = components["minecraft:jukebox_playable"].as_str() {
                 songs.push((ids[name], song.to_string()));
@@ -166,7 +191,12 @@ impl Items {
         let damage_type = kind("minecraft:damage")?;
         let unbreakable_type = kind("minecraft:unbreakable")?;
         let enchantments_type = kind("minecraft:enchantments")?;
+        let repair_cost_type = kind("minecraft:repair_cost")?;
+        let custom_name_type = kind("minecraft:custom_name")?;
         Ok(Self {
+            repairable,
+            repair_cost_type,
+            custom_name_type,
             names,
             ids,
             max_stack,
@@ -246,24 +276,121 @@ impl Items {
     }
 
     pub fn set_damage(&self, stack: &mut Stack, damage: i32) {
+        let value = (damage > 0).then(|| (varint(damage), Tag::Int(damage)));
+        self.set_component(stack, self.damage_type, value);
+    }
+
+    /// Ставит компонент стопки в сетевом и сохраняемом виде или возвращает его к обычному.
+    pub fn set_component(&self, stack: &mut Stack, kind: i32, value: Option<(Vec<u8>, Tag)>) {
+        let name = usize::try_from(kind)
+            .ok()
+            .and_then(|i| self.components.get(i));
+        let Some(name) = name else {
+            return;
+        };
         let patch = &mut stack.components;
-        patch.added.retain(|c| c.0 != self.damage_type);
-        patch.removed.retain(|&c| c != self.damage_type);
-        if damage > 0 {
-            let mut w = column_protocol::wire::Writer::new();
-            w.varint(damage);
-            patch.added.push((self.damage_type, w.into_vec()));
-            patch.added.sort_by_key(|c| c.0);
-        }
+        patch.added.retain(|c| c.0 != kind);
+        patch.removed.retain(|&c| c != kind);
         let mut fields = match stack.saved.as_deref() {
             Some(Tag::Compound(fields)) => fields.clone(),
             _ => Vec::new(),
         };
-        fields.retain(|f| f.0 != "minecraft:damage");
-        if damage > 0 {
-            fields.push(("minecraft:damage".to_string(), Tag::Int(damage)));
+        fields.retain(|f| f.0 != *name);
+        if let Some((wire, tag)) = value {
+            patch.added.push((kind, wire));
+            patch.added.sort_by_key(|c| c.0);
+            fields.push((name.clone(), tag));
         }
         stack.saved = (!fields.is_empty()).then(|| Arc::new(Tag::Compound(fields)));
+    }
+
+    /// Компонент стопки: сетевые байты или сохраненный тег, что есть.
+    pub fn component<'a>(
+        &self,
+        stack: &'a Stack,
+        kind: i32,
+    ) -> (Option<&'a [u8]>, Option<&'a Tag>) {
+        let added = stack.components.added.iter();
+        let wire = added.filter(|c| c.0 == kind).map(|c| c.1.as_slice()).next();
+        let name = usize::try_from(kind)
+            .ok()
+            .and_then(|i| self.components.get(i));
+        let saved = stack.saved.as_deref();
+        (wire, name.and_then(|name| saved?.get(name)))
+    }
+
+    /// Номер типа компонента по имени.
+    pub fn component_kind(&self, name: &str) -> Option<i32> {
+        let at = self.components.iter().position(|c| c == name)?;
+        Some(at as i32)
+    }
+
+    /// Надбавка за прежние починки на наковальне (`repair_cost`).
+    pub fn repair_cost(&self, stack: &Stack) -> i32 {
+        match self.component(stack, self.repair_cost_type) {
+            (Some(wire), _) => column_protocol::wire::Reader::new(wire)
+                .varint()
+                .unwrap_or(0),
+            (None, saved) => saved.and_then(Tag::as_int).unwrap_or(0),
+        }
+    }
+
+    pub fn set_repair_cost(&self, stack: &mut Stack, cost: i32) {
+        let value = (cost > 0).then(|| (varint(cost), Tag::Int(cost)));
+        self.set_component(stack, self.repair_cost_type, value);
+    }
+
+    /// Свое имя предмета как текстовый компонент.
+    pub fn custom_name(&self, stack: &Stack) -> Option<Tag> {
+        match self.component(stack, self.custom_name_type) {
+            (Some(wire), _) => {
+                // сетевой корень без имени, разборщику нужно пустое
+                let named = [&[*wire.first()?, 0, 0][..], &wire[1..]].concat();
+                column_worldgen::nbt::parse(&named)
+                    .ok()
+                    .or_else(|| match wire {
+                        [8, _, _, text @ ..] => {
+                            Some(Tag::String(String::from_utf8_lossy(text).into()))
+                        }
+                        _ => None,
+                    })
+            }
+            (None, saved) => saved.cloned(),
+        }
+    }
+
+    pub fn set_custom_name(&self, stack: &mut Stack, name: Option<&str>) {
+        let value = name.map(|name| {
+            let tag = Tag::String(name.to_string());
+            let mut wire = Vec::new();
+            column_worldgen::nbt::write_network(&tag, &mut wire);
+            (wire, tag)
+        });
+        self.set_component(stack, self.custom_name_type, value);
+    }
+
+    /// Прочность из компонента `max_damage`, даже если вещь неразрушима.
+    pub fn max_damage(&self, item: i32) -> i32 {
+        usize::try_from(item)
+            .ok()
+            .and_then(|i| *self.max_damage.get(i)?)
+            .unwrap_or(0)
+    }
+
+    /// Чинится ли предмет этим материалом (`repairable`).
+    pub fn repairs(&self, item: i32, material: i32) -> bool {
+        usize::try_from(item)
+            .ok()
+            .and_then(|i| self.repairable.get(i))
+            .is_some_and(|with| with.contains(&material))
+    }
+
+    /// Ключ перевода имени предмета.
+    pub fn name_key(&self, item: i32) -> &str {
+        usize::try_from(item)
+            .ok()
+            .and_then(|i| self.labels.get(i))
+            .map_or("", |(key, _)| key.as_str())
     }
 
     pub fn id(&self, name: &str) -> Option<i32> {

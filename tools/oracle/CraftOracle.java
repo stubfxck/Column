@@ -245,6 +245,12 @@ final class CraftOracle {
       stack.enchant(entry(key, Registries.ENCHANTMENT), 1);
    }
 
+   /** Все чары по порядку реестра. */
+   static List<Holder<net.minecraft.world.item.enchantment.Enchantment>> enchantments() {
+      var all = registries.lookupOrThrow(Registries.ENCHANTMENT).listElements().toList();
+      return List.copyOf(all);
+   }
+
    static void name(ItemStack stack) {
       stack.set(DataComponents.CUSTOM_NAME, Component.literal("a"));
    }
@@ -359,7 +365,14 @@ final class CraftOracle {
          } else if (type == DataComponents.DYED_COLOR) {
             extra.add("c" + ((DyedItemColor) value.get()).rgb());
          } else if (type == DataComponents.CUSTOM_NAME) {
-            extra.add("n");
+            String name = stack.get(DataComponents.CUSTOM_NAME).getString();
+            extra.add(name.equals("a") ? "n" : "n" + name.replace(' ', '~'));
+         } else if (type == DataComponents.REPAIR_COST) {
+            extra.add("r" + value.get());
+         } else if (type == DataComponents.STORED_ENCHANTMENTS) {
+            for (var e : stack.get(DataComponents.STORED_ENCHANTMENTS).entrySet()) {
+               extra.add("k" + path(e.getKey().unwrapKey().orElseThrow().identifier()) + ":" + e.getIntValue());
+            }
          } else if (type == DataComponents.TRIM) {
             var trim = stack.get(DataComponents.TRIM);
             extra.add("t" + path(trim.material().unwrapKey().orElseThrow().identifier()) + ":"

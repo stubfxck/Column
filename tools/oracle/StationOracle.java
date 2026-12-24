@@ -11,7 +11,9 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.AnvilMenu;
 import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.GrindstoneMenu;
 import net.minecraft.world.inventory.SmithingMenu;
 import net.minecraft.world.inventory.StonecutterMenu;
 import net.minecraft.world.item.Item;
@@ -23,17 +25,25 @@ import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.SmithingRecipe;
 import net.minecraft.world.item.crafting.SmithingTrimRecipe;
 import net.minecraft.world.item.crafting.StonecutterRecipe;
+import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
 
 /**
- * Щелчки по камнерезу и кузнечному столу кодом ванили. Случай это начальное содержимое окна и
- * цепочка щелчков, после каждого записано изменившееся. Щелчок вида 9 это кнопка выбора рецепта.
+ * Щелчки по камнерезу, кузнечному столу, точилу и наковальне кодом ванили. Случай это начальное
+ * содержимое окна и цепочка щелчков, после каждого записано изменившееся. Щелчок вида 9 это кнопка
+ * выбора рецепта, вида 10 это новое имя из поля наковальни.
  */
 final class StationOracle {
    private static final List<StonecutterRecipe> CUTS = new ArrayList<>();
    private static final List<SmithingRecipe> SMITHS = new ArrayList<>();
    private static CraftOracle.CraftLevel level;
 
-   static void run(Path stonecutter, Path smithing, int cases) throws IOException {
+   /** Что пишут в поле наковальни; номер -1 это нынешнее имя предмета. */
+   private static final String[] NAMES = {"", "   ", "a", "b", "Blade", "Iron Sword", "a\u00a7b", "x".repeat(50), "x".repeat(51), "Book"};
+
+   static void run(Path golden, int cases) throws IOException {
+      Path stonecutter = golden.resolve("stonecutter_menus.txt");
+      Path smithing = golden.resolve("smithing_menus.txt");
       CraftOracle.boot();
       List<RecipeHolder<?>> all = new ArrayList<>();
       for (var entry : CraftOracle.parsed().entrySet()) {
@@ -50,6 +60,12 @@ final class StationOracle {
       }
       try (var w = new PrintWriter(Files.newBufferedWriter(smithing, StandardCharsets.UTF_8))) {
          for (int n = 0; n < cases; n++) smith(w, n, new Random(n * 5003L + 9));
+      }
+      try (var w = new PrintWriter(Files.newBufferedWriter(golden.resolve("grindstone_menus.txt"), StandardCharsets.UTF_8))) {
+         for (int n = 0; n < cases; n++) grind(w, n, new Random(n * 3011L + 5));
+      }
+      try (var w = new PrintWriter(Files.newBufferedWriter(golden.resolve("anvil_menus.txt"), StandardCharsets.UTF_8))) {
+         for (int n = 0; n < cases; n++) anvil(w, n, new Random(n * 9001L + 11));
       }
       System.out.println("рецептов камнереза: " + CUTS.size() + ", кузнечного стола: " + SMITHS.size());
    }
@@ -149,8 +165,104 @@ final class StationOracle {
       play(w, n, r, menu, player, 4, () -> menu.hasRecipeError() ? 1 : 0, menu.hasRecipeError() ? 1 : 0, null);
    }
 
+   private static final Item[] GEAR() {
+      return new Item[] {Items.DIAMOND_SWORD, Items.IRON_SWORD, Items.IRON_PICKAXE, Items.GOLDEN_AXE,
+         Items.BOW, Items.CROSSBOW, Items.TRIDENT, Items.FISHING_ROD, Items.SHEARS, Items.LEATHER_CHESTPLATE,
+         Items.IRON_HELMET, Items.DIAMOND_BOOTS, Items.NETHERITE_LEGGINGS, Items.TURTLE_HELMET, Items.ELYTRA,
+         Items.SHIELD, Items.MACE, Items.WOLF_ARMOR, Items.BRUSH, Items.WOODEN_HOE, Items.STONE_SHOVEL,
+         Items.BOOK, Items.ENCHANTED_BOOK, Items.STICK, Items.CARVED_PUMPKIN};
+   }
+   private static final Item[] MATERIALS() {
+      return new Item[] {Items.IRON_INGOT, Items.DIAMOND, Items.GOLD_INGOT, Items.NETHERITE_INGOT,
+         Items.LEATHER, Items.OAK_PLANKS, Items.BIRCH_PLANKS, Items.COBBLESTONE, Items.BLACKSTONE, Items.PHANTOM_MEMBRANE,
+         Items.TURTLE_SCUTE, Items.ARMADILLO_SCUTE, Items.BREEZE_ROD, Items.STRING};
+   }
+
+   /** Вещь для столов: с износом, чарами, надбавкой или именем. */
+   @SuppressWarnings("deprecation")
+   private static ItemStack tooled(Random r, Item item) {
+      var stack = new ItemStack(item);
+      if (stack.isDamageableItem() && r.nextInt(3) > 0) stack.setDamageValue(1 + r.nextInt(stack.getMaxDamage() - 1));
+      boolean book = item == Items.ENCHANTED_BOOK;
+      if (book || r.nextInt(2) == 0) {
+         var all = CraftOracle.enchantments();
+         var fitting = all.stream().filter(e -> e.value().canEnchant(new ItemStack(item))).toList();
+         int count = 1 + r.nextInt(r.nextInt(4) == 0 ? 5 : 2);
+         for (int i = 0; i < count; i++) {
+            var chosen = !fitting.isEmpty() && r.nextInt(3) > 0 ? CraftOracle.any(r, fitting) : CraftOracle.any(r, all);
+            int level = r.nextInt(8) == 0 ? chosen.value().getMaxLevel() + 1 : 1 + r.nextInt(chosen.value().getMaxLevel());
+            // несовместимых вместе не кладем: ваниль обходит их в порядке хэшей объектов, то есть как придется
+            if (EnchantmentHelper.getEnchantmentsForCrafting(stack).keySet().stream()
+                  .anyMatch(other -> !other.equals(chosen) && !Enchantment.areCompatible(chosen, other))) continue;
+            stack.enchant(chosen, level);
+         }
+      }
+      if (r.nextInt(5) == 0) stack.set(DataComponents.REPAIR_COST, new int[] {1, 3, 7, 15, 31, 63, 1000}[r.nextInt(7)]);
+      if (r.nextInt(7) == 0) {
+         stack.set(DataComponents.CUSTOM_NAME, net.minecraft.network.chat.Component.literal(r.nextBoolean() ? "a" : "Blade"));
+      }
+      return stack;
+   }
+
+   /** Карманы одного случая крутятся вокруг одной вещи, чтобы починка и слияние случались часто. */
+   private static java.util.function.Supplier<ItemStack> workshop(Random r) {
+      Item main = CraftOracle.any(r, List.of(GEAR()));
+      var fitting = java.util.Arrays.stream(MATERIALS())
+            .filter(m -> new ItemStack(main).isValidRepairItem(new ItemStack(m)))
+            .toList();
+      return () -> switch (r.nextInt(10)) {
+         case 0, 1, 2, 3 -> stacked(r, tooled(r, main));
+         case 4, 5 -> tooled(r, Items.ENCHANTED_BOOK);
+         case 6, 7 -> counted(r, new ItemStack(fitting.isEmpty() || r.nextInt(4) == 0
+               ? CraftOracle.any(r, List.of(MATERIALS())) : CraftOracle.any(r, fitting)));
+         case 8 -> stacked(r, tooled(r, CraftOracle.any(r, List.of(GEAR()))));
+         default -> counted(r, new ItemStack(CraftOracle.any(r, List.of(JUNK_NAMES()))));
+      };
+   }
+
+   /** Чаров на стопке не бывает: с ними порядок обхода снова стал бы случайным. */
+   private static ItemStack stacked(Random r, ItemStack stack) {
+      return EnchantmentHelper.hasAnyEnchantments(stack) ? stack : counted(r, stack);
+   }
+
+   private static void grind(PrintWriter w, int n, Random r) {
+      var player = MenuOracle.clicker();
+      player.enter(level);
+      player.creative = r.nextInt(5) == 0;
+      int selected = r.nextInt(9);
+      player.inventory.setSelectedSlot(selected);
+      var menu = new GrindstoneMenu(1, player.inventory);
+      var pocket = workshop(r);
+      fill(r, menu, player, 3, pocket);
+      for (int i = 0; i < 2; i++) {
+         if (r.nextInt(4) > 0) {
+            var stack = pocket.get();
+            if (menu.getSlot(i).mayPlace(stack)) menu.getSlot(i).set(stack);
+         }
+      }
+      play(w, n, r, menu, player, 3, () -> 0, 0, null);
+   }
+
+   private static void anvil(PrintWriter w, int n, Random r) {
+      var player = MenuOracle.clicker();
+      player.enter(level);
+      player.creative = r.nextInt(4) == 0;
+      player.experienceLevel = r.nextInt(3) == 0 ? r.nextInt(6) : 20 + r.nextInt(60);
+      int selected = r.nextInt(9);
+      player.inventory.setSelectedSlot(selected);
+      var menu = new AnvilMenu(1, player.inventory);
+      var pocket = workshop(r);
+      fill(r, menu, player, 3, pocket);
+      for (int i = 0; i < 2; i++) {
+         if (r.nextInt(5) > 0) menu.getSlot(i).set(pocket.get());
+      }
+      play(w, n, r, menu, player, 3, menu::getCost, menu.getCost(), null);
+   }
+
    private static void play(PrintWriter w, int n, Random r, AbstractContainerMenu menu, MenuOracle.Clicker player, int inputs,
          java.util.function.IntSupplier data, int initial, java.util.function.IntSupplier button) {
+      AnvilMenu forge = menu instanceof AnvilMenu a ? a : null;
+      int levels = player.experienceLevel;
       int size = menu.slots.size();
       List<String> state = new ArrayList<>();
       for (int i = 0; i < size; i++) state.add(CraftOracle.text(menu.getSlot(i).getItem()));
@@ -159,7 +271,9 @@ final class StationOracle {
       int value = initial;
       var line = new StringBuilder();
       line.append(n).append(' ').append(player.creative ? 1 : 0).append(' ').append(player.inventory.getSelectedSlot()).append(' ')
-            .append(value).append(" |");
+            .append(value);
+      if (forge != null) line.append(' ').append(levels);
+      line.append(" |");
       for (int i = 0; i < size; i++) {
          if (!state.get(i).equals("-")) line.append(' ').append(i).append('=').append(state.get(i));
       }
@@ -169,17 +283,23 @@ final class StationOracle {
       int total = 8 + r.nextInt(16);
       while (clicks.size() < total) {
          if (button != null && r.nextInt(5) == 0) clicks.add(new int[] {0, 0, 9});
+         else if (forge != null && r.nextInt(5) == 0) clicks.add(new int[] {0, r.nextInt(NAMES.length + 1) - 1, 10});
          else CraftOracle.clicks(r, size, inputs, clicks);
       }
       for (int[] click : clicks) {
          player.dropped.clear();
-         if (click[2] == 9) {
+         String typed = null;
+         if (click[2] == 10) {
+            typed = click[1] < 0 ? menu.getSlot(0).getItem().getHoverName().getString() : NAMES[click[1]];
+            forge.setItemName(typed);
+         } else if (click[2] == 9) {
             click[1] = button.getAsInt();
             menu.clickMenuButton(player, click[1]);
          } else {
             menu.clicked(click[0], click[1], ContainerInput.values()[click[2]], player);
          }
          line.append(' ').append(click[0]).append(' ').append(click[1]).append(' ').append(click[2]).append(':');
+         if (typed != null) line.append(" m=").append(typed.replace(' ', '~'));
          for (int i = 0; i < size; i++) {
             String now = CraftOracle.text(menu.getSlot(i).getItem());
             if (!now.equals(state.get(i))) {
@@ -197,6 +317,10 @@ final class StationOracle {
          int now = data.getAsInt();
          if (now != value) line.append(" p=").append(now);
          value = now;
+         if (player.experienceLevel != levels) {
+            levels = player.experienceLevel;
+            line.append(" l=").append(levels);
+         }
          line.append(" ;");
       }
       w.print(line.append('\n'));

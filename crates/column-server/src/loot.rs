@@ -130,6 +130,30 @@ struct Enchantment {
     supported: HashSet<i32>,
     primary: Option<HashSet<i32>>,
     exclusive: Vec<usize>,
+    /// Надбавка к цене на наковальне за уровень.
+    anvil_cost: i32,
+    curse: bool,
+}
+
+/// То, что о чарах нужно точилу и наковальне.
+pub struct Known<'a> {
+    pub name: &'a str,
+    pub max_level: i32,
+    pub anvil_cost: i32,
+    pub curse: bool,
+    min_cost: (i32, i32),
+    supported: &'a HashSet<i32>,
+}
+
+impl Known<'_> {
+    /// Наименьшая цена этого уровня на столе зачарований (`getMinCost`).
+    pub fn min_cost(&self, level: i32) -> i32 {
+        self.min_cost.0 + self.min_cost.1 * (level - 1)
+    }
+
+    pub fn supports(&self, item: i32) -> bool {
+        self.supported.contains(&item)
+    }
 }
 
 /// Что добыче нужно знать о предмете сверх наибольшей стопки.
@@ -465,6 +489,31 @@ impl Loot {
                 .collect(),
             _ => Vec::new(),
         }
+    }
+
+    /// Чары по номеру в реестре.
+    pub fn enchantment(&self, number: usize) -> Option<Known<'_>> {
+        self.enchantments.get(number).map(|e| Known {
+            name: &e.name,
+            max_level: e.max_level,
+            anvil_cost: e.anvil_cost,
+            curse: e.curse,
+            min_cost: e.min_cost,
+            supported: &e.supported,
+        })
+    }
+
+    /// Уживаются ли двое чар на одном предмете (`Enchantment.areCompatible`).
+    pub fn together(&self, a: usize, b: usize) -> bool {
+        self.compatible(a, b)
+    }
+
+    pub fn book(&self) -> i32 {
+        self.book
+    }
+
+    pub fn enchanted_book(&self) -> i32 {
+        self.enchanted_book
     }
 
     /// Что оставляет разрушенный блок: броски идут из последовательности его таблицы, общей на весь
@@ -1319,6 +1368,11 @@ impl Loot {
             let list = names(data, "item", value)?;
             Ok(list.iter().filter_map(|n| items.id(n)).collect())
         };
+        let curses = names(
+            data,
+            "enchantment",
+            &Value::String("#minecraft:curse".into()),
+        )?;
         let mut enchantments = Vec::with_capacity(order.len());
         for (name, _) in &order {
             let path = name.strip_prefix("minecraft:").unwrap_or(name);
@@ -1348,6 +1402,8 @@ impl Loot {
                         .filter_map(|n| numbers.get(n).copied())
                         .collect()
                 },
+                anvil_cost: number(&json["anvil_cost"]),
+                curse: curses.contains(name),
             });
         }
         let info = items

@@ -6,9 +6,11 @@
 
 use crate::furnace::Cooker;
 use crate::items::{Items, Stack};
+use crate::language::Language;
 use crate::loot::Loot;
 use crate::menu::Rules;
 use crate::registries::{Registries, entry_names};
+use crate::stations::{Forge, Stations};
 use column_protocol::clientbound::play;
 use column_protocol::wire::{Reader, Writer};
 use column_worldgen::data::{DataDir, full_id};
@@ -122,7 +124,7 @@ struct Stonecut {
 }
 
 /// Что делает рецепт кузнечного стола с основой.
-enum Forge {
+enum Made {
     /// Переделывает в другой предмет с теми же компонентами.
     Transform(Stack),
     /// Наносит отделку этим узором: имя и номер.
@@ -133,7 +135,7 @@ struct Smith {
     template: Option<Ingredient>,
     base: Ingredient,
     addition: Option<Ingredient>,
-    made: Forge,
+    made: Made,
 }
 
 pub struct Recipes {
@@ -411,11 +413,11 @@ impl Parser<'_> {
     fn smith(&self, json: &Value) -> Result<Option<Smith>, String> {
         let kind = full_id(json["type"].as_str().ok_or("рецепт без type")?);
         let made = match kind.as_str() {
-            "minecraft:smithing_transform" => Forge::Transform(self.result(&json["result"])?),
+            "minecraft:smithing_transform" => Made::Transform(self.result(&json["result"])?),
             "minecraft:smithing_trim" => {
                 let pattern = full_id(json["pattern"].as_str().ok_or("нет pattern")?);
                 let id = self.registries.id("trim_pattern", &pattern)?;
-                Forge::Trim { pattern, id }
+                Made::Trim { pattern, id }
             }
             _ => return Ok(None),
         };
@@ -483,7 +485,7 @@ fn trim_materials(
     let mut found = FxHashMap::default();
     let trims = smithing
         .iter()
-        .filter(|r| matches!(r.made, Forge::Trim { .. }));
+        .filter(|r| matches!(r.made, Made::Trim { .. }));
     for &item in trims.filter_map(|r| r.addition.as_ref()).flat_map(|i| &i.0) {
         let name = items.name(item).trim_start_matches("minecraft:");
         let report = data.report(&format!("minecraft/components/item/{name}"))?;
@@ -665,8 +667,8 @@ impl Recipes {
             fits(&r.template, template) && r.base.test(base) && fits(&r.addition, addition)
         })?;
         match &recipe.made {
-            Forge::Transform(result) => Some(remade(result, base, result.count)),
-            Forge::Trim { pattern, id } => self.trim(base, addition.as_ref()?, pattern, *id),
+            Made::Transform(result) => Some(remade(result, base, result.count)),
+            Made::Trim { pattern, id } => self.trim(base, addition.as_ref()?, pattern, *id),
         }
     }
 
@@ -874,6 +876,21 @@ pub struct Rulebook<'a> {
     pub recipes: &'a Recipes,
     /// В шалкер не кладут шалкер.
     pub shulker: bool,
+    pub language: &'a Language,
+    /// Имя из поля наковальни.
+    pub field: Option<&'a str>,
+    /// Уровни опыта игрока.
+    pub levels: i32,
+}
+
+impl Rulebook<'_> {
+    fn stations(&self) -> Stations<'_> {
+        Stations {
+            items: self.items,
+            loot: self.loot,
+            language: self.language,
+        }
+    }
 }
 
 impl Rules for Rulebook<'_> {
@@ -925,6 +942,23 @@ impl Rules for Rulebook<'_> {
 
     fn smithing_part(&self, part: usize, stack: &Stack) -> bool {
         self.recipes.smithing_part(part, stack)
+    }
+
+    fn grindable(&self, stack: &Stack) -> bool {
+        self.stations().grindable(stack)
+    }
+
+    fn grind(&self, top: Option<&Stack>, bottom: Option<&Stack>) -> Option<Stack> {
+        self.stations().grind(top, bottom)
+    }
+
+    fn forge(&self, parts: &[Option<Stack>], creative: bool) -> (Option<Stack>, Forge) {
+        let [input, addition] = [0, 1].map(|i| parts.get(i).and_then(Option::as_ref));
+        self.stations().forge(input, addition, self.field, creative)
+    }
+
+    fn affords(&self, cost: i32) -> bool {
+        self.levels >= cost
     }
 
     fn smith(&self, parts: &[Option<Stack>]) -> Option<Stack> {

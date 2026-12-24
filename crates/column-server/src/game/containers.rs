@@ -8,9 +8,11 @@ use super::holders::{Holder, write_single};
 use super::{Game, Outbox, Player};
 use crate::furnace::{self, Cooker};
 use crate::items::{Items, Stack};
+use crate::menu::Rules;
 use crate::menu::{Cut, Drag, Input, Layout, Menu, PLAYER_SLOTS};
 use crate::placement::{self, Pos};
 use crate::recipes::Rulebook;
+use crate::stations::{self, Forge, Stations};
 use column_protocol::clientbound::play;
 use column_protocol::serverbound::{Claim, ContainerClick};
 use column_protocol::text::Text;
@@ -32,6 +34,11 @@ const PLAYERS_SOURCE: i32 = 7;
 const SEEN: f64 = 64.0;
 /// Событие мира при работе кузнечного стола.
 const SMITHING_USED: i32 = 1044;
+const GRINDSTONE_USED: i32 = 1042;
+const ANVIL_USED: i32 = 1030;
+const ANVIL_BROKE: i32 = 1029;
+/// Наковальни по мере износа.
+const ANVILS: [&str; 3] = ["anvil", "chipped_anvil", "damaged_anvil"];
 /// Дальность взаимодействия в творческом режиме с запасом открытого окна (`canInteractWithBlock`).
 const REACH: f64 = 5.0 + 4.0;
 
@@ -98,6 +105,18 @@ pub(super) enum Screen {
         pos: [Pos; 1],
         slots: [Option<Stack>; 4],
     },
+    /// Точило: два входных слота и итог.
+    Grindstone {
+        pos: [Pos; 1],
+        slots: [Option<Stack>; 3],
+    },
+    /// Наковальня: предмет, добавка, итог, цена и имя из поля.
+    Anvil {
+        pos: [Pos; 1],
+        slots: [Option<Stack>; 3],
+        forge: Forge,
+        name: Option<String>,
+    },
 }
 
 impl Screen {
@@ -106,6 +125,7 @@ impl Screen {
     fn number(&self) -> Option<i16> {
         match self {
             Self::Stonecutter { cut, .. } => Some(cut.selected as i16),
+            Self::Anvil { forge, .. } => Some(forge.cost as i16),
             Self::Smithing { slots, .. } => {
                 let full = slots[..3].iter().all(Option::is_some);
                 Some(i16::from(full && slots[3].is_none()))
@@ -120,6 +140,7 @@ impl Screen {
             Self::Table { grid, .. } => &mut grid[1..],
             Self::Stonecutter { slots, .. } => &mut slots[..1],
             Self::Smithing { slots, .. } => &mut slots[..3],
+            Self::Grindstone { slots, .. } | Self::Anvil { slots, .. } => &mut slots[..2],
             _ => return Vec::new(),
         };
         inputs.iter_mut().filter_map(Option::take).collect()
@@ -161,7 +182,9 @@ impl Window {
             Screen::Table { pos, .. }
             | Screen::Furnace { pos, .. }
             | Screen::Stonecutter { pos, .. }
-            | Screen::Smithing { pos, .. } => pos,
+            | Screen::Smithing { pos, .. }
+            | Screen::Grindstone { pos, .. }
+            | Screen::Anvil { pos, .. } => pos,
             Screen::Storage { blocks, .. } => blocks,
         }
     }
@@ -401,6 +424,9 @@ impl Game<'_> {
             Screen::Table { grid, .. } => grid.iter().chain(main).cloned().collect(),
             Screen::Stonecutter { slots, .. } => slots.iter().chain(main).cloned().collect(),
             Screen::Smithing { slots, .. } => slots.iter().chain(main).cloned().collect(),
+            Screen::Grindstone { slots, .. } | Screen::Anvil { slots, .. } => {
+                slots.iter().chain(main).cloned().collect()
+            }
             Screen::Storage { storage, blocks } => {
                 let mut slots = self.contents(player, *storage, blocks)?;
                 slots.extend_from_slice(main);
@@ -722,6 +748,26 @@ impl Game<'_> {
                 },
                 4,
             ),
+            "grindstone" => (
+                "minecraft:grindstone",
+                "container.grindstone_title",
+                Screen::Grindstone {
+                    pos: [pos],
+                    slots: Default::default(),
+                },
+                3,
+            ),
+            kind if ANVILS.contains(&kind) => (
+                "minecraft:anvil",
+                "container.repair",
+                Screen::Anvil {
+                    pos: [pos],
+                    slots: Default::default(),
+                    forge: Forge::default(),
+                    name: None,
+                },
+                3,
+            ),
             _ => return false,
         };
         if player.sneaking && holding {
@@ -742,7 +788,10 @@ impl Game<'_> {
             .chain(player.inventory[MAIN..MAIN + PLAYER_SLOTS].iter().cloned())
             .collect();
         send_all(&mut window, &player.out, &player.carried, slots);
-        player.out.packet(play::container_set_data(window.id, 0, 0));
+        // у точила полосок нет, а лишняя роняет клиент
+        if !matches!(window.screen, Screen::Grindstone { .. }) {
+            player.out.packet(play::container_set_data(window.id, 0, 0));
+        }
         player.window = Some(window);
         true
     }
@@ -754,6 +803,9 @@ impl Game<'_> {
             loot: &self.shared.loot,
             recipes: &self.shared.recipes,
             shulker: false,
+            language: &self.shared.language,
+            field: None,
+            levels: 0,
         };
         let Some(player) = self.players.get_mut(&id) else {
             return;
@@ -813,6 +865,112 @@ impl Game<'_> {
         let seed = self.random.next_long();
         let packet = play::sound(sound, BLOCKS_SOURCE, center, 1.0, 1.0, seed);
         self.send_near(center, HEARD, &packet);
+    }
+
+    /// Опыт за снятые чары и звук точила.
+    fn grindstone_used(&mut self, pos: Pos, top: Option<&Stack>, bottom: Option<&Stack>) {
+        let stations = Stations {
+            items: &self.shared.item_table,
+            loot: &self.shared.loot,
+            language: &self.shared.language,
+        };
+        let amount = stations.ground(top, bottom);
+        let center = [pos.0, pos.1, pos.2].map(|v| f64::from(v) + 0.5);
+        if amount > 0 {
+            let half = (amount + 1) / 2;
+            let value = half + self.random.next_int_bounded(half);
+            self.award(center, value);
+        }
+        self.send_near(center, SEEN, &play::level_event(GRINDSTONE_USED, pos, 0));
+    }
+
+    /// Списывает уровни, бьет наковальню и проигрывает ее звук.
+    fn anvil_used(&mut self, id: u64, pos: Pos, cost: i32, service: &ChunkService) {
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        let creative = player.creative();
+        if !creative {
+            self.give_levels(id, -cost);
+        }
+        let state = self.block(pos);
+        let kind = self.kind_at(pos).to_string();
+        let data = &self.shared.world.blocks;
+        let mut event = ANVIL_USED;
+        // `AnvilBlock.damage`: двенадцать из ста, не в творческом
+        if !creative && ANVILS.contains(&kind.as_str()) && self.random.next_float() < 0.12 {
+            let next = ANVILS
+                .iter()
+                .skip_while(|&&name| name != kind.as_str())
+                .nth(1)
+                .and_then(|name| data.reg.block_index(&format!("minecraft:{name}")));
+            let new = next.map_or(data.air, |block| data.reg.with_properties_of(block, state));
+            if next.is_none() {
+                event = ANVIL_BROKE;
+            }
+            let random = &mut self.random;
+            let result = service.edit(chunk_of_block(pos), |view| {
+                placement::replace(data, view, pos, new, random);
+            });
+            if let Some((_, edited)) = result {
+                self.publish(edited);
+            }
+        }
+        let center = [pos.0, pos.1, pos.2].map(|v| f64::from(v) + 0.5);
+        self.send_near(center, SEEN, &play::level_event(event, pos, 0));
+    }
+
+    /// Новое имя из поля наковальни.
+    pub(super) fn rename_item(&mut self, id: u64, name: &str) {
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        let creative = player.creative();
+        let levels = player.xp.level;
+        let Some(window) = &mut player.window else {
+            return;
+        };
+        let Screen::Anvil {
+            slots,
+            forge,
+            name: held,
+            ..
+        } = &mut window.screen
+        else {
+            return;
+        };
+        let Some(name) = stations::field_name(name) else {
+            return;
+        };
+        if held.as_deref() == Some(name.as_str()) {
+            return;
+        }
+        let rules = Rulebook {
+            items: &self.shared.item_table,
+            loot: &self.shared.loot,
+            recipes: &self.shared.recipes,
+            shulker: false,
+            language: &self.shared.language,
+            field: Some(&name),
+            levels,
+        };
+        let (result, now) = rules.forge(&slots[..2], creative);
+        slots[2] = result;
+        let changed = now.cost != forge.cost;
+        *forge = now;
+        *held = Some(name);
+        let shown: Vec<_> = slots
+            .iter()
+            .chain(&player.inventory[MAIN..MAIN + PLAYER_SLOTS])
+            .cloned()
+            .collect();
+        send_changes(window, &player.out, &player.carried, &shown);
+        if changed {
+            let cost = now.cost as i16;
+            player
+                .out
+                .packet(play::container_set_data(window.id, 0, cost));
+        }
     }
 
     /// Сколько игроков держат хранилище открытым.
@@ -1198,6 +1356,13 @@ impl Game<'_> {
             Screen::Furnace { cooker, .. } => (Layout::Furnace(*cooker), false),
             Screen::Stonecutter { cut, .. } => (Layout::Stonecutter(*cut), false),
             Screen::Smithing { .. } => (Layout::Smithing, false),
+            Screen::Grindstone { .. } => (Layout::Grindstone, false),
+            Screen::Anvil { forge, .. } => (Layout::Anvil(*forge), false),
+        };
+        let player_levels = self.players.get(&id).map_or(0, |p| p.xp.level);
+        let field = match &window.screen {
+            Screen::Anvil { name, .. } => name.clone(),
+            _ => None,
         };
         let before = slots.clone();
         let number = window.screen.number();
@@ -1206,6 +1371,9 @@ impl Game<'_> {
             loot: &self.shared.loot,
             recipes: &self.shared.recipes,
             shulker,
+            language: &self.shared.language,
+            field: field.as_deref(),
+            levels: player_levels,
         };
         let Some(player) = self.players.get_mut(&id) else {
             return;
@@ -1248,6 +1416,7 @@ impl Game<'_> {
 
         let mut changed_furnace = None;
         let mut used_station = None;
+        let (mut ground, mut forged) = (None, None);
         let changed_storage = match &mut window.screen {
             Screen::Own => {
                 player.inventory.clone_from_slice(&slots);
@@ -1278,6 +1447,32 @@ impl Game<'_> {
                 player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(main);
                 kept.clone_from_slice(own);
                 used_station = crafted.then_some((pos[0], true));
+                None
+            }
+            Screen::Grindstone { pos, slots: kept } => {
+                let (own, main) = slots.split_at(kept.len());
+                player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(main);
+                kept.clone_from_slice(own);
+                if crafted {
+                    ground = Some((pos[0], [before[0].clone(), before[1].clone()]));
+                }
+                None
+            }
+            Screen::Anvil {
+                pos,
+                slots: kept,
+                forge,
+                ..
+            } => {
+                let (own, main) = slots.split_at(kept.len());
+                player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(main);
+                kept.clone_from_slice(own);
+                if crafted {
+                    forged = Some((pos[0], forge.cost));
+                }
+                if let Layout::Anvil(now) = after {
+                    *forge = now;
+                }
                 None
             }
             Screen::Storage { storage, blocks } => {
@@ -1342,6 +1537,12 @@ impl Game<'_> {
         if let Some((pos, smithing)) = used_station {
             self.station_used(pos, smithing);
         }
+        if let Some((pos, [top, bottom])) = ground {
+            self.grindstone_used(pos, top.as_ref(), bottom.as_ref());
+        }
+        if let Some((pos, cost)) = forged {
+            self.anvil_used(id, pos, cost, service);
+        }
         self.refresh_windows(&watched);
     }
 
@@ -1391,6 +1592,8 @@ impl Game<'_> {
                     Screen::Furnace { cooker, .. } => Cooker::of(kind) == Some(*cooker),
                     Screen::Stonecutter { .. } => kind == "stonecutter",
                     Screen::Smithing { .. } => kind == "smithing_table",
+                    Screen::Grindstone { .. } => kind == "grindstone",
+                    Screen::Anvil { .. } => ANVILS.contains(&kind),
                     _ => kind == "crafting_table",
                 };
                 same && distance_to_block(eye, pos) < REACH

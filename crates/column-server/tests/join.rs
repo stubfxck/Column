@@ -798,8 +798,26 @@ fn read_worn(r: &mut Reader) -> (Option<(i32, i32)>, i32) {
     assert_eq!(removed, 0);
     let mut damage = 0;
     for _ in 0..added {
-        r.varint().unwrap();
-        damage = r.varint().unwrap();
+        match r.varint().unwrap() {
+            // свое имя: строка NBT
+            6 => {
+                assert_eq!(r.u8().unwrap(), 8);
+                let len = r.u16().unwrap();
+                r.take(usize::from(len)).unwrap();
+            }
+            // чары: пары номер и уровень
+            13 | 42 => {
+                for _ in 0..r.varint().unwrap() * 2 {
+                    r.varint().unwrap();
+                }
+            }
+            kind => {
+                let value = r.varint().unwrap();
+                if kind == 3 {
+                    damage = value;
+                }
+            }
+        }
     }
     (Some((item, count)), damage)
 }
@@ -2649,6 +2667,22 @@ fn creative_slot(bot: &mut Bot, slot: i16, item: i32, count: i32) {
     bot.send(w);
 }
 
+/// Предмет из творческого набора с компонентами: номер типа и данные.
+fn creative_made(bot: &mut Bot, slot: i16, item: i32, count: i32, components: &[(i32, &[u8])]) {
+    let mut w = Writer::packet(ids::play_sb::SET_CREATIVE_MODE_SLOT);
+    w.i16(slot);
+    w.varint(count);
+    w.varint(item);
+    w.varint(components.len() as i32);
+    w.varint(0);
+    for &(kind, data) in components {
+        w.varint(kind);
+        w.varint(data.len() as i32);
+        w.bytes(data);
+    }
+    bot.send(w);
+}
+
 fn hold_slot(bot: &mut Bot, slot: i16) {
     let mut w = Writer::packet(ids::play_sb::SET_CARRIED_ITEM);
     w.i16(slot);
@@ -3244,6 +3278,160 @@ fn players_craft_in_their_inventory_and_at_a_table() {
     }
     let roots = item("minecraft:hanging_roots");
     assert!(world.items.values().any(|&s| s == (roots, 1)));
+
+    drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
+}
+
+#[test]
+fn anvils_and_grindstones_take_levels_and_give_experience_back() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        seed: Some(12345),
+        view_distance: VIEW,
+        simulation_distance: 2,
+        random_tick_speed: Some(0),
+        ..Config::default()
+    })
+    .unwrap();
+    let address = server.address();
+    let stopper = server.stopper();
+    let console = server.console();
+    let running = std::thread::spawn(move || server.run());
+
+    let mut bot = Bot::join(address, "Smith");
+    bot.expect(ids::play_cb::LOGIN);
+    let mut world = new_world();
+    play_until(&mut bot, &mut world, |w| {
+        w.loaded.len() == visible((0, 0)).len()
+    });
+    bot.send(Writer::packet(ids::play_sb::PLAYER_LOADED));
+    assert!(console.run("op Smith"));
+    answer(&mut bot, &mut world, "chat.type.admin");
+    let report = std::fs::read_to_string(format!("{data_dir}/reports/registries.json"));
+    let report: serde_json::Value = serde_json::from_str(&report.unwrap()).unwrap();
+    let id = |registry: &str, name: &str| {
+        let entry = &report[registry]["entries"][name]["protocol_id"];
+        entry.as_i64().unwrap() as i32
+    };
+    let item = |name: &str| id("minecraft:item", name);
+    let (stone, sword, ingot) = (
+        item("minecraft:stone"),
+        item("minecraft:iron_sword"),
+        item("minecraft:iron_ingot"),
+    );
+    let component = |name: &str| id("minecraft:data_component_type", name);
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    let home = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
+    let floor = format!(
+        "fill {} {} {} {} {} {} stone",
+        x - 3,
+        y - 1,
+        z - 3,
+        x + 3,
+        y - 1,
+        z + 3
+    );
+    done(&mut bot, &mut world, &floor, "commands.fill.success");
+    // события мира бот запоминает только у своей стройки
+    let (anvil, wheel) = ((x + 3, y, z + 3), (x + 3, y, z + 2));
+    for (pos, block) in [(anvil, "anvil"), (wheel, "grindstone")] {
+        let line = format!("setblock {} {} {} {block}", pos.0, pos.1, pos.2);
+        done(&mut bot, &mut world, &line, "commands.setblock.success");
+    }
+    stand_at(&mut bot, home);
+    creative_slot(&mut bot, 36, stone, 1);
+    // сломанный наполовину меч и пять слитков на починку
+    let worn = [100u8];
+    creative_made(
+        &mut bot,
+        37,
+        sword,
+        1,
+        &[(component("minecraft:damage"), &worn)],
+    );
+    creative_slot(&mut bot, 38, ingot, 5);
+    // меч с первыми по номеру чарами первого уровня
+    let enchanted = [1u8, 0, 1];
+    creative_made(
+        &mut bot,
+        39,
+        sword,
+        1,
+        &[(component("minecraft:enchantments"), &enchanted)],
+    );
+    done(
+        &mut bot,
+        &mut world,
+        "gamemode survival",
+        "commands.gamemode.success.self",
+    );
+    command(&mut bot, "experience add Smith 10 levels");
+    play_until(&mut bot, &mut world, |w| w.level == 10);
+
+    // переименование: камень в первый слот щелчком с шифтом, имя в поле, забрать
+    click_top(&mut bot, anvil, 1);
+    let menu = id("minecraft:menu", "minecraft:anvil");
+    let held = |w: &World, slot: usize| w.window.get(slot).copied().flatten();
+    play_until(&mut bot, &mut world, |w| {
+        w.screen.is_some_and(|s| s.1 == menu) && w.window.len() == 39
+    });
+    click_slot(&mut bot, &world, 30, 0, 1);
+    play_until(&mut bot, &mut world, |w| held(w, 0) == Some((stone, 1)));
+    let mut w = Writer::packet(ids::play_sb::RENAME_ITEM);
+    w.string("Rock");
+    bot.send(w);
+    play_until(&mut bot, &mut world, |w| {
+        held(w, 2) == Some((stone, 1)) && w.bars[0] == 1
+    });
+    click_slot(&mut bot, &world, 2, 0, 1);
+    play_until(&mut bot, &mut world, |w| {
+        w.level == 9 && held(w, 0).is_none() && held(w, 2).is_none() && w.bars[0] == 0
+    });
+
+    // починка слитками: берется только сколько нужно
+    click_slot(&mut bot, &world, 31, 0, 1);
+    play_until(&mut bot, &mut world, |w| held(w, 0) == Some((sword, 1)));
+    // новый предмет в первом слоте: клиент шлет пустое имя вместо прежнего
+    let mut w = Writer::packet(ids::play_sb::RENAME_ITEM);
+    w.string("");
+    bot.send(w);
+    click_slot(&mut bot, &world, 32, 0, 1);
+    play_until(&mut bot, &mut world, |w| {
+        held(w, 1) == Some((ingot, 5)) && held(w, 2) == Some((sword, 1)) && w.bars[0] == 2
+    });
+    click_slot(&mut bot, &world, 2, 0, 1);
+    play_until(&mut bot, &mut world, |w| {
+        w.level == 7 && held(w, 0).is_none() && held(w, 1) == Some((ingot, 3))
+    });
+    close_screen(&mut bot, &mut world);
+    play_until(&mut bot, &mut world, |w| {
+        w.events.iter().any(|e| e.1 == anvil && e.0 == 1030)
+    });
+
+    // точило снимает чары и отдает за них опыт
+    click_top(&mut bot, wheel, 2);
+    let menu = id("minecraft:menu", "minecraft:grindstone");
+    play_until(&mut bot, &mut world, |w| {
+        w.screen.is_some_and(|s| s.1 == menu) && w.window.len() == 39
+    });
+    let before = world.total;
+    let at = (3..39).find(|&slot| world.worn[slot] == 0 && held(&world, slot) == Some((sword, 1)));
+    let at = at.expect("меч с чарами в окне");
+    click_slot(&mut bot, &world, at as i16, 0, 1);
+    play_until(&mut bot, &mut world, |w| held(w, 2) == Some((sword, 1)));
+    click_slot(&mut bot, &world, 2, 0, 1);
+    play_until(&mut bot, &mut world, |w| {
+        held(w, 0).is_none() && w.total > before && w.events.contains(&(1042, wheel, 0))
+    });
+    close_screen(&mut bot, &mut world);
 
     drop(bot);
     stopper.stop();

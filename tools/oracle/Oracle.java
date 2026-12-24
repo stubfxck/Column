@@ -675,8 +675,7 @@ public class Oracle {
       }
       if ("stations".equals(System.getenv("ORACLE_ONLY"))) {
          Path golden = dir.resolve("../../../column-server/tests/golden").normalize();
-         StationOracle.run(golden.resolve("stonecutter_menus.txt"), golden.resolve("smithing_menus.txt"),
-               Integer.parseInt(System.getenv().getOrDefault("CASES", "1500")));
+         StationOracle.run(golden, Integer.parseInt(System.getenv().getOrDefault("CASES", "1500")));
          return;
       }
       if ("stand_up".equals(System.getenv("ORACLE_ONLY"))) {

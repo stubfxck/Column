@@ -6,6 +6,7 @@
 
 use crate::furnace::{self, Cooker};
 use crate::items::Stack;
+use crate::stations::Forge;
 use std::collections::BTreeSet;
 
 /// Основная часть инвентаря и полоска под ней.
@@ -73,6 +74,10 @@ pub enum Layout {
     Stonecutter(Cut),
     /// `SmithingMenu`: шаблон, основа, добавка, итог, инвентарь, полоска.
     Smithing,
+    /// `GrindstoneMenu`: верх, низ, итог, инвентарь, полоска.
+    Grindstone,
+    /// `AnvilMenu`: предмет, добавка, итог, инвентарь, полоска.
+    Anvil(Forge),
 }
 
 /// Что выбрано в камнерезе.
@@ -94,6 +99,7 @@ impl Layout {
             Self::Furnace(_) => furnace::SLOTS,
             Self::Stonecutter(_) => 2,
             Self::Smithing => 4,
+            Self::Grindstone | Self::Anvil(_) => 3,
         }
     }
 
@@ -103,6 +109,7 @@ impl Layout {
             Self::Table | Self::Inventory => Some(0),
             Self::Stonecutter(_) => Some(1),
             Self::Smithing => Some(3),
+            Self::Grindstone | Self::Anvil(_) => Some(2),
             Self::Storage(_) | Self::Furnace(_) => None,
         }
     }
@@ -114,9 +121,9 @@ impl Layout {
     /// Ширина сетки крафта.
     pub fn grid(self) -> Option<usize> {
         match self {
-            Self::Storage(_) | Self::Furnace(_) | Self::Stonecutter(_) | Self::Smithing => None,
             Self::Table => Some(3),
             Self::Inventory => Some(2),
+            _ => None,
         }
     }
 }
@@ -149,6 +156,21 @@ pub trait Rules {
     /// Бывает ли предмет в этом слоте кузнечного стола: 0 шаблон, 1 основа, 2 добавка.
     fn smithing_part(&self, part: usize, stack: &Stack) -> bool;
     fn smith(&self, parts: &[Option<Stack>]) -> Option<Stack>;
+    /// Можно ли положить в точило.
+    fn grindable(&self, _stack: &Stack) -> bool {
+        false
+    }
+    fn grind(&self, _top: Option<&Stack>, _bottom: Option<&Stack>) -> Option<Stack> {
+        None
+    }
+    /// Итог наковальни и его цена.
+    fn forge(&self, _parts: &[Option<Stack>], _creative: bool) -> (Option<Stack>, Forge) {
+        (None, Forge::default())
+    }
+    /// Хватает ли уровней на такую цену.
+    fn affords(&self, _cost: i32) -> bool {
+        true
+    }
 }
 
 /// Все, чего касается один клик.
@@ -226,10 +248,21 @@ impl Menu<'_> {
                 3 => false,
                 _ => true,
             },
+            Layout::Grindstone => match slot {
+                0 | 1 => self.rules.grindable(stack),
+                2 => false,
+                _ => true,
+            },
+            Layout::Anvil(_) => slot != 2,
         }
     }
 
     fn may_pickup(&self, slot: usize) -> bool {
+        if let Layout::Anvil(forge) = self.layout
+            && slot == 2
+        {
+            return forge.cost > 0 && (self.creative || self.rules.affords(forge.cost));
+        }
         let worn = self.layout == Layout::Inventory && ARMOR.contains(&slot);
         !worn
             || self.creative
@@ -254,6 +287,14 @@ impl Menu<'_> {
                 self.slots[1] = input.and_then(|s| self.rules.stonecut(s, cut.selected));
             }
             Layout::Smithing => self.slots[3] = self.rules.smith(&self.slots[..3]),
+            Layout::Grindstone => {
+                self.slots[2] = self
+                    .rules
+                    .grind(self.slots[0].as_ref(), self.slots[1].as_ref());
+            }
+            Layout::Anvil(forge) => {
+                (self.slots[2], *forge) = self.rules.forge(&self.slots[..2], self.creative);
+            }
             _ => {}
         }
     }
@@ -287,6 +328,26 @@ impl Menu<'_> {
     /// `ResultSlot.onTake`: из каждой занятой клетки уходит по предмету.
     fn consume(&mut self) {
         let Some(width) = self.layout.grid() else {
+            match self.layout {
+                Layout::Grindstone => {
+                    self.slots[..2].fill(None);
+                    self.crafted = true;
+                    self.recraft();
+                    return;
+                }
+                Layout::Anvil(forge) => {
+                    if forge.material > 0 {
+                        split(&mut self.slots[1], forge.material);
+                    } else if !forge.rename_only {
+                        self.slots[1] = None;
+                    }
+                    self.slots[0] = None;
+                    self.crafted = true;
+                    self.recraft();
+                    return;
+                }
+                _ => {}
+            }
             // камнерез и кузнечный стол тратят по предмету из каждого входного слота
             let inputs = if self.layout == Layout::Smithing {
                 3
@@ -441,6 +502,23 @@ impl Menu<'_> {
                     self.move_to(stack, main..hotbar, false)
                 }
             }
+            Layout::Grindstone | Layout::Anvil(_) if slot == 2 => {
+                self.move_to(stack, main..end, true)
+            }
+            Layout::Grindstone | Layout::Anvil(_) if slot < main => {
+                self.move_to(stack, main..end, false)
+            }
+            // у наковальни в инвентаре сдвиг всегда пробует только входные слоты
+            Layout::Anvil(_) => self.move_to(stack, 0..2, false),
+            Layout::Grindstone => {
+                if self.slots[0].is_none() || self.slots[1].is_none() {
+                    self.move_to(stack, 0..2, false)
+                } else if slot < hotbar {
+                    self.move_to(stack, hotbar..end, false)
+                } else {
+                    self.move_to(stack, main..hotbar, false)
+                }
+            }
             Layout::Inventory if slot < main => self.move_to(stack, main..end, false),
             Layout::Inventory => {
                 let worn = stack.as_ref().and_then(|s| self.rules.equip_slot(s));
@@ -472,9 +550,12 @@ impl Menu<'_> {
             self.slots[slot] = moving;
             return None;
         }
-        // не влезший остаток итога падает, а сетка расходуется
+        // не влезший остаток итога падает, а сетка расходуется; у точила и наковальни он пропадает
+        let lost = matches!(self.layout, Layout::Grindstone | Layout::Anvil(_));
         self.consume();
-        self.dropped.extend(moving);
+        if !lost {
+            self.dropped.extend(moving);
+        }
         Some(before)
     }
 

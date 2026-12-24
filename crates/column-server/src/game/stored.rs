@@ -10,7 +10,7 @@ use column_worldgen::fxhash::{FxHashMap, FxHashSet};
 use column_worldgen::nbt::Tag;
 use column_worldgen::service::ChunkPos;
 
-use super::boats::{Boat, is_boat};
+use super::boats::{Boat, Rider, is_boat};
 use super::decor::Decor;
 use super::drops::Dropped;
 use super::grid::Placed;
@@ -174,7 +174,7 @@ impl Game<'_> {
                     .is_some()
             }
             Some(name) if is_boat(name) => Boat::load(record)
-                .map(|boat| self.boats.insert(shared.entity_id(), boat))
+                .map(|boat| self.raise_boat(boat))
                 .is_some(),
             Some(
                 "minecraft:item_frame"
@@ -198,6 +198,30 @@ impl Game<'_> {
             }),
             None => false,
         }
+    }
+
+    /// Ставит лодку и сажает в нее тех пассажиров записи, которых сервер знает.
+    fn raise_boat(&mut self, mut boat: Boat) {
+        let shared = self.shared;
+        let id = shared.entity_id();
+        let mut unknown = Vec::new();
+        for record in boat.take_passengers() {
+            let kind = record.get("id").and_then(Tag::as_str);
+            let mob = kind.and_then(|name| {
+                let kind = shared.kinds.find(name)?;
+                Mob::load(&record, kind, shared.kinds.get(kind))
+            });
+            let Some(mut mob) = mob else {
+                unknown.push(record);
+                continue;
+            };
+            let entity = shared.entity_id();
+            mob.riding = Some(id);
+            self.mobs.insert(entity, mob);
+            boat.mount(Rider::Mob(entity));
+        }
+        boat.keep_passengers(unknown);
+        self.boats.insert(id, boat);
     }
 
     /// Чанки из `wanted`, в которых сейчас есть сущности, которые пора записать.
@@ -252,8 +276,8 @@ impl Game<'_> {
         }
         for (_, mob) in self.mobs.iter() {
             let pos = chunk_of(mob.position());
-            // падающее замертво на диск не идет
-            if mob.alive() && wanted.is_none_or(|w| w.contains(&pos)) {
+            // падающее замертво на диск не идет, а сидящие пишутся вместе с лодкой
+            if mob.alive() && mob.riding.is_none() && wanted.is_none_or(|w| w.contains(&pos)) {
                 let kind = self.shared.kinds.get(mob.kind);
                 records.entry(pos).or_default().push(mob.save(kind));
             }
@@ -267,7 +291,14 @@ impl Game<'_> {
         for (_, boat) in self.boats.iter() {
             let pos = chunk_of(boat.position());
             if wanted.is_none_or(|w| w.contains(&pos)) {
-                records.entry(pos).or_default().push(boat.save());
+                let aboard = boat.mob_riders().filter_map(|m| {
+                    let mob = self.mobs.get(&m).filter(|m| m.alive())?;
+                    Some(mob.save(self.shared.kinds.get(mob.kind)))
+                });
+                records
+                    .entry(pos)
+                    .or_default()
+                    .push(boat.save(aboard.collect()));
             }
         }
         for shot in self.shots.values() {
@@ -336,7 +367,7 @@ impl Game<'_> {
         let mobs: Vec<i32> = self
             .mobs
             .iter()
-            .filter(|(_, mob)| inside(mob.position()))
+            .filter(|(_, mob)| mob.riding.is_none() && inside(mob.position()))
             .map(|(&id, _)| id)
             .collect();
         for id in mobs {

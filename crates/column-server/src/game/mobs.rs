@@ -11,6 +11,7 @@ use column_worldgen::nbt::Tag;
 use column_worldgen::random::Random;
 use column_worldgen::service::ChunkService;
 
+use super::actions;
 use super::boats::is_boat;
 use super::drops::normalize;
 use super::entities::{angle, delta};
@@ -171,6 +172,10 @@ pub(super) struct Mob {
     courting: i32,
     sheared: bool,
     record: Vec<(String, Tag)>,
+    /// Лодка, в которой сидит.
+    pub(super) riding: Option<i32>,
+    /// Только что высаженный не садится обратно столько тиков.
+    pub(super) boarding: i32,
 }
 
 impl Placed for Mob {
@@ -248,10 +253,25 @@ impl Mob {
             courting: 0,
             sheared: false,
             record: Vec::new(),
+            riding: None,
+            boarding: 0,
         }
     }
 
     /// Не пропадает вдали и не занимает место в пределах появления.
+    /// Переносит сидящего на его место; голова и тело не отворачиваются от лодки дальше 105
+    /// градусов.
+    pub(super) fn seat_at(&mut self, position: [f64; 3], boat_yaw: f32) {
+        self.position = position;
+        let off = actions::wrap_degrees(self.yaw - boat_yaw).clamp(-105.0, 105.0);
+        self.yaw = boat_yaw + off;
+        self.head = self.yaw;
+    }
+
+    pub(super) fn yaw(&self) -> f32 {
+        self.yaw
+    }
+
     pub(super) fn persistent(&self) -> bool {
         self.persistent
     }
@@ -546,7 +566,14 @@ impl Game<'_> {
         let kind = shared.kinds.get(mob.kind);
         mob.age += 1;
         mob.shield = (mob.shield - 1).max(0);
+        mob.boarding = (mob.boarding - 1).max(0);
         mob.brain.cooldown = (mob.brain.cooldown - 1).max(0);
+        // сидящего несет лодка: сам он никуда не движется
+        let seated = mob.riding.is_some();
+        if seated {
+            mob.velocity = [0.0; 3];
+            mob.fall = 0.0;
+        }
         if !mob.alive() {
             mob.death += 1;
             if mob.death >= DYING {
@@ -554,7 +581,9 @@ impl Game<'_> {
                 self.send_to_all(&mob.watchers, &play::entity_event(id, 60));
                 return false;
             }
-            self.drive(mob, kind, &Wish::default());
+            if !seated {
+                self.drive(mob, kind, &Wish::default());
+            }
             return true;
         }
         if kind.monster && (shared.difficulty() == 0 || self.despawns(mob)) {
@@ -569,7 +598,9 @@ impl Game<'_> {
                 self.detonate(mob, kind, service);
                 return false;
             }
-            self.drive(mob, kind, &wish);
+            if !seated {
+                self.drive(mob, kind, &wish);
+            }
         }
         self.suffer(id, mob, kind, service);
         mob.position[1] > f64::from(self.dimension.vert.min_y) - 64.0
@@ -577,7 +608,7 @@ impl Game<'_> {
 
     /// `checkDespawn`: монстр вдали от всех игроков пропадает.
     fn despawns(&mut self, mob: &Mob) -> bool {
-        if mob.persistent {
+        if mob.persistent || mob.riding.is_some() {
             return false;
         }
         let players = self.players.values().filter(|p| p.game_mode != SPECTATOR);

@@ -36,6 +36,13 @@ enum Status {
     InAir,
 }
 
+/// Кто сидит: игрок по номеру соединения или существо по номеру сущности.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Rider {
+    Player(u64),
+    Mob(i32),
+}
+
 pub(super) struct Boat {
     uuid: u128,
     /// Вид сущности, он же предмет: `minecraft:oak_boat`.
@@ -48,7 +55,7 @@ pub(super) struct Boat {
     hurt_time: i32,
     hurt_dir: i32,
     /// Первый правит.
-    riders: Vec<u64>,
+    riders: Vec<Rider>,
     paddles: (bool, bool),
     status: Status,
     water: f64,
@@ -59,7 +66,7 @@ pub(super) struct Boat {
     record: Vec<(String, Tag)>,
     watchers: BTreeSet<u64>,
     /// Кому уже сказано, что такой-то сидит в лодке: зритель и седок.
-    shown: BTreeSet<(u64, u64)>,
+    shown: BTreeSet<(u64, Rider)>,
     /// Последний разосланный список седоков.
     listed: Vec<i32>,
     sent: ([f64; 3], f32),
@@ -118,8 +125,29 @@ impl Boat {
         if self.chest() { 1 } else { 2 }
     }
 
-    /// Где сидит седок с этим номером (`getPassengerAttachmentPoint`).
-    fn seat(&self, index: usize) -> [f64; 3] {
+    /// Правит тот, кто сел первым, если это игрок.
+    fn driver(&self) -> Option<u64> {
+        match self.riders.first() {
+            Some(&Rider::Player(id)) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub(super) fn mob_riders(&self) -> impl Iterator<Item = i32> {
+        self.riders.iter().filter_map(|r| match *r {
+            Rider::Mob(id) => Some(id),
+            Rider::Player(_) => None,
+        })
+    }
+
+    /// Где сидит седок с этим номером (`getPassengerAttachmentPoint`); животное сидит чуть
+    /// впереди своего места.
+    fn seat(&self, index: usize, animal: bool) -> [f64; 3] {
+        let shift = if animal && self.riders.len() > 1 {
+            0.2
+        } else {
+            0.0
+        };
         let offset: f64 = match (self.riders.len(), index) {
             (0 | 1, _) if self.chest() => 0.15,
             (0 | 1, _) => 0.0,
@@ -131,6 +159,7 @@ impl Boat {
         } else {
             HEIGHT / 3.0
         };
+        let offset = offset + shift;
         let angle = f64::from(-self.yaw).to_radians();
         [
             self.position[0] + offset * angle.sin(),
@@ -139,12 +168,8 @@ impl Boat {
         ]
     }
 
-    fn seated(&self) -> Vec<(u64, [f64; 3])> {
-        let riders = self.riders.iter().enumerate();
-        riders.map(|(i, &p)| (p, self.seat(i))).collect()
-    }
-
-    pub(super) fn save(&self) -> Tag {
+    /// Запись лодки; `aboard` это записи сидящих в ней существ.
+    pub(super) fn save(&self, mut aboard: Vec<Tag>) -> Tag {
         let common = Common {
             uuid: self.uuid,
             position: self.position,
@@ -158,9 +183,39 @@ impl Boat {
                     *value = Tag::List(vec![Tag::Float(self.yaw), Tag::Float(0.0)]);
                 }
             }
-            fields.extend(self.record.iter().cloned());
+            for (name, value) in &self.record {
+                // незнакомые пассажиры из чужого мира едут вместе со своими
+                match value {
+                    Tag::List(kept) if name == "Passengers" => aboard.extend(kept.iter().cloned()),
+                    _ => fields.push((name.clone(), value.clone())),
+                }
+            }
+            if !aboard.is_empty() {
+                fields.push(("Passengers".into(), Tag::List(aboard)));
+            }
         }
         tag
+    }
+
+    /// Забирает из записи пассажиров: кого сервер знает, тех он посадит сам.
+    pub(super) fn take_passengers(&mut self) -> Vec<Tag> {
+        let found = self.record.iter().position(|f| f.0 == "Passengers");
+        match found.map(|at| self.record.remove(at).1) {
+            Some(Tag::List(list)) => list,
+            _ => Vec::new(),
+        }
+    }
+
+    /// Возвращает в запись пассажира, которого посадить не вышло.
+    pub(super) fn keep_passengers(&mut self, left: Vec<Tag>) {
+        if !left.is_empty() {
+            self.record.push(("Passengers".into(), Tag::List(left)));
+        }
+    }
+
+    pub(super) fn mount(&mut self, rider: Rider) {
+        self.riders.push(rider);
+        self.changed = true;
     }
 
     pub(super) fn load(record: &Tag) -> Option<Self> {
@@ -403,14 +458,17 @@ impl Game<'_> {
             let Some(mut boat) = self.boats.remove(&id) else {
                 continue;
             };
-            // умершие больше не сидят
-            let gone: Vec<u64> = boat
+            // умершие и пропавшие больше не сидят
+            let gone: Vec<Rider> = boat
                 .riders
                 .iter()
                 .copied()
-                .filter(|p| {
-                    let rider = self.players.get(p);
-                    !rider.is_some_and(|p| p.vitals.alive() && p.game_mode != SPECTATOR)
+                .filter(|&rider| match rider {
+                    Rider::Player(p) => !self
+                        .players
+                        .get(&p)
+                        .is_some_and(|p| p.vitals.alive() && p.game_mode != SPECTATOR),
+                    Rider::Mob(m) => !self.mobs.get(&m).is_some_and(|m| m.alive()),
                 })
                 .collect();
             for rider in gone {
@@ -438,22 +496,92 @@ impl Game<'_> {
                         self.unseat_from(&mut boat, rider);
                     }
                 }
-                if boat.riders.is_empty() {
+                // с игроком на веслах ход считает его клиент
+                if boat.driver().is_none() {
                     boat.paddles = (false, false);
                     self.float_boat(&mut boat, old);
+                    self.take_aboard(id, &mut boat);
                 }
             }
-            let seats = boat.seated();
+            let yaw = boat.yaw;
+            let seats = self.seats_of(&boat);
             self.boats.insert(id, boat);
             for (rider, seat) in seats {
-                self.carry(rider, seat);
+                self.carry(rider, seat, yaw);
             }
             self.sync_boat(id);
         }
     }
 
-    /// Седок едет вместе с лодкой: чанки грузятся вокруг нее.
-    fn carry(&mut self, id: u64, position: [f64; 3]) {
+    /// Лодка без игрока на веслах подбирает тех, кто в нее забрел и уже нее.
+    fn take_aboard(&mut self, id: i32, boat: &mut Boat) {
+        if boat.riders.len() >= boat.seats() {
+            return;
+        }
+        let (low, high) = boat.bounds();
+        let low = [low[0] - 0.2, low[1] + 0.01, low[2] - 0.2];
+        let high = [high[0] + 0.2, high[1] - 0.01, high[2] + 0.2];
+        let shared = self.shared;
+        let refused = shared
+            .registries
+            .tag("entity_type", "minecraft:cannot_be_pushed_onto_boats");
+        // ближние клетки с запасом на ширину самого существа
+        let near = self
+            .mobs
+            .around(low.map(|v| v - WIDTH), high.map(|v| v + WIDTH));
+        for entity in near {
+            let Some(mob) = self.mobs.get_mut(&entity) else {
+                continue;
+            };
+            if !mob.alive() || mob.riding.is_some() || mob.boarding > 0 {
+                continue;
+            }
+            let kind = shared.kinds.get(mob.kind);
+            if kind.width >= WIDTH || refused.is_some_and(|l| l.contains(&kind.id)) {
+                continue;
+            }
+            let (min, max) = mob.bounds(kind);
+            if !(0..3).all(|a| min[a] < high[a] && max[a] > low[a]) {
+                continue;
+            }
+            mob.riding = Some(id);
+            boat.mount(Rider::Mob(entity));
+            if boat.riders.len() >= boat.seats() {
+                break;
+            }
+        }
+    }
+
+    /// Места всех сидящих.
+    fn seats_of(&self, boat: &Boat) -> Vec<(Rider, [f64; 3])> {
+        let riders = boat.riders.iter().enumerate();
+        riders
+            .map(|(i, &rider)| {
+                let animal = match rider {
+                    Rider::Mob(m) => self
+                        .mobs
+                        .get(&m)
+                        .is_some_and(|m| !self.shared.kinds.get(m.kind).monster),
+                    Rider::Player(_) => false,
+                };
+                (rider, boat.seat(i, animal))
+            })
+            .collect()
+    }
+
+    /// Седок едет вместе с лодкой: чанки грузятся вокруг игрока.
+    fn carry(&mut self, rider: Rider, position: [f64; 3], yaw: f32) {
+        let id = match rider {
+            Rider::Player(id) => id,
+            Rider::Mob(entity) => {
+                // место в сетке меняется только переносом
+                if let Some(mut mob) = self.mobs.remove(&entity) {
+                    mob.seat_at(position, yaw);
+                    self.mobs.insert(entity, mob);
+                }
+                return;
+            }
+        };
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
@@ -530,9 +658,9 @@ impl Game<'_> {
         if far > 36.0 || boat.riders.len() >= boat.seats() || boat.under >= DROWNING {
             return true;
         }
-        boat.riders.push(id);
-        boat.changed = true;
-        let seat = boat.seat(boat.riders.len() - 1);
+        boat.mount(Rider::Player(id));
+        let seat = boat.seat(boat.riders.len() - 1, false);
+        let yaw = boat.yaw;
         let teleport = self.shared.teleport_id();
         if let Some(player) = self.players.get_mut(&id) {
             player.riding = Some(entity);
@@ -543,18 +671,37 @@ impl Game<'_> {
                 teleport, seat, [0.0; 3], 0.0, 0.0, 0x18,
             ));
         }
-        self.carry(id, seat);
+        self.carry(Rider::Player(id), seat, yaw);
         self.sync_boat(entity);
         true
     }
 
     /// Убирает седока из лодки, взятой из списка.
-    fn unseat_from(&mut self, boat: &mut Boat, id: u64) {
-        boat.riders.retain(|&p| p != id);
+    fn unseat_from(&mut self, boat: &mut Boat, rider: Rider) {
+        boat.riders.retain(|&r| r != rider);
         boat.paddles = (false, false);
         boat.changed = true;
-        if let Some(player) = self.players.get_mut(&id) {
-            player.riding = None;
+        self.set_ashore(rider, boat.position);
+    }
+
+    /// Отмечает слезшим; существо встает у борта и какое-то время обратно не садится.
+    fn set_ashore(&mut self, rider: Rider, boat: [f64; 3]) {
+        match rider {
+            Rider::Player(id) => {
+                if let Some(player) = self.players.get_mut(&id) {
+                    player.riding = None;
+                }
+            }
+            Rider::Mob(entity) => {
+                let Some(mut mob) = self.mobs.remove(&entity) else {
+                    return;
+                };
+                let landing = self.landing(boat, mob.yaw());
+                mob.riding = None;
+                mob.boarding = 60;
+                mob.seat_at(landing, mob.yaw());
+                self.mobs.insert(entity, mob);
+            }
         }
     }
 
@@ -562,7 +709,7 @@ impl Game<'_> {
     pub(super) fn unseat(&mut self, id: u64) -> Option<i32> {
         let entity = self.players.get_mut(&id).and_then(|p| p.riding.take())?;
         let boat = self.boats.get_mut(&entity)?;
-        boat.riders.retain(|&p| p != id);
+        boat.riders.retain(|&r| r != Rider::Player(id));
         boat.paddles = (false, false);
         boat.changed = true;
         self.sync_boat(entity);
@@ -629,9 +776,7 @@ impl Game<'_> {
         let Some(boat) = self.boats.get(&entity) else {
             return;
         };
-        if boat.riders.first() != Some(&id)
-            || !position.iter().all(|v| v.is_finite())
-            || !yaw.is_finite()
+        if boat.driver() != Some(id) || !position.iter().all(|v| v.is_finite()) || !yaw.is_finite()
         {
             return;
         }
@@ -654,10 +799,10 @@ impl Game<'_> {
         boat.position = position;
         boat.yaw = yaw;
         boat.on_ground = on_ground;
-        let seats = boat.seated();
+        let seats = self.seats_of(&boat);
         self.boats.insert(entity, boat);
         for (rider, seat) in seats {
-            self.carry(rider, seat);
+            self.carry(rider, seat, yaw);
         }
         self.sync_boat(entity);
     }
@@ -668,7 +813,7 @@ impl Game<'_> {
             return;
         };
         if let Some(boat) = self.boats.get_mut(&entity)
-            && boat.riders.first() == Some(&id)
+            && boat.driver() == Some(id)
             && boat.paddles != (left, right)
         {
             boat.paddles = (left, right);
@@ -742,10 +887,8 @@ impl Game<'_> {
         let Some(boat) = self.boats.remove(&entity) else {
             return;
         };
-        for rider in &boat.riders {
-            if let Some(player) = self.players.get_mut(rider) {
-                player.riding = None;
-            }
+        for &rider in &boat.riders {
+            self.set_ashore(rider, boat.position);
         }
         self.send_to_all(&boat.watchers, &play::remove_entities(&[entity]));
         if !self.shared.rules.on(Rule::EntityDrops) {
@@ -778,7 +921,10 @@ impl Game<'_> {
         let riders: Vec<i32> = boat
             .riders
             .iter()
-            .filter_map(|p| self.players.get(p).map(|p| p.entity_id))
+            .filter_map(|&rider| match rider {
+                Rider::Player(p) => self.players.get(&p).map(|p| p.entity_id),
+                Rider::Mob(m) => Some(m),
+            })
             .collect();
         let now: BTreeSet<u64> = self
             .players
@@ -800,22 +946,27 @@ impl Game<'_> {
             return;
         };
         // кто из зрителей уже видит седоков: раньше этого садить их некого
-        let shown: BTreeSet<(u64, u64)> = now
+        let shown: BTreeSet<(u64, Rider)> = now
             .iter()
             .flat_map(|&viewer| {
-                let players = &self.players;
+                let (players, mobs) = (&self.players, &self.mobs);
                 boat.riders.iter().filter_map(move |&rider| {
-                    let seen = rider == viewer
-                        || players
-                            .get(&rider)
-                            .is_some_and(|p| p.watchers.contains(&viewer));
+                    let seen = match rider {
+                        Rider::Player(p) => {
+                            p == viewer
+                                || players
+                                    .get(&p)
+                                    .is_some_and(|p| p.watchers.contains(&viewer))
+                        }
+                        Rider::Mob(m) => mobs.get(&m).is_some_and(|m| m.watchers.contains(&viewer)),
+                    };
                     seen.then_some((viewer, rider))
                 })
             })
             .collect();
         let moved = boat.sent != (boat.position, boat.yaw);
         let data = boat.data();
-        let driver = boat.riders.first().copied();
+        let driver = boat.driver();
         for viewer in &now {
             let Some(other) = self.players.get(viewer) else {
                 continue;
@@ -847,8 +998,9 @@ impl Game<'_> {
             if !known || boat.changed {
                 other.out.packet(play::set_entity_data(id, &data));
             }
-            let fresh = shown.range((*viewer, 0)..=(*viewer, u64::MAX));
-            let told = boat.shown.range((*viewer, 0)..=(*viewer, u64::MAX));
+            let span = (*viewer, Rider::Player(0))..=(*viewer, Rider::Mob(i32::MAX));
+            let fresh = shown.range(span.clone());
+            let told = boat.shown.range(span);
             // список меняется у всех, а новому зрителю седока шлется, когда тот ему виден
             if (known && boat.listed != riders) || !fresh.eq(told) {
                 other.out.packet(play::set_passengers(id, &riders));
@@ -866,9 +1018,19 @@ impl Game<'_> {
         let Some(boat) = self.boats.remove(&entity) else {
             return;
         };
-        for rider in &boat.riders {
-            if let Some(player) = self.players.get_mut(rider) {
-                player.riding = None;
+        for &rider in &boat.riders {
+            match rider {
+                Rider::Player(p) => {
+                    if let Some(player) = self.players.get_mut(&p) {
+                        player.riding = None;
+                    }
+                }
+                // записано в самой лодке
+                Rider::Mob(m) => {
+                    if let Some(mob) = self.mobs.remove(&m) {
+                        self.send_to_all(&mob.watchers, &play::remove_entities(&[m]));
+                    }
+                }
             }
         }
         self.send_to_all(&boat.watchers, &play::remove_entities(&[entity]));
@@ -878,9 +1040,10 @@ impl Game<'_> {
     pub(super) fn forget_boats(&mut self, viewer: u64) {
         for (_, boat) in self.boats.iter_mut() {
             boat.watchers.remove(&viewer);
-            boat.shown.retain(|&(v, r)| v != viewer && r != viewer);
-            if boat.riders.contains(&viewer) {
-                boat.riders.retain(|&p| p != viewer);
+            let gone = Rider::Player(viewer);
+            boat.shown.retain(|&(v, r)| v != viewer && r != gone);
+            if boat.riders.contains(&gone) {
+                boat.riders.retain(|&r| r != gone);
                 boat.paddles = (false, false);
                 boat.changed = true;
             }
@@ -905,9 +1068,9 @@ mod tests {
             135.0,
         );
         boat.record = vec![("Items".into(), Tag::List(Vec::new()))];
-        let record = boat.save();
+        let record = boat.save(Vec::new());
         let again = Boat::load(&record).unwrap();
-        assert_eq!(again.save(), record);
+        assert_eq!(again.save(Vec::new()), record);
         assert_eq!(again.yaw, 135.0);
         assert_eq!(again.seats(), 1);
     }

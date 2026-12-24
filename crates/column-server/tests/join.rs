@@ -6800,3 +6800,31 @@ fn boat_floats_carries_and_breaks() {
     });
     duel.finish();
 }
+
+/// Забредшее в лодку существо садится в нее, а после поломки остается рядом.
+#[test]
+fn mobs_climb_into_boats() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let spot = format!("{} {} {}", at[0] + 2.0, at[1], at[2]);
+    assert!(console.run(&format!("summon oak_boat {spot}")));
+    let boat = appeared(bot, world, "oak_boat");
+    assert!(console.run(&format!("summon pig {spot}")));
+    let pig = appeared(bot, world, "pig");
+    play_until(bot, world, |w| w.passengers.get(&boat) == Some(&vec![pig]));
+    assert!(console.run("give Striker diamond_sword"));
+    play_until(bot, world, |w| holds(w, 36, "diamond_sword", 1));
+    hit(bot, boat);
+    play_until(bot, world, |w| {
+        !w.entities.contains_key(&boat) && w.entities.contains_key(&pig)
+    });
+    duel.finish();
+}

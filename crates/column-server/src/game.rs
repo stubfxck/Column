@@ -39,6 +39,7 @@ mod stored;
 pub(crate) mod survival;
 mod tnt;
 mod travel;
+mod trident;
 mod vehicles;
 mod weather;
 

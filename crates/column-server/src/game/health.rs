@@ -74,6 +74,7 @@ pub(crate) enum Cause {
     /// Удар существа.
     Mob,
     Arrow,
+    Trident,
     EnderPearl,
     Thorns,
     Lightning,
@@ -113,6 +114,7 @@ impl Cause {
             Self::Attack => "minecraft:player_attack",
             Self::Mob => "minecraft:mob_attack",
             Self::Arrow => "minecraft:arrow",
+            Self::Trident => "minecraft:trident",
             Self::EnderPearl => "minecraft:ender_pearl",
             Self::Thorns => "minecraft:thorns",
             Self::Lightning => "minecraft:lightning_bolt",
@@ -142,6 +144,7 @@ impl Cause {
             Self::Attack => "player",
             Self::Mob => "mob",
             Self::Arrow => "arrow",
+            Self::Trident => "trident",
             Self::Thorns => "thorns",
             Self::Lightning => "lightningBolt",
         }
@@ -160,6 +163,7 @@ impl Cause {
             | Self::Attack
             | Self::Mob
             | Self::Arrow
+            | Self::Trident
             | Self::Thorns
             | Self::Lightning => 0.1,
             _ => 0.0,
@@ -197,7 +201,10 @@ impl Cause {
 
     /// Сообщение о смерти называет того, кто это сделал.
     fn has_killer(self) -> bool {
-        matches!(self, Self::Attack | Self::Mob | Self::Thorns | Self::Arrow)
+        matches!(
+            self,
+            Self::Attack | Self::Mob | Self::Thorns | Self::Arrow | Self::Trident
+        )
     }
 
     fn is_fire(self) -> bool {
@@ -874,6 +881,7 @@ impl Game<'_> {
             self.fall_out(id, service);
             self.combat_tick(id);
             self.crossbow_tick(id);
+            self.spin_tick(id, service);
             self.watch_gear(id);
             self.report_vitals(id);
         }

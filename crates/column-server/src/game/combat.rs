@@ -61,6 +61,7 @@ pub(super) struct Combat {
     raised: Option<Raised>,
     /// Натянутый лук.
     pub(super) drawing: Option<Drawing>,
+    pub(super) spin: Option<Spin>,
     /// Перезаряжающиеся предметы и сколько тиков им осталось.
     cooldowns: Vec<(i32, i32)>,
 }
@@ -70,6 +71,12 @@ pub(super) struct Combat {
 pub(super) struct Drawing {
     pub slot: usize,
     pub item: i32,
+    pub ticks: i32,
+}
+
+/// Рывок "тягуна": сколько тиков еще крутится.
+#[derive(Clone, Copy)]
+pub(super) struct Spin {
     pub ticks: i32,
 }
 
@@ -149,6 +156,7 @@ impl Combat {
         self.fall = 0.0;
         self.raised = None;
         self.drawing = None;
+        self.spin = None;
     }
 
     fn tick(&mut self, held: Option<i32>) {
@@ -799,7 +807,7 @@ impl Game<'_> {
     }
 
     /// Добавка чар против вида существа.
-    fn against(&self, enchantments: &[(String, i32)], kind: i32) -> f32 {
+    pub(super) fn against(&self, enchantments: &[(String, i32)], kind: i32) -> f32 {
         let registries = &self.shared.registries;
         let fits = |tag: &str| {
             let list = registries.tag("entity_type", tag);

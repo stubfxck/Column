@@ -335,7 +335,8 @@ final class PacketCheck {
    /** Типы сущностей появляются только после запуска реестров, поэтому не в поле класса. */
    private static boolean shot(net.minecraft.world.entity.EntityType<?> type) {
       return type == EntityTypes.ARROW || type == EntityTypes.SPECTRAL_ARROW || type == EntityTypes.SNOWBALL || type == EntityTypes.EGG
-         || type == EntityTypes.ENDER_PEARL || type == EntityTypes.EXPERIENCE_BOTTLE || type == EntityTypes.SPLASH_POTION;
+         || type == EntityTypes.ENDER_PEARL || type == EntityTypes.EXPERIENCE_BOTTLE || type == EntityTypes.SPLASH_POTION
+         || type == EntityTypes.TRIDENT;
    }
 
    private static boolean boat(net.minecraft.world.entity.EntityType<?> type) {
@@ -395,12 +396,17 @@ final class PacketCheck {
 
    private static void checkShotData(ClientboundSetEntityDataPacket packet, net.minecraft.world.entity.EntityType<?> type) {
       var known = new ArrayList<EntityDataAccessor<?>>();
-      if (type == EntityTypes.ARROW || type == EntityTypes.SPECTRAL_ARROW) {
+      if (type == EntityTypes.ARROW || type == EntityTypes.SPECTRAL_ARROW || type == EntityTypes.TRIDENT) {
          var arrow = net.minecraft.world.entity.projectile.arrow.AbstractArrow.class;
          known.add(accessor(arrow, "ID_FLAGS"));
          known.add(accessor(arrow, "PIERCE_LEVEL"));
          known.add(accessor(arrow, "IN_GROUND"));
          if (type == EntityTypes.ARROW) known.add(accessor(net.minecraft.world.entity.projectile.arrow.Arrow.class, "ID_EFFECT_COLOR"));
+         if (type == EntityTypes.TRIDENT) {
+            var trident = net.minecraft.world.entity.projectile.arrow.ThrownTrident.class;
+            known.add(accessor(trident, "ID_LOYALTY"));
+            known.add(accessor(trident, "ID_FOIL"));
+         }
       } else {
          known.add(accessor(net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile.class, "DATA_ITEM_STACK"));
       }

@@ -50,7 +50,7 @@ impl Game<'_> {
     }
 
     /// Первое свободное место над верхним блоком колонки, если ее чанк загружен.
-    fn column_top(&self, map: Heightmap, x: i32, z: i32) -> Option<i32> {
+    pub(super) fn column_top(&self, map: Heightmap, x: i32, z: i32) -> Option<i32> {
         let chunk = self.slots.get(&(x >> 4, z >> 4))?.chunk.as_ref()?;
         let data = &self.shared.world.blocks;
         let min_y = self.dimension.vert.min_y;

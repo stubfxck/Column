@@ -23,6 +23,7 @@ const CROUCHING: u8 = 0x02;
 const SPRINTING: u8 = 0x08;
 const POSE_STANDING: i32 = 0;
 const POSE_SLEEPING: i32 = 2;
+const POSE_SPINNING: i32 = 4;
 const POSE_CROUCHING: i32 = 5;
 /// Погибшего зрители видят еще столько тиков (`tickDeath`).
 const DYING: u32 = 20;
@@ -100,8 +101,17 @@ pub(super) fn flags(player: &Player) -> u8 {
     flags | player.vitals.aura
 }
 
-/// Занята ли рука едой, щитом или луком и какая.
+/// Занята ли рука едой, щитом или луком и какая, и крутится ли игрок.
 fn living(player: &Player) -> u8 {
+    let spinning = if player.combat.spin.is_some() {
+        0x04
+    } else {
+        0
+    };
+    spinning | hand(player)
+}
+
+fn hand(player: &Player) -> u8 {
     match player.vitals.eating {
         Some(eating) if eating.slot == actions::OFFHAND => 0x03,
         Some(_) => 0x01,
@@ -120,6 +130,8 @@ fn living(player: &Player) -> u8 {
 pub(super) fn pose(player: &Player) -> i32 {
     if player.lying() {
         POSE_SLEEPING
+    } else if player.combat.spin.is_some() {
+        POSE_SPINNING
     } else if player.crouching() {
         POSE_CROUCHING
     } else {

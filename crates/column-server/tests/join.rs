@@ -6488,6 +6488,101 @@ fn crossbows_load_pierce_and_fan_out() {
     duel.finish();
 }
 
+/// Брошенный трезубец ранит и остается лежать, с "верностью" возвращается сам, а в грозу бьет
+/// молнией.
+#[test]
+fn tridents_fly_return_and_call_lightning() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    let mut enchantments: Vec<_> =
+        std::fs::read_dir(format!("{folder}/data/minecraft/enchantment"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+    enchantments.sort();
+    let kind = report_id("minecraft:data_component_type", "minecraft:enchantments");
+    let trident = report_id("minecraft:item", "minecraft:trident");
+
+    assert!(console.run("give Striker trident"));
+    play_until(bot, world, |w| holds(w, 36, "trident", 1));
+    let line = format!(
+        "summon iron_golem {} {} {} {{NoAI:1b}}",
+        at[0] + 5.0,
+        at[1],
+        at[2]
+    );
+    assert!(console.run(&line));
+    let golem = spot(bot, world, "minecraft:iron_golem");
+    let health = |w: &World| w.data.get(&(golem, 9)).copied().unwrap_or(100);
+    let eye = [at[0], at[1] + 1.62, at[2]];
+    let body = [at[0] + 5.0, at[1] + 1.4, at[2]];
+    let throw = |bot: &mut Bot, target: [f64; 3], sequence: i32| {
+        use_at(bot, eye, target, sequence);
+        // замах не меньше десяти тиков
+        std::thread::sleep(Duration::from_millis(800));
+        mine(bot, 5, (0, 0, 0), sequence + 1);
+    };
+
+    throw(bot, body, 1);
+    let flying = appeared(bot, world, "trident");
+    play_until(bot, world, |w| {
+        w.inventory.get(36) == Some(&None) && health(w) == 92
+    });
+    // отскочил и упал перед големом: подходим и подбираем
+    std::thread::sleep(Duration::from_millis(1500));
+    stand_at(bot, [at[0] + 4.0, at[1], at[2]]);
+    play_until(bot, world, |w| {
+        holds(w, 36, "trident", 1) && !w.entities.contains_key(&flying)
+    });
+    stand_at(bot, at);
+
+    let mut made = |bot: &mut Bot, world: &mut World, name: &str| {
+        world.game_events.clear();
+        assert!(console.run("gamemode creative Striker"));
+        play_until(bot, world, |w| w.game_events.contains(&(3, 1.0)));
+        let file = format!("{name}.json");
+        let number = enchantments.iter().position(|e| *e == file).unwrap();
+        creative_made(bot, 36, trident, 1, &[(kind, &[1, number as u8, 1])]);
+        // пакет бота не должен обогнать команду консоли
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(console.run("gamemode survival Striker"));
+        play_until(bot, world, |w| w.game_events.contains(&(3, 0.0)));
+        stand_at(bot, at);
+    };
+    made(bot, world, "loyalty");
+    throw(bot, [at[0], at[1], at[2] + 6.0], 3);
+    let flying = appeared(bot, world, "trident");
+    play_until(bot, world, |w| w.inventory.get(36) == Some(&None));
+    // стоять на месте и ждать
+    play_until(bot, world, |w| {
+        holds(w, 36, "trident", 1) && !w.entities.contains_key(&flying)
+    });
+
+    made(bot, world, "channeling");
+    assert!(console.run("weather thunder"));
+    // гроза набирает силу сто тиков
+    let until = Instant::now() + Duration::from_secs(7);
+    play_until(bot, world, |_| Instant::now() > until);
+    let bolt = report_id("minecraft:entity_type", "minecraft:lightning_bolt");
+    world.kinds.retain(|_, k| *k != bolt);
+    let before = health(world);
+    throw(bot, body, 5);
+    play_until(bot, world, |w| {
+        w.kinds.values().any(|&k| k == bolt) && health(w) < before
+    });
+    assert!(console.run("weather clear"));
+    duel.finish();
+}
+
 /// Брошенное из руки: жемчуг переносит и ранит, склянки разлетаются, снежок тратится.
 #[test]
 fn thrown_things_land_and_act() {

@@ -63,7 +63,7 @@ fn fan(index: usize, count: usize, widest: f32) -> f32 {
 }
 
 impl Game<'_> {
-    fn level_of(&self, stack: &Stack, name: &str) -> i32 {
+    pub(super) fn level_of(&self, stack: &Stack, name: &str) -> i32 {
         let found = self.shared.loot.enchantments(stack);
         found.iter().find(|e| e.0 == name).map_or(0, |e| e.1)
     }

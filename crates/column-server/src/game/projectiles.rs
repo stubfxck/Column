@@ -49,10 +49,11 @@ pub(super) enum Flies {
     Pearl,
     Bottle,
     Potion,
+    Trident,
 }
 
 impl Flies {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Arrow,
         Self::SpectralArrow,
         Self::Snowball,
@@ -60,6 +61,7 @@ impl Flies {
         Self::Pearl,
         Self::Bottle,
         Self::Potion,
+        Self::Trident,
     ];
 
     pub(super) fn name(self) -> &'static str {
@@ -71,6 +73,7 @@ impl Flies {
             Self::Pearl => "minecraft:ender_pearl",
             Self::Bottle => "minecraft:experience_bottle",
             Self::Potion => "minecraft:splash_potion",
+            Self::Trident => "minecraft:trident",
         }
     }
 
@@ -79,12 +82,12 @@ impl Flies {
     }
 
     fn arrow(self) -> bool {
-        matches!(self, Self::Arrow | Self::SpectralArrow)
+        matches!(self, Self::Arrow | Self::SpectralArrow | Self::Trident)
     }
 
     fn gravity(self) -> f64 {
         match self {
-            Self::Arrow | Self::SpectralArrow | Self::Potion => 0.05,
+            Self::Arrow | Self::SpectralArrow | Self::Potion | Self::Trident => 0.05,
             Self::Bottle => 0.07,
             Self::Snowball | Self::Egg | Self::Pearl => 0.03,
         }
@@ -151,11 +154,16 @@ pub(super) struct Shot {
     pierced: Vec<i32>,
     /// Из арбалета: другой звук попадания.
     pub crossbow: bool,
+    /// Трезубец: сила "верности", блеск чар, уже ударил и уже возвращается.
+    pub loyalty: u8,
+    pub foil: bool,
+    pub dealt: bool,
+    pub returning: bool,
     pub pickup: i8,
-    stuck: bool,
+    pub stuck: bool,
     /// Эффект стрелы особого скелета.
     curse: Option<(&'static str, i32)>,
-    life: i32,
+    pub life: i32,
     shake: i32,
     age: i32,
     /// Вышел из коробки выпустившего и может попасть и в него.
@@ -163,13 +171,14 @@ pub(super) struct Shot {
     /// Что клиенты знают о том, воткнулась ли стрела.
     shown_stuck: bool,
     shown_pierce: i32,
+    shown_returning: bool,
     watchers: BTreeSet<u64>,
 }
 
 pub(super) type Shots = BTreeMap<i32, Shot>;
 
 /// Чем кончилось попадание стрелы в существо.
-enum Struck {
+pub(super) enum Struck {
     /// Стрелы больше нет.
     Ended,
     /// Отскочила.
@@ -180,7 +189,7 @@ enum Struck {
 
 /// Во что попал снаряд.
 #[derive(Clone, Copy)]
-enum Target {
+pub(super) enum Target {
     Player(u64),
     Mob(i32),
 }
@@ -265,6 +274,11 @@ impl Shot {
             pierced: Vec::new(),
             crossbow: false,
             shown_pierce: 0,
+            loyalty: 0,
+            foil: false,
+            dealt: false,
+            returning: false,
+            shown_returning: false,
             pickup: NOBODY,
             stuck: false,
             curse: None,
@@ -277,8 +291,19 @@ impl Shot {
         }
     }
 
+    /// Сдвигает, не меняя скорости.
+    pub(super) fn shift(&mut self, by: [f64; 3]) {
+        self.position = std::array::from_fn(|a| self.position[a] + by[a]);
+    }
+
+    pub(super) fn turn_around(&mut self, degrees: f32) {
+        self.yaw += degrees;
+    }
+
     fn hit_sound(&self) -> &'static str {
-        if self.crossbow {
+        if self.flies == Flies::Trident {
+            "minecraft:item.trident.hit_ground"
+        } else if self.crossbow {
             CROSSBOW_HIT
         } else {
             "minecraft:entity.arrow.hit"
@@ -335,6 +360,9 @@ impl Shot {
                 ("SoundEvent", Tag::String(self.hit_sound().into())),
             ]);
         }
+        if self.flies == Flies::Trident {
+            own.push(("DealtDamage", Tag::Byte(i8::from(self.dealt))));
+        }
         if let Some(item) = &self.item {
             let key = if self.flies.arrow() { "item" } else { "Item" };
             own.push((key, table.write_item(item)));
@@ -368,6 +396,7 @@ impl Shot {
         shot.critical = number("crit") == Some(1);
         shot.pierce = number("PierceLevel").unwrap_or(0).max(0);
         shot.shown_pierce = shot.pierce;
+        shot.dealt = number("DealtDamage") == Some(1);
         let sound = record.get("SoundEvent").and_then(Tag::as_str);
         shot.crossbow = sound == Some(CROSSBOW_HIT);
         Some(shot)
@@ -423,8 +452,10 @@ impl Game<'_> {
         let Some(drawn) = player.combat.drawing.take() else {
             return;
         };
-        if shared.item_table.name(drawn.item) != "minecraft:bow" {
-            return;
+        match shared.item_table.name(drawn.item) {
+            "minecraft:trident" => return self.throw_trident(id, drawn),
+            "minecraft:bow" => {}
+            _ => return,
         }
         let Some(bow) = &player.inventory[drawn.slot] else {
             return;
@@ -483,7 +514,7 @@ impl Game<'_> {
     }
 
     /// Снаряд от руки игрока: место, скорость с разбросом и движением бросившего.
-    fn launched(&mut self, id: u64, flies: Flies, power: f64, lift: f32) -> Shot {
+    pub(super) fn launched(&mut self, id: u64, flies: Flies, power: f64, lift: f32) -> Shot {
         let uuid = self.new_uuid();
         let Some(player) = self.players.get(&id) else {
             return Shot::new(flies, uuid, [0.0; 3]);
@@ -621,7 +652,7 @@ impl Game<'_> {
     }
 
     /// Номер сущности того, кто выпустил снаряд.
-    fn owner_entity(&self, owner: Option<u128>) -> Option<i32> {
+    pub(super) fn owner_entity(&self, owner: Option<u128>) -> Option<i32> {
         let uuid = owner?;
         match self.player_by_uuid(uuid) {
             Some(id) => self.players.get(&id).map(|p| p.entity_id),
@@ -704,6 +735,9 @@ impl Game<'_> {
 
     /// Первое, что снаряд заденет на пути, и на какой его доле.
     fn first_hit(&self, shot: &Shot, from: [f64; 3], to: [f64; 3]) -> Option<(Target, f64)> {
+        if shot.dealt {
+            return None;
+        }
         let margin = (f64::from(shot.age - 2) / 20.0).clamp(0.0, 0.3);
         let spare = |uuid: u128| !shot.left_owner && Some(uuid) == shot.owner;
         let mut best: Option<(Target, f64)> = None;
@@ -747,7 +781,10 @@ impl Game<'_> {
 
     /// Тик стрелы; `false`, если она пропала.
     fn fly_arrow(&mut self, id: i32, shot: &mut Shot, service: &ChunkService) -> bool {
-        if !shot.stuck && self.touches(shot.position, 1.0e-4) {
+        if shot.flies == Flies::Trident && !self.guide_trident(shot) {
+            return false;
+        }
+        if !shot.returning && !shot.stuck && self.touches(shot.position, 1.0e-4) {
             shot.velocity = [0.0; 3];
             shot.stuck = true;
         }
@@ -760,7 +797,9 @@ impl Game<'_> {
         if shot.stuck {
             if self.touches(shot.position, 0.06) {
                 shot.life += 1;
-                return shot.life < self.tuning.arrow_lifetime;
+                // верный трезубец ждет хозяина сколько угодно
+                let kept = shot.loyalty > 0 && shot.pickup == ANYONE;
+                return kept || shot.life < self.tuning.arrow_lifetime;
             }
             // блок убрали: стрела падает дальше
             shot.stuck = false;
@@ -771,12 +810,29 @@ impl Game<'_> {
             return true;
         }
         let movement = shot.velocity;
+        // трезубец в воде почти не тормозит
         if wet {
-            shot.velocity = shot.velocity.map(|v| v * 0.6);
+            let kept = if shot.flies == Flies::Trident {
+                0.99
+            } else {
+                0.6
+            };
+            shot.velocity = shot.velocity.map(|v| v * kept);
         }
-        let (yaw, pitch) = heading(movement);
+        // возвращающийся смотрит назад и летит сквозь все
+        let (yaw, pitch) = match shot.returning {
+            true => heading([-movement[0], movement[1], -movement[2]]),
+            false => heading(movement),
+        };
         (shot.yaw, shot.pitch) = (turn(shot.yaw, yaw), turn(shot.pitch, pitch));
         self.check_left(shot);
+        if shot.returning {
+            shot.shift(movement);
+            if !wet {
+                shot.velocity = shot.velocity.map(|v| v * 0.99);
+            }
+            return true;
+        }
         let from = shot.position;
         let to: [f64; 3] = std::array::from_fn(|a| from[a] + movement[a]);
         let data = &self.shared.world.blocks;
@@ -797,6 +853,11 @@ impl Game<'_> {
                     shot.critical = false;
                     shot.punch = 0;
                     self.arrow_thud(shot.position, shot.hit_sound());
+                    if let Some((_, block)) = wall
+                        && shot.flies == Flies::Trident
+                    {
+                        self.trident_on_block(shot, block);
+                    }
                     // воткнувшаяся стрела забывает про арбалет и про прошитых
                     shot.crossbow = false;
                     shot.pierce = 0;
@@ -807,7 +868,11 @@ impl Game<'_> {
                 break;
             };
             shot.position = std::array::from_fn(|a| start[a] + (end[a] - start[a]) * at);
-            match self.arrow_strikes(id, shot, target, service) {
+            let struck = match shot.flies {
+                Flies::Trident => self.trident_strikes(id, shot, target, service),
+                _ => self.arrow_strikes(id, shot, target, service),
+            };
+            match struck {
                 Struck::Ended => return false,
                 Struck::Bounced => break,
                 Struck::Through => start = shot.position,
@@ -940,7 +1005,7 @@ impl Game<'_> {
     }
 
     /// Снаряд попал в игрока. `false`, если урон не прошел.
-    fn shot_player(
+    pub(super) fn shot_player(
         &mut self,
         victim: u64,
         cause: Cause,
@@ -1082,7 +1147,7 @@ impl Game<'_> {
                 self.award(shot.position, points);
             }
             Flies::Potion => self.splash(shot, target.is_some(), service),
-            Flies::Arrow | Flies::SpectralArrow => {}
+            Flies::Arrow | Flies::SpectralArrow | Flies::Trident => {}
         }
     }
 
@@ -1171,7 +1236,8 @@ impl Game<'_> {
     fn pick_shots(&mut self) {
         let mut taken = Vec::new();
         for (&id, shot) in &self.shots {
-            if !shot.flies.arrow() || !shot.stuck || shot.shake > 0 || shot.pickup == NOBODY {
+            let waits = shot.stuck || shot.returning;
+            if !shot.flies.arrow() || !waits || shot.shake > 0 || shot.pickup == NOBODY {
                 continue;
             }
             let (low, high) = shot.bounds();
@@ -1184,6 +1250,9 @@ impl Game<'_> {
                 let present = !p.won && p.vitals.alive() && p.game_mode != SPECTATOR;
                 present
                     && (shot.pickup == ANYONE || p.game_mode == CREATIVE)
+                    // трезубец берет только хозяин
+                    && (shot.flies != Flies::Trident
+                        || shot.owner.is_none_or(|owner| owner == p.uuid))
                     && (0..3).all(|a| low[a] < max[a] && high[a] > min[a])
             });
             if let Some((&player, _)) = near {
@@ -1256,10 +1325,12 @@ impl Game<'_> {
             .map(|(&viewer, _)| viewer)
             .collect();
         let interval = if shot.flies.arrow() { 20 } else { 10 };
-        let turned = shot.stuck != shot.shown_stuck;
+        let turned = shot.stuck != shot.shown_stuck || shot.returning != shot.shown_returning;
         shot.shown_stuck = shot.stuck;
+        shot.shown_returning = shot.returning;
+        let flags = u8::from(shot.critical) | u8::from(shot.returning) << 1;
         let mut updates = Vec::new();
-        if turned || !shot.stuck && shot.age % interval == 0 {
+        if turned || !shot.stuck && (shot.returning || shot.age % interval == 0) {
             updates.push(play::entity_position_sync(
                 id,
                 shot.position,
@@ -1272,7 +1343,7 @@ impl Game<'_> {
             updates.push(play::set_entity_data(
                 id,
                 &[
-                    EntityData::ArrowFlags(u8::from(shot.critical)),
+                    EntityData::ArrowFlags(flags),
                     EntityData::ArrowInGround(shot.stuck),
                 ],
             ));
@@ -1313,8 +1384,14 @@ impl Game<'_> {
             }));
             let mut data = Vec::new();
             if shot.flies.arrow() {
-                if shot.critical {
-                    data.push(EntityData::ArrowFlags(1));
+                if flags != 0 {
+                    data.push(EntityData::ArrowFlags(flags));
+                }
+                if shot.loyalty > 0 {
+                    data.push(EntityData::TridentLoyalty(shot.loyalty));
+                }
+                if shot.foil {
+                    data.push(EntityData::TridentFoil(true));
                 }
                 if shot.pierce > 0 {
                     data.push(EntityData::ArrowPierce(shot.pierce as u8));

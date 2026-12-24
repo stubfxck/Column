@@ -1090,6 +1090,10 @@ pub mod play {
         ArrowInGround(bool),
         /// Сколько существ стрела прошивает насквозь.
         ArrowPierce(u8),
+        /// "Верность" летящего трезубца.
+        TridentLoyalty(u8),
+        /// Блеск зачарованного трезубца.
+        TridentFoil(bool),
         /// Детеныш.
         Baby(bool),
         /// Куда смотрит рамка или картина.
@@ -1146,6 +1150,16 @@ pub mod play {
                     w.u8(8);
                     w.varint(BYTE);
                     w.u8(flags);
+                }
+                EntityData::TridentLoyalty(level) => {
+                    w.u8(11);
+                    w.varint(BYTE);
+                    w.u8(level);
+                }
+                EntityData::TridentFoil(foil) => {
+                    w.u8(12);
+                    w.varint(BOOLEAN);
+                    w.bool(foil);
                 }
                 EntityData::ArrowPierce(level) => {
                     w.u8(9);

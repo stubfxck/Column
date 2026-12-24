@@ -304,6 +304,11 @@ final class PacketCheck {
          accessor(Entity.class, "DATA_SHARED_FLAGS_ID"), accessor(net.minecraft.world.entity.LivingEntity.class, "DATA_HEALTH_ID")));
       if (type == EntityTypes.CREEPER) known.add(accessor(net.minecraft.world.entity.monster.Creeper.class, "DATA_SWELL_DIR"));
       if (type == EntityTypes.SHEEP) known.add(accessor(net.minecraft.world.entity.animal.sheep.Sheep.class, "DATA_WOOL_ID"));
+      // признак детеныша: детеныши пока только у этих
+      if (type == EntityTypes.COW || type == EntityTypes.MOOSHROOM || type == EntityTypes.SHEEP
+            || type == EntityTypes.PIG || type == EntityTypes.CHICKEN || type == EntityTypes.RABBIT) {
+         known.add(accessor(net.minecraft.world.entity.AgeableMob.class, "DATA_BABY_ID"));
+      }
       known.add(accessor(net.minecraft.world.entity.Mob.class, "DATA_MOB_FLAGS_ID"));
       known.add(accessor(net.minecraft.world.entity.LivingEntity.class, "DATA_LIVING_ENTITY_FLAGS"));
       checkData(packet, "существа " + type, known);

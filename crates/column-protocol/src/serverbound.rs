@@ -184,6 +184,11 @@ pub enum Play {
     Swing(i32),
     /// Левая кнопка по сущности: ее номер.
     Attack(i32),
+    /// Правая кнопка по сущности: номер и рука.
+    Interact {
+        entity: i32,
+        hand: i32,
+    },
     /// `ServerboundPlayerCommandPacket.Action`: 1 начал бежать, 2 перестал.
     PlayerCommand(i32),
     /// Клиент включил или выключил полет.
@@ -410,6 +415,11 @@ pub fn play(packet: &[u8]) -> Result<Play> {
         sb::PLAYER_INPUT => Play::PlayerInput(r.u8()?),
         sb::SWING => Play::Swing(r.varint()?),
         sb::ATTACK => Play::Attack(r.varint()?),
+        // место щелчка и присед дальше в пакете здесь не нужны
+        sb::INTERACT => Play::Interact {
+            entity: r.varint()?,
+            hand: r.varint()?,
+        },
         sb::CHANGE_GAME_MODE => Play::ChangeGameMode(r.varint()?),
         sb::PICK_ITEM_FROM_BLOCK => Play::PickBlock {
             position: r.position()?,

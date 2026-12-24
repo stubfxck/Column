@@ -998,6 +998,9 @@ impl Game<'_> {
             };
             self.shot_mob(victim, amount, blow, service);
         }
+        if shot.flies == Flies::Egg {
+            self.hatch(shot.position);
+        }
         match shot.flies {
             Flies::Snowball | Flies::Egg => {
                 self.send_to_all(&shot.watchers, &play::entity_event(id, BROKE));

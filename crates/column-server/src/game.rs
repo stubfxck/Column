@@ -1275,6 +1275,7 @@ impl<'a> Game<'a> {
                 }
             }
             Play::Attack(entity) => self.attack(id, entity, service),
+            Play::Interact { entity, hand } => self.interact(id, entity, hand),
             Play::TickEnd => player.combat.tick_end(),
             Play::PlayerCommand(_) | Play::Other(_) => {}
         }

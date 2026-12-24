@@ -1057,6 +1057,8 @@ pub mod play {
         ArrowFlags(u8),
         /// Стрела воткнулась в блок.
         ArrowInGround(bool),
+        /// Детеныш.
+        Baby(bool),
         /// Цвет пыли у стрелы с зельем.
         ArrowColor(i32),
         /// Флаги моба: без разума (0x01), левша (0x02), нападает (0x04).
@@ -1101,6 +1103,11 @@ pub mod play {
                     w.u8(10);
                     w.varint(BOOLEAN);
                     w.bool(stuck);
+                }
+                EntityData::Baby(baby) => {
+                    w.u8(16);
+                    w.varint(BOOLEAN);
+                    w.bool(baby);
                 }
                 EntityData::MobFlags(flags) => {
                     w.u8(15);

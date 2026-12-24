@@ -432,7 +432,7 @@ impl Game<'_> {
     }
 
     /// Набранное ведро (`createFilledResult`): одиночное пустое им и становится, из стопки уходит одно.
-    fn fill_bucket(&mut self, id: u64, slot: usize, filled: i32) {
+    pub(super) fn fill_bucket(&mut self, id: u64, slot: usize, filled: i32) {
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };

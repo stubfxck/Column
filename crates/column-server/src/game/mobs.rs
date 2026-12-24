@@ -1,6 +1,8 @@
 //! Существа в мире: кто их видит, движение по правилам `LivingEntity.travel`, повадки, урон,
 //! смерть и добыча. Повадки и поиск пути здесь свои и с ванилью побитово не сверяются.
 
+mod husbandry;
+
 use std::collections::BTreeSet;
 
 use column_protocol::clientbound::play::{self, EntityData};
@@ -72,7 +74,7 @@ const COLORS: [&str; 16] = [
     "black",
 ];
 /// Поля записи, которые сервер пишет сам; остальные берутся из прочитанного как есть.
-const OWN: [&str; 14] = [
+const OWN: [&str; 17] = [
     "id",
     "Pos",
     "Motion",
@@ -87,6 +89,9 @@ const OWN: [&str; 14] = [
     "Health",
     "Color",
     "PersistenceRequired",
+    "Age",
+    "InLove",
+    "Sheared",
 ];
 
 /// Что существо решило делать в этот тик.
@@ -139,6 +144,8 @@ struct Sent {
     health: f32,
     aiming: bool,
     drawing: bool,
+    baby: bool,
+    wool: u8,
 }
 
 pub(super) struct Mob {
@@ -167,6 +174,12 @@ pub(super) struct Mob {
     /// `NoAI`: стоит на месте, где поставили, и ни на что не откликается.
     inert: bool,
     color: u8,
+    /// Отрицательный у детеныша, положительный у только что принесшего потомство.
+    growth: i32,
+    /// Сколько тиков еще ищет пару.
+    love: i32,
+    courting: i32,
+    sheared: bool,
     record: Vec<(String, Tag)>,
 }
 
@@ -232,12 +245,18 @@ impl Mob {
                 health: look.health,
                 aiming: false,
                 drawing: false,
+                baby: false,
+                wool: 0,
             },
             watchers: BTreeSet::new(),
             hit_by: None,
             persistent: false,
             inert: false,
             color: 0,
+            growth: 0,
+            love: 0,
+            courting: 0,
+            sheared: false,
             record: Vec::new(),
         }
     }
@@ -258,16 +277,21 @@ impl Mob {
     /// Нижний и верхний углы коробки.
     pub(super) fn bounds(&self, kind: &Kind) -> ([f64; 3], [f64; 3]) {
         let [x, y, z] = self.position;
-        let half = kind.width / 2.0;
+        let half = kind.width * self.scale() / 2.0;
         (
             [x - half, y, z - half],
-            [x + half, y + kind.height, z + half],
+            [x + half, y + kind.height * self.scale(), z + half],
         )
+    }
+
+    /// Детеныш вдвое меньше.
+    fn scale(&self) -> f64 {
+        if self.growth < 0 { 0.5 } else { 1.0 }
     }
 
     pub(super) fn eyes(&self, kind: &Kind) -> [f64; 3] {
         let [x, y, z] = self.position;
-        [x, y + kind.eye, z]
+        [x, y + kind.eye * self.scale(), z]
     }
 
     /// Запись в файле сущностей: свои поля поверх прочитанных.
@@ -284,6 +308,11 @@ impl Mob {
         ];
         if kind.name == "minecraft:sheep" {
             own.push(("Color", Tag::Byte(self.color as i8)));
+            own.push(("Sheared", Tag::Byte(i8::from(self.sheared))));
+        }
+        if !kind.monster {
+            own.push(("Age", Tag::Int(self.growth)));
+            own.push(("InLove", Tag::Int(self.love)));
         }
         let mut tag = common.write(&kind.name, own);
         if let Tag::Compound(fields) = &mut tag {
@@ -320,6 +349,9 @@ impl Mob {
         mob.persistent = number("PersistenceRequired") == Some(1);
         mob.inert = number("NoAI") == Some(1);
         mob.color = number("Color").unwrap_or(0).clamp(0, 15) as u8;
+        mob.growth = number("Age").unwrap_or(0);
+        mob.love = number("InLove").unwrap_or(0).max(0);
+        mob.sheared = number("Sheared") == Some(1);
         if let Tag::Compound(fields) = record {
             let foreign = fields.iter().filter(|f| !OWN.contains(&f.0.as_str()));
             mob.record = foreign.cloned().collect();
@@ -534,6 +566,7 @@ impl Game<'_> {
         if kind.monster && (shared.difficulty() == 0 || self.despawns(mob)) {
             return false;
         }
+        self.ripen(id, mob, kind, service);
         if mob.inert {
             mob.velocity = [0.0; 3];
         } else {
@@ -625,6 +658,11 @@ impl Game<'_> {
         mob.brain.swell = (mob.brain.swell - 1).max(0);
         mob.brain.draw = None;
         mob.brain.strafe = None;
+        if mob.brain.panic == 0
+            && let Some(partner) = self.court(id, mob, kind)
+        {
+            return self.approach(mob, kind, partner);
+        }
         self.roam(mob, kind)
     }
 
@@ -788,10 +826,11 @@ impl Game<'_> {
             let ahead = if brain.backwards { -0.5 } else { 0.5 };
             let side = if brain.clockwise { 0.5 } else { -0.5 };
             mob.yaw = turn(mob.yaw, yaw, 30.0);
+            let speed = kind.speed * 0.25;
             Wish {
-                speed: kind.speed * 0.25,
+                speed,
                 jump: false,
-                strafe: Some((ahead, side)),
+                strafe: Some(self.sidestep(mob, kind, speed, (ahead, side))),
             }
         } else {
             brain.repath -= 1;
@@ -853,6 +892,17 @@ impl Game<'_> {
         if let Some(player) = self.players.get_mut(&player) {
             player.vitals.remember(&format!("entity.{name}"), now);
         }
+    }
+
+    /// Идет к паре.
+    fn approach(&mut self, mob: &mut Mob, kind: &Kind, at: [f64; 3]) -> Wish {
+        mob.brain.repath -= 1;
+        if mob.brain.repath <= 0 || mob.brain.path.is_empty() {
+            mob.brain.repath = 10;
+            mob.brain.path = self.find_path(mob.position, at, kind);
+        }
+        mob.brain.pace = 1.0;
+        self.follow_path(mob, kind)
     }
 
     /// Без цели: убегает, гуляет, оглядывается на игроков.
@@ -977,6 +1027,27 @@ impl Game<'_> {
     }
 
     /// Можно ли пройти сквозь клетку.
+    /// `MoveControl` в боковом шаге: если там нет опоры, идет прямо. Точка проверки взята у
+    /// ванили дословно, вместе с поворотом на четверть относительно самого шага.
+    fn sidestep(&self, mob: &Mob, kind: &Kind, speed: f64, step: (f64, f64)) -> (f64, f64) {
+        let (ahead, side) = step;
+        let scale = speed / ahead.hypot(side).max(1.0);
+        let (xa, za) = (ahead * scale, side * scale);
+        let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
+        let at = (
+            (mob.position[0] + xa * cos - za * sin).floor() as i32,
+            mob.position[1].floor() as i32,
+            (mob.position[2] + za * cos + xa * sin).floor() as i32,
+        );
+        let height = kind.height.ceil().max(1.0) as i32;
+        let wet = self.shared.world.blocks.reg.name(self.block(at)) == "minecraft:water";
+        if wet || !self.standable(at, height) {
+            (1.0, 0.0)
+        } else {
+            step
+        }
+    }
+
     fn passable(&self, at: Pos) -> bool {
         let data = &self.shared.world.blocks;
         let state = self.block(at);
@@ -1250,6 +1321,8 @@ impl Game<'_> {
         } else {
             amount
         };
+        // ушибленному не до пары
+        mob.love = 0;
         let fresh = mob.shield <= INVULNERABLE / 2;
         let taken = if fresh {
             mob.shield = INVULNERABLE;
@@ -1558,7 +1631,8 @@ impl Game<'_> {
             .hit_by
             .filter(|&(_, at)| self.game_time - at <= CREDIT)
             .map(|(player, _)| player);
-        if !shared.rules.on(Rule::MobDrops) {
+        // с детенышей ни добычи, ни опыта
+        if !shared.rules.on(Rule::MobDrops) || mob.growth < 0 {
             return;
         }
         let weapon = blow
@@ -1570,7 +1644,7 @@ impl Game<'_> {
             by_player: credited.is_some(),
             enchantments: weapon.map_or_else(Vec::new, |s| shared.loot.enchantments(s)),
             color: (kind.name == "minecraft:sheep").then(|| COLORS[usize::from(mob.color)]),
-            sheared: false,
+            sheared: mob.sheared,
         };
         let drops = kind.loot.as_deref().map_or_else(Vec::new, |table| {
             shared
@@ -1679,6 +1753,16 @@ impl Game<'_> {
                 mob.sent.drawing = drawing;
                 data.push(EntityData::Living(u8::from(drawing)));
             }
+            let baby = mob.growth < 0;
+            if baby != mob.sent.baby {
+                mob.sent.baby = baby;
+                data.push(EntityData::Baby(baby));
+            }
+            let sheep = kind.name == "minecraft:sheep";
+            if sheep && husbandry::wool(mob) != mob.sent.wool {
+                mob.sent.wool = husbandry::wool(mob);
+                data.push(EntityData::Wool(mob.sent.wool));
+            }
             if !data.is_empty() {
                 updates.push(play::set_entity_data(id, &data));
             }
@@ -1717,8 +1801,11 @@ impl Game<'_> {
                 if mob.health != kind.health {
                     data.push(EntityData::Health(mob.health));
                 }
-                if kind.name == "minecraft:sheep" {
-                    data.push(EntityData::Wool(mob.color));
+                if sheep {
+                    data.push(EntityData::Wool(husbandry::wool(mob)));
+                }
+                if baby {
+                    data.push(EntityData::Baby(true));
                 }
                 if swelling {
                     data.push(EntityData::SwellDirection(1));

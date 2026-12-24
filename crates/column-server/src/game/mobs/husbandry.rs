@@ -1,0 +1,295 @@
+//! Уход за животными: кормление, детеныши и разведение (`Animal`, `AgeableMob`), стрижка овец,
+//! дойка коров и цыплята из яиц.
+
+use column_protocol::clientbound::play;
+use column_worldgen::features::level::BlockView;
+use column_worldgen::random::Random;
+use column_worldgen::service::ChunkService;
+
+use super::{Mob, cell, squared};
+use crate::game::Game;
+use crate::game::actions::{HOTBAR, OFFHAND, chunk_of_block, eye_position};
+use crate::game::survival::SPECTATOR;
+use crate::items::Stack;
+use crate::mobs::Kind;
+use crate::rules::Rule;
+
+/// Возраст новорожденного: через двадцать минут вырастет.
+const BABY: i32 = -24_000;
+/// Сколько родители ждут до следующего потомства.
+const REST: i32 = 6000;
+/// Сколько животное ищет пару после корма.
+const LOVE: i32 = 600;
+/// Сколько тиков пара идет друг к другу, прежде чем появится детеныш.
+const COURTSHIP: i32 = 60;
+/// Событие сущности: сердечки.
+const HEARTS: u8 = 18;
+/// Событие сущности: овца щиплет траву.
+const GRAZE: u8 = 10;
+
+/// Кого можно кормить и разводить.
+const FARM: [&str; 6] = [
+    "minecraft:cow",
+    "minecraft:mooshroom",
+    "minecraft:sheep",
+    "minecraft:pig",
+    "minecraft:chicken",
+    "minecraft:rabbit",
+];
+
+/// Что держат в шерсти: цвет и бит стрижки.
+pub(super) fn wool(mob: &Mob) -> u8 {
+    mob.color | u8::from(mob.sheared) << 4
+}
+
+impl Game<'_> {
+    /// Ест ли этот вид такой предмет (теги `<вид>_food`).
+    fn feeds(&self, kind: &Kind, item: i32) -> bool {
+        if !FARM.contains(&kind.name.as_str()) {
+            return false;
+        }
+        let name = kind.name.trim_start_matches("minecraft:");
+        let name = if name == "mooshroom" { "cow" } else { name };
+        let tag = format!("minecraft:{name}_food");
+        let registries = &self.shared.registries;
+        registries
+            .tag("item", &tag)
+            .is_some_and(|items| items.contains(&item))
+    }
+
+    /// Правый щелчок по существу.
+    pub(in crate::game) fn interact(&mut self, id: u64, entity: i32, hand: i32) {
+        let shared = self.shared;
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        if player.game_mode == SPECTATOR || !player.vitals.alive() || player.teleport.is_some() {
+            return;
+        }
+        let slot = match hand {
+            0 => HOTBAR + player.held,
+            _ => OFFHAND,
+        };
+        let Some(item) = player.inventory[slot].as_ref().map(|s| s.item) else {
+            return;
+        };
+        let Some(mob) = self.mobs.get(&entity).filter(|m| m.alive()) else {
+            return;
+        };
+        let kind = shared.kinds.get(mob.kind);
+        let (min, max) = mob.bounds(kind);
+        let eyes = eye_position(player);
+        let gap: f64 = (0..3)
+            .map(|a| (min[a] - eyes[a]).max(eyes[a] - max[a]).max(0.0).powi(2))
+            .sum();
+        let reach = if player.creative() { 8.0_f64 } else { 6.0 };
+        if gap > reach * reach {
+            return;
+        }
+        let name = shared.item_table.name(item);
+        let grown = mob.growth >= 0;
+        let sheep = kind.name == "minecraft:sheep";
+        let cow = matches!(
+            kind.name.as_str(),
+            "minecraft:cow" | "minecraft:mooshroom" | "minecraft:goat"
+        );
+        if name == "minecraft:shears" && sheep {
+            if grown && !mob.sheared {
+                self.shear(id, slot, entity);
+            }
+        } else if name == "minecraft:bucket" && cow {
+            if grown {
+                self.milk(id, slot, entity);
+            }
+        } else if self.feeds(kind, item) {
+            self.feed(id, slot, entity);
+        }
+    }
+
+    /// Корм взрослому сулит потомство, детенышу прибавляет роста.
+    fn feed(&mut self, id: u64, slot: usize, entity: i32) {
+        let Some(mob) = self.mobs.get_mut(&entity) else {
+            return;
+        };
+        if mob.growth == 0 && mob.love <= 0 {
+            mob.love = LOVE;
+            let watchers = mob.watchers.clone();
+            self.send_to_all(&watchers, &play::entity_event(entity, HEARTS));
+        } else if mob.growth < 0 {
+            // десятая часть оставшегося
+            let seconds = (-mob.growth / 20) / 10;
+            mob.growth = (mob.growth + seconds * 20).min(0);
+        } else {
+            return;
+        }
+        self.consume(id, slot);
+    }
+
+    /// Одна-три шерсти цвета овцы.
+    fn shear(&mut self, id: u64, slot: usize, entity: i32) {
+        let Some(mob) = self.mobs.get_mut(&entity) else {
+            return;
+        };
+        mob.sheared = true;
+        let (position, color) = (mob.position, usize::from(mob.color));
+        let wool = format!("minecraft:{}_wool", super::COLORS[color]);
+        if let Ok(item) = self.shared.registries.id("item", &wool) {
+            for _ in 0..1 + self.random.next_int_bounded(3) {
+                let mut side = || f64::from(self.random.next_float() - 0.5) * 0.1;
+                let velocity = [side(), 0.2, side()];
+                let above = [position[0], position[1] + 1.0, position[2]];
+                self.drop_item(above, velocity, Stack::new(item, 1), 10);
+            }
+        }
+        self.sound_at(position, "minecraft:entity.sheep.shear", 1.0, 1.0, None);
+        self.wear(id, slot, 1);
+    }
+
+    /// Ведро становится ведром молока.
+    fn milk(&mut self, id: u64, slot: usize, entity: i32) {
+        let Some(position) = self.mobs.get(&entity).map(|mob| mob.position) else {
+            return;
+        };
+        let Ok(milk) = self.shared.registries.id("item", "minecraft:milk_bucket") else {
+            return;
+        };
+        self.fill_bucket(id, slot, milk);
+        self.sound_at(position, "minecraft:entity.cow.milk", 1.0, 1.0, None);
+    }
+
+    /// Возраст и влюбленность идут своим чередом, стриженая овца ищет траву.
+    pub(super) fn ripen(&mut self, id: i32, mob: &mut Mob, kind: &Kind, service: &ChunkService) {
+        if mob.growth < 0 {
+            mob.growth += 1;
+        } else if mob.growth > 0 {
+            mob.growth -= 1;
+        }
+        if mob.growth != 0 {
+            mob.love = 0;
+        }
+        mob.love = (mob.love - 1).max(0);
+        if kind.name != "minecraft:sheep" || !mob.sheared {
+            return;
+        }
+        let odds = if mob.growth < 0 { 50 } else { 1000 };
+        if self.random.next_int_bounded(odds) == 0 && self.graze(mob, service) {
+            self.send_to_all(&mob.watchers, &play::entity_event(id, GRAZE));
+            mob.sheared = false;
+            if mob.growth < 0 {
+                mob.growth = (mob.growth + 1200).min(0);
+            }
+        }
+    }
+
+    /// `EatBlockGoal`: трава на месте или дерн под ногами. Блок цел, если запрещен вред от мобов.
+    fn graze(&mut self, mob: &Mob, service: &ChunkService) -> bool {
+        let data = &self.shared.world.blocks;
+        let here = cell(mob.position);
+        let below = (here.0, here.1 - 1, here.2);
+        let named = |state| data.reg.block_of(state).name.as_str();
+        let (pos, state) = if named(self.block(here)) == "minecraft:short_grass" {
+            (here, data.air)
+        } else if named(self.block(below)) == "minecraft:grass_block" {
+            let dirt = data.reg.default_state("minecraft:dirt");
+            (below, dirt.unwrap_or(data.air))
+        } else {
+            return false;
+        };
+        if self.shared.rules.on(Rule::MobGriefing)
+            && let Some((_, edited)) = service.edit(chunk_of_block(pos), |view| {
+                view.set(pos.0, pos.1, pos.2, state)
+            })
+        {
+            self.publish(edited);
+        }
+        true
+    }
+
+    /// `BreedGoal`: влюбленные одного вида сходятся, и рядом появляется детеныш. `true`, пока
+    /// животное занято парой.
+    pub(super) fn court(&mut self, id: i32, mob: &mut Mob, kind: &Kind) -> Option<[f64; 3]> {
+        if mob.love <= 0 || mob.growth != 0 {
+            mob.courting = 0;
+            return None;
+        }
+        let low = mob.position.map(|v| v - 8.0);
+        let high = mob.position.map(|v| v + 8.0);
+        let partner = self
+            .mobs
+            .around(low, high)
+            .into_iter()
+            .filter_map(|other| {
+                let mate = self.mobs.get(&other)?;
+                let fits = mate.alive()
+                    && mate.kind == mob.kind
+                    && mate.love > 0
+                    && mate.growth == 0
+                    && mate.brain.panic == 0;
+                fits.then(|| (squared(mate.position, mob.position), other))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((distance, other)) = partner else {
+            mob.courting = 0;
+            return None;
+        };
+        let at = self.mobs.get(&other)?.position;
+        mob.courting += 1;
+        if mob.courting >= COURTSHIP && distance < 9.0 {
+            self.breed(id, mob, kind, other);
+            return None;
+        }
+        Some(at)
+    }
+
+    fn breed(&mut self, id: i32, mob: &mut Mob, kind: &Kind, other: i32) {
+        let Some(partner) = self.mobs.get_mut(&other) else {
+            return;
+        };
+        partner.growth = REST;
+        partner.love = 0;
+        partner.courting = 0;
+        let inherited = partner.color;
+        mob.growth = REST;
+        mob.love = 0;
+        mob.courting = 0;
+        let color = if self.random.next_int_bounded(2) == 0 {
+            mob.color
+        } else {
+            inherited
+        };
+        if let Some(index) = self.shared.kinds.find(&kind.name) {
+            self.newborn(index, mob.position, color);
+        }
+        self.send_to_all(&mob.watchers, &play::entity_event(id, HEARTS));
+        if self.shared.rules.on(Rule::MobDrops) {
+            let points = 1 + self.random.next_int_bounded(7);
+            self.award(mob.position, points);
+        }
+    }
+
+    /// Появляется детеныш.
+    fn newborn(&mut self, kind: usize, position: [f64; 3], color: u8) {
+        let id = self.spawn_mob(kind, position, false);
+        if let Some(baby) = self.mobs.get_mut(&id) {
+            baby.growth = BABY;
+            baby.color = color;
+        }
+    }
+
+    /// Разбившееся яйцо: в одном случае из восьми цыпленок, изредка сразу четыре.
+    pub(in crate::game) fn hatch(&mut self, position: [f64; 3]) {
+        if self.random.next_int_bounded(8) != 0 {
+            return;
+        }
+        let count = if self.random.next_int_bounded(32) == 0 {
+            4
+        } else {
+            1
+        };
+        if let Some(chicken) = self.shared.kinds.find("minecraft:chicken") {
+            for _ in 0..count {
+                self.newborn(chicken, position, 0);
+            }
+        }
+    }
+}

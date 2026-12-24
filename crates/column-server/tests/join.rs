@@ -6071,6 +6071,11 @@ fn mobs_are_summoned_hunt_and_drop_loot() {
     assert!(console.run("gamemode spectator Victim"));
     assert!(console.run("gamerule spawn_mobs false"));
     assert!(console.run("gamerule mob_griefing false"));
+    // кто успел появиться в пещерах до запрета, убирается: иначе вместо призванного найдется он
+    console.run("kill @e[type=!player]");
+    let until = Instant::now() + Duration::from_secs(2);
+    play_until(bot, world, |_| Instant::now() > until);
+    world.kinds.clear();
     // ровная площадка под открытым небом высоко над местностью
     let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
     let floor = y + 30;
@@ -6110,7 +6115,11 @@ fn mobs_are_summoned_hunt_and_drop_loot() {
     });
     play_until(bot, world, |w| !w.entities.contains_key(&cow));
     let beef = report_id("minecraft:item", "minecraft:beef");
-    play_until(bot, world, |w| w.items.values().any(|s| s.0 == beef));
+    // корова могла упасть рядом, тогда мясо уже подобрано
+    play_until(bot, world, |w| {
+        let mut seen = w.items.values().chain(w.inventory.iter().flatten());
+        seen.any(|s| s.0 == beef)
+    });
 
     // зомби сам доходит до игрока и бьет: на легкой сложности из трех остается 2.5
     summon("zombie", 6.0);
@@ -6247,6 +6256,11 @@ fn arena(duel: &mut Duel) -> [f64; 3] {
     } = duel;
     assert!(console.run("gamemode spectator Victim"));
     assert!(console.run("gamerule spawn_mobs false"));
+    // появившиеся в пещерах до запрета мешали бы искать призванных
+    console.run("kill @e[type=!player]");
+    let until = Instant::now() + Duration::from_secs(2);
+    play_until(bot, world, |_| Instant::now() > until);
+    world.kinds.clear();
     let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
     let floor = y + 30;
     assert!(console.run(&format!(
@@ -6464,7 +6478,118 @@ fn skeletons_shoot_their_bows() {
     });
     appeared(bot, world, "arrow");
     play_until(bot, world, |w| w.health < 20.0);
+    // он кружит вокруг цели, поэтому важно только расстояние
     let place = world.entities[&skeleton];
-    assert!(place[0] > at[0] + 2.0, "стреляет издали: {place:?}");
+    let far = (place[0] - at[0]).hypot(place[2] - at[2]);
+    assert!(far > 2.0, "стреляет издали: {place:?}");
+    duel.finish();
+}
+
+/// Правый щелчок по существу.
+fn interact(bot: &mut Bot, target: i32) {
+    let mut w = Writer::packet(ids::play_sb::INTERACT);
+    w.varint(target);
+    w.varint(0);
+    // место щелчка (нулевой сдвиг) и присед
+    w.u8(0);
+    w.bool(false);
+    bot.send(w);
+}
+
+/// Две накормленные коровы приносят теленка, овцу стригут, корову доят.
+#[test]
+fn farm_animals_breed_and_are_shorn_and_milked() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let summon = |name: &str, dx: f64, dz: f64| {
+        let line = format!("summon {name} {} {} {}", at[0] + dx, at[1], at[2] + dz);
+        assert!(console.run(&line));
+    };
+    assert!(console.run("give Striker wheat 2"));
+    play_until(bot, world, |w| holds(w, 36, "wheat", 2));
+    summon("cow", 2.0, 0.0);
+    let first = spot(bot, world, "minecraft:cow");
+    summon("cow", 2.0, 1.5);
+    let kind = report_id("minecraft:entity_type", "minecraft:cow");
+    let cows = |w: &World| {
+        let seen = w.kinds.iter().filter(|(_, k)| **k == kind);
+        seen.map(|(&id, _)| id).collect::<Vec<i32>>()
+    };
+    play_until(bot, world, |w| cows(w).len() == 2);
+    let second = cows(world).into_iter().find(|&id| id != first).unwrap();
+    interact(bot, first);
+    interact(bot, second);
+    play_until(bot, world, |w| {
+        w.statuses.contains(&(first, 18)) && w.statuses.contains(&(second, 18))
+    });
+    play_until(bot, world, |w| w.inventory.get(36) == Some(&None));
+    // пара сходится, и рядом появляется теленок
+    play_until(bot, world, |w| cows(w).len() == 3);
+    let calf = cows(world)
+        .into_iter()
+        .find(|&id| id != first && id != second)
+        .unwrap();
+    play_until(bot, world, |w| w.data.get(&(calf, 16)) == Some(&1));
+
+    assert!(console.run("kill @e[type=cow]"));
+    assert!(console.run("give Striker shears"));
+    play_until(bot, world, |w| {
+        w.inventory.get(36).is_some_and(|s| s.is_some())
+    });
+    summon("sheep", 1.5, 0.0);
+    let sheep = spot(bot, world, "minecraft:sheep");
+    interact(bot, sheep);
+    // бит стрижки в поле шерсти
+    play_until(bot, world, |w| {
+        w.data.get(&(sheep, 18)).is_some_and(|&v| v & 16 != 0)
+    });
+    // призванная овца бывает и не белой: шерсть берется по ее цвету
+    const COLORS: [&str; 16] = [
+        "white",
+        "orange",
+        "magenta",
+        "light_blue",
+        "yellow",
+        "lime",
+        "pink",
+        "gray",
+        "light_gray",
+        "cyan",
+        "purple",
+        "blue",
+        "brown",
+        "green",
+        "red",
+        "black",
+    ];
+    let color = COLORS[(world.data[&(sheep, 18)] & 15) as usize];
+    let wool = report_id("minecraft:item", &format!("minecraft:{color}_wool"));
+    play_until(bot, world, |w| {
+        w.items.values().any(|s| s.0 == wool) || w.inventory.iter().flatten().any(|s| s.0 == wool)
+    });
+
+    assert!(console.run("clear Striker"));
+    assert!(console.run("give Striker bucket"));
+    play_until(bot, world, |w| holds(w, 36, "bucket", 1));
+    summon("cow", -1.5, 0.0);
+    play_until(bot, world, |w| {
+        cows(w)
+            .iter()
+            .any(|&id| id != first && id != second && id != calf)
+    });
+    let milked = cows(world)
+        .into_iter()
+        .find(|&id| id != first && id != second && id != calf)
+        .unwrap();
+    interact(bot, milked);
+    play_until(bot, world, |w| holds(w, 36, "milk_bucket", 1));
     duel.finish();
 }

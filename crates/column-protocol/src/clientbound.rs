@@ -1059,6 +1059,8 @@ pub mod play {
         ArrowInGround(bool),
         /// Цвет пыли у стрелы с зельем.
         ArrowColor(i32),
+        /// Флаги моба: без разума (0x01), левша (0x02), нападает (0x04).
+        MobFlags(u8),
     }
 
     pub fn set_entity_data(entity_id: i32, values: &[EntityData]) -> Vec<u8> {
@@ -1099,6 +1101,11 @@ pub mod play {
                     w.u8(10);
                     w.varint(BOOLEAN);
                     w.bool(stuck);
+                }
+                EntityData::MobFlags(flags) => {
+                    w.u8(15);
+                    w.varint(BYTE);
+                    w.u8(flags);
                 }
                 EntityData::ArrowColor(color) => {
                     w.u8(11);

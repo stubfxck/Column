@@ -14,7 +14,7 @@ use super::actions::{HOTBAR, MAIN, OFFHAND, eye_position};
 use super::combat::Drawing;
 use super::containers::{SEEN, add_to_inventory};
 use super::health::{Attacker, Cause};
-use super::mobs::Blow;
+use super::mobs::{Blow, scaled};
 use super::stored::Common;
 use super::survival::{CREATIVE, SPECTATOR};
 use super::{Game, chunk_of, ticking};
@@ -147,6 +147,8 @@ pub(super) struct Shot {
     pub burning: bool,
     pub pickup: i8,
     stuck: bool,
+    /// Эффект стрелы особого скелета.
+    curse: Option<(&'static str, i32)>,
     life: i32,
     shake: i32,
     age: i32,
@@ -244,6 +246,7 @@ impl Shot {
             burning: false,
             pickup: NOBODY,
             stuck: false,
+            curse: None,
             life: 0,
             shake: 0,
             age: 0,
@@ -508,12 +511,52 @@ impl Game<'_> {
         true
     }
 
+    /// Выстрел скелета в стоящего в `at` (`AbstractSkeleton.performRangedAttack`): чем выше
+    /// сложность, тем кучнее.
+    pub(super) fn arrow_from_mob(
+        &mut self,
+        owner: u128,
+        eyes: [f64; 3],
+        at: [f64; 3],
+        height: f64,
+        curse: Option<(&'static str, i32)>,
+    ) {
+        let difficulty = f64::from(self.shared.difficulty());
+        let from = [eyes[0], eyes[1] - 0.1, eyes[2]];
+        let (dx, dz) = (at[0] - from[0], at[2] - from[2]);
+        // цель на треть роста, и повыше на дальность
+        let dy = at[1] + height / 3.0 - from[1] + dx.hypot(dz) * 0.2;
+        let size = length([dx, dy, dz]).max(1.0e-5);
+        let spread = SPREAD * (14.0 - difficulty * 4.0);
+        let velocity = [dx, dy, dz].map(|v| {
+            let noise = spread * (self.random.next_double() - self.random.next_double());
+            (v / size + noise) * 1.6
+        });
+        let uuid = self.new_uuid();
+        let mut shot = Shot::new(Flies::Arrow, uuid, from);
+        shot.launch(velocity);
+        shot.owner = Some(owner);
+        let noise = self.random.next_double() - self.random.next_double();
+        shot.damage = ARROW_DAMAGE + difficulty * 0.11 + 0.574_25 * noise;
+        shot.curse = curse;
+        let arrow = self.shared.registries.id("item", "minecraft:arrow").ok();
+        shot.item = arrow.map(|item| Stack::new(item, 1));
+        self.add_shot(shot);
+    }
+
     /// Что стрела с зельем или спектральная оставляет на цели.
     fn tip_effects(&self, shot: &Shot) -> Vec<Instance> {
         if shot.flies == Flies::SpectralArrow {
             let glowing = self.shared.effects.id("minecraft:glowing");
             return glowing
                 .map(|e| Instance::new(e, 200, 0))
+                .into_iter()
+                .collect();
+        }
+        if let Some((name, duration)) = shot.curse {
+            let effect = self.shared.effects.id(name);
+            return effect
+                .map(|e| Instance::new(e, duration, 0))
                 .into_iter()
                 .collect();
         }
@@ -844,8 +887,12 @@ impl Game<'_> {
             None => self.shot_name(shot),
         };
         let now = self.game_time;
-        let pvp = attacker.id.is_none_or(|id| id == victim)
-            || self.shared.rules.on(crate::rules::Rule::Pvp);
+        // урон от существ зависит от сложности
+        let amount = match attacker.id {
+            Some(_) => amount,
+            None => scaled(amount, self.shared.difficulty()),
+        };
+        let pvp = attacker.id.is_none_or(|id| id == victim) || self.shared.rules.on(Rule::Pvp);
         let Some(target) = self.players.get_mut(&victim) else {
             return false;
         };

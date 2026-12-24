@@ -41,6 +41,8 @@ pub(crate) enum Temper {
     Passive(f64),
     /// Само нападает на игроков.
     Hostile,
+    /// Нападает из лука.
+    Shooting,
     /// Взрывается рядом с игроком.
     Exploding,
     /// Дает сдачи, когда бьют.
@@ -90,6 +92,7 @@ fn temper(name: &str, monster: bool) -> Temper {
         "cow" | "mooshroom" => Temper::Passive(2.0),
         "chicken" => Temper::Passive(1.4),
         "creeper" => Temper::Exploding,
+        "skeleton" | "stray" | "bogged" | "parched" => Temper::Shooting,
         "enderman" | "zombified_piglin" | "iron_golem" | "wolf" | "bee" | "polar_bear"
         | "llama" | "trader_llama" | "dolphin" => Temper::Neutral,
         _ if monster => Temper::Hostile,

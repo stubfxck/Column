@@ -6441,3 +6441,30 @@ fn settings_are_reread_while_running() {
     duel.finish();
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+/// Скелет с луком держится поодаль, натягивает тетиву и ранит стрелой.
+#[test]
+fn skeletons_shoot_their_bows() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let line = format!("summon skeleton {} {} {}", at[0] + 7.0, at[1], at[2]);
+    assert!(console.run(&line));
+    let skeleton = spot(bot, world, "minecraft:skeleton");
+    let bow = report_id("minecraft:item", "minecraft:bow");
+    play_until(bot, world, |w| {
+        w.gear.get(&(skeleton, 0)) == Some(&Some(bow))
+    });
+    appeared(bot, world, "arrow");
+    play_until(bot, world, |w| w.health < 20.0);
+    let place = world.entities[&skeleton];
+    assert!(place[0] > at[0] + 2.0, "стреляет издали: {place:?}");
+    duel.finish();
+}

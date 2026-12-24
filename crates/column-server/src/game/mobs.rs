@@ -19,6 +19,7 @@ use super::tnt::{Body, Boom, Target};
 use super::{Game, chunk_of, ticking};
 use crate::effects::{Instance, Work};
 use crate::furnace::Cooker;
+use crate::items::Stack;
 use crate::loot::Slain;
 use crate::mobs::{Kind, Temper};
 use crate::placement::Pos;
@@ -35,6 +36,8 @@ const FAR: f64 = 128.0;
 /// Дальше этого монстр со временем пропадает.
 const NEAR: f64 = 32.0;
 /// Расстояние, на котором крипер начинает взводиться и на котором остывает.
+/// Откуда стрелок бьет из лука.
+const SHOT_RANGE: f64 = 15.0;
 const SWELL_FROM: f64 = 3.0;
 const SWELL_UNTIL: f64 = 7.0;
 const FUSE: i32 = 30;
@@ -92,6 +95,8 @@ struct Wish {
     /// Скорость вперед; ноль значит стоять.
     speed: f64,
     jump: bool,
+    /// Шаг боком: доли скорости вперед и в сторону вместо ходьбы прямо.
+    strafe: Option<(f64, f64)>,
 }
 
 #[derive(Default)]
@@ -110,6 +115,15 @@ struct Brain {
     swell: i32,
     repath: i32,
     ambient: i32,
+    /// Сколько тиков подряд цель видна, а если не видна, то со знаком минус.
+    seen: i32,
+    /// Сколько тиков натянут лук.
+    draw: Option<i32>,
+    reload: i32,
+    /// Сколько тиков топчется на дистанции выстрела и в какую сторону.
+    strafe: Option<i32>,
+    clockwise: bool,
+    backwards: bool,
 }
 
 /// Что о существе уже разослано.
@@ -123,6 +137,8 @@ struct Sent {
     fire: bool,
     swelling: bool,
     health: f32,
+    aiming: bool,
+    drawing: bool,
 }
 
 pub(super) struct Mob {
@@ -214,6 +230,8 @@ impl Mob {
                 fire: false,
                 swelling: false,
                 health: look.health,
+                aiming: false,
+                drawing: false,
             },
             watchers: BTreeSet::new(),
             hit_by: None,
@@ -592,7 +610,10 @@ impl Game<'_> {
                 mob.brain.path.clear();
             }
         }
-        let aggressive = matches!(kind.temper, Temper::Hostile | Temper::Exploding);
+        let aggressive = matches!(
+            kind.temper,
+            Temper::Hostile | Temper::Shooting | Temper::Exploding
+        );
         if aggressive && mob.brain.target.is_none() && (mob.age + id) % 10 == 0 {
             mob.brain.target = self.look_for_prey(mob, kind);
         }
@@ -602,6 +623,8 @@ impl Game<'_> {
             return self.hunt(id, mob, kind, target, at, service);
         }
         mob.brain.swell = (mob.brain.swell - 1).max(0);
+        mob.brain.draw = None;
+        mob.brain.strafe = None;
         self.roam(mob, kind)
     }
 
@@ -676,6 +699,9 @@ impl Game<'_> {
         mob.pitch = pitch.clamp(-40.0, 40.0);
         let distance = squared(at, mob.position).sqrt();
 
+        if kind.temper == Temper::Shooting {
+            return self.snipe(mob, kind, at, height, visible, yaw);
+        }
         if kind.temper == Temper::Exploding {
             let near = if mob.brain.swell > 0 {
                 SWELL_UNTIL
@@ -719,6 +745,86 @@ impl Game<'_> {
         if mob.brain.path.is_empty() && visible {
             mob.yaw = turn(mob.yaw, yaw, 90.0);
             wish.speed = kind.speed;
+        }
+        wish
+    }
+
+    /// `RangedBowAttackGoal`: подходит на выстрел, топчется вбок и стреляет.
+    fn snipe(
+        &mut self,
+        mob: &mut Mob,
+        kind: &Kind,
+        at: [f64; 3],
+        height: f64,
+        visible: bool,
+        yaw: f32,
+    ) -> Wish {
+        let difficulty = self.shared.difficulty();
+        let distance = squared(at, mob.position);
+        let range = SHOT_RANGE * SHOT_RANGE;
+        let brain = &mut mob.brain;
+        if visible != (brain.seen > 0) {
+            brain.seen = 0;
+        }
+        brain.seen += if visible { 1 } else { -1 };
+        brain.strafe = (distance <= range && brain.seen >= 20)
+            .then(|| brain.strafe.map_or(0, |ticks| ticks + 1));
+        let wish = if let Some(ticks) = brain.strafe {
+            if ticks >= 20 {
+                if self.random.next_float() < 0.3 {
+                    brain.clockwise = !brain.clockwise;
+                }
+                if self.random.next_float() < 0.3 {
+                    brain.backwards = !brain.backwards;
+                }
+                brain.strafe = Some(0);
+            }
+            if distance > range * 0.75 {
+                brain.backwards = false;
+            } else if distance < range * 0.25 {
+                brain.backwards = true;
+            }
+            brain.path.clear();
+            let ahead = if brain.backwards { -0.5 } else { 0.5 };
+            let side = if brain.clockwise { 0.5 } else { -0.5 };
+            mob.yaw = turn(mob.yaw, yaw, 30.0);
+            Wish {
+                speed: kind.speed * 0.25,
+                jump: false,
+                strafe: Some((ahead, side)),
+            }
+        } else {
+            brain.repath -= 1;
+            if brain.repath <= 0 || brain.path.is_empty() {
+                brain.repath = 10 + self.random.next_int_bounded(5);
+                mob.brain.path = self.find_path(mob.position, at, kind);
+            }
+            mob.brain.pace = 1.0;
+            self.follow_path(mob, kind)
+        };
+        match mob.brain.draw {
+            Some(_) if !visible && mob.brain.seen < -60 => mob.brain.draw = None,
+            Some(ticks) if visible && ticks >= 19 => {
+                mob.brain.draw = None;
+                mob.brain.reload = if difficulty == 3 { 20 } else { 40 };
+                let eyes = mob.eyes(kind);
+                let curse = match kind.name.as_str() {
+                    "minecraft:stray" => Some(("minecraft:slowness", 600)),
+                    "minecraft:bogged" => Some(("minecraft:poison", 100)),
+                    "minecraft:parched" => Some(("minecraft:weakness", 600)),
+                    _ => None,
+                };
+                self.arrow_from_mob(mob.uuid, eyes, at, height, curse);
+                let pitch = 1.0 / (self.random.next_float() * 0.4 + 0.8);
+                self.voice_named(mob, "minecraft:entity.skeleton.shoot", pitch);
+            }
+            Some(ticks) => mob.brain.draw = Some(ticks + 1),
+            None => {
+                mob.brain.reload -= 1;
+                if mob.brain.reload <= 0 && mob.brain.seen >= -60 {
+                    mob.brain.draw = Some(0);
+                }
+            }
         }
         wish
     }
@@ -863,6 +969,7 @@ impl Game<'_> {
             return Wish {
                 speed: kind.speed * mob.brain.pace,
                 jump: rise > kind.step && flat < 1.5,
+                strafe: None,
             };
         }
         mob.brain.path.clear();
@@ -1003,10 +1110,14 @@ impl Game<'_> {
             } else {
                 0.02
             };
-            let push = (wish.speed * 0.98).min(1.0) * accel;
+            // `getInputVector`: вбок и вперед относительно поворота
+            let (side, ahead) = match wish.strafe {
+                Some((ahead, side)) => (side * 0.98, ahead * 0.98),
+                None => (0.0, (wish.speed * 0.98).min(1.0)),
+            };
             let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
-            v[0] -= sin * push;
-            v[2] += cos * push;
+            v[0] += (side * cos - ahead * sin) * accel;
+            v[2] += (ahead * cos + side * sin) * accel;
         }
 
         let mut moved = self.collide(min, max, v);
@@ -1516,6 +1627,11 @@ impl Game<'_> {
     /// Показывает существ тем, у кого есть их чанк, и рассылает движение.
     fn sync_mobs(&mut self) {
         let shared = self.shared;
+        let bow = shared
+            .registries
+            .id("item", "minecraft:bow")
+            .ok()
+            .map(|item| Stack::new(item, 1).wire());
         let limit = shared.config.view_distance.max(2);
         for (&id, mob) in self.mobs.iter_mut() {
             let kind = shared.kinds.get(mob.kind);
@@ -1550,6 +1666,18 @@ impl Game<'_> {
             if mob.health != mob.sent.health {
                 mob.sent.health = mob.health;
                 data.push(EntityData::Health(mob.health));
+            }
+            // стрелок с целью держит лук поднятым, а натягивая, отводит тетиву
+            let shoots = kind.temper == Temper::Shooting;
+            let aiming = shoots && mob.brain.target.is_some();
+            let drawing = mob.brain.draw.is_some();
+            if aiming != mob.sent.aiming {
+                mob.sent.aiming = aiming;
+                data.push(EntityData::MobFlags(if aiming { 4 } else { 0 }));
+            }
+            if drawing != mob.sent.drawing {
+                mob.sent.drawing = drawing;
+                data.push(EntityData::Living(u8::from(drawing)));
             }
             if !data.is_empty() {
                 updates.push(play::set_entity_data(id, &data));
@@ -1595,8 +1723,18 @@ impl Game<'_> {
                 if swelling {
                     data.push(EntityData::SwellDirection(1));
                 }
+                if aiming {
+                    data.push(EntityData::MobFlags(4));
+                }
+                if drawing {
+                    data.push(EntityData::Living(1));
+                }
                 if !data.is_empty() {
                     other.out.packet(play::set_entity_data(id, &data));
+                }
+                if shoots {
+                    let held = [(0, bow.clone())];
+                    other.out.packet(play::set_equipment(id, &held));
                 }
                 other.out.packet(play::bundle_delimiter());
             }

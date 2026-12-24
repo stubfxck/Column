@@ -13,6 +13,8 @@ use column_worldgen::service::ChunkService;
 
 use super::actions;
 use super::boats::is_boat;
+use super::clouds::CLOUD;
+use super::dragon::DRAGON;
 use super::drops::normalize;
 use super::entities::{angle, delta};
 use super::grid::{Grid, Placed};
@@ -503,6 +505,8 @@ impl Game<'_> {
                     | "minecraft:painting"
                     | "minecraft:armor_stand"
                     | "minecraft:end_crystal"
+                    | DRAGON
+                    | CLOUD
             );
         if name == "minecraft:lightning_bolt" {
             self.strike_lightning(position, false);
@@ -658,7 +662,7 @@ impl Game<'_> {
     }
 
     /// Кого монстр может выбрать целью.
-    fn prey(&self, id: u64) -> Option<[f64; 3]> {
+    pub(super) fn prey(&self, id: u64) -> Option<[f64; 3]> {
         let player = self.players.get(&id)?;
         let mode = player.game_mode;
         let fits = (mode == SURVIVAL || mode == ADVENTURE)
@@ -669,7 +673,7 @@ impl Game<'_> {
     }
 
     /// Виден ли `to` из `from`: по пути нет формы блока.
-    fn sees(&self, from: [f64; 3], to: [f64; 3]) -> bool {
+    pub(super) fn sees(&self, from: [f64; 3], to: [f64; 3]) -> bool {
         let steps = (squared(from, to).sqrt() / 0.25).ceil().max(1.0) as i32;
         (1..steps).all(|i| {
             let t = f64::from(i) / f64::from(steps);

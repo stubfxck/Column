@@ -12,7 +12,9 @@ use column_worldgen::service::ChunkPos;
 
 use super::boats::{Boat, is_boat};
 use super::carts::{Cart, is_cart};
+use super::clouds::{CLOUD, Cloud, FIREBALL, Fireball};
 use super::decor::Decor;
+use super::dragon::{DRAGON, Dragon};
 use super::drops::Dropped;
 use super::grid::Placed;
 use super::mobs::Mob;
@@ -196,6 +198,19 @@ impl Game<'_> {
                     .map(|shot| self.shots.insert(shared.entity_id(), shot))
                     .is_some()
             }
+            Some(DRAGON) => Dragon::load(record)
+                .map(|dragon| self.add_dragon(dragon))
+                .is_some(),
+            Some(CLOUD) => {
+                let effect = |name: &str| shared.effects.id(name);
+                let color = |list: &[crate::effects::Instance]| self.effects_color(list);
+                Cloud::load(record, effect, color)
+                    .map(|cloud| self.clouds.insert(shared.entity_id(), cloud))
+                    .is_some()
+            }
+            Some(FIREBALL) => Fireball::load(record)
+                .map(|ball| self.fireballs.insert(shared.entity_id(), ball))
+                .is_some(),
             Some(name) if is_boat(name) => Boat::load(record, &shared.item_table)
                 .map(|boat| self.raise_boat(boat))
                 .is_some(),
@@ -292,6 +307,9 @@ impl Game<'_> {
         let decor = self.decor.iter().map(|(_, decor)| decor.position());
         let boats = self.boats.iter().map(|(_, boat)| boat.position());
         let carts = self.carts.iter().map(|(_, cart)| cart.position());
+        let dragons = self.dragons.values().map(|dragon| dragon.position);
+        let clouds = self.clouds.values().map(Cloud::position);
+        let balls = self.fireballs.values().map(Fireball::position);
         items
             .chain(orbs)
             .chain(tnt)
@@ -300,6 +318,9 @@ impl Game<'_> {
             .chain(decor)
             .chain(boats)
             .chain(carts)
+            .chain(dragons)
+            .chain(clouds)
+            .chain(balls)
             .map(chunk_of)
             .filter(|pos| wanted.is_none_or(|w| w.contains(pos)))
             .collect()
@@ -372,6 +393,26 @@ impl Game<'_> {
             let pos = chunk_of(shot.position());
             if wanted.is_none_or(|w| w.contains(&pos)) {
                 records.entry(pos).or_default().push(shot.save(table));
+            }
+        }
+        for dragon in self.dragons.values() {
+            let pos = chunk_of(dragon.position);
+            if wanted.is_none_or(|w| w.contains(&pos)) {
+                records.entry(pos).or_default().push(dragon.save());
+            }
+        }
+        let effects = &self.shared.effects;
+        for cloud in self.clouds.values() {
+            let pos = chunk_of(cloud.position());
+            if wanted.is_none_or(|w| w.contains(&pos)) {
+                let record = cloud.save(|effect| effects.name(effect));
+                records.entry(pos).or_default().push(record);
+            }
+        }
+        for ball in self.fireballs.values() {
+            let pos = chunk_of(ball.position());
+            if wanted.is_none_or(|w| w.contains(&pos)) {
+                records.entry(pos).or_default().push(ball.save());
             }
         }
         let Some(stored) = &mut self.stored else {
@@ -481,6 +522,35 @@ impl Game<'_> {
             .collect();
         for id in carts {
             self.unload_cart(id);
+        }
+        let dragons: Vec<i32> = self
+            .dragons
+            .iter()
+            .filter(|(_, dragon)| inside(dragon.position))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in dragons {
+            self.discard_dragon(id);
+        }
+        let clouds: Vec<i32> = self
+            .clouds
+            .iter()
+            .filter(|(_, cloud)| inside(cloud.position()))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in clouds {
+            self.remove_cloud(id);
+        }
+        let balls: Vec<i32> = self
+            .fireballs
+            .iter()
+            .filter(|(_, ball)| inside(ball.position()))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in balls {
+            if let Some(ball) = self.fireballs.remove(&id) {
+                self.send_to_all(ball.watchers(), &play::remove_entities(&[id]));
+            }
         }
         let tnt: Vec<i32> = self
             .tnt

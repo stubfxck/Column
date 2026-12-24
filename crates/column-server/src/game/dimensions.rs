@@ -341,6 +341,7 @@ impl Dimensions<'_, '_> {
         for game in &mut self.games {
             game.save_points();
             game.save_entities();
+            game.save_fight();
             game.write_players();
         }
     }
@@ -355,6 +356,7 @@ impl Dimensions<'_, '_> {
             game.flush_spawners(None, service);
             game.save_points();
             game.save_entities();
+            game.save_fight();
             game.write_players();
             service.close();
         }

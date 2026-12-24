@@ -131,3 +131,87 @@ pub fn end_platform(
         }
     }
 }
+
+/// Подиум в центре острова (`EndPodiumFeature`): чаша из бедрока, столб с факелами, а после
+/// победы над драконом и портал в чаше. Открытый подиум разрушает все, что ему мешает.
+pub fn podium(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    origin: Pos,
+    open: bool,
+    random: &mut impl Random,
+) {
+    let state = |name: &str| data.reg.default_state(name).unwrap_or(data.air);
+    let bedrock = state("minecraft:bedrock");
+    let stone = state("minecraft:end_stone");
+    let portal = state("minecraft:end_portal");
+    for z in -4..=4 {
+        for y in -1..=32 {
+            for x in -4..=4 {
+                let square = x * x + y * y + z * z;
+                let inside = square <= 6;
+                if !inside && square > 12 {
+                    continue;
+                }
+                let pos = (origin.0 + x, origin.1 + y, origin.2 + z);
+                let (block, clears) = match y {
+                    ..0 if inside => (bedrock, false),
+                    ..0 => (stone, open),
+                    1.. => (data.air, open),
+                    0 if !inside => (bedrock, false),
+                    0 if open => (portal, true),
+                    0 => (data.air, false),
+                };
+                if clears {
+                    if same_block(data, at(view, pos), block) {
+                        continue;
+                    }
+                    broken(data, view, pos, random);
+                }
+                replace(data, view, pos, block, random);
+            }
+        }
+    }
+    for y in 0..4 {
+        replace(
+            data,
+            view,
+            (origin.0, origin.1 + y, origin.2),
+            bedrock,
+            random,
+        );
+    }
+    let torch = state("minecraft:wall_torch");
+    for (x, z, facing) in [
+        (0, -1, "north"),
+        (1, 0, "east"),
+        (0, 1, "south"),
+        (-1, 0, "west"),
+    ] {
+        let pos = (origin.0 + x, origin.1 + 2, origin.2 + z);
+        let turned = set(data, torch, "facing", facing);
+        replace(data, view, pos, turned, random);
+    }
+}
+
+/// Врата Края, что открываются после дракона (`EndGatewayFeature`).
+pub fn gateway(data: &BlockData, view: &mut impl BlockView, origin: Pos, random: &mut impl Random) {
+    let state = |name: &str| data.reg.default_state(name).unwrap_or(data.air);
+    let core = state("minecraft:end_gateway");
+    let bedrock = state("minecraft:bedrock");
+    for z in -1..=1i32 {
+        for y in -2..=2i32 {
+            for x in -1..=1i32 {
+                let block = match (x, y, z) {
+                    (0, 0, 0) => core,
+                    (_, 0, _) => data.air,
+                    (0, -2 | 2, 0) => bedrock,
+                    (0, -1 | 1, _) | (_, -1 | 1, 0) => bedrock,
+                    _ => data.air,
+                };
+                let pos = (origin.0 + x, origin.1 + y, origin.2 + z);
+                replace(data, view, pos, block, random);
+            }
+        }
+    }
+}

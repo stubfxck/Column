@@ -58,7 +58,7 @@ fn fan(index: usize, count: usize, widest: f32) -> f32 {
         _ => 2.0 * widest / (count - 1) as f32,
     };
     let offset = (count.saturating_sub(1) % 2) as f32 * step / 2.0;
-    let side = if index % 2 == 0 { 1.0 } else { -1.0 };
+    let side = if index.is_multiple_of(2) { 1.0 } else { -1.0 };
     offset + side * index.div_ceil(2) as f32 * step
 }
 

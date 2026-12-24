@@ -88,6 +88,7 @@ final class PacketCheck {
       Map<Integer, net.minecraft.world.entity.EntityType<?>> decors = new java.util.HashMap<>();
       java.util.Set<Integer> boats = new java.util.HashSet<>();
       java.util.Map<Integer, net.minecraft.world.entity.EntityType<?>> carts = new java.util.HashMap<>();
+      java.util.Set<Integer> clouds = new java.util.HashSet<>();
       for (String text : Files.readAllLines(file)) {
          line++;
          String[] parts = text.split(" ");
@@ -126,7 +127,10 @@ final class PacketCheck {
                      && net.minecraft.world.entity.ai.attributes.DefaultAttributes.hasSupplier(type);
                check(mob || type == EntityTypes.PLAYER || type == EntityTypes.FALLING_BLOCK || type == EntityTypes.ITEM
                      || type == EntityTypes.TNT || type == EntityTypes.EXPERIENCE_ORB || type == EntityTypes.LIGHTNING_BOLT
+                     || type == EntityTypes.AREA_EFFECT_CLOUD
                      || shot(type) || decor(type) || boat(type) || cart(type), "тип сущности " + type);
+               if (type == EntityTypes.AREA_EFFECT_CLOUD) clouds.add(add.getId());
+               else clouds.remove(add.getId());
                if (cart(type)) carts.put(add.getId(), type);
                else carts.remove(add.getId());
                if (boat(type)) boats.add(add.getId());
@@ -154,6 +158,7 @@ final class PacketCheck {
                else if (decors.containsKey(data.id())) checkDecorData(data, decors.get(data.id()));
                else if (boats.contains(data.id())) checkBoatData(data);
                else if (carts.containsKey(data.id())) checkCartData(data, carts.get(data.id()));
+               else if (clouds.contains(data.id())) checkCloudData(data);
                else checkPlayerData(data);
             } else if (packet instanceof ClientboundSetTimePacket time) {
                for (var clock : time.clockUpdates().keySet()) {
@@ -329,6 +334,9 @@ final class PacketCheck {
       }
       known.add(accessor(net.minecraft.world.entity.Mob.class, "DATA_MOB_FLAGS_ID"));
       known.add(accessor(net.minecraft.world.entity.LivingEntity.class, "DATA_LIVING_ENTITY_FLAGS"));
+      if (type == EntityTypes.ENDER_DRAGON) {
+         known.add(accessor(net.minecraft.world.entity.boss.enderdragon.EnderDragon.class, "DATA_PHASE"));
+      }
       checkData(packet, "существа " + type, known);
    }
 
@@ -336,7 +344,14 @@ final class PacketCheck {
    private static boolean shot(net.minecraft.world.entity.EntityType<?> type) {
       return type == EntityTypes.ARROW || type == EntityTypes.SPECTRAL_ARROW || type == EntityTypes.SNOWBALL || type == EntityTypes.EGG
          || type == EntityTypes.ENDER_PEARL || type == EntityTypes.EXPERIENCE_BOTTLE || type == EntityTypes.SPLASH_POTION
-         || type == EntityTypes.TRIDENT;
+         || type == EntityTypes.TRIDENT || type == EntityTypes.LINGERING_POTION || type == EntityTypes.DRAGON_FIREBALL;
+   }
+
+   /** Поля облака эффектов: радиус, ожидание и частица. */
+   private static void checkCloudData(ClientboundSetEntityDataPacket packet) {
+      var cloud = net.minecraft.world.entity.AreaEffectCloud.class;
+      checkData(packet, "облака", List.of(accessor(cloud, "DATA_RADIUS"), accessor(cloud, "DATA_WAITING"),
+            accessor(cloud, "DATA_PARTICLE")));
    }
 
    private static boolean boat(net.minecraft.world.entity.EntityType<?> type) {
@@ -411,7 +426,7 @@ final class PacketCheck {
             known.add(accessor(trident, "ID_LOYALTY"));
             known.add(accessor(trident, "ID_FOIL"));
          }
-      } else {
+      } else if (type != EntityTypes.DRAGON_FIREBALL) {
          known.add(accessor(net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile.class, "DATA_ITEM_STACK"));
       }
       checkData(packet, "снаряда " + type, known);

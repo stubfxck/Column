@@ -8,6 +8,7 @@ use column_worldgen::nbt::Tag;
 use column_worldgen::random::Random;
 use column_worldgen::service::{ChunkService, Destroyed};
 
+use super::dragon::{BODY, Harm, PARTS};
 use super::drops::normalize;
 use super::health::Cause;
 use super::stored::Common;
@@ -143,6 +144,8 @@ pub(super) enum Body {
     Item(i32),
     Tnt(i32),
     Mob(i32),
+    /// Дракон и часть его тела.
+    Dragon(i32, usize),
 }
 
 /// Кого может задеть взрыв.
@@ -422,9 +425,24 @@ impl Game<'_> {
                 max,
             }
         });
+        // задет и сам дракон, и каждая его часть: мимо передышки проходит сильнейший удар
+        let dragons = self.dragons.iter().flat_map(|(&id, dragon)| {
+            let whole = (BODY, dragon.position, dragon.bounds());
+            let parts = (0..PARTS.len()).map(move |i| (i, dragon.parts[i], dragon.part_box(i)));
+            std::iter::once(whole)
+                .chain(parts)
+                .map(move |(part, position, (min, max))| Target {
+                    body: Body::Dragon(id, part),
+                    position,
+                    eyes: position[1] + (max[1] - min[1]) * 0.85,
+                    min,
+                    max,
+                })
+        });
         players
             .chain(items)
             .chain(tnt)
+            .chain(dragons)
             .chain(self.blast_mobs(low, high))
             .filter(|t| (0..3).all(|i| t.min[i] < high[i] && t.max[i] > low[i]))
             .collect()
@@ -484,6 +502,9 @@ impl Game<'_> {
                 Body::Mob(id) => {
                     let knockback = away.map(|v| v * strength);
                     self.blast_mob(id, damage, knockback, service);
+                }
+                Body::Dragon(id, part) => {
+                    self.hurt_dragon(id, part, damage, Harm::Explosion, None);
                 }
                 Body::Tnt(id) => {
                     if let Some(lit) = self.tnt.get_mut(&id) {

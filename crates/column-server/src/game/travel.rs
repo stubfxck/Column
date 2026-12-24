@@ -450,6 +450,7 @@ impl Game<'_> {
     /// Забирает игрока из этого измерения.
     pub(super) fn take(&mut self, id: u64) -> Option<Player> {
         self.drop_window(id);
+        self.leave_fight(id);
         let mut player = self.players.remove(&id)?;
         player.riding = None;
         for pos in player.tracker.held() {

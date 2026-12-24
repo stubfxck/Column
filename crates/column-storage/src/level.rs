@@ -295,6 +295,25 @@ impl WorldDir {
         std::fs::rename(&temp, &path).map_err(fail)
     }
 
+    /// Сохраняемые данные измерения (`SavedData`): то, что лежит под `data`.
+    pub fn dimension_data(&self, dimension: &Dimension, name: &str) -> Result<Option<Tag>> {
+        let root = self.read(&Self::data_file(dimension, name))?;
+        Ok(root.and_then(|root| root.get("data").cloned()))
+    }
+
+    pub fn save_dimension_data(&self, dimension: &Dimension, name: &str, data: Tag) -> Result<()> {
+        let root = compound(vec![
+            ("data", data),
+            ("DataVersion", Tag::Int(DATA_VERSION)),
+        ]);
+        self.write(&Self::data_file(dimension, name), &root)
+    }
+
+    fn data_file(dimension: &Dimension, name: &str) -> String {
+        let id = dimension.id.trim_start_matches("minecraft:");
+        format!("dimensions/minecraft/{id}/data/minecraft/{name}.dat")
+    }
+
     /// Данные игрока из `players/data`; если файл испорчен, берется прежняя копия.
     /// `None` для того, кто еще не заходил.
     pub fn player(&self, uuid: u128) -> Result<Option<Tag>> {

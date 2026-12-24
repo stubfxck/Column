@@ -1043,8 +1043,15 @@ impl Game<'_> {
             .collect()
     }
 
-    /// Кристалл разбит: пропадает и взрывается, если его разбил не взрыв.
-    pub(super) fn burst_crystal(&mut self, entity: i32, explode: bool, service: &ChunkService) {
+    /// Кристалл разбит игроком `by` или кем-то еще: пропадает и взрывается, если его разбил не
+    /// взрыв. Бой с драконом узнает о потере.
+    pub(super) fn burst_crystal(
+        &mut self,
+        entity: i32,
+        explode: bool,
+        by: Option<u64>,
+        service: &ChunkService,
+    ) {
         let guarded = |d: &Decor| matches!(d.form, Form::Crystal { guarded: true, .. });
         if self.decor.get(&entity).is_none_or(guarded) {
             return;
@@ -1066,6 +1073,7 @@ impl Game<'_> {
             };
             self.explode(&boom, service);
         }
+        self.crystal_destroyed(entity, decor.position, by);
     }
 
     /// Удар игрока по украшению. `false`, если это не оно.
@@ -1115,7 +1123,7 @@ impl Game<'_> {
                 }
                 self.sync_decor(entity);
             }
-            Form::Crystal { .. } => self.burst_crystal(entity, true, service),
+            Form::Crystal { .. } => self.burst_crystal(entity, true, Some(id), service),
             Form::Stand(stand) => {
                 if decor.invisible || stand.flags & MARKER != 0 {
                     return true;
@@ -1209,7 +1217,7 @@ impl Game<'_> {
             };
             if square <= radius * radius && !guarded {
                 if matches!(decor.form, Form::Crystal { .. }) {
-                    self.burst_crystal(entity, false, service);
+                    self.burst_crystal(entity, false, None, service);
                 } else {
                     self.shatter(entity, true);
                 }

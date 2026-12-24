@@ -13,12 +13,13 @@ use column_worldgen::service::ChunkService;
 use super::actions::{HOTBAR, MAIN, OFFHAND, eye_position};
 use super::combat::Drawing;
 use super::containers::{SEEN, add_to_inventory};
+use super::dragon::{BODY, Harm};
 use super::health::{Attacker, Cause};
 use super::mobs::{Blow, scaled};
 use super::stored::Common;
 use super::survival::{CREATIVE, SPECTATOR};
 use super::{Game, chunk_of, ticking};
-use crate::effects::Instance;
+use crate::effects::{Instance, Work};
 use crate::items::{Items, Stack};
 use crate::placement::{Pos, ray};
 use crate::rules::Rule;
@@ -49,11 +50,12 @@ pub(super) enum Flies {
     Pearl,
     Bottle,
     Potion,
+    Lingering,
     Trident,
 }
 
 impl Flies {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Arrow,
         Self::SpectralArrow,
         Self::Snowball,
@@ -61,6 +63,7 @@ impl Flies {
         Self::Pearl,
         Self::Bottle,
         Self::Potion,
+        Self::Lingering,
         Self::Trident,
     ];
 
@@ -73,6 +76,7 @@ impl Flies {
             Self::Pearl => "minecraft:ender_pearl",
             Self::Bottle => "minecraft:experience_bottle",
             Self::Potion => "minecraft:splash_potion",
+            Self::Lingering => "minecraft:lingering_potion",
             Self::Trident => "minecraft:trident",
         }
     }
@@ -87,7 +91,9 @@ impl Flies {
 
     fn gravity(self) -> f64 {
         match self {
-            Self::Arrow | Self::SpectralArrow | Self::Potion | Self::Trident => 0.05,
+            Self::Arrow | Self::SpectralArrow | Self::Potion | Self::Lingering | Self::Trident => {
+                0.05
+            }
             Self::Bottle => 0.07,
             Self::Snowball | Self::Egg | Self::Pearl => 0.03,
         }
@@ -110,6 +116,9 @@ impl Flies {
             }
             "minecraft:splash_potion" => {
                 Some((Self::Potion, 0.5, -20.0, "entity.splash_potion.throw"))
+            }
+            "minecraft:lingering_potion" => {
+                Some((Self::Lingering, 0.5, -20.0, "entity.lingering_potion.throw"))
             }
             _ => None,
         }
@@ -193,6 +202,8 @@ pub(super) enum Target {
     Player(u64),
     Mob(i32),
     Crystal(i32),
+    /// Часть тела дракона.
+    Dragon(i32),
 }
 
 fn length(v: [f64; 3]) -> f64 {
@@ -780,6 +791,11 @@ impl Game<'_> {
         for (id, min, max) in self.crystals_around(low, high) {
             offer(Target::Crystal(id), min, max);
         }
+        for (id, min, max) in self.dragon_parts_around(low, high) {
+            if !shot.pierced.contains(&id) {
+                offer(Target::Dragon(id), min, max);
+            }
+        }
         best
     }
 
@@ -910,12 +926,15 @@ impl Game<'_> {
             }
             let number = match target {
                 Target::Player(victim) => self.players.get(&victim).map(|p| p.entity_id),
-                Target::Mob(victim) | Target::Crystal(victim) => Some(victim),
+                Target::Mob(victim) | Target::Crystal(victim) | Target::Dragon(victim) => {
+                    Some(victim)
+                }
             };
             shot.pierced.extend(number);
         }
         if let Target::Crystal(crystal) = target {
-            self.burst_crystal(crystal, true, service);
+            let shooter = shot.owner.and_then(|uuid| self.player_by_uuid(uuid));
+            self.burst_crystal(crystal, true, shooter, service);
             self.arrow_thud(shot.position, shot.hit_sound());
             return if shot.pierce > 0 {
                 Struck::Through
@@ -955,6 +974,18 @@ impl Game<'_> {
                 };
                 self.shot_mob(victim, damage as f32, blow, service)
             }
+            Target::Dragon(part) => {
+                let from = behind(shot.position);
+                self.dragon_part(part).is_some_and(|(dragon, part)| {
+                    let amount = damage as f32;
+                    let harm = if shooter.is_some() {
+                        Harm::Arrow
+                    } else {
+                        Harm::Other
+                    };
+                    self.hurt_dragon(dragon, part, amount, harm, Some(from))
+                })
+            }
             Target::Crystal(_) => return Struck::Ended,
         };
         if !hurt {
@@ -981,7 +1012,7 @@ impl Game<'_> {
                     self.add_effect(id, effect);
                 }
                 Target::Mob(id) => self.splash_mob(id, &effect, 1.0, shooter, service),
-                Target::Crystal(_) => {}
+                Target::Crystal(_) | Target::Dragon(_) => {}
             }
         }
         self.arrow_thud(shot.position, shot.hit_sound());
@@ -1004,7 +1035,7 @@ impl Game<'_> {
             match target {
                 Target::Player(victim) => self.ignite_player(victim, 100),
                 Target::Mob(victim) => self.ignite_mob(victim, 100),
-                Target::Crystal(_) => {}
+                Target::Crystal(_) | Target::Dragon(_) => {}
             }
         }
         if shot.punch > 0 {
@@ -1015,7 +1046,7 @@ impl Game<'_> {
                 match target {
                     Target::Player(victim) => self.push_player(victim, push),
                     Target::Mob(victim) => self.push_mob(victim, push),
-                    Target::Crystal(_) => {}
+                    Target::Crystal(_) | Target::Dragon(_) => {}
                 }
             }
         }
@@ -1132,7 +1163,7 @@ impl Game<'_> {
         if let Some(Target::Crystal(crystal)) = target
             && matches!(shot.flies, Flies::Snowball | Flies::Egg | Flies::Pearl)
         {
-            self.burst_crystal(crystal, true, service);
+            self.burst_crystal(crystal, true, shooter, service);
         }
         if let Some(Target::Mob(victim)) = target
             && matches!(shot.flies, Flies::Snowball | Flies::Egg | Flies::Pearl)
@@ -1170,6 +1201,7 @@ impl Game<'_> {
                 self.award(shot.position, points);
             }
             Flies::Potion => self.splash(shot, target.is_some(), service),
+            Flies::Lingering => self.shatter_lingering(shot),
             Flies::Arrow | Flies::SpectralArrow | Flies::Trident => {}
         }
     }
@@ -1195,6 +1227,25 @@ impl Game<'_> {
         self.teleport(id, to, rotation);
         self.hurt(id, Cause::EnderPearl, 5.0, service);
         self.sound_at(to, "minecraft:entity.player.teleport", 1.0, 1.0, None);
+    }
+
+    /// Туманное зелье разбивается в облако.
+    fn shatter_lingering(&mut self, shot: &Shot) {
+        let Some(item) = &shot.item else {
+            return;
+        };
+        let effects = self.potion_effects(item);
+        let color = self.potion_color(item);
+        let instant = effects.iter().any(|e| self.instant(e.effect));
+        let event = if instant { INSTANT_SPLASH } else { SPLASH };
+        self.send_near(
+            shot.position,
+            SEEN,
+            &play::level_event(event, cell(shot.position), color),
+        );
+        if !effects.is_empty() {
+            self.linger(shot.position, shot.owner, item);
+        }
     }
 
     /// Разлет взрывного зелья: чем дальше, тем слабее (`onHitAsPotion`).
@@ -1245,12 +1296,34 @@ impl Game<'_> {
             }
         }
         let shooter = shot.owner.and_then(|uuid| self.player_by_uuid(uuid));
+        // дракон не берет эффектов, но мгновенный вред от игрока чувствует телом
+        let harmed: Vec<(i32, f64)> = self
+            .dragons
+            .iter()
+            .filter(|_| shooter.is_some())
+            .filter_map(|(&id, dragon)| {
+                let (low, high) = dragon.bounds();
+                let away = gap(low, high);
+                (away < 16.0).then(|| (id, 1.0 - away.sqrt() / 4.0))
+            })
+            .collect();
+        for (dragon, scale) in harmed {
+            for effect in &effects {
+                if self.shared.effects.get(effect.effect).map(|e| e.work)
+                    == Some(Work::InstantDamage)
+                {
+                    let amount = scale * f64::from(6 << effect.amplifier.min(20)) + 0.5;
+                    let amount = amount as i32 as f32;
+                    self.hurt_dragon(dragon, BODY, amount, Harm::Player, None);
+                }
+            }
+        }
         for (target, scale) in struck {
             for effect in &effects {
                 match target {
                     Target::Player(id) => self.splash_effect(id, effect.clone(), scale, service),
                     Target::Mob(id) => self.splash_mob(id, effect, scale, shooter, service),
-                    Target::Crystal(_) => {}
+                    Target::Crystal(_) | Target::Dragon(_) => {}
                 }
             }
         }

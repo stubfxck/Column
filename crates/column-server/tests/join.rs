@@ -324,6 +324,8 @@ struct World {
     block_events: Vec<((i32, i32, i32), u8, u8)>,
     /// Номера услышанных звуков.
     sounds: Vec<i32>,
+    /// Полосы боссов по uuid и их заполнение.
+    bosses: BTreeMap<u128, f32>,
     /// Предметы на земле: номер сущности и стопка.
     items: BTreeMap<i32, (i32, i32)>,
     /// Присланные данные блок-сущностей: тип и содержимое.
@@ -631,6 +633,20 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                             }
                             count
                         }
+                        // одна частица облака: у цветной цвет, у дыхания сила
+                        16 => {
+                            let kind = r.varint().unwrap();
+                            let tinted =
+                                report_id("minecraft:particle_type", "minecraft:entity_effect");
+                            let breath =
+                                report_id("minecraft:particle_type", "minecraft:dragon_breath");
+                            if kind == tinted {
+                                r.i32().unwrap();
+                            } else if kind == breath {
+                                r.f32().unwrap();
+                            }
+                            kind
+                        }
                         20 | 42 => r.varint().unwrap(),
                         other => panic!("неизвестный тип данных {other}"),
                     };
@@ -711,6 +727,29 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
             cb::CONTAINER_CLOSE => {
                 world.closed.push(r.varint().unwrap());
                 world.screen = None;
+            }
+            cb::BOSS_EVENT => {
+                let uuid = r.uuid().unwrap();
+                match r.varint().unwrap() {
+                    // имя стоит первым и переменной длины, заполнение берется с конца
+                    0 => {
+                        let rest = r.take(r.remaining()).unwrap();
+                        let (name, tail) = rest.split_at(rest.len() - 7);
+                        assert_eq!(component(name), "entity.minecraft.ender_dragon");
+                        let progress = f32::from_be_bytes(tail[..4].try_into().unwrap());
+                        // розовая, без делений, с музыкой и туманом
+                        assert_eq!(&tail[4..], &[0, 0, 6]);
+                        world.bosses.insert(uuid, progress);
+                    }
+                    1 => {
+                        world.bosses.remove(&uuid);
+                    }
+                    2 => {
+                        let progress = r.f32().unwrap();
+                        *world.bosses.get_mut(&uuid).expect("полоса не показана") = progress;
+                    }
+                    other => panic!("неизвестное действие полосы {other}"),
+                }
             }
             cb::BLOCK_EVENT => {
                 let pos = unpack_position(r.i64().unwrap());
@@ -862,6 +901,7 @@ fn new_world() -> World {
         closed: Vec::new(),
         block_events: Vec::new(),
         sounds: Vec::new(),
+        bosses: BTreeMap::new(),
         items: BTreeMap::new(),
         block_entities: BTreeMap::new(),
         taken: Vec::new(),
@@ -5866,6 +5906,11 @@ impl Duel {
 
     /// То же с файлом настроек ядра.
     fn start_with(tuning_file: Option<std::path::PathBuf>) -> Option<Self> {
+        Self::start_seeing(tuning_file, VIEW)
+    }
+
+    /// То же с дальностью прорисовки сервера: клиенты просят `VIEW`, пока не скажут иначе.
+    fn start_seeing(tuning_file: Option<std::path::PathBuf>, view_distance: i32) -> Option<Self> {
         let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
         if !std::path::Path::new(data_dir).join("data").is_dir() {
             eprintln!("reference/vanilla-data не найден, тест пропущен");
@@ -5875,7 +5920,7 @@ impl Duel {
             address: "127.0.0.1:0".into(),
             data_dir: data_dir.into(),
             seed: Some(12345),
-            view_distance: VIEW,
+            view_distance,
             simulation_distance: 2,
             random_tick_speed: Some(0),
             tuning_file,
@@ -6475,7 +6520,7 @@ fn crossbows_load_pierce_and_fan_out() {
         "обычная стрела застревает в первом"
     );
 
-    let mut made = |bot: &mut Bot, world: &mut World, name: &str, sequence: i32| {
+    let made = |bot: &mut Bot, world: &mut World, name: &str, sequence: i32| {
         world.game_events.clear();
         assert!(console.run("gamemode creative Striker"));
         play_until(bot, world, |w| w.game_events.contains(&(3, 1.0)));
@@ -6670,7 +6715,7 @@ fn tridents_fly_return_and_call_lightning() {
     });
     stand_at(bot, at);
 
-    let mut made = |bot: &mut Bot, world: &mut World, name: &str| {
+    let made = |bot: &mut Bot, world: &mut World, name: &str| {
         world.game_events.clear();
         assert!(console.run("gamemode creative Striker"));
         play_until(bot, world, |w| w.game_events.contains(&(3, 1.0)));
@@ -7551,5 +7596,208 @@ fn chest_boats_open_when_sneaking() {
     w.varint(0);
     bot.send(w);
     play_until(bot, world, |w| w.screen.is_some());
+    duel.finish();
+}
+
+/// Дракон, призванный командой: части тела бьются отдельно, урон не по голове вчетверо слабее,
+/// добитый сидя умирает на месте и оставляет опыт.
+#[test]
+fn a_summoned_ender_dragon_takes_less_damage_away_from_the_head() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let [x, y, z] = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("gamemode creative Striker"));
+    assert!(console.run("give Striker diamond_sword"));
+    play_until(bot, world, |w| {
+        w.inventory.get(36).is_some_and(|s| s.is_some())
+    });
+    std::thread::sleep(Duration::from_millis(1200));
+
+    // сидящий и осматривающийся стоит на месте, голова у него в шести блоках перед телом
+    let summon = |health: &str| {
+        let line = format!(
+            "summon ender_dragon {x} {} {} {{DragonPhase:6{health}}}",
+            y + 1.0,
+            z + 6.0
+        );
+        assert!(console.run(&line));
+    };
+    summon("");
+    let dragon = appeared(bot, world, "ender_dragon");
+    play_until(bot, world, |w| {
+        w.data.get(&(dragon, 9)) == Some(&200) && w.data.get(&(dragon, 16)) == Some(&6)
+    });
+    // за номером дракона идут номера частей: голова, шея, туловище
+    hit(bot, dragon + 3);
+    play_until(bot, world, |w| w.data.get(&(dragon, 9)) == Some(&197));
+    std::thread::sleep(Duration::from_millis(1200));
+    hit(bot, dragon + 1);
+    play_until(bot, world, |w| w.data.get(&(dragon, 9)) == Some(&190));
+    let hurt = report_id(
+        "minecraft:sound_event",
+        "minecraft:entity.ender_dragon.hurt",
+    );
+    play_until(bot, world, |w| {
+        w.sounds.contains(&hurt) && w.damaged.iter().any(|d| d.0 == dragon)
+    });
+    assert!(console.run("kill @e[type=ender_dragon]"));
+    play_until(bot, world, |w| !w.entities.contains_key(&dragon));
+
+    // с двумя очками здоровья хватает одного удара
+    std::thread::sleep(Duration::from_millis(1200));
+    summon(",Health:2f");
+    let dragon = appeared(bot, world, "ender_dragon");
+    play_until(bot, world, |w| w.data.get(&(dragon, 9)) == Some(&2));
+    hit(bot, dragon + 3);
+    play_until(bot, world, |w| {
+        w.statuses.contains(&(dragon, 3)) && w.data.get(&(dragon, 9)) == Some(&0)
+    });
+    // через десять секунд тело пропадает, оставив опыт
+    appeared(bot, world, "experience_orb");
+    play_until(bot, world, |w| !w.entities.contains_key(&dragon));
+
+    duel.finish();
+}
+
+/// Бой в Краю: полоса босса, дракон над серединой, после победы открытый выход и яйцо.
+#[test]
+fn the_end_fight_shows_a_boss_bar_and_opens_the_exit() {
+    // дракон кружит в шестидесяти блоках от середины, ближней дальности мало
+    let Some(mut duel) = Duel::start_seeing(None, 8) else {
+        return;
+    };
+    let blocks = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../reference/vanilla-data/reports/blocks.json"
+    );
+    let blocks: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(blocks).unwrap()).unwrap();
+    let state = |name: &str| blocks[name]["states"][0]["id"].as_i64().unwrap() as i32;
+    let (portal, egg) = (state("minecraft:end_portal"), state("minecraft:dragon_egg"));
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let mut w = Writer::packet(ids::play_sb::CLIENT_INFORMATION);
+    w.string("ru_ru");
+    w.i8(8);
+    w.varint(0);
+    w.bool(true);
+    w.u8(0x7F);
+    w.varint(1);
+    w.bool(false);
+    w.bool(true);
+    w.varint(0);
+    bot.send(w);
+    assert!(console.run("gamemode creative Striker"));
+    assert!(console.run("gamerule spawn_mobs false"));
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    assert!(console.run(&format!("setblock {x} {y} {z} end_portal")));
+    assert!(console.run(&format!("tp Striker {x} {y} {z}")));
+    play_until(bot, world, |w| {
+        w.dimension == "minecraft:the_end" && !w.bosses.is_empty()
+    });
+    assert_eq!(world.bosses.values().copied().collect::<Vec<_>>(), [1.0]);
+
+    // дракон появляется над серединой, когда арена загружена; консоль стоит в обычном мире,
+    // поэтому по Краю игрок переносится своей командой
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
+    command(bot, "tp 0 100 0");
+    let dragon = appeared(bot, world, "ender_dragon");
+    play_until(bot, world, |w| w.data.get(&(dragon, 9)) == Some(&200));
+    assert!(console.run("kill @e[type=ender_dragon]"));
+    play_until(bot, world, |w| {
+        w.bosses.is_empty()
+            && w.blocks.values().any(|&s| s == portal)
+            && w.blocks.values().any(|&s| s == egg)
+    });
+
+    duel.finish();
+}
+
+/// Туманное зелье оставляет облако, из облака дыхания и из воды набираются пузырьки.
+#[test]
+fn lingering_potions_leave_clouds_and_bottles_fill() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let item = |name: &str| report_id("minecraft:item", name);
+    let kind = report_id("minecraft:data_component_type", "minecraft:potion_contents");
+    let mut contents = Writer::default();
+    contents.bool(true);
+    contents.varint(report_id("minecraft:potion", "minecraft:harming"));
+    contents.bool(false);
+    contents.varint(0);
+    contents.bool(false);
+    assert!(console.run("gamemode creative Striker"));
+    play_until(bot, world, |w| w.game_events.contains(&(3, 1.0)));
+    let lingering = item("minecraft:lingering_potion");
+    creative_made(bot, 36, lingering, 1, &[(kind, &contents.into_vec())]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(console.run("gamemode survival Striker"));
+    play_until(bot, world, |w| w.game_events.contains(&(3, 0.0)));
+
+    // под ноги: разбившись о пол, склянка оставляет облако, и оно ранит половиной вреда
+    let eye = [at[0], at[1] + 1.62, at[2]];
+    use_at(bot, eye, [at[0], at[1], at[2] + 0.1], 1);
+    let cloud = appeared(bot, world, "area_effect_cloud");
+    let dust = report_id("minecraft:particle_type", "minecraft:entity_effect");
+    play_until(bot, world, |w| {
+        w.data.get(&(cloud, 10)) == Some(&dust) && w.health == 17.0
+    });
+
+    // дыхание дракона: облако с его частицами и хозяином
+    assert!(console.run("gamemode creative Striker"));
+    let [x, y, z] = [at[0] + 6.0, at[1], at[2]];
+    assert!(console.run(&format!("tp Striker {x} {y} {z}")));
+    play_until(bot, world, |w| w.spawn == [x, y, z]);
+    stand_at(bot, [x, y, z]);
+    let breath = "custom_particle:{type:\"minecraft:dragon_breath\",power:1f}";
+    let line = format!(
+        "summon area_effect_cloud {x} {y} {z} {{{breath},Owner:[I;1,2,3,4],Radius:2f,Duration:600}}"
+    );
+    assert!(console.run(&line));
+    appeared(bot, world, "area_effect_cloud");
+    creative_slot(bot, 36, item("minecraft:glass_bottle"), 1);
+    std::thread::sleep(Duration::from_millis(300));
+    raise(bot, 2);
+    let filled = item("minecraft:dragon_breath");
+    play_until(bot, world, |w| {
+        w.inventory.iter().flatten().any(|s| s.0 == filled)
+    });
+
+    // в стороне от облака пузырек набирает воду из источника
+    let [wx, wy, wz] = [x - 12.0, y, z];
+    assert!(console.run(&format!("tp Striker {wx} {wy} {wz}")));
+    play_until(bot, world, |w| w.spawn == [wx, wy, wz]);
+    stand_at(bot, [wx, wy, wz]);
+    let water = (wx.floor() as i32, wy as i32, wz.floor() as i32 + 2);
+    let line = format!("setblock {} {} {} water", water.0, water.1, water.2);
+    assert!(console.run(&line));
+    play_until(bot, world, |w| w.blocks.contains_key(&water));
+    let eye = [wx, wy + 1.62, wz];
+    use_at(bot, eye, [wx, wy + 0.5, wz + 2.0], 3);
+    let potion = item("minecraft:potion");
+    play_until(bot, world, |w| {
+        w.inventory.iter().flatten().any(|s| s.0 == potion)
+    });
+
     duel.finish();
 }

@@ -91,6 +91,29 @@ pub fn impact(
     })
 }
 
+/// Клетка с первым источником жидкости на отрезке, если раньше не попался контур блока
+/// (`ClipContext.Fluid.SOURCE_ONLY`).
+pub fn source(
+    data: &BlockData,
+    state_at: impl Fn(Pos) -> StateId,
+    from: [f64; 3],
+    to: [f64; 3],
+) -> Option<Pos> {
+    let found = walk(from, to, |pos| {
+        let state = state_at(pos);
+        if Fluid::of(data, state).is_some_and(|f| f.source)
+            && clip_boxes(&[SOURCE], pos, from, to).is_some()
+        {
+            return Some((pos, true));
+        }
+        clip_boxes(&data.outline.boxes(state, pos), pos, from, to).map(|_| (pos, false))
+    })?;
+    // водный блок с контуром (затопленная плита) тоже годится: решает его жидкость
+    Fluid::of(data, state_at(found.0))
+        .is_some_and(|f| f.source)
+        .then_some(found.0)
+}
+
 /// `clip` с `ClipContext.Block.COLLIDER`: заслоняет ли что-нибудь отрезок своей коллизией.
 pub fn obstructed(data: &BlockData, view: &impl BlockView, from: [f64; 3], to: [f64; 3]) -> bool {
     walk(from, to, |pos| {

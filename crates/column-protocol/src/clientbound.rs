@@ -728,6 +728,38 @@ pub mod play {
         w.into_vec()
     }
 
+    /// Полоса босса дракона: розовая, сплошная, с музыкой и туманом.
+    pub fn boss_add(uuid: u128, name: &Text, progress: f32) -> Vec<u8> {
+        const PINK: i32 = 0;
+        const WHOLE: i32 = 0;
+        const MUSIC: u8 = 2;
+        const FOG: u8 = 4;
+        let mut w = Writer::packet(id::BOSS_EVENT);
+        w.uuid(uuid);
+        w.varint(0);
+        w.nbt(&name.tag());
+        w.f32(progress);
+        w.varint(PINK);
+        w.varint(WHOLE);
+        w.u8(MUSIC | FOG);
+        w.into_vec()
+    }
+
+    pub fn boss_remove(uuid: u128) -> Vec<u8> {
+        let mut w = Writer::packet(id::BOSS_EVENT);
+        w.uuid(uuid);
+        w.varint(1);
+        w.into_vec()
+    }
+
+    pub fn boss_progress(uuid: u128, progress: f32) -> Vec<u8> {
+        let mut w = Writer::packet(id::BOSS_EVENT);
+        w.uuid(uuid);
+        w.varint(2);
+        w.f32(progress);
+        w.into_vec()
+    }
+
     pub fn system_chat(text: &Text, overlay: bool) -> Vec<u8> {
         let mut w = Writer::packet(id::SYSTEM_CHAT);
         w.nbt(&text.tag());
@@ -1115,6 +1147,18 @@ pub mod play {
         ArrowColor(i32),
         /// Флаги моба: без разума (0x01), левша (0x02), нападает (0x04).
         MobFlags(u8),
+        /// Фаза дракона Края.
+        DragonPhase(i32),
+        /// Радиус облака эффектов.
+        CloudRadius(f32),
+        /// Облако еще не действует.
+        CloudWaiting(bool),
+        /// Частица облака: номер, цвет или сила дыхания.
+        CloudParticle {
+            kind: i32,
+            color: Option<i32>,
+            power: Option<f32>,
+        },
     }
 
     pub fn set_entity_data(entity_id: i32, values: &[EntityData]) -> Vec<u8> {
@@ -1126,6 +1170,7 @@ pub mod play {
         const ROTATIONS: i32 = 9;
         const DIRECTION: i32 = 12;
         const PAINTING_VARIANT: i32 = 34;
+        const PARTICLE: i32 = 16;
         const PARTICLES: i32 = 17;
         const ITEM_STACK: i32 = 7;
         const BLOCK_POS: i32 = 10;
@@ -1140,6 +1185,32 @@ pub mod play {
         w.varint(entity_id);
         for value in values {
             match *value {
+                EntityData::DragonPhase(phase) => {
+                    w.u8(16);
+                    w.varint(INT);
+                    w.varint(phase);
+                }
+                EntityData::CloudRadius(radius) => {
+                    w.u8(8);
+                    w.varint(FLOAT);
+                    w.f32(radius);
+                }
+                EntityData::CloudWaiting(waiting) => {
+                    w.u8(9);
+                    w.varint(BOOLEAN);
+                    w.bool(waiting);
+                }
+                EntityData::CloudParticle { kind, color, power } => {
+                    w.u8(10);
+                    w.varint(PARTICLE);
+                    w.varint(kind);
+                    if let Some(color) = color {
+                        w.i32(color);
+                    }
+                    if let Some(power) = power {
+                        w.f32(power);
+                    }
+                }
                 EntityData::Experience(value) => {
                     w.u8(8);
                     w.varint(INT);

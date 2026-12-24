@@ -371,6 +371,12 @@ impl Effects {
         self.ids.get(name).copied()
     }
 
+    /// Имя эффекта по номеру.
+    pub fn name(&self, effect: i32) -> Option<String> {
+        let found = self.ids.iter().find(|(_, id)| **id == effect);
+        found.map(|(name, _)| name.clone())
+    }
+
     pub fn potion(&self, potion: i32) -> &[Instance] {
         self.potions.get(&potion).map_or(&[], Vec::as_slice)
     }

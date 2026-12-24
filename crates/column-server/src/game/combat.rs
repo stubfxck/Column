@@ -9,6 +9,7 @@ use column_worldgen::service::ChunkService;
 
 use super::Game;
 use super::actions::{HOTBAR, OFFHAND};
+use super::dragon::{Harm, PARTS};
 use super::entities::gear_slots;
 use super::grid::Placed;
 use super::health::{Attacker, Cause};
@@ -416,7 +417,8 @@ impl Game<'_> {
         {
             return;
         }
-        // бьют игрока или существо
+        // бьют игрока, существо или часть тела дракона
+        let part = self.dragon_part(entity);
         let mut others = self.players.iter();
         let found = others.find(|(other, p)| **other != id && p.entity_id == entity);
         let (victim, feet, size) = if let Some((&victim, target)) = found {
@@ -424,6 +426,11 @@ impl Game<'_> {
                 return;
             }
             (Some(victim), target.position, target.size())
+        } else if let Some((dragon, part)) = part {
+            let Some(dragon) = self.dragons.get(&dragon).filter(|d| d.alive()) else {
+                return;
+            };
+            (None, dragon.parts[part], PARTS[part])
         } else {
             let Some(mob) = self.mobs.get(&entity).filter(|m| m.alive()) else {
                 return;
@@ -502,7 +509,18 @@ impl Game<'_> {
         }
 
         let Some(victim) = victim else {
-            self.attack_mob(id, entity, &swing, &foe, sweep, critical, service);
+            match part {
+                Some((dragon, part)) => {
+                    self.attack_dragon((id, entity), (dragon, part), &swing, critical);
+                    if sweep {
+                        let area = (feet, size);
+                        self.sweep(id, (None, None), area, &swing, &foe, service);
+                    }
+                }
+                None => {
+                    self.attack_mob(id, entity, &swing, &foe, sweep, critical, service);
+                }
+            }
             if let Some(weapon) = weapon {
                 self.wear(id, slot, weapon.wear);
             }
@@ -690,6 +708,44 @@ impl Game<'_> {
         let front = [at[0] - sin, at[1] + height * 0.5, at[2] + cos];
         let spread = [-sin as f32, 0.0, cos as f32];
         self.particles("minecraft:sweep_attack", front, spread, 0.0, 0);
+    }
+
+    /// Удар по части тела дракона: отброс и эффекты чар на него не действуют.
+    fn attack_dragon(
+        &mut self,
+        (id, entity): (u64, i32),
+        (dragon, part): (i32, usize),
+        swing: &Swing,
+        critical: bool,
+    ) {
+        let Some(at) = self.players.get(&id).map(|p| p.position) else {
+            return;
+        };
+        let total = swing.damage + swing.magic;
+        if !self.hurt_dragon(dragon, part, total, Harm::Player, Some(at)) {
+            let sound = "minecraft:entity.player.attack.nodamage";
+            self.sound_at(at, sound, 1.0, 1.0, None);
+            return;
+        }
+        if critical {
+            self.sound_at(at, "minecraft:entity.player.attack.crit", 1.0, 1.0, None);
+            self.animate_hit(id, entity, CRITICAL);
+        } else {
+            let sound = if swing.scale > 0.9 {
+                "minecraft:entity.player.attack.strong"
+            } else {
+                "minecraft:entity.player.attack.weak"
+            };
+            self.sound_at(at, sound, 1.0, 1.0, None);
+        }
+        if swing.magic > 0.0 {
+            self.animate_hit(id, entity, MAGIC_CRITICAL);
+        }
+        if let Some(player) = self.players.get_mut(&id)
+            && !player.creative()
+        {
+            player.vitals.exhaust(0.1);
+        }
     }
 
     /// Удар по существу: то же, что по игроку, но броня и отброс его собственные.

@@ -7,6 +7,7 @@ use column_worldgen::service::ChunkService;
 use super::Game;
 use super::actions::eye_position;
 use super::combat::{Drawing, Spin};
+use super::dragon::Harm;
 use super::health::{Attacker, Cause};
 use super::mobs::Blow;
 use super::projectiles::{ANYONE, CREATIVE_ONLY, Flies, Shot, Struck, Target};
@@ -182,6 +183,7 @@ impl Game<'_> {
             Target::Player(_) => Some("minecraft:player"),
             Target::Mob(victim) => self.mob_kind_name(victim),
             Target::Crystal(_) => Some("minecraft:end_crystal"),
+            Target::Dragon(_) => Some("minecraft:ender_dragon"),
         };
         let kind = kind.and_then(|name| self.shared.registries.id("entity_type", name).ok());
         let boost: f32 = enchantments
@@ -198,7 +200,7 @@ impl Game<'_> {
         let (hurt, place) = match target {
             Target::Crystal(crystal) => {
                 let at = self.decor_position(crystal);
-                self.burst_crystal(crystal, true, service);
+                self.burst_crystal(crystal, true, shooter, service);
                 (true, at)
             }
             Target::Player(victim) => match self.players.get(&victim).map(|p| p.position) {
@@ -222,6 +224,19 @@ impl Game<'_> {
                     kind: Some("minecraft:trident"),
                 };
                 (self.shot_mob(victim, damage, blow, service), at)
+            }
+            Target::Dragon(part) => {
+                let from = behind(shot.position());
+                let harm = if shooter.is_some() {
+                    Harm::Arrow
+                } else {
+                    Harm::Other
+                };
+                let found = self.dragon_part(part);
+                let hurt = found.is_some_and(|(dragon, part)| {
+                    self.hurt_dragon(dragon, part, damage, harm, Some(from))
+                });
+                (hurt, None)
             }
         };
         let channels = enchantments.iter().any(|e| e.0 == "minecraft:channeling");

@@ -30,6 +30,8 @@ pub struct Mixes {
     potions: Vec<String>,
     /// Тип компонента `potion_contents`.
     contents: i32,
+    /// Пузырек воды: предмет и зелье.
+    water: (i32, i32),
 }
 
 impl Mixes {
@@ -61,6 +63,7 @@ impl Mixes {
             glass_bottle: item("minecraft:glass_bottle")?,
             potions,
             contents: registries.id("data_component_type", "minecraft:potion_contents")?,
+            water: (item("minecraft:potion")?, potion("minecraft:water")?),
         })
     }
 
@@ -79,6 +82,10 @@ impl Mixes {
             FUEL => self.burns(item),
             _ => item == self.glass_bottle || self.bottles.contains(&item),
         }
+    }
+
+    pub fn water_bottle(&self, table: &Items) -> Stack {
+        self.filled(table, self.water.0, self.water.1)
     }
 
     /// Зелье в предмете (`PotionContents.potion`).

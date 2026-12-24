@@ -7,6 +7,7 @@ use super::Game;
 use super::actions::{HOTBAR, OFFHAND};
 use super::combat::Foe;
 use super::crossbow::view;
+use super::dragon::Harm;
 use super::health::{Attacker, Cause};
 use super::mobs::Blow;
 use super::projectiles::enters;
@@ -40,6 +41,8 @@ enum Prey {
     Player(u64),
     Mob(i32),
     Crystal(i32),
+    /// Часть тела дракона.
+    Dragon(i32),
 }
 
 /// Что делает один укол помимо урона.
@@ -224,7 +227,7 @@ impl Game<'_> {
                 mob.riding
                     .map_or(mob.stride, |vehicle| self.vehicle_motion(vehicle))
             }),
-            Prey::Crystal(_) => [0.0; 3],
+            Prey::Crystal(_) | Prey::Dragon(_) => [0.0; 3],
         }
     }
 
@@ -305,6 +308,11 @@ impl Game<'_> {
                 found.push((Prey::Crystal(entity), entity));
             }
         }
+        for (entity, min, max) in self.dragon_parts_around(low, high) {
+            if touches((min, max)) {
+                found.push((Prey::Dragon(entity), entity));
+            }
+        }
         found
     }
 
@@ -346,6 +354,10 @@ impl Game<'_> {
                 .registries
                 .id("entity_type", "minecraft:end_crystal")
                 .ok(),
+            Prey::Dragon(_) => shared
+                .registries
+                .id("entity_type", "minecraft:ender_dragon")
+                .ok(),
         };
         let sharp: f32 = enchantments
             .iter()
@@ -379,7 +391,16 @@ impl Game<'_> {
                 if !thrust.hurts {
                     return false;
                 }
-                self.burst_crystal(entity, true, service);
+                self.burst_crystal(entity, true, Some(id), service);
+                entity
+            }
+            Prey::Dragon(entity) => {
+                let Some((dragon, part)) = self.dragon_part(entity) else {
+                    return false;
+                };
+                if !thrust.hurts || !self.hurt_dragon(dragon, part, total, Harm::Player, None) {
+                    return false;
+                }
                 entity
             }
             Prey::Mob(entity) => {

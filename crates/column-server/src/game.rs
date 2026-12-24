@@ -7,17 +7,22 @@ mod campfires;
 mod cargo;
 mod carts;
 mod clock;
+mod clouds;
 mod combat;
 mod commands;
 mod containers;
 mod crossbow;
 pub(crate) mod decor;
 mod dimensions;
+mod dragon;
+mod dragon_path;
+mod dragon_phases;
 mod drops;
 mod effects;
 mod entities;
 mod experience;
 mod falling;
+mod fight;
 mod furnaces;
 mod grid;
 pub(crate) mod health;
@@ -345,6 +350,12 @@ pub struct Game<'a> {
     /// Нажатые сенсорные рельсы и тик, когда проверить каждую снова.
     detectors: BTreeMap<placement::Pos, i64>,
     bolts: BTreeMap<i32, lightning::Bolt>,
+    /// Драконы Края по номерам сущностей; за номером каждого идут номера его частей.
+    dragons: BTreeMap<i32, Box<dragon::Dragon>>,
+    clouds: clouds::Clouds,
+    fireballs: clouds::Fireballs,
+    /// Бой с драконом: только в Краю.
+    fight: Option<fight::Fight>,
     /// Громоотводы измерения: в них целятся молнии.
     rods: BTreeSet<Pos>,
     /// Отдача от щита существам: номер и направление. Отдается после их тика.
@@ -425,6 +436,20 @@ impl<'a> Game<'a> {
             carts: Default::default(),
             detectors: BTreeMap::new(),
             bolts: Default::default(),
+            dragons: BTreeMap::new(),
+            clouds: Default::default(),
+            fireballs: Default::default(),
+            fight: (dimension.id == Dimension::END.id).then(|| {
+                let record = saved.and_then(|saved| {
+                    let found = saved.dir.dimension_data(dimension, fight::RECORD);
+                    found.unwrap_or_else(|e| {
+                        eprintln!("бой с драконом не прочитан: {e}");
+                        None
+                    })
+                });
+                let bar = u128::from(seed_now() as u64) << 64 | 0xD4A6_0000_0000_B055;
+                fight::Fight::load(record.as_ref(), shared.world.seed, bar)
+            }),
             rods: saved.map_or_else(BTreeSet::new, |saved| {
                 load_points(&saved.dir.poi_dir(dimension), ROD).unwrap_or_else(|e| {
                     eprintln!("громоотводы не прочитаны: {e}");
@@ -603,6 +628,7 @@ impl<'a> Game<'a> {
         lap.mark("предметы");
         self.tick_orbs();
         lap.mark("опыт");
+        self.tick_fight(service);
         self.spawn_naturally();
         self.tick_spawners(service);
         self.tick_mobs(service);
@@ -611,6 +637,9 @@ impl<'a> Game<'a> {
         self.tick_boats();
         self.tick_carts(service);
         self.tick_bolts(service);
+        self.tick_dragons(service);
+        self.tick_fireballs(service);
+        self.tick_clouds(service);
         lap.mark("существа");
         self.run_moving_blocks(service);
         lap.mark("поршни");
@@ -1123,6 +1152,7 @@ impl<'a> Game<'a> {
         }
         self.drop_window(id);
         self.write_player(id);
+        self.leave_fight(id);
         let Some(player) = self.players.remove(&id) else {
             return;
         };

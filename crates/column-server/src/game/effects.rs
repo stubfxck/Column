@@ -476,8 +476,13 @@ impl Game<'_> {
 
     /// Цвет брызг зелья: среднее цветов видимых эффектов, у зелий без них цвет воды.
     pub(super) fn potion_color(&self, stack: &Stack) -> i32 {
+        self.effects_color(&self.potion_effects(stack))
+    }
+
+    /// Смесь цветов видимых эффектов (`PotionContents.getColorOptional`).
+    pub(super) fn effects_color(&self, effects: &[Instance]) -> i32 {
         let (mut sum, mut total) = ([0i64; 3], 0i64);
-        for effect in self.potion_effects(stack) {
+        for effect in effects {
             let Some(tint) = self.shared.effects.get(effect.effect).and_then(|e| e.tint) else {
                 continue;
             };

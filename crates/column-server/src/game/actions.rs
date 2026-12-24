@@ -90,15 +90,15 @@ pub(super) fn wrap_degrees(angle: f32) -> f32 {
 
 /// `createFilledResult` в творческом режиме: то, что в руке, остается, а набранное ведро ложится
 /// в свободную ячейку, если такого у игрока еще нет.
-fn keep(inventory: &mut [Option<Stack>; 46], item: i32) {
-    if inventory[ARMOR..].iter().flatten().any(|s| s.item == item) {
+fn keep(inventory: &mut [Option<Stack>; 46], made: Stack) {
+    if inventory[ARMOR..].iter().flatten().any(|s| s.same(&made)) {
         return;
     }
     let free = (HOTBAR..OFFHAND)
         .chain(MAIN..HOTBAR)
         .find(|&slot| inventory[slot].is_none());
     if let Some(slot) = free {
-        inventory[slot] = Some(Stack::new(item, 1));
+        inventory[slot] = Some(made);
     }
 }
 
@@ -373,7 +373,8 @@ impl Game<'_> {
                 || self.use_spear(id, slot)
                 || self.throw_item(id, slot)
                 || self.launch_boat(id, slot)
-        }) {
+        }) && !self.use_bottle(id, used.hand)
+        {
             self.use_bucket(id, &used, service);
         }
         if let Some(player) = self.players.get(&id) {
@@ -445,14 +446,21 @@ impl Game<'_> {
 
     /// Набранное ведро (`createFilledResult`): одиночное пустое им и становится, из стопки уходит одно.
     pub(super) fn fill_bucket(&mut self, id: u64, slot: usize, filled: i32) {
+        self.turn_into(id, slot, Stack::new(filled, 1));
+    }
+
+    /// Предмет в руке превращается в `made`: из стопки уходит один, в творческом только
+    /// добавляется копия, если такой еще нет.
+    pub(super) fn turn_into(&mut self, id: u64, slot: usize, made: Stack) {
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
         if player.creative() {
-            return keep(&mut player.inventory, filled);
+            keep(&mut player.inventory, made);
+            return self.send_inventory(id);
         }
         self.consume(id, slot);
-        self.give_back(id, slot, Stack::new(filled, 1));
+        self.give_back(id, slot, made);
     }
 
     /// Кладет остаток на место потраченного, а если там что-то осталось, в инвентарь или на землю.

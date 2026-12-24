@@ -14,6 +14,7 @@ use column_worldgen::service::{ChunkPos, ChunkService};
 use super::Game;
 use super::actions::chunk_of_block;
 use super::dimensions::Dimensions;
+use super::dragon::{DRAGON, SIZE};
 use super::health::Cause;
 use crate::access::Ban;
 use crate::command::args::{Context, java_float};
@@ -60,8 +61,16 @@ struct Found {
     mode: u8,
     level: i32,
     alive: bool,
-    /// Номер сущности существа и его вид; у игрока нет.
-    mob: Option<(i32, usize)>,
+    /// Номер сущности и что это; у игрока нет.
+    mob: Option<(i32, Other)>,
+}
+
+/// Найденное, что не игрок.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Other {
+    /// Существо этого вида.
+    Mob(usize),
+    Dragon,
 }
 
 /// Ключи игроков идут с нуля, ключи существ в списке селектора считаются с конца.
@@ -301,16 +310,44 @@ impl Dimensions<'_, '_> {
                 mode: u8::MAX,
                 level: 0,
                 alive: mob.alive,
-                mob: Some((entity, mob.kind)),
+                mob: Some((entity, Other::Mob(mob.kind))),
             })
             .collect();
-        out.sort_by_key(|p| p.mob);
+        let title = self
+            .shared
+            .language
+            .render(&self.other_title(Other::Dragon));
+        for (at, game) in self.games.iter().enumerate() {
+            out.extend(
+                game.dragon_views()
+                    .map(|(entity, uuid, position, yaw)| Found {
+                        game: at,
+                        id: mob_key(entity),
+                        uuid,
+                        name: title.clone(),
+                        position,
+                        rotation: (yaw, 0.0),
+                        mode: u8::MAX,
+                        level: 0,
+                        alive: true,
+                        mob: Some((entity, Other::Dragon)),
+                    }),
+            );
+        }
+        out.sort_by_key(|p| p.mob.map(|(entity, _)| entity));
         out
+    }
+
+    fn other_title(&self, other: Other) -> Text {
+        match other {
+            Other::Mob(kind) => self.shared.kinds.get(kind).title(),
+            Other::Dragon => translate("entity.minecraft.ender_dragon", Vec::new()),
+        }
     }
 
     fn display(&self, found: &Found) -> Text {
         match found.mob {
-            Some((_, kind)) => self.shared.kinds.get(kind).title(),
+            Some((_, other)) => self.other_title(other),
             None => Text::literal(found.name.clone()),
         }
     }
@@ -372,26 +409,35 @@ impl Dimensions<'_, '_> {
                 (origin[i] + side.min(0.0), origin[i] + side.max(0.0) + 1.0)
             })
         });
+        let kind_name = |other: Other| match other {
+            Other::Mob(kind) => shared.kinds.get(kind).name.as_str(),
+            Other::Dragon => DRAGON,
+        };
         let of_type = |kind: &TypeFilter, found: &Found| match kind {
             TypeFilter::Player => found.mob.is_none(),
             TypeFilter::Other(name) => found
                 .mob
-                .is_some_and(|(_, kind)| shared.kinds.get(kind).name == *name),
+                .is_some_and(|(_, other)| kind_name(other) == *name),
             TypeFilter::Tag(name) => {
-                let id = match found.mob {
-                    Some((_, kind)) => Some(shared.kinds.get(kind).id),
-                    None => shared.registries.id("entity_type", "minecraft:player").ok(),
+                let own = match found.mob {
+                    Some((_, other)) => kind_name(other),
+                    None => "minecraft:player",
                 };
+                let id = shared.registries.id("entity_type", own).ok();
                 let list = shared.registries.tag("entity_type", name);
                 id.is_some_and(|id| list.is_some_and(|l| l.contains(&id)))
             }
         };
         // команд и меток у игроков пока нет, поэтому сравнивается пустая строка и пустой список
         all.retain(|p| {
-            let (half, height) = p.mob.map_or((0.3, 1.8), |(_, kind)| {
-                let kind = shared.kinds.get(kind);
-                (kind.width / 2.0, kind.height)
-            });
+            let (half, height) = match p.mob {
+                None => (0.3, 1.8),
+                Some((_, Other::Mob(kind))) => {
+                    let kind = shared.kinds.get(kind);
+                    (kind.width / 2.0, kind.height)
+                }
+                Some((_, Other::Dragon)) => (SIZE.0 / 2.0, SIZE.1),
+            };
             let body = [(-half, half), (0.0, height), (-half, half)];
             let inside = area.is_none_or(|area| {
                 (0..3).all(|i| {
@@ -787,11 +833,21 @@ impl Dimensions<'_, '_> {
     /// Переносит игрока в точку измерения `to`.
     fn move_player(&mut self, player: &Found, to: usize, position: [f64; 3], rotation: (f32, f32)) {
         let service = self.services[player.game];
-        if let Some((entity, _)) = player.mob {
-            if let Some(mob) = self.games[player.game].take_mob(entity) {
-                self.games[to].put_mob(entity, mob, position, rotation);
+        match player.mob {
+            Some((entity, Other::Mob(_))) => {
+                if let Some(mob) = self.games[player.game].take_mob(entity) {
+                    self.games[to].put_mob(entity, mob, position, rotation);
+                }
+                return;
             }
-            return;
+            // дракон по измерениям не ходит
+            Some((entity, Other::Dragon)) => {
+                if to == player.game {
+                    self.games[to].move_dragon(entity, position, rotation.0);
+                }
+                return;
+            }
+            None => {}
         }
         self.games[player.game].wake(player.id, true, service);
         if to == player.game {
@@ -1067,7 +1123,8 @@ impl Dimensions<'_, '_> {
             let service = self.services[target.game];
             let game = &mut self.games[target.game];
             match target.mob {
-                Some((entity, _)) => game.kill_mob(entity, service),
+                Some((entity, Other::Mob(_))) => game.kill_mob(entity, service),
+                Some((entity, Other::Dragon)) => game.kill_dragon(entity, service),
                 None => {
                     game.hurt(target.id, Cause::Kill, f32::MAX, service);
                 }

@@ -199,6 +199,11 @@ impl Shared {
         self.entities.fetch_add(1, Ordering::Relaxed)
     }
 
+    /// Несколько номеров подряд: у дракона за своим идут номера частей.
+    fn entity_ids(&self, count: i32) -> i32 {
+        self.entities.fetch_add(count, Ordering::Relaxed)
+    }
+
     fn teleport_id(&self) -> i32 {
         self.teleports.fetch_add(1, Ordering::Relaxed)
     }

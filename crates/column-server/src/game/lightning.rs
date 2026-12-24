@@ -283,7 +283,7 @@ impl Game<'_> {
             |min: [f64; 3], max: [f64; 3]| (0..3).all(|a| min[a] < high[a] && max[a] > low[a]);
         for (id, min, max) in self.crystals_around(near(low, -2.0), near(high, 2.0)) {
             if inside(min, max) {
-                self.burst_crystal(id, true, service);
+                self.burst_crystal(id, true, None, service);
             }
         }
         for id in self.drops.around(near(low, -1.0), near(high, 1.0)) {

@@ -267,6 +267,12 @@ impl Mob {
     /// Не пропадает вдали и не занимает место в пределах появления.
     /// Переносит сидящего на его место; голова и тело не отворачиваются от лодки дальше 105
     /// градусов.
+    /// Толчок в сторону.
+    pub(super) fn shove(&mut self, x: f64, z: f64) {
+        self.velocity[0] += x;
+        self.velocity[2] += z;
+    }
+
     pub(super) fn seat_at(&mut self, position: [f64; 3], boat_yaw: f32) {
         self.position = position;
         let off = actions::wrap_degrees(self.yaw - boat_yaw).clamp(-105.0, 105.0);
@@ -1744,6 +1750,7 @@ impl Game<'_> {
             cause: Cause::Explosion,
             flooded: None,
             harmless: !self.shared.rules.on(Rule::MobGriefing),
+            spare_rails: false,
         };
         self.explode(&boom, service);
     }

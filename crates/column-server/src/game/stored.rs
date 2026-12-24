@@ -10,7 +10,8 @@ use column_worldgen::fxhash::{FxHashMap, FxHashSet};
 use column_worldgen::nbt::Tag;
 use column_worldgen::service::ChunkPos;
 
-use super::boats::{Boat, Rider, is_boat};
+use super::boats::{Boat, is_boat};
+use super::carts::{Cart, is_cart};
 use super::decor::Decor;
 use super::drops::Dropped;
 use super::grid::Placed;
@@ -18,6 +19,7 @@ use super::mobs::Mob;
 use super::orbs::Orb;
 use super::projectiles::{Flies, Shot};
 use super::tnt::Lit;
+use super::vehicles::{Rider, mob_riders};
 use super::{Game, chunk_of};
 
 /// Общие поля записи сущности (`Entity.saveWithoutId`).
@@ -194,8 +196,11 @@ impl Game<'_> {
                     .map(|shot| self.shots.insert(shared.entity_id(), shot))
                     .is_some()
             }
-            Some(name) if is_boat(name) => Boat::load(record)
+            Some(name) if is_boat(name) => Boat::load(record, &shared.item_table)
                 .map(|boat| self.raise_boat(boat))
+                .is_some(),
+            Some(name) if is_cart(name) => Cart::load(record, &shared.item_table)
+                .map(|cart| self.raise_cart(cart))
                 .is_some(),
             Some(
                 "minecraft:item_frame"
@@ -223,10 +228,32 @@ impl Game<'_> {
 
     /// Ставит лодку и сажает в нее тех пассажиров записи, которых сервер знает.
     fn raise_boat(&mut self, mut boat: Boat) {
+        let id = self.shared.entity_id();
+        let passengers = boat.take_passengers();
+        let (seated, unknown) = self.raise_riders(id, passengers);
+        for mob in seated {
+            boat.mount(Rider::Mob(mob));
+        }
+        boat.keep_passengers(unknown);
+        self.boats.insert(id, boat);
+    }
+
+    fn raise_cart(&mut self, mut cart: Cart) {
+        let id = self.shared.entity_id();
+        let passengers = cart.take_passengers();
+        let (seated, unknown) = self.raise_riders(id, passengers);
+        for mob in seated {
+            cart.mount(Rider::Mob(mob));
+        }
+        cart.keep_passengers(unknown);
+        self.carts.insert(id, cart);
+    }
+
+    /// Поднимает пассажиров транспорта `vehicle`: кого подняли и чьи записи остались.
+    fn raise_riders(&mut self, vehicle: i32, records: Vec<Tag>) -> (Vec<i32>, Vec<Tag>) {
         let shared = self.shared;
-        let id = shared.entity_id();
-        let mut unknown = Vec::new();
-        for record in boat.take_passengers() {
+        let (mut seated, mut unknown) = (Vec::new(), Vec::new());
+        for record in records {
             let kind = record.get("id").and_then(Tag::as_str);
             let mob = kind.and_then(|name| {
                 let kind = shared.kinds.find(name)?;
@@ -237,12 +264,21 @@ impl Game<'_> {
                 continue;
             };
             let entity = shared.entity_id();
-            mob.riding = Some(id);
+            mob.riding = Some(vehicle);
             self.mobs.insert(entity, mob);
-            boat.mount(Rider::Mob(entity));
+            seated.push(entity);
         }
-        boat.keep_passengers(unknown);
-        self.boats.insert(id, boat);
+        (seated, unknown)
+    }
+
+    /// Записи тех из существ, кто жив: они пишутся вместе с транспортом.
+    fn aboard(&self, riders: impl Iterator<Item = i32>) -> Vec<Tag> {
+        riders
+            .filter_map(|m| {
+                let mob = self.mobs.get(&m).filter(|m| m.alive())?;
+                Some(mob.save(self.shared.kinds.get(mob.kind)))
+            })
+            .collect()
     }
 
     /// Чанки из `wanted`, в которых сейчас есть сущности, которые пора записать.
@@ -254,6 +290,7 @@ impl Game<'_> {
         let shots = self.shots.values().map(Shot::position);
         let decor = self.decor.iter().map(|(_, decor)| decor.position());
         let boats = self.boats.iter().map(|(_, boat)| boat.position());
+        let carts = self.carts.iter().map(|(_, cart)| cart.position());
         items
             .chain(orbs)
             .chain(tnt)
@@ -261,6 +298,7 @@ impl Game<'_> {
             .chain(shots)
             .chain(decor)
             .chain(boats)
+            .chain(carts)
             .map(chunk_of)
             .filter(|pos| wanted.is_none_or(|w| w.contains(pos)))
             .collect()
@@ -312,14 +350,21 @@ impl Game<'_> {
         for (_, boat) in self.boats.iter() {
             let pos = chunk_of(boat.position());
             if wanted.is_none_or(|w| w.contains(&pos)) {
-                let aboard = boat.mob_riders().filter_map(|m| {
-                    let mob = self.mobs.get(&m).filter(|m| m.alive())?;
-                    Some(mob.save(self.shared.kinds.get(mob.kind)))
-                });
+                let aboard = self.aboard(boat.mob_riders());
                 records
                     .entry(pos)
                     .or_default()
-                    .push(boat.save(aboard.collect()));
+                    .push(boat.save(table, aboard));
+            }
+        }
+        for (_, cart) in self.carts.iter() {
+            let pos = chunk_of(cart.position());
+            if wanted.is_none_or(|w| w.contains(&pos)) {
+                let aboard = self.aboard(mob_riders(&cart.riders));
+                records
+                    .entry(pos)
+                    .or_default()
+                    .push(cart.save(table, aboard));
             }
         }
         for shot in self.shots.values() {
@@ -426,6 +471,15 @@ impl Game<'_> {
             .collect();
         for id in boats {
             self.unload_boat(id);
+        }
+        let carts: Vec<i32> = self
+            .carts
+            .iter()
+            .filter(|(_, cart)| inside(cart.position()))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in carts {
+            self.unload_cart(id);
         }
         let tnt: Vec<i32> = self
             .tnt

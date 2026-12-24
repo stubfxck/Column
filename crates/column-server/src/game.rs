@@ -4,6 +4,8 @@
 mod actions;
 mod boats;
 mod campfires;
+mod cargo;
+mod carts;
 mod clock;
 mod combat;
 mod commands;
@@ -25,6 +27,7 @@ mod mobs;
 mod orbs;
 mod playerdata;
 mod projectiles;
+mod rails;
 pub(crate) mod signs;
 mod sleeping;
 mod spawn;
@@ -35,6 +38,7 @@ mod stored;
 pub(crate) mod survival;
 mod tnt;
 mod travel;
+mod vehicles;
 mod weather;
 
 pub use clock::Timelines;
@@ -189,6 +193,8 @@ struct Player {
     /// Выбранная ячейка пояса, 0..9.
     held: usize,
     sneaking: bool,
+    /// Нажатые клавиши движения из `player_input`.
+    keys: u8,
     /// Номер лодки, в которой сидит.
     riding: Option<i32>,
     sprinting: bool,
@@ -332,6 +338,9 @@ pub struct Game<'a> {
     /// Рамки, картины и стойки.
     decor: grid::Grid<decor::Decor>,
     boats: grid::Grid<boats::Boat>,
+    carts: grid::Grid<carts::Cart>,
+    /// Нажатые сенсорные рельсы и тик, когда проверить каждую снова.
+    detectors: BTreeMap<placement::Pos, i64>,
     bolts: BTreeMap<i32, lightning::Bolt>,
     /// Громоотводы измерения: в них целятся молнии.
     rods: BTreeSet<Pos>,
@@ -410,6 +419,8 @@ impl<'a> Game<'a> {
             mobs: Default::default(),
             decor: Default::default(),
             boats: Default::default(),
+            carts: Default::default(),
+            detectors: BTreeMap::new(),
             bolts: Default::default(),
             rods: saved.map_or_else(BTreeSet::new, |saved| {
                 load_points(&saved.dir.poi_dir(dimension), ROD).unwrap_or_else(|e| {
@@ -595,6 +606,7 @@ impl<'a> Game<'a> {
         self.tick_shots(service);
         self.tick_decor();
         self.tick_boats();
+        self.tick_carts(service);
         self.tick_bolts(service);
         lap.mark("существа");
         self.run_moving_blocks(service);
@@ -983,6 +995,7 @@ impl<'a> Game<'a> {
             ender: vec![None; 27],
             held: 0,
             sneaking: false,
+            keys: 0,
             riding: None,
             sprinting: false,
             flying: mode == survival::SPECTATOR,
@@ -1281,6 +1294,7 @@ impl<'a> Game<'a> {
                 }
             }
             Play::PlayerInput(keys) => {
+                player.keys = keys;
                 player.sneaking = keys & 32 != 0;
                 if player.sneaking && player.riding.is_some() {
                     self.dismount(id);
@@ -1295,6 +1309,11 @@ impl<'a> Game<'a> {
             Play::PaddleBoat(left, right) => self.paddle(id, left, right),
             Play::PlayerCommand(0) => self.wake(id, false, service),
             Play::PlayerCommand(1) => player.sprinting = true,
+            Play::PlayerCommand(5) => {
+                if let Some(vehicle) = player.riding {
+                    self.open_cargo(id, vehicle);
+                }
+            }
             Play::PlayerCommand(2) => player.sprinting = false,
             // Летать можно в творческом, а наблюдатель всегда летит.
             Play::Abilities { flying } => {

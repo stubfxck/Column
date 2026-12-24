@@ -5,6 +5,7 @@
 
 use super::actions::{HOTBAR, OFFHAND, chunk_of_block};
 use super::holders::{Holder, write_single};
+use super::survival::SPECTATOR;
 use super::{Game, Outbox, Player};
 use crate::brewing;
 use crate::furnace::{self, Cooker};
@@ -89,6 +90,8 @@ pub(super) enum Screen {
     },
     /// Клетки хранилища: у большого сундука две, сначала правая половина.
     Storage { storage: Storage, blocks: Vec<Pos> },
+    /// Груз вагонетки или лодки по номеру сущности.
+    Cargo { entity: i32 },
     /// Печь и числа ее полосок, известные клиенту.
     Furnace {
         pos: [Pos; 1],
@@ -193,7 +196,7 @@ impl Window {
     /// Блоки, без которых окно не может оставаться открытым.
     fn blocks(&self) -> &[Pos] {
         match &self.screen {
-            Screen::Own => &[],
+            Screen::Own | Screen::Cargo { .. } => &[],
             Screen::Table { pos, .. }
             | Screen::Furnace { pos, .. }
             | Screen::Brewing { pos, .. }
@@ -447,6 +450,11 @@ impl Game<'_> {
             }
             Screen::Storage { storage, blocks } => {
                 let mut slots = self.contents(player, *storage, blocks)?;
+                slots.extend_from_slice(main);
+                slots
+            }
+            Screen::Cargo { entity } => {
+                let mut slots = self.cargo(*entity)?.items.clone();
                 slots.extend_from_slice(main);
                 slots
             }
@@ -739,6 +747,78 @@ impl Game<'_> {
             };
             Text::translate(key, Vec::new()).tag()
         })
+    }
+
+    /// Окно груза вагонетки или лодки.
+    pub(super) fn open_cargo(&mut self, id: u64, entity: i32) {
+        if self
+            .players
+            .get(&id)
+            .is_none_or(|p| p.game_mode == SPECTATOR || !p.vitals.alive())
+        {
+            return;
+        }
+        let Some(title) = self.cargo_title(entity) else {
+            return;
+        };
+        self.drop_window(id);
+        self.unpack_cargo(entity);
+        let Some(items) = self.cargo(entity).map(|cargo| cargo.items.clone()) else {
+            return;
+        };
+        let menu = match items.len() {
+            5 => "minecraft:hopper",
+            _ => "minecraft:generic_9x3",
+        };
+        let menu = self.shared.registries.id("menu", menu).unwrap_or(0);
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        player.windows = player.windows % 100 + 1;
+        let mut window = Window::new(player.windows, Screen::Cargo { entity });
+        player
+            .out
+            .packet(play::open_screen(window.id, menu, &title));
+        let mut slots = items;
+        slots.extend_from_slice(&player.inventory[MAIN..MAIN + PLAYER_SLOTS]);
+        send_all(&mut window, &player.out, &player.carried, slots);
+        player.window = Some(window);
+    }
+
+    /// Кладет в груз новые слоты и досылает их смотрящим.
+    pub(super) fn store_cargo(&mut self, entity: i32, items: Vec<Option<Stack>>) {
+        let Some(cargo) = self.cargo_mut(entity) else {
+            return;
+        };
+        if cargo.items == items {
+            return;
+        }
+        cargo.items = items;
+        let watching: Vec<u64> = self
+            .players
+            .iter()
+            .filter(|(_, p)| {
+                p.window.as_ref().is_some_and(
+                    |w| matches!(w.screen, Screen::Cargo { entity: seen } if seen == entity),
+                )
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        for id in watching {
+            let player = &self.players[&id];
+            let Some(window) = &player.window else {
+                continue;
+            };
+            let Some(slots) = self.shown(player, &window.screen) else {
+                continue;
+            };
+            let Some(player) = self.players.get_mut(&id) else {
+                continue;
+            };
+            if let Some(window) = &mut player.window {
+                send_changes(window, &player.out, &player.carried, &slots);
+            }
+        }
     }
 
     /// `useWithoutItem` хранилищ. `true`, если щелчок потрачен на него.
@@ -1486,6 +1566,7 @@ impl Game<'_> {
                 Layout::Storage(slots.len() - PLAYER_SLOTS),
                 *storage == Storage::ShulkerBox,
             ),
+            Screen::Cargo { .. } => (Layout::Storage(slots.len() - PLAYER_SLOTS), false),
             Screen::Furnace { cooker, .. } => (Layout::Furnace(*cooker), false),
             Screen::Brewing { .. } => (Layout::Brewing, false),
             Screen::Stonecutter { cut, .. } => (Layout::Stonecutter(*cut), false),
@@ -1551,6 +1632,7 @@ impl Game<'_> {
 
         let mut changed_furnace = None;
         let mut changed_stand = None;
+        let mut changed_cargo = None;
         let mut used_station = None;
         let (mut ground, mut forged, mut woven) = (None, None, None);
         let now = self.game_time;
@@ -1642,6 +1724,13 @@ impl Game<'_> {
                         .then(|| (*storage, blocks.clone(), slots[..size].to_vec()))
                 }
             }
+            Screen::Cargo { entity } => {
+                let size = slots.len() - PLAYER_SLOTS;
+                player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(&slots[size..]);
+                changed_cargo =
+                    (slots[..size] != before[..size]).then(|| (*entity, slots[..size].to_vec()));
+                None
+            }
             Screen::Furnace { pos, .. } => {
                 let size = furnace::SLOTS;
                 player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(&slots[size..]);
@@ -1678,6 +1767,9 @@ impl Game<'_> {
             player.window = Some(window);
         }
 
+        if let Some((entity, items)) = changed_cargo {
+            self.store_cargo(entity, items);
+        }
         if let Some((storage, blocks, items)) = changed_storage {
             self.store_contents(storage, &blocks, &items, service);
         }
@@ -1754,6 +1846,18 @@ impl Game<'_> {
             };
             let [x, y, z] = player.position;
             let eye = [x, y + if player.crouching() { 1.27 } else { 1.62 }, z];
+            if let Screen::Cargo { entity } = window.screen {
+                let near = self.cargo_bounds(entity).is_some_and(|(min, max)| {
+                    let square: f64 = (0..3)
+                        .map(|a| (min[a] - eye[a]).max(eye[a] - max[a]).max(0.0).powi(2))
+                        .sum();
+                    square.sqrt() < REACH
+                });
+                if !near {
+                    lost.push((id, window.id));
+                }
+                continue;
+            }
             let intact = window.blocks().iter().all(|&pos| {
                 let kind = self.kind_at(pos);
                 let same = match &window.screen {

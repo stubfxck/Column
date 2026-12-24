@@ -299,6 +299,7 @@ impl Game<'_> {
         }
         self.shock_orbs(low, high);
         self.shock_boats(low, high);
+        self.shock_carts(low, high);
     }
 
     fn shock_mob(&mut self, id: i32, service: &ChunkService) {

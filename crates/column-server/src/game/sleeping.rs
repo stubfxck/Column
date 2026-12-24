@@ -65,6 +65,7 @@ fn bad_respawn(pos: Pos, flooded: Option<Pos>, decay: bool) -> Boom {
         cause: Cause::BadRespawn,
         flooded,
         harmless: false,
+        spare_rails: false,
     }
 }
 

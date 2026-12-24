@@ -298,16 +298,42 @@ pub(super) fn on_place(
     if kind(data, state) != "detector_rail" || !held {
         return;
     }
-    // вагонеток пока нет, так что нажатый без них сенсор сразу отпускается (`checkPressed`)
-    if get(data, state, "powered") == Some("true") {
-        let released = set(data, state, "powered", "false");
-        set_flags(data, view, pos, released, NEIGHBORS | CLIENTS, random);
-        for link in Rail::new(data, pos, released).links {
+    // вагонетка под новым рельсом нажмет его сама на своем тике
+    press(data, view, pos, state, false, random);
+}
+
+/// `checkPressed` сенсорного рельса: вагонетка наехала или уехала.
+pub fn detect(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    pressed: bool,
+    random: &mut impl Random,
+) {
+    let state = at(view, pos);
+    if kind(data, state) == "detector_rail" {
+        press(data, view, pos, state, pressed, random);
+    }
+}
+
+fn press(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    state: StateId,
+    pressed: bool,
+    random: &mut impl Random,
+) {
+    if (get(data, state, "powered") == Some("true")) != pressed {
+        let value = if pressed { "true" } else { "false" };
+        let next = set(data, state, "powered", value);
+        set_flags(data, view, pos, next, NEIGHBORS | CLIENTS, random);
+        for link in Rail::new(data, pos, next).links {
             let there = at(view, link);
             notify_one(data, view, link, there, random);
         }
-        notify(data, view, pos, released, random);
-        notify(data, view, offset(pos, DOWN), released, random);
+        notify(data, view, pos, next, random);
+        notify(data, view, offset(pos, DOWN), next, random);
     }
     notify_comparators(data, view, pos, state, random);
 }

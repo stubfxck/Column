@@ -1046,6 +1046,8 @@ pub mod play {
         HurtTime(i32),
         HurtDir(i32),
         Damage(f32),
+        /// Горит ли печная вагонетка.
+        CartFuel(bool),
         /// Весло лодки: 0 левое, 1 правое.
         Paddle(u8, bool),
         /// Приседание (0x02), бег (0x08) и прочие флаги.
@@ -1195,6 +1197,11 @@ pub mod play {
                     w.u8(10);
                     w.varint(FLOAT);
                     w.f32(damage);
+                }
+                EntityData::CartFuel(burning) => {
+                    w.u8(13);
+                    w.varint(BOOLEAN);
+                    w.bool(burning);
                 }
                 EntityData::Paddle(side, rowing) => {
                     w.u8(11 + side);

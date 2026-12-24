@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use column_protocol::clientbound::play::{self, EntityData};
 use column_worldgen::blocks::StateId;
-use column_worldgen::features::level::flag;
+use column_worldgen::features::level::{BlockData, flag};
 use column_worldgen::fluid::Fluid;
 use column_worldgen::nbt::Tag;
 use column_worldgen::random::Random;
@@ -154,6 +154,47 @@ pub(super) type Drops = Grid<Dropped>;
 fn bounds(position: [f64; 3]) -> ([f64; 3], [f64; 3]) {
     let [x, y, z] = position;
     ([x - HALF, y, z - HALF], [x + HALF, y + HEIGHT, z + HALF])
+}
+
+/// `Entity.collide` без сущностей: коробка против форм блоков, которые отдает `block`.
+pub(super) fn collide_blocks(
+    data: &BlockData,
+    block: &impl Fn((i32, i32, i32)) -> StateId,
+    mut min: [f64; 3],
+    mut max: [f64; 3],
+    wanted: [f64; 3],
+) -> [f64; 3] {
+    let low: [i32; 3] = std::array::from_fn(|a| (min[a] + wanted[a].min(0.0)).floor() as i32);
+    let high: [i32; 3] = std::array::from_fn(|a| (max[a] + wanted[a].max(0.0)).floor() as i32);
+    let mut shapes = Vec::new();
+    // клетка ниже: забор выступает над своей
+    for y in low[1] - 1..=high[1] {
+        for x in low[0]..=high[0] {
+            for z in low[2]..=high[2] {
+                let state = block((x, y, z));
+                let corner = [x, y, z].map(f64::from);
+                let boxes = data.collision.boxes(state, (x, y, z));
+                shapes.extend(
+                    boxes
+                        .iter()
+                        .map(|b| std::array::from_fn(|i| b[i] + corner[i % 3])),
+                );
+            }
+        }
+    }
+    let order = if wanted[0].abs() < wanted[2].abs() {
+        [1, 2, 0]
+    } else {
+        [1, 0, 2]
+    };
+    let mut done = [0.0; 3];
+    for axis in order {
+        let step = clip(axis, min, max, &shapes, wanted[axis]);
+        done[axis] = step;
+        min[axis] += step;
+        max[axis] += step;
+    }
+    done
 }
 
 /// Насколько можно сдвинуть коробку вдоль оси, не входя в препятствия (`Shapes.collide`).
@@ -630,44 +671,9 @@ impl Game<'_> {
     }
 
     /// `Entity.collide`: насколько коробка пройдет из желаемого смещения.
-    pub(super) fn collide(
-        &self,
-        mut min: [f64; 3],
-        mut max: [f64; 3],
-        wanted: [f64; 3],
-    ) -> [f64; 3] {
+    pub(super) fn collide(&self, min: [f64; 3], max: [f64; 3], wanted: [f64; 3]) -> [f64; 3] {
         let data = &self.shared.world.blocks;
-        let low: [i32; 3] = std::array::from_fn(|a| (min[a] + wanted[a].min(0.0)).floor() as i32);
-        let high: [i32; 3] = std::array::from_fn(|a| (max[a] + wanted[a].max(0.0)).floor() as i32);
-        let mut shapes = Vec::new();
-        // клетка ниже: забор выступает над своей
-        for y in low[1] - 1..=high[1] {
-            for x in low[0]..=high[0] {
-                for z in low[2]..=high[2] {
-                    let state = self.block((x, y, z));
-                    let corner = [x, y, z].map(f64::from);
-                    let boxes = data.collision.boxes(state, (x, y, z));
-                    shapes.extend(
-                        boxes
-                            .iter()
-                            .map(|b| std::array::from_fn(|i| b[i] + corner[i % 3])),
-                    );
-                }
-            }
-        }
-        let order = if wanted[0].abs() < wanted[2].abs() {
-            [1, 2, 0]
-        } else {
-            [1, 0, 2]
-        };
-        let mut done = [0.0; 3];
-        for axis in order {
-            let step = clip(axis, min, max, &shapes, wanted[axis]);
-            done[axis] = step;
-            min[axis] += step;
-            max[axis] += step;
-        }
-        done
+        collide_blocks(data, &|pos| self.block(pos), min, max, wanted)
     }
 
     /// Пересекается ли коробка с формами блоков (сущность заставили блоком).

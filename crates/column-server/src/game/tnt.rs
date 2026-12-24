@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use column_protocol::clientbound::play::{self, EntityData};
-use column_worldgen::features::level::Primed;
+use column_worldgen::features::level::{BlockView, Primed};
 use column_worldgen::nbt::Tag;
 use column_worldgen::random::Random;
 use column_worldgen::service::{ChunkService, Destroyed};
@@ -73,6 +73,8 @@ pub(super) struct Boom {
     pub flooded: Option<Pos>,
     /// Блоки не трогает.
     pub harmless: bool,
+    /// Щадит рельсы и блоки под ними: так взрывается подожженная вагонетка.
+    pub spare_rails: bool,
 }
 
 /// Взведенный динамит в мире.
@@ -205,6 +207,7 @@ impl Game<'_> {
                     cause: Cause::Explosion,
                     flooded: None,
                     harmless: false,
+                    spare_rails: false,
                 };
                 if self.shared.rules.on(Rule::TntExplodes) {
                     self.explode(&boom, service);
@@ -321,6 +324,7 @@ impl Game<'_> {
             decay,
             flooded,
             harmless,
+            spare_rails,
             ..
         } = *boom;
         let shared = self.shared;
@@ -332,7 +336,14 @@ impl Game<'_> {
             let blocks = if harmless {
                 Default::default()
             } else {
-                placement::exploded(data, view, center, radius, flooded, random)
+                let mut blocks = placement::exploded(data, view, center, radius, flooded, random);
+                if spare_rails {
+                    let rail = |(x, y, z): Pos| {
+                        placement::tagged(data, "minecraft:rails", view.get(x, y, z))
+                    };
+                    blocks.retain(|&p| !rail(p) && !rail((p.0, p.1 + 1, p.2)));
+                }
+                blocks
             };
             let seen: Vec<f32> = targets
                 .iter()
@@ -362,6 +373,7 @@ impl Game<'_> {
         if !harmless {
             self.blast_decor(center, 2.0 * f64::from(radius));
             self.blast_boats(center, 2.0 * f64::from(radius));
+            self.blast_carts(center, 2.0 * f64::from(radius));
         }
     }
 

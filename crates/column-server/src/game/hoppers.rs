@@ -14,6 +14,7 @@ use column_worldgen::features::level::flag;
 use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::fxhash::FxHashSet;
 use column_worldgen::nbt::Tag;
+use column_worldgen::random::Random;
 use column_worldgen::service::{ChunkPos, ChunkService};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -54,6 +55,8 @@ impl Hoppers {
 struct World<'g, 'a, 's, 'c> {
     game: &'g mut Game<'a>,
     service: &'s ChunkService<'c>,
+    /// Вагонетка или лодка, выбранная ящиком клетки.
+    picked: Option<(Pos, i32)>,
 }
 
 impl Rules for World<'_, '_, '_, '_> {
@@ -92,7 +95,9 @@ impl Yard for World<'_, '_, '_, '_> {
         if let Some(holder) = Holder::of(self.game.kind_at(pos)) {
             return self.game.holder_bin(holder, pos, self.service);
         }
-        let storage = Storage::of(self.game.kind_at(pos))?;
+        let Some(storage) = Storage::of(self.game.kind_at(pos)) else {
+            return self.cargo_bin(pos);
+        };
         match storage {
             Storage::EnderChest => None,
             Storage::Hopper => self.game.hopper_bin(pos, self.service),
@@ -131,7 +136,13 @@ impl Yard for World<'_, '_, '_, '_> {
                 self.game
                     .write_storage(storage, &blocks, &bin.slots, None, self.service);
             }
-            None => {}
+            None => {
+                if let Some((at, entity)) = self.picked
+                    && at == pos
+                {
+                    self.game.store_cargo(entity, bin.slots);
+                }
+            }
         }
     }
 
@@ -145,24 +156,47 @@ impl Yard for World<'_, '_, '_, '_> {
         }
         // `getSuckAabb`: от чаши воронки до верха клетки над ней
         let [x, y, z] = [pos.0, pos.1, pos.2].map(f64::from);
-        let (low, high) = ([x, y + 11.0 / 16.0, z], [x + 1.0, y + 2.0, z + 1.0]);
-        let inside =
-            |(min, max): ([f64; 3], [f64; 3])| (0..3).all(|a| min[a] < high[a] && max[a] > low[a]);
-        // предмет лежит не дальше своего размера от чаши
-        let around = self.game.drops.around(
-            [low[0] - 1.0, low[1] - 1.0, low[2] - 1.0],
-            [high[0] + 1.0, high[1], high[2] + 1.0],
-        );
-        let drops = &self.game.drops;
-        let near: Vec<i32> = around
-            .into_iter()
-            .filter(|id| drops.get(id).is_some_and(|d| inside(d.bounds())))
-            .collect();
+        let bowl = ([x, y + 11.0 / 16.0, z], [x + 1.0, y + 2.0, z + 1.0]);
+        self.take_drops(hopper, &[bowl])
+    }
+}
+
+impl World<'_, '_, '_, '_> {
+    fn cargo_bin(&mut self, pos: Pos) -> Option<Bin> {
+        let found = self.game.cargo_at(pos);
+        if found.is_empty() {
+            return None;
+        }
+        let at = self.game.random.next_int_bounded(found.len() as i32);
+        let entity = found[at as usize];
+        self.game.unpack_cargo(entity);
+        self.picked = Some((pos, entity));
+        let items = self.game.cargo(entity)?.items.clone();
+        Some(Bin::new(Kind::Plain, items))
+    }
+
+    /// Забирает первую из лежащих в этих коробках вещей, что помещается.
+    fn take_drops(&mut self, into: &mut Bin, areas: &[([f64; 3], [f64; 3])]) -> bool {
+        let mut near = Vec::new();
+        for &(low, high) in areas {
+            // предмет лежит не дальше своего размера от коробки
+            let around = self.game.drops.around(
+                [low[0] - 1.0, low[1] - 1.0, low[2] - 1.0],
+                [high[0] + 1.0, high[1], high[2] + 1.0],
+            );
+            let drops = &self.game.drops;
+            near.extend(around.into_iter().filter(|id| {
+                drops.get(id).is_some_and(|d| {
+                    let (min, max) = d.bounds();
+                    (0..3).all(|a| min[a] < high[a] && max[a] > low[a])
+                })
+            }));
+        }
         for id in near {
             let Some(stack) = self.game.drops.get(&id).map(|d| d.stack().clone()) else {
                 continue;
             };
-            match hopper::insert(self, hopper, stack, None, None) {
+            match hopper::insert(self, into, stack, None, None) {
                 None => {
                     if let Some(gone) = self.game.drops.remove(&id) {
                         self.game.forget_drop(id, &gone);
@@ -181,6 +215,38 @@ impl Yard for World<'_, '_, '_, '_> {
 }
 
 impl Game<'_> {
+    /// `suckInItems` вагонетки с воронкой: из ящика в клетке `above`, а без него с пола.
+    pub(super) fn fill_cargo(
+        &mut self,
+        entity: i32,
+        above: Pos,
+        areas: &[([f64; 3], [f64; 3])],
+        service: &ChunkService,
+    ) {
+        let Some(items) = self.cargo(entity).map(|cargo| cargo.items.clone()) else {
+            return;
+        };
+        let mut own = Bin::new(Kind::Plain, items);
+        let mut world = World {
+            game: self,
+            service,
+            picked: None,
+        };
+        let changed = match world.bin(above) {
+            Some(mut source) => {
+                let taken = hopper::pull(&world, &mut own, &mut source);
+                if taken {
+                    world.store(above, source);
+                }
+                taken
+            }
+            None => world.take_drops(&mut own, areas),
+        };
+        if changed {
+            self.store_cargo(entity, own.slots);
+        }
+    }
+
     /// Блоки одного хранилища: у большого сундука два.
     pub(super) fn storage_blocks(&self, storage: Storage, pos: Pos) -> Vec<Pos> {
         if storage == Storage::Chest {
@@ -325,6 +391,7 @@ impl Game<'_> {
             let mut world = World {
                 game: self,
                 service,
+                picked: None,
             };
             hopper::tick(&mut world, pos, facing, enabled, &mut bin, now);
             self.keep_hopper(pos, bin, service);

@@ -6897,3 +6897,255 @@ fn lightning_strikes_things() {
     play_until(bot, world, |w| w.health <= 15.0);
     duel.finish();
 }
+
+/// Состояния блока с этим значением свойства по отчету ванили.
+fn block_states(block: &str, property: &str, value: &str) -> Vec<i32> {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    let path = std::path::Path::new(data_dir).join("reports/blocks.json");
+    let blocks: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let states = blocks[block]["states"].as_array().unwrap();
+    states
+        .iter()
+        .filter(|s| s["properties"][property] == value)
+        .map(|s| s["id"].as_i64().unwrap() as i32)
+        .collect()
+}
+
+fn set_block_at(console: &column_server::Console, (x, y, z): (i32, i32, i32), block: &str) {
+    assert!(console.run(&format!("setblock {x} {y} {z} {block}")));
+}
+
+/// Выдает предмет в первую ячейку пояса вместо всего, что было.
+fn hand(
+    console: &column_server::Console,
+    bot: &mut Bot,
+    world: &mut World,
+    name: &str,
+    count: i32,
+) {
+    console.run("clear Striker");
+    assert!(console.run(&format!("give Striker {name} {count}")));
+    play_until(bot, world, |w| holds(w, 36, name, count));
+}
+
+/// Вагонетка скатывается с разгонного рельса, давит датчик и зажигает лампу; в нее садятся,
+/// едут и выходят, а удар мечом ее ломает.
+#[test]
+fn minecarts_ride_rails_and_press_detectors() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    // камень за разгонным рельсом толкает вагонетку от себя, камень в конце ее держит
+    set_block_at(console, (x, y, z + 1), "stone");
+    set_block_at(console, (x, y - 1, z + 2), "redstone_block");
+    set_block_at(console, (x, y, z + 2), "powered_rail");
+    for dz in 3..6 {
+        set_block_at(console, (x, y, z + dz), "rail");
+    }
+    set_block_at(console, (x, y, z + 6), "detector_rail");
+    set_block_at(console, (x + 1, y, z + 6), "redstone_lamp");
+    set_block_at(console, (x, y, z + 7), "stone");
+    for dz in 2..6 {
+        set_block_at(console, (x + 2, y, z + dz), "rail");
+    }
+    play_until(bot, world, |w| w.blocks.contains_key(&(x + 2, y, z + 5)));
+    let lit = block_states("minecraft:redstone_lamp", "lit", "true");
+
+    hand(console, bot, world, "minecart", 1);
+    click_top(bot, (x, y, z + 2), 1);
+    let cart = appeared(bot, world, "minecart");
+    play_until(bot, world, |w| {
+        let lamp = w.blocks.get(&(x + 1, y, z + 6));
+        let far = w.entities.get(&cart).is_some_and(|p| p[2] > at[2] + 5.4);
+        far && lamp.is_some_and(|b| lit.contains(b))
+    });
+
+    hand(console, bot, world, "minecart", 1);
+    click_top(bot, (x + 2, y, z + 2), 2);
+    let ridden = appeared(bot, world, "minecart");
+    interact(bot, ridden);
+    play_until(bot, world, |w| {
+        w.passengers.get(&ridden).is_some_and(|p| p.len() == 1)
+    });
+    let keys = |bot: &mut Bot, held: u8| {
+        let mut w = Writer::packet(ids::play_sb::PLAYER_INPUT);
+        w.u8(held);
+        bot.send(w);
+    };
+    // вперед по взгляду, то есть вдоль рельсов
+    keys(bot, 1);
+    play_until(bot, world, |w| {
+        w.entities.get(&ridden).is_some_and(|p| p[2] > at[2] + 3.0)
+    });
+    keys(bot, 32);
+    play_until(bot, world, |w| {
+        w.passengers.get(&ridden).is_some_and(Vec::is_empty)
+    });
+    keys(bot, 0);
+    let place = world.entities[&ridden];
+    assert!(console.run(&format!(
+        "tp Striker {} {} {}",
+        place[0] - 2.0,
+        at[1],
+        place[2]
+    )));
+    play_until(bot, world, |w| w.spawn[2] == place[2]);
+    stand_at(bot, world.spawn);
+    hand(console, bot, world, "diamond_sword", 1);
+    hit(bot, ridden);
+    play_until(bot, world, |w| !w.entities.contains_key(&ridden));
+    let item = report_id("minecraft:item", "minecraft:minecart");
+    play_until(bot, world, |w| {
+        let mut around = w.items.values().chain(w.inventory.iter().flatten());
+        around.any(|s| s.0 == item)
+    });
+    duel.finish();
+}
+
+/// Вагонетка с сундуком открывается окном, воронка под рельсом тянет из нее, а вагонетка с
+/// воронкой сама тянет из сундука над собой.
+#[test]
+fn cargo_minecarts_open_and_move_items() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    set_block_at(console, (x, y - 2, z + 2), "chest");
+    set_block_at(console, (x, y - 1, z + 2), "hopper[facing=down]");
+    set_block_at(console, (x, y, z + 2), "rail");
+    set_block_at(console, (x + 2, y, z + 2), "rail");
+    set_block_at(console, (x + 2, y + 1, z + 2), "chest");
+    play_until(bot, world, |w| {
+        w.blocks.contains_key(&(x + 2, y + 1, z + 2))
+    });
+    let stone = report_id("minecraft:item", "minecraft:stone");
+
+    hand(console, bot, world, "chest_minecart", 1);
+    click_top(bot, (x, y, z + 2), 1);
+    let cart = appeared(bot, world, "chest_minecart");
+    hand(console, bot, world, "stone", 10);
+    interact(bot, cart);
+    play_until(bot, world, |w| w.window.len() == 63);
+    click_slot(bot, world, 54, 0, 1);
+    play_until(bot, world, |w| {
+        w.window[54].is_none() && w.window[0].is_some_and(|s| s.0 == stone && s.1 < 10)
+    });
+    close_screen(bot, world);
+
+    hand(console, bot, world, "stone", 3);
+    click_top(bot, (x + 2, y + 1, z + 2), 2);
+    // прежнее окно осталось в памяти клиента, ждать нужно открытия нового
+    play_until(bot, world, |w| w.screen.is_some() && w.window.len() == 63);
+    click_slot(bot, world, 54, 0, 1);
+    play_until(bot, world, |w| w.window[0] == Some((stone, 3)));
+    close_screen(bot, world);
+    hand(console, bot, world, "hopper_minecart", 1);
+    click_top(bot, (x + 2, y, z + 2), 3);
+    let sucker = appeared(bot, world, "hopper_minecart");
+    interact(bot, sucker);
+    let menu = report_id("minecraft:menu", "minecraft:hopper");
+    play_until(bot, world, |w| {
+        w.screen.is_some_and(|s| s.1 == menu)
+            && w.window.len() == 41
+            && w.window[0] == Some((stone, 3))
+    });
+    duel.finish();
+}
+
+/// Активирующий рельс поджигает вагонетку с динамитом, а взрыв не трогает рельсы и опору.
+#[test]
+fn tnt_minecart_explodes_on_an_activator_rail() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    assert!(console.run("gamemode creative Striker"));
+    set_block_at(console, (x, y - 1, z + 4), "redstone_block");
+    set_block_at(console, (x, y, z + 4), "activator_rail");
+    play_until(bot, world, |w| w.blocks.contains_key(&(x, y, z + 4)));
+    hand(console, bot, world, "tnt_minecart", 1);
+    click_top(bot, (x, y, z + 4), 1);
+    let cart = appeared(bot, world, "tnt_minecart");
+    play_until(bot, world, |w| !w.entities.contains_key(&cart));
+    play_until(bot, world, |w| {
+        w.blocks.get(&(x + 1, y - 1, z + 4)) == Some(&0)
+    });
+    assert_ne!(world.blocks[&(x, y, z + 4)], 0);
+    assert_ne!(world.blocks.get(&(x, y - 1, z + 4)), Some(&0));
+    duel.finish();
+}
+
+/// Сундук в лодке открывается присевшему, а обычный щелчок сажает в нее.
+#[test]
+fn chest_boats_open_when_sneaking() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    for (level, block) in [(y - 2, "stone"), (y - 1, "water")] {
+        assert!(console.run(&format!(
+            "fill {} {level} {} {} {level} {} {block}",
+            x - 2,
+            z + 2,
+            x + 2,
+            z + 5
+        )));
+    }
+    play_until(bot, world, |w| w.blocks.contains_key(&(x, y - 1, z + 3)));
+    hand(console, bot, world, "oak_chest_boat", 1);
+    let eye = [at[0], at[1] + 1.62, at[2]];
+    use_at(bot, eye, [at[0], at[1] - 0.12, at[2] + 3.0], 1);
+    let boat = appeared(bot, world, "oak_chest_boat");
+    let keys = |bot: &mut Bot, held: u8| {
+        let mut w = Writer::packet(ids::play_sb::PLAYER_INPUT);
+        w.u8(held);
+        bot.send(w);
+    };
+    keys(bot, 32);
+    interact(bot, boat);
+    play_until(bot, world, |w| w.window.len() == 63);
+    close_screen(bot, world);
+    keys(bot, 0);
+    interact(bot, boat);
+    play_until(bot, world, |w| {
+        w.passengers.get(&boat).is_some_and(|p| p.len() == 1)
+    });
+    // из седла тот же груз открывает клавиша инвентаря
+    let mut w = Writer::packet(ids::play_sb::PLAYER_COMMAND);
+    w.varint(0);
+    w.varint(5);
+    w.varint(0);
+    bot.send(w);
+    play_until(bot, world, |w| w.screen.is_some());
+    duel.finish();
+}

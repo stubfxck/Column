@@ -87,6 +87,7 @@ final class PacketCheck {
       Map<Integer, net.minecraft.world.entity.EntityType<?>> shots = new java.util.HashMap<>();
       Map<Integer, net.minecraft.world.entity.EntityType<?>> decors = new java.util.HashMap<>();
       java.util.Set<Integer> boats = new java.util.HashSet<>();
+      java.util.Map<Integer, net.minecraft.world.entity.EntityType<?>> carts = new java.util.HashMap<>();
       for (String text : Files.readAllLines(file)) {
          line++;
          String[] parts = text.split(" ");
@@ -125,7 +126,9 @@ final class PacketCheck {
                      && net.minecraft.world.entity.ai.attributes.DefaultAttributes.hasSupplier(type);
                check(mob || type == EntityTypes.PLAYER || type == EntityTypes.FALLING_BLOCK || type == EntityTypes.ITEM
                      || type == EntityTypes.TNT || type == EntityTypes.EXPERIENCE_ORB || type == EntityTypes.LIGHTNING_BOLT
-                     || shot(type) || decor(type) || boat(type), "тип сущности " + type);
+                     || shot(type) || decor(type) || boat(type) || cart(type), "тип сущности " + type);
+               if (cart(type)) carts.put(add.getId(), type);
+               else carts.remove(add.getId());
                if (boat(type)) boats.add(add.getId());
                else boats.remove(add.getId());
                if (decor(type)) decors.put(add.getId(), type);
@@ -150,6 +153,7 @@ final class PacketCheck {
                else if (shots.containsKey(data.id())) checkShotData(data, shots.get(data.id()));
                else if (decors.containsKey(data.id())) checkDecorData(data, decors.get(data.id()));
                else if (boats.contains(data.id())) checkBoatData(data);
+               else if (carts.containsKey(data.id())) checkCartData(data, carts.get(data.id()));
                else checkPlayerData(data);
             } else if (packet instanceof ClientboundSetTimePacket time) {
                for (var clock : time.clockUpdates().keySet()) {
@@ -345,6 +349,21 @@ final class PacketCheck {
       var boat = net.minecraft.world.entity.vehicle.boat.AbstractBoat.class;
       checkData(packet, "лодки", List.of(accessor(vehicle, "DATA_ID_HURT"), accessor(vehicle, "DATA_ID_HURTDIR"),
             accessor(vehicle, "DATA_ID_DAMAGE"), accessor(boat, "DATA_ID_PADDLE_LEFT"), accessor(boat, "DATA_ID_PADDLE_RIGHT")));
+   }
+
+   private static boolean cart(net.minecraft.world.entity.EntityType<?> type) {
+      return net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath().endsWith("minecart");
+   }
+
+   /** Поля вагонетки: удар и топливо печи. */
+   private static void checkCartData(ClientboundSetEntityDataPacket packet, net.minecraft.world.entity.EntityType<?> type) {
+      var vehicle = net.minecraft.world.entity.vehicle.VehicleEntity.class;
+      var known = new ArrayList<EntityDataAccessor<?>>(List.of(accessor(vehicle, "DATA_ID_HURT"),
+            accessor(vehicle, "DATA_ID_HURTDIR"), accessor(vehicle, "DATA_ID_DAMAGE")));
+      if (type == EntityTypes.FURNACE_MINECART) {
+         known.add(accessor(net.minecraft.world.entity.vehicle.minecart.MinecartFurnace.class, "DATA_ID_FUEL"));
+      }
+      checkData(packet, "вагонетки " + type, known);
    }
 
    private static boolean decor(net.minecraft.world.entity.EntityType<?> type) {

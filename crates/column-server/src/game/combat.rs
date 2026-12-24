@@ -374,8 +374,8 @@ impl Game<'_> {
 
     /// `handleAttack` и `Player.attack` по другому игроку.
     pub(super) fn attack(&mut self, id: u64, entity: i32, service: &ChunkService) {
-        // рамки, картины, стойки и лодки бьются по своим правилам
-        if self.hit_decor(id, entity) || self.hit_boat(id, entity) {
+        // рамки, картины, стойки, лодки и вагонетки бьются по своим правилам
+        if self.hit_decor(id, entity) || self.hit_boat(id, entity) || self.hit_cart(id, entity) {
             return;
         }
         let Some(player) = self.players.get(&id) else {

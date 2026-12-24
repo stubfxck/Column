@@ -332,7 +332,7 @@ impl Game<'_> {
                 && !used
                 && slot.is_some_and(|s| {
                     let face = click.face as u8;
-                    self.place_decor(id, s, pos, face).is_some()
+                    self.place_decor(id, s, pos, face).is_some() || self.place_cart(id, s, pos)
                 });
             if valid && !used && !placed {
                 self.click(id, &click, face, service);

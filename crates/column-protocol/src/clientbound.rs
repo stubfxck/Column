@@ -297,6 +297,72 @@ pub mod play {
     }
 
     /// Окно хранилища: номер, вид из реестра `menu` и заголовок.
+    pub fn merchant_offers(
+        container: i32,
+        offers: &[Offer],
+        level: i32,
+        xp: i32,
+        progress: bool,
+        restocks: bool,
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(id::MERCHANT_OFFERS);
+        w.varint(container);
+        w.varint(offers.len() as i32);
+        for offer in offers {
+            offer.buy.write(&mut w);
+            ItemStack::write(&mut w, Some(&offer.sell));
+            w.bool(offer.buy_b.is_some());
+            if let Some(cost) = &offer.buy_b {
+                cost.write(&mut w);
+            }
+            w.bool(offer.sold_out);
+            w.i32(offer.uses);
+            w.i32(offer.max_uses);
+            w.i32(offer.xp);
+            w.i32(offer.special);
+            w.f32(offer.multiplier);
+            w.i32(offer.demand);
+        }
+        w.varint(level);
+        w.varint(xp);
+        w.bool(progress);
+        w.bool(restocks);
+        w.into_vec()
+    }
+
+    /// Плата в сделке: предмет, число и требуемые компоненты.
+    pub struct Cost {
+        pub item: i32,
+        pub count: i32,
+        pub components: Vec<(i32, Vec<u8>)>,
+    }
+
+    impl Cost {
+        fn write(&self, w: &mut Writer) {
+            w.varint(self.item);
+            w.varint(self.count);
+            w.varint(self.components.len() as i32);
+            for (kind, value) in &self.components {
+                w.varint(*kind);
+                w.bytes(value);
+            }
+        }
+    }
+
+    /// Строка списка сделок.
+    pub struct Offer {
+        pub buy: Cost,
+        pub sell: ItemStack,
+        pub buy_b: Option<Cost>,
+        pub sold_out: bool,
+        pub uses: i32,
+        pub max_uses: i32,
+        pub xp: i32,
+        pub special: i32,
+        pub multiplier: f32,
+        pub demand: i32,
+    }
+
     pub fn open_screen(container: i32, menu: i32, title: &Tag) -> Vec<u8> {
         let mut w = Writer::packet(id::OPEN_SCREEN);
         w.varint(container);
@@ -1245,6 +1311,14 @@ pub mod play {
             serializer: i32,
             id: i32,
         },
+        /// Сколько тиков житель мотает головой.
+        Unhappy(i32),
+        /// Край, ремесло и ступень жителя.
+        Villager {
+            kind: i32,
+            profession: i32,
+            level: i32,
+        },
         /// Имя с бирки.
         CustomName(Option<Tag>),
         NameVisible(bool),
@@ -1287,6 +1361,7 @@ pub mod play {
         const INT: i32 = 1;
         const FLOAT: i32 = 3;
         const LONG: i32 = 2;
+        const VILLAGER_DATA: i32 = 18;
         const OPTIONAL_LIVING_ENTITY: i32 = 13;
         const OPTIONAL_COMPONENT: i32 = 6;
         const BOOLEAN: i32 = 8;
@@ -1415,6 +1490,22 @@ pub mod play {
                     w.u8(field);
                     w.varint(serializer);
                     w.varint(id);
+                }
+                EntityData::Unhappy(ticks) => {
+                    w.u8(18);
+                    w.varint(INT);
+                    w.varint(ticks);
+                }
+                EntityData::Villager {
+                    kind,
+                    profession,
+                    level,
+                } => {
+                    w.u8(19);
+                    w.varint(VILLAGER_DATA);
+                    w.varint(kind);
+                    w.varint(profession);
+                    w.varint(level);
                 }
                 EntityData::CustomName(ref name) => {
                     w.u8(2);

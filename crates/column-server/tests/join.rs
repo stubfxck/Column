@@ -271,6 +271,9 @@ struct World {
     /// Кто за кого держится поводком.
     links: BTreeMap<i32, i32>,
     heads: BTreeMap<i32, u8>,
+    /// Сделки открытого торговца: плата, товар и сколько раз брали; ступень и опыт.
+    offers: Vec<((i32, i32), (i32, i32), i32)>,
+    merchant: (i32, i32),
     /// Поля данных сущностей: (номер сущности, номер поля) и значение.
     data: BTreeMap<(i32, u8), i32>,
     /// Вещи в руках: (номер сущности, ячейка) и предмет.
@@ -681,6 +684,12 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                             kind
                         }
                         15 | 20 | 42 => r.varint().unwrap(),
+                        // житель: край, ремесло и ступень
+                        18 => {
+                            r.varint().unwrap();
+                            let profession = r.varint().unwrap();
+                            profession * 10 + r.varint().unwrap()
+                        }
                         other => panic!("неизвестный тип данных {other}"),
                     };
                     world.data.insert((id, field), value);
@@ -754,6 +763,31 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                     world.window_state = state;
                     world.window[slot] = read_stack(&mut r);
                 }
+            }
+            cb::MERCHANT_OFFERS => {
+                r.varint().unwrap();
+                world.offers.clear();
+                for _ in 0..r.varint().unwrap() {
+                    let cost = |r: &mut Reader| {
+                        let cost = (r.varint().unwrap(), r.varint().unwrap());
+                        assert_eq!(r.varint().unwrap(), 0, "плата с компонентами");
+                        cost
+                    };
+                    let buy = cost(&mut r);
+                    let sell = read_stack(&mut r).expect("пустой товар");
+                    if r.u8().unwrap() != 0 {
+                        cost(&mut r);
+                    }
+                    r.u8().unwrap();
+                    let uses = r.i32().unwrap();
+                    for _ in 0..3 {
+                        r.i32().unwrap();
+                    }
+                    r.f32().unwrap();
+                    r.i32().unwrap();
+                    world.offers.push((buy, sell, uses));
+                }
+                world.merchant = (r.varint().unwrap(), r.varint().unwrap());
             }
             cb::SET_CURSOR_ITEM => world.cursor = read_stack(&mut r),
             cb::SET_HELD_SLOT => world.held = Some(r.varint().unwrap()),
@@ -925,6 +959,8 @@ fn component(data: &[u8]) -> String {
 
 fn new_world() -> World {
     World {
+        offers: Vec::new(),
+        merchant: (0, 0),
         kinds: BTreeMap::new(),
         blasts: Vec::new(),
         loaded: BTreeSet::new(),
@@ -7037,6 +7073,75 @@ fn spawner_cells_take_an_egg_and_spawn() {
     let blaze = spot(bot, world, "minecraft:blaze");
     assert!(world.entities.contains_key(&blaze));
     duel.finish();
+}
+
+/// Житель берется за ремесло у компостера и торгует: плата уходит, товар приходит, а сделка
+/// тратится. Без ремесла он только мотает головой.
+#[test]
+fn villagers_take_jobs_and_trade() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("time set day"));
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    let item = |name: &str| report_id("minecraft:item", &format!("minecraft:{name}"));
+    let summon = format!("summon villager {} {} {}", at[0] + 2.0, at[1], at[2]);
+    assert!(console.run(&summon));
+    let villager = appeared(bot, world, "villager");
+    interact(bot, villager);
+    play_until(bot, world, |w| {
+        w.data.get(&(villager, 18)).is_some_and(|&v| v > 0)
+    });
+    assert!(world.screen.is_none());
+
+    console.run("clear Striker");
+    let goods = ["wheat", "potato", "carrot", "beetroot", "emerald"];
+    for name in goods {
+        assert!(console.run(&format!("give Striker {name} 64")));
+    }
+    play_until(bot, world, |w| holds(w, 40, "emerald", 64));
+
+    set_block_at(console, (x + 3, y, z), "composter");
+    let farmer = report_id("minecraft:villager_profession", "minecraft:farmer");
+    play_until(bot, world, |w| {
+        w.data.get(&(villager, 19)) == Some(&(farmer * 10 + 1))
+    });
+    interact(bot, villager);
+    play_until(bot, world, |w| {
+        w.screen.is_some() && !w.offers.is_empty() && w.window.len() == 39
+    });
+    assert_eq!(world.merchant, (1, 0));
+    let ((price, count), sell, uses) = world.offers[0];
+    assert_eq!(uses, 0);
+    assert!(goods.iter().any(|g| item(g) == price), "плата фермера");
+
+    let mut select = Writer::packet(ids::play_sb::SELECT_TRADE);
+    select.varint(0);
+    bot.send(select);
+    play_until(bot, world, |w| w.window[2] == Some(sell));
+    assert_eq!(world.window[0], Some((price, 64)));
+    click_slot(bot, world, 2, 0, 0);
+    play_until(bot, world, |w| {
+        w.cursor == Some(sell) && w.offers[0].2 == 1 && w.window[0] == Some((price, 64 - count))
+    });
+    assert!(world.merchant.1 > 0, "житель без опыта");
+
+    // с опытом ремесло держится и без компостера, а сделки помнят, сколько их брали
+    close_screen(bot, world);
+    set_block_at(console, (x + 3, y, z), "air");
+    let until = Instant::now() + Duration::from_secs(2);
+    play_until(bot, world, |_| Instant::now() > until);
+    world.offers.clear();
+    interact(bot, villager);
+    play_until(bot, world, |w| !w.offers.is_empty());
+    assert_eq!(world.offers[0].2, 1);
 }
 
 /// Площадка высоко над местностью, бивший стоит в ее середине; возвращает его место.

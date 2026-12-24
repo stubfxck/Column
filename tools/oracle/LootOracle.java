@@ -282,7 +282,7 @@ final class LootOracle {
       return m;
    }
 
-   private static String wire(ItemStack stack, RegistryAccess registries) {
+   static String wire(ItemStack stack, RegistryAccess registries) {
       var buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), registries);
       DataComponentPatch.STREAM_CODEC.encode(buf, stack.getComponentsPatch());
       byte[] bytes = new byte[buf.readableBytes()];
@@ -290,7 +290,7 @@ final class LootOracle {
       return HexFormat.of().formatHex(bytes);
    }
 
-   private static String saved(ItemStack stack, RegistryAccess registries) throws Exception {
+   static String saved(ItemStack stack, RegistryAccess registries) throws Exception {
       Tag tag = DataComponentPatch.CODEC.encodeStart(registries.createSerializationContext(NbtOps.INSTANCE), stack.getComponentsPatch()).getOrThrow();
       var bytes = new ByteArrayOutputStream();
       NbtIo.writeAnyTag(tag, new DataOutputStream(bytes));
@@ -298,7 +298,7 @@ final class LootOracle {
    }
 
    /** Уровень, у которого есть только реестры и набор включенных возможностей. */
-   private static ServerLevel level(RegistryAccess registries) throws Exception {
+   static ServerLevel level(RegistryAccess registries) throws Exception {
       sun.misc.Unsafe unsafe = unsafe();
       var level = (ServerLevel) unsafe.allocateInstance(ServerLevel.class);
       furnish(unsafe, level, registries);

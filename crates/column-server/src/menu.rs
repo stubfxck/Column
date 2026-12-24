@@ -7,6 +7,7 @@
 use crate::brewing;
 use crate::furnace::{self, Cooker};
 use crate::items::Stack;
+use crate::merchant::Trading;
 use crate::stations::Forge;
 use std::collections::BTreeSet;
 
@@ -83,6 +84,8 @@ pub enum Layout {
     Loom(Weave),
     /// `BrewingStandMenu`: три пузырька, ингредиент, топливо, инвентарь, полоска.
     Brewing,
+    /// `MerchantMenu`: две оплаты, товар, инвентарь, полоска.
+    Merchant,
 }
 
 /// Что выбрано в ткацком станке.
@@ -122,7 +125,7 @@ impl Layout {
             Self::Furnace(_) => furnace::SLOTS,
             Self::Stonecutter(_) => 2,
             Self::Smithing | Self::Loom(_) => 4,
-            Self::Grindstone | Self::Anvil(_) => 3,
+            Self::Grindstone | Self::Anvil(_) | Self::Merchant => 3,
             Self::Brewing => brewing::SLOTS,
         }
     }
@@ -133,7 +136,7 @@ impl Layout {
             Self::Table | Self::Inventory => Some(0),
             Self::Stonecutter(_) => Some(1),
             Self::Smithing | Self::Loom(_) => Some(3),
-            Self::Grindstone | Self::Anvil(_) => Some(2),
+            Self::Grindstone | Self::Anvil(_) | Self::Merchant => Some(2),
             Self::Storage(_) | Self::Furnace(_) | Self::Brewing => None,
         }
     }
@@ -219,6 +222,8 @@ pub trait Rules {
 
 /// Все, чего касается один клик.
 pub struct Menu<'a> {
+    /// Сделки торговца в окне торговли.
+    pub market: Option<&'a mut dyn Trading>,
     /// Все слоты окна по порядку.
     pub slots: &'a mut [Option<Stack>],
     pub layout: Layout,
@@ -298,7 +303,7 @@ impl Menu<'_> {
                 2 => false,
                 _ => true,
             },
-            Layout::Anvil(_) => slot != 2,
+            Layout::Anvil(_) | Layout::Merchant => slot != 2,
             Layout::Loom(_) => match slot {
                 0..3 => self.rules.loom_part(slot, stack),
                 3 => false,
@@ -338,6 +343,11 @@ impl Menu<'_> {
                 self.slots[1] = input.and_then(|s| self.rules.stonecut(s, cut.selected));
             }
             Layout::Smithing => self.slots[3] = self.rules.smith(&self.slots[..3]),
+            Layout::Merchant => {
+                if let Some(market) = &self.market {
+                    self.slots[2] = market.offered(self.slots);
+                }
+            }
             Layout::Grindstone => {
                 self.slots[2] = self
                     .rules
@@ -416,6 +426,14 @@ impl Menu<'_> {
     fn consume(&mut self) {
         let Some(width) = self.layout.grid() else {
             match self.layout {
+                Layout::Merchant => {
+                    if let Some(market) = &mut self.market {
+                        market.settle(self.slots);
+                    }
+                    self.crafted = true;
+                    self.recraft();
+                    return;
+                }
                 Layout::Grindstone => {
                     self.slots[..2].fill(None);
                     self.crafted = true;
@@ -596,6 +614,10 @@ impl Menu<'_> {
                     self.move_to(stack, main..hotbar, false)
                 }
             }
+            Layout::Merchant if slot == 2 => self.move_to(stack, main..end, true),
+            Layout::Merchant if slot < main => self.move_to(stack, main..end, false),
+            Layout::Merchant if slot < hotbar => self.move_to(stack, hotbar..end, false),
+            Layout::Merchant => self.move_to(stack, main..hotbar, false),
             Layout::Grindstone | Layout::Anvil(_) if slot == 2 => {
                 self.move_to(stack, main..end, true)
             }
@@ -933,6 +955,10 @@ impl Menu<'_> {
 
     /// Двойной щелчок: собирает в руку такие же предметы отовсюду, сначала неполные стопки.
     fn gather(&mut self, slot: usize, button: i32) {
+        // в окне торговли двойной щелчок ничего не собирает (`canTakeItemForPickAll`)
+        if self.layout == Layout::Merchant {
+            return;
+        }
         let Some(carried) = self.carried.as_ref() else {
             return;
         };
@@ -1189,6 +1215,7 @@ mod tests {
                 let what: Vec<i32> = what.trim().split(' ').map(|s| s.parse().unwrap()).collect();
                 let before = (slots.clone(), offhand.clone(), carried.clone());
                 let mut menu = Menu {
+                    market: None,
                     slots: &mut slots,
                     layout: Layout::Storage(container),
                     offhand: &mut offhand,

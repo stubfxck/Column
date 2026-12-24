@@ -29,6 +29,20 @@ const ASSIST: f64 = 16.0;
 const HUNT: f64 = 16.0;
 /// От кого бегут крипер и скелеты.
 const SCARED: f64 = 6.0;
+/// `VillagerHostilesSensor`.
+const HOSTILES: [(&str, f64); 11] = [
+    ("minecraft:drowned", 8.0),
+    ("minecraft:evoker", 12.0),
+    ("minecraft:husk", 8.0),
+    ("minecraft:illusioner", 12.0),
+    ("minecraft:pillager", 15.0),
+    ("minecraft:ravager", 12.0),
+    ("minecraft:vex", 8.0),
+    ("minecraft:vindicator", 10.0),
+    ("minecraft:zoglin", 10.0),
+    ("minecraft:zombie", 8.0),
+    ("minecraft:zombie_villager", 8.0),
+];
 
 /// Кто чей и что ему велено.
 #[derive(Debug, Clone, Copy)]
@@ -522,19 +536,23 @@ impl Game<'_> {
     /// Крипер бежит от кошки и оцелота, скелет от волка (`AvoidEntityGoal`).
     pub(super) fn shy(&mut self, id: i32, mob: &mut Mob, kind: &Kind) -> Option<Wish> {
         let shared = self.shared;
-        let feared: &[&str] = match kind.name.as_str() {
-            "minecraft:creeper" => &["minecraft:cat", "minecraft:ocelot"],
-            name if skeleton(name) => &["minecraft:wolf"],
+        // кого боится вид и с какого расстояния
+        let feared: &[(&str, f64)] = match kind.name.as_str() {
+            "minecraft:creeper" => &[("minecraft:cat", SCARED), ("minecraft:ocelot", SCARED)],
+            name if skeleton(name) => &[("minecraft:wolf", SCARED)],
+            "minecraft:villager" => &HOSTILES,
             _ => return None,
         };
+        let reach = feared.iter().map(|f| f.1).fold(0.0, f64::max);
         if (mob.age + id) % 10 == 0 {
-            let low = mob.position.map(|v| v - SCARED);
-            let high = mob.position.map(|v| v + SCARED);
+            let low = mob.position.map(|v| v - reach);
+            let high = mob.position.map(|v| v + reach);
             let from = self.mobs_around(low, high).into_iter().find_map(|other| {
                 let other = self.mobs.get(&other)?;
-                let close = squared(other.position, mob.position) <= SCARED * SCARED;
                 let name = shared.kinds.get(other.kind).name.as_str();
-                (close && feared.contains(&name)).then_some(other.position)
+                let range = feared.iter().find(|f| f.0 == name)?.1;
+                let close = squared(other.position, mob.position) <= range * range;
+                close.then_some(other.position)
             });
             if let Some(from) = from {
                 mob.brain.fleeing = 40;

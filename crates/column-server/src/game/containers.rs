@@ -12,6 +12,7 @@ use crate::furnace::{self, Cooker};
 use crate::items::{Items, Stack};
 use crate::menu::Rules;
 use crate::menu::{Cut, Drag, Input, Layout, Menu, PLAYER_SLOTS, Weave};
+use crate::merchant::{self, Market, Trading};
 use crate::placement::{self, Pos};
 use crate::recipes::Rulebook;
 use crate::stations::{self, Forge, Stations};
@@ -103,6 +104,12 @@ pub(super) enum Screen {
         pos: [Pos; 1],
         data: [Option<i16>; 2],
     },
+    /// Торговля с жителем: две оплаты, товар и выбранная строка списка.
+    Merchant {
+        entity: i32,
+        slots: [Option<Stack>; 3],
+        selected: usize,
+    },
     /// Камнерез: сырье, итог и выбранный рецепт.
     Stonecutter {
         pos: [Pos; 1],
@@ -159,6 +166,7 @@ impl Screen {
             Self::Smithing { slots, .. } => &mut slots[..3],
             Self::Loom { slots, .. } => &mut slots[..3],
             Self::Grindstone { slots, .. } | Self::Anvil { slots, .. } => &mut slots[..2],
+            Self::Merchant { slots, .. } => &mut slots[..2],
             _ => return Vec::new(),
         };
         inputs.iter_mut().filter_map(Option::take).collect()
@@ -196,7 +204,7 @@ impl Window {
     /// Блоки, без которых окно не может оставаться открытым.
     fn blocks(&self) -> &[Pos] {
         match &self.screen {
-            Screen::Own | Screen::Cargo { .. } => &[],
+            Screen::Own | Screen::Cargo { .. } | Screen::Merchant { .. } => &[],
             Screen::Table { pos, .. }
             | Screen::Furnace { pos, .. }
             | Screen::Brewing { pos, .. }
@@ -448,6 +456,7 @@ impl Game<'_> {
             Screen::Grindstone { slots, .. } | Screen::Anvil { slots, .. } => {
                 slots.iter().chain(main).cloned().collect()
             }
+            Screen::Merchant { slots, .. } => slots.iter().chain(main).cloned().collect(),
             Screen::Storage { storage, blocks } => {
                 let mut slots = self.contents(player, *storage, blocks)?;
                 slots.extend_from_slice(main);
@@ -785,6 +794,140 @@ impl Game<'_> {
         player.window = Some(window);
     }
 
+    /// С кем торгует игрок.
+    pub(super) fn trading_with(&self, player: &Player) -> Option<i32> {
+        match player.window.as_ref()?.screen {
+            Screen::Merchant { entity, .. } => Some(entity),
+            _ => None,
+        }
+    }
+
+    /// Окно торговли и список сделок (`openTradingScreen`).
+    pub(super) fn open_trading(&mut self, id: u64, entity: i32, name: Text) {
+        self.drop_window(id);
+        let menu = self.shared.registries.id("menu", "minecraft:merchant");
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        player.windows = player.windows % 100 + 1;
+        let screen = Screen::Merchant {
+            entity,
+            slots: Default::default(),
+            selected: 0,
+        };
+        let mut window = Window::new(player.windows, screen);
+        let title = name.tag();
+        let menu = menu.unwrap_or(0);
+        player
+            .out
+            .packet(play::open_screen(window.id, menu, &title));
+        let mut slots = vec![None; 3];
+        slots.extend_from_slice(&player.inventory[MAIN..MAIN + PLAYER_SLOTS]);
+        send_all(&mut window, &player.out, &player.carried, slots);
+        player.window = Some(window);
+        self.send_offers(id, entity);
+    }
+
+    /// Список сделок тому, кто торгует.
+    pub(super) fn send_offers(&mut self, id: u64, entity: i32) {
+        let Some((offers, level, xp)) = self.offers_of(entity) else {
+            return;
+        };
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        let Some(window) = &player.window else {
+            return;
+        };
+        let packet = play::merchant_offers(window.id, &offers, level, xp, true, true);
+        player.out.packet(packet);
+    }
+
+    /// Игрок выбрал строку: в слоты оплаты переезжает нужное из инвентаря (`tryMoveItems`).
+    pub(super) fn select_trade(&mut self, id: u64, index: i32) {
+        let items = &self.shared.item_table;
+        let Some(entity) = self.players.get(&id).and_then(|p| self.trading_with(p)) else {
+            return;
+        };
+        let trades = self.trades_of(entity);
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        // окно вынуто, чтобы инвентарь можно было менять целиком
+        let Some(mut window) = player.window.take() else {
+            return;
+        };
+        let trade = usize::try_from(index).ok().and_then(|i| trades.get(i));
+        let (
+            Screen::Merchant {
+                slots, selected, ..
+            },
+            Some(trade),
+        ) = (&mut window.screen, trade)
+        else {
+            player.window = Some(window);
+            return;
+        };
+        *selected = index as usize;
+        // прежняя оплата возвращается, и только если влезла вся
+        for slot in &mut slots[..2] {
+            let Some(stack) = slot.take() else {
+                continue;
+            };
+            let left = add_to_inventory(items, player, &stack);
+            if left > 0 {
+                *slot = Some(Stack {
+                    count: left,
+                    ..stack
+                });
+            }
+        }
+        if slots[0].is_none() && slots[1].is_none() {
+            let prices = [Some(&trade.deal.buy), trade.deal.buy_b.as_ref()];
+            for (slot, price) in slots.iter_mut().zip(prices) {
+                let Some(price) = price else {
+                    continue;
+                };
+                for from in &mut player.inventory[MAIN..MAIN + PLAYER_SLOTS] {
+                    let Some(stack) = from.as_mut().filter(|s| merchant::fits(price, s)) else {
+                        continue;
+                    };
+                    if slot.as_ref().is_some_and(|held| !held.same(stack)) {
+                        continue;
+                    }
+                    let held = slot.as_ref().map_or(0, |s| s.count);
+                    let moved = (items.max_stack(stack) - held).min(stack.count);
+                    stack.count -= moved;
+                    *slot = Some(Stack {
+                        count: held + moved,
+                        ..stack.clone()
+                    });
+                    if stack.count == 0 {
+                        *from = None;
+                    }
+                    if held + moved >= items.max_stack(&Stack::new(price.item, 1)) {
+                        break;
+                    }
+                }
+            }
+        }
+        let market = Market {
+            items,
+            trades,
+            selected: index as usize,
+            done: Vec::new(),
+        };
+        slots[2] = market.offered(slots);
+        let shown: Vec<Option<Stack>> = slots
+            .iter()
+            .chain(&player.inventory[MAIN..MAIN + PLAYER_SLOTS])
+            .cloned()
+            .collect();
+        send_changes(&mut window, &player.out, &player.carried, &shown);
+        player.window = Some(window);
+        self.send_inventory(id);
+    }
+
     /// Кладет в груз новые слоты и досылает их смотрящим.
     pub(super) fn store_cargo(&mut self, entity: i32, items: Vec<Option<Stack>>) {
         let Some(cargo) = self.cargo_mut(entity) else {
@@ -1028,6 +1171,7 @@ impl Game<'_> {
         let mut shown = inputs;
         shown.extend_from_slice(&player.inventory[MAIN..MAIN + PLAYER_SLOTS]);
         let mut menu = Menu {
+            market: None,
             slots: &mut shown,
             layout,
             offhand: &mut None,
@@ -1326,6 +1470,9 @@ impl Game<'_> {
         if let Some(carried) = player.carried.take() {
             self.give(id, carried);
         }
+        if let Screen::Merchant { entity, .. } = window.screen {
+            self.dismiss_customer(entity, id);
+        }
         match window.screen {
             Screen::Storage { storage, blocks } => self.closing.push((storage, blocks)),
             mut screen => {
@@ -1574,6 +1721,18 @@ impl Game<'_> {
             Screen::Loom { weave, .. } => (Layout::Loom(*weave), false),
             Screen::Grindstone { .. } => (Layout::Grindstone, false),
             Screen::Anvil { forge, .. } => (Layout::Anvil(*forge), false),
+            Screen::Merchant { .. } => (Layout::Merchant, false),
+        };
+        let mut market = match &window.screen {
+            Screen::Merchant {
+                entity, selected, ..
+            } => Some(Market {
+                items: &self.shared.item_table,
+                trades: self.trades_of(*entity),
+                selected: *selected,
+                done: Vec::new(),
+            }),
+            _ => None,
         };
         let player_levels = self.players.get(&id).map_or(0, |p| p.xp.level);
         let field = match &window.screen {
@@ -1602,6 +1761,7 @@ impl Game<'_> {
             &mut player.inventory[OFFHAND]
         };
         let mut menu = Menu {
+            market: market.as_mut().map(|m| m as &mut dyn Trading),
             slots: &mut slots,
             layout,
             offhand,
@@ -1636,7 +1796,16 @@ impl Game<'_> {
         let mut used_station = None;
         let (mut ground, mut forged, mut woven) = (None, None, None);
         let now = self.game_time;
+        let traded = market
+            .map(|m| (m.trades, m.done))
+            .filter(|m| !m.1.is_empty());
         let changed_storage = match &mut window.screen {
+            Screen::Merchant { slots: kept, .. } => {
+                let (own, main) = slots.split_at(kept.len());
+                player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(main);
+                kept.clone_from_slice(own);
+                None
+            }
             Screen::Own => {
                 player.inventory.clone_from_slice(&slots);
                 None
@@ -1770,6 +1939,9 @@ impl Game<'_> {
         if let Some((entity, items)) = changed_cargo {
             self.store_cargo(entity, items);
         }
+        if let Some((trades, done)) = traded {
+            self.finish_trades(id, trades, &done);
+        }
         if let Some((storage, blocks, items)) = changed_storage {
             self.store_contents(storage, &blocks, &items, service);
         }
@@ -1846,6 +2018,13 @@ impl Game<'_> {
             };
             let [x, y, z] = player.position;
             let eye = [x, y + if player.crouching() { 1.27 } else { 1.62 }, z];
+            // торговля закрывается самим жителем, когда игрок отходит
+            if let Screen::Merchant { entity, .. } = window.screen {
+                if !self.villager_serves(entity, id) {
+                    lost.push((id, window.id));
+                }
+                continue;
+            }
             if let Screen::Cargo { entity } = window.screen {
                 let near = self.cargo_bounds(entity).is_some_and(|(min, max)| {
                     let square: f64 = (0..3)

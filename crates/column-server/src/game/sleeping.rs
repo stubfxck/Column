@@ -146,7 +146,7 @@ impl Game<'_> {
         }
     }
 
-    fn set_occupied(&mut self, head: Pos, occupied: bool, service: &ChunkService) {
+    pub(super) fn set_occupied(&mut self, head: Pos, occupied: bool, service: &ChunkService) {
         let data = &self.shared.world.blocks;
         let random = &mut self.random;
         let value = if occupied { "true" } else { "false" };

@@ -215,6 +215,8 @@ pub enum Play {
     SignUpdate(SignUpdate),
     /// Имя из поля наковальни.
     RenameItem(String),
+    /// Выбранная строка списка сделок.
+    SelectTrade(i32),
     /// Выбранная ячейка пояса.
     SetCarriedItem(i16),
     /// Предмет в ячейку инвентаря в творческом режиме; `None` очищает ячейку.
@@ -385,6 +387,7 @@ pub fn play(packet: &[u8]) -> Result<Play> {
             ],
         }),
         sb::RENAME_ITEM => Play::RenameItem(r.string(32767)?.to_string()),
+        sb::SELECT_TRADE => Play::SelectTrade(r.varint()?),
         sb::PLAYER_ACTION => Play::Action(PlayerAction {
             action: r.varint()?,
             position: r.position()?,

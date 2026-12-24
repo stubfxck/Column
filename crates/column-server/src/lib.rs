@@ -18,6 +18,7 @@ mod items;
 mod language;
 mod loot;
 mod menu;
+mod merchant;
 mod mining;
 mod mobs;
 mod ops;

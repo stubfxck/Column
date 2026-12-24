@@ -93,6 +93,7 @@ impl Game<'_> {
         let reach = if player.creative() { 8.0_f64 } else { 6.0 };
         if gap > reach * reach
             || self.tether(id, slot, entity)
+            || self.villager_interact(id, entity)
             || self.pet_interact(id, slot, entity)
         {
             return;

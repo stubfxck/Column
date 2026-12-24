@@ -367,6 +367,11 @@ final class PacketCheck {
          known.add(accessor(cat, "DATA_COLLAR_COLOR"));
          known.add(accessor(cat, "DATA_VARIANT_ID"));
       }
+      if (type == EntityTypes.VILLAGER) {
+         var villager = net.minecraft.world.entity.npc.villager.Villager.class;
+         known.add(accessor(net.minecraft.world.entity.npc.villager.AbstractVillager.class, "DATA_UNHAPPY_COUNTER"));
+         known.add(accessor(villager, "DATA_VILLAGER_DATA"));
+      }
       // окрасы прочих животных
       if (type == EntityTypes.COW) known.add(accessor(net.minecraft.world.entity.animal.cow.Cow.class, "DATA_VARIANT_ID"));
       if (type == EntityTypes.PIG) known.add(accessor(net.minecraft.world.entity.animal.pig.Pig.class, "DATA_VARIANT_ID"));
@@ -375,7 +380,7 @@ final class PacketCheck {
       // признак детеныша: детеныши пока только у этих
       if (type == EntityTypes.COW || type == EntityTypes.MOOSHROOM || type == EntityTypes.SHEEP
             || type == EntityTypes.PIG || type == EntityTypes.CHICKEN || type == EntityTypes.RABBIT
-            || type == EntityTypes.WOLF || type == EntityTypes.CAT) {
+            || type == EntityTypes.WOLF || type == EntityTypes.CAT || type == EntityTypes.VILLAGER) {
          known.add(accessor(net.minecraft.world.entity.AgeableMob.class, "DATA_BABY_ID"));
       }
       known.add(accessor(net.minecraft.world.entity.Mob.class, "DATA_MOB_FLAGS_ID"));

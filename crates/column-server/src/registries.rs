@@ -53,6 +53,8 @@ const BUILTIN_PLAIN: &[&str] = &[
     "particle_type",
     "slot_display",
     "sound_event",
+    "villager_profession",
+    "villager_type",
 ];
 
 /// Встроенные реестры, для которых есть теги: номера их записей берутся из отчета.

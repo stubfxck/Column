@@ -69,6 +69,9 @@ pub mod flag {
     /// Два бита реакции на поршень: 0 двигается, 1 ломается, 2 не двигается, 3 только толкается.
     pub const PUSH_SHIFT: u32 = 59;
     pub const UNBREAKABLE: u64 = 1 << 62;
+    /// Блок, который ищут жители (`PoiType`): рабочее место, изголовье кровати или колокол.
+    /// В файле флагов такого бита нет, он ставится при загрузке.
+    pub const POI: u64 = 1 << 63;
     /// Опорная (`SupportType.FULL`) грань блока в направлении `d`.
     pub fn sturdy_face(d: (i32, i32, i32)) -> u64 {
         match d {
@@ -198,6 +201,30 @@ fn parse_weathering(text: &str, reg: &BlockRegistry) -> Result<HashMap<u32, Weat
     Ok(out)
 }
 
+/// Блоки `PoiTypes`, что нужны жителям.
+fn wanted(reg: &BlockRegistry, state: StateId) -> bool {
+    match reg.name(state) {
+        "minecraft:barrel"
+        | "minecraft:bell"
+        | "minecraft:blast_furnace"
+        | "minecraft:brewing_stand"
+        | "minecraft:cartography_table"
+        | "minecraft:cauldron"
+        | "minecraft:composter"
+        | "minecraft:fletching_table"
+        | "minecraft:grindstone"
+        | "minecraft:lava_cauldron"
+        | "minecraft:lectern"
+        | "minecraft:loom"
+        | "minecraft:powder_snow_cauldron"
+        | "minecraft:smithing_table"
+        | "minecraft:smoker"
+        | "minecraft:stonecutter"
+        | "minecraft:water_cauldron" => true,
+        name => name.ends_with("_bed") && reg.property(state, "part") == Some("head"),
+    }
+}
+
 /// Общие данные блоков для фич: реестр, флаги и кэш тегов.
 pub struct BlockData {
     pub reg: Arc<BlockRegistry>,
@@ -254,6 +281,12 @@ impl BlockData {
                 flags.len(),
                 reg.state_count()
             ));
+        }
+        let mut flags = flags;
+        for (state, bits) in flags.iter_mut().enumerate() {
+            if wanted(&reg, state as StateId) {
+                *bits |= flag::POI;
+            }
         }
         let transforms: Vec<[StateId; 5]> = data
             .derived("state_transforms")?
@@ -519,6 +552,8 @@ pub struct ChunkData {
     fluid: Vec<u16>,
     /// Клетки с блоками, у которых есть блок-сущность: чтобы их не искать перебором чанка.
     entities: std::collections::BTreeSet<u32>,
+    /// Клетки с рабочими местами, изголовьями кроватей и колоколами.
+    poi: std::collections::BTreeSet<u32>,
     /// Позиции для постобработки по секциям (`markPosForPostProcessing`).
     pub post_process: Vec<Vec<u16>>,
     /// Отложенные тики блоков (`ProtoChunk.getBlockTicks`) в порядке постановки. У готового чанка
@@ -561,6 +596,7 @@ impl ChunkData {
             random: vec![0; sections],
             fluid: vec![0; sections],
             entities: Default::default(),
+            poi: Default::default(),
             post_process: vec![Vec::new(); sections],
             block_ticks: Vec::new(),
             fluid_ticks: Vec::new(),
@@ -588,6 +624,9 @@ impl ChunkData {
             if flags & flag::BLOCK_ENTITY != 0 {
                 self.entities.extend(base..base + 4096);
             }
+            if flags & flag::POI != 0 {
+                self.poi.extend(base..base + 4096);
+            }
             return;
         }
         let (mut non_air, mut random, mut fluid) = (0, 0, 0);
@@ -596,8 +635,13 @@ impl ChunkData {
             non_air += u16::from(flags & flag::AIR == 0);
             random += u16::from(flags & flag::RANDOM_TICKS != 0);
             fluid += u16::from(flags & flag::FLUID != 0);
-            if flags & flag::BLOCK_ENTITY != 0 {
-                self.entities.insert(base + i as u32);
+            if flags & (flag::BLOCK_ENTITY | flag::POI) != 0 {
+                if flags & flag::BLOCK_ENTITY != 0 {
+                    self.entities.insert(base + i as u32);
+                }
+                if flags & flag::POI != 0 {
+                    self.poi.insert(base + i as u32);
+                }
             }
         }
         self.non_air[section] = non_air;
@@ -613,6 +657,11 @@ impl ChunkData {
     /// Номера клеток в [`ChunkData::blocks`], где стоят блоки с блок-сущностями, по возрастанию.
     pub fn entity_cells(&self) -> impl Iterator<Item = usize> + '_ {
         self.entities.iter().map(|&cell| cell as usize)
+    }
+
+    /// Клетки с рабочими местами, кроватями и колоколами, по возрастанию.
+    pub fn poi_cells(&self) -> impl Iterator<Item = usize> + '_ {
+        self.poi.iter().map(|&cell| cell as usize)
     }
 
     /// Высота (от низа мира), выше которой только воздух.
@@ -750,6 +799,11 @@ impl ChunkData {
             self.entities.insert(at as u32);
         } else if data.has(old, flag::BLOCK_ENTITY) {
             self.entities.remove(&(at as u32));
+        }
+        if data.has(state, flag::POI) {
+            self.poi.insert(at as u32);
+        } else if data.has(old, flag::POI) {
+            self.poi.remove(&(at as u32));
         }
         old
     }

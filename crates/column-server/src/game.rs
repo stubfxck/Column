@@ -1324,6 +1324,7 @@ impl<'a> Game<'a> {
             Play::SignUpdate(_) if player.won || !player.vitals.alive() => {}
             Play::SignUpdate(update) => self.sign_update(id, &update, service),
             Play::RenameItem(name) => self.rename_item(id, &name),
+            Play::SelectTrade(index) => self.select_trade(id, index),
             Play::UseItem(used) => self.use_item(id, used, service),
             Play::SetCarriedItem(slot) => {
                 if let Ok(slot @ 0..9) = usize::try_from(slot) {

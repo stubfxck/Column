@@ -6,6 +6,10 @@
 //! Карты кладов пока остаются чистыми: поиска построек на сервере нет, компоненты из блока-сущности
 //! в предмет не переносятся.
 
+mod trades;
+
+pub use trades::{Deal, Price};
+
 use crate::items::{Items, Stack};
 use crate::registries::Registries;
 use column_protocol::item::Patch;
@@ -29,6 +33,7 @@ enum Number {
     Uniform(Box<Number>, Box<Number>),
     /// Число удач из `n` попыток с вероятностью `p`.
     Binomial(Box<Number>, Box<Number>),
+    Sum(Vec<Number>),
 }
 
 /// Требуемые значения свойств блока.
@@ -122,8 +127,13 @@ enum Change {
     SetCount(Number, bool),
     SetDamage(Number, bool),
     /// Варианты в порядке тега или реестра и проверка на совместимость с предметом.
-    EnchantRandomly(Vec<usize>, bool),
-    EnchantWithLevels(Number, Vec<usize>),
+    EnchantRandomly(Vec<usize>, bool, bool),
+    EnchantWithLevels(Number, Vec<usize>, bool),
+    /// Функции сделок: отбросить товар, потребовать итог, покрасить кожу, дать зелье.
+    Discard,
+    Require(trades::Need),
+    SetRandomDyes(Number),
+    SetRandomPotion(Vec<String>),
     SetEnchantments(Vec<(usize, Number)>, bool),
     SetPotion(String),
     SetStewEffect(Vec<(String, Number)>),
@@ -223,6 +233,8 @@ impl Known<'_> {
 #[derive(Default)]
 struct ItemInfo {
     max_damage: Option<i32>,
+    /// Наибольшая стопка.
+    stack: i32,
     enchantability: Option<i32>,
     instrument: Option<String>,
     amplifier: Option<i32>,
@@ -242,6 +254,7 @@ struct Types {
     custom_name: i32,
     amplifier: i32,
     block_state: i32,
+    dyed_color: i32,
 }
 
 pub struct Loot {
@@ -256,6 +269,7 @@ pub struct Loot {
     book: i32,
     enchanted_book: i32,
     stew: i32,
+    trade_sets: FxHashMap<String, trades::TradeSet>,
     /// Таблица блока по его имени.
     block_tables: FxHashMap<String, String>,
     /// Последовательности случайных чисел мира по именам.
@@ -281,6 +295,11 @@ struct Draft {
     /// Компоненты, которые предмет берет из данных блока.
     copied: Vec<String>,
     smelt: bool,
+    /// Цвет кожи.
+    dyed: Option<i32>,
+    /// Идет составление сделки и надбавка к ее цене за чары.
+    priced: bool,
+    surcharge: i32,
 }
 
 impl Draft {
@@ -298,6 +317,9 @@ impl Draft {
             state: Vec::new(),
             copied: Vec::new(),
             smelt: false,
+            dyed: None,
+            priced: false,
+            surcharge: 0,
         }
     }
 }
@@ -397,12 +419,14 @@ impl Number {
                 let (min, max) = (min.int(random), max.int(random));
                 next_between(random, min, max)
             }
+            Self::Sum(all) => all.iter().map(|n| n.int(random)).sum(),
         }
     }
 
     fn float(&self, random: &mut impl Random) -> f32 {
         match self {
             Self::Binomial(..) => self.int(random) as f32,
+            Self::Sum(all) => all.iter().map(|n| n.float(random)).sum(),
             Self::Constant(value) => *value,
             Self::Uniform(min, max) => {
                 let (min, max) = (min.float(random), max.float(random));
@@ -840,7 +864,7 @@ impl Loot {
                     draft.damage = value.clamp(0, max);
                 }
             }
-            Change::EnchantRandomly(options, only_compatible) => {
+            Change::EnchantRandomly(options, only_compatible, surcharge) => {
                 let check = *only_compatible && draft.item != self.book;
                 let fitting: Vec<usize> = options
                     .iter()
@@ -853,18 +877,25 @@ impl Loot {
                 let chosen = fitting[random.next_int_bounded(fitting.len() as i32) as usize];
                 let level = next_between(random, 1, self.enchantments[chosen].max_level);
                 if draft.item == self.book {
-                    *draft = Draft::new(self.enchanted_book);
+                    draft.turn(self.enchanted_book);
                 }
                 upgrade(&mut draft.enchantments, chosen, level);
+                if *surcharge && draft.priced {
+                    let spread = random.next_int_bounded(5 + level * 10);
+                    draft.surcharge = 2 + spread + 3 * level;
+                }
             }
-            Change::EnchantWithLevels(levels, options) => {
+            Change::EnchantWithLevels(levels, options, surcharge) => {
                 let cost = levels.int(random);
                 let chosen = self.select(random, draft.item, cost, options);
                 if draft.item == self.book {
-                    *draft = Draft::new(self.enchanted_book);
+                    draft.turn(self.enchanted_book);
                 }
                 for (enchantment, level) in chosen {
                     upgrade(&mut draft.enchantments, enchantment, level);
+                }
+                if *surcharge && draft.priced && cost > 0 {
+                    draft.surcharge = cost;
                 }
             }
             Change::SetEnchantments(list, add) => {
@@ -883,6 +914,31 @@ impl Loot {
                 }
             }
             Change::SetPotion(potion) => draft.potion = Some(potion.clone()),
+            Change::Discard => draft.count = 0,
+            Change::Require(need) => {
+                let met = match need {
+                    trades::Need::Enchanted => !draft.enchantments.is_empty(),
+                    trades::Need::Dyed => draft.dyed.is_some(),
+                    trades::Need::Map => false,
+                };
+                if !met {
+                    draft.count = 0;
+                }
+            }
+            Change::SetRandomDyes(count) => {
+                let count = count.int(random);
+                if count > 0 {
+                    let dyes = (0..count).map(|_| DYES[random.next_int_bounded(16) as usize]);
+                    draft.dyed = Some(mix(draft.dyed, dyes));
+                    draft.count = 1;
+                }
+            }
+            Change::SetRandomPotion(options) => {
+                if !options.is_empty() {
+                    let at = random.next_int_bounded(options.len() as i32) as usize;
+                    draft.potion = Some(options[at].clone());
+                }
+            }
             Change::SetStewEffect(effects) => {
                 if draft.item == self.stew && !effects.is_empty() {
                     let at = random.next_int_bounded(effects.len() as i32) as usize;
@@ -969,6 +1025,7 @@ impl Loot {
     fn info(&self, item: i32) -> &ItemInfo {
         static NONE: ItemInfo = ItemInfo {
             max_damage: None,
+            stack: 64,
             enchantability: None,
             instrument: None,
             amplifier: None,
@@ -1047,6 +1104,23 @@ impl Loot {
             && !self.enchantments[b].exclusive.contains(&a)
     }
 
+    /// Зелье в сетевом виде: номер без своего цвета, эффектов и имени.
+    fn potion_wire(&self, potion: &str) -> Writer {
+        let mut w = Writer::new();
+        w.bool(true);
+        w.varint(self.potions.get(potion).copied().unwrap_or(0));
+        w.bool(false);
+        w.varint(0);
+        w.bool(false);
+        w
+    }
+
+    /// Компонент зелья целиком, как он идет клиенту.
+    pub fn potion_component(&self, potion: &str) -> (i32, Vec<u8>) {
+        let wire = self.potion_wire(potion).into_vec();
+        (self.types.potion_contents, wire)
+    }
+
     /// Готовая стопка: компоненты в сетевом виде для клиента и в NBT для мира. Значения, равные
     /// значениям предмета по умолчанию, в отличия не попадают.
     fn stack(&self, draft: Draft) -> Stack {
@@ -1058,6 +1132,11 @@ impl Loot {
             saved.push((format!("minecraft:{name}"), tag));
         };
         let types = &self.types;
+        if let Some(color) = draft.dyed {
+            let mut w = Writer::new();
+            w.i32(color);
+            add(types.dyed_color, "dyed_color", w, Tag::Int(color));
+        }
         if draft.damage != 0 {
             let mut w = Writer::new();
             w.varint(draft.damage);
@@ -1080,13 +1159,8 @@ impl Loot {
             add(kind, name, w, Tag::Compound(levels));
         }
         if let Some(potion) = &draft.potion {
-            let mut w = Writer::new();
-            w.bool(true);
-            w.varint(self.potions.get(potion).copied().unwrap_or(0));
-            w.bool(false);
-            w.varint(0);
-            w.bool(false);
             let tag = Tag::Compound(vec![("potion".into(), Tag::String(potion.clone()))]);
+            let w = self.potion_wire(potion);
             add(types.potion_contents, "potion_contents", w, tag);
         }
         if !draft.effects.is_empty() {
@@ -1166,6 +1240,39 @@ impl Loot {
             saved: (!saved.is_empty()).then(|| Arc::new(Tag::Compound(saved))),
         }
     }
+}
+
+impl Draft {
+    /// Книга становится зачарованной: прежние правки с нее не переносятся.
+    fn turn(&mut self, item: i32) {
+        let priced = self.priced;
+        *self = Draft::new(item);
+        self.priced = priced;
+    }
+}
+
+/// Цвета красок для кожи в порядке красителей.
+const DYES: [i32; 16] = [
+    16383998, 16351261, 13061821, 3847130, 16701501, 8439583, 15961002, 4673362, 10329495, 1481884,
+    8991416, 3949738, 8606770, 6192150, 11546150, 1908001,
+];
+
+/// `DyedItemColor.applyDyes`: средний цвет, подтянутый до средней яркости.
+fn mix(current: Option<i32>, dyes: impl Iterator<Item = i32>) -> i32 {
+    let (mut total, mut bright, mut count) = ([0i32; 3], 0, 0);
+    for color in current.into_iter().chain(dyes) {
+        let channels = [16, 8, 0].map(|shift| color >> shift & 0xff);
+        bright += channels[0].max(channels[1]).max(channels[2]);
+        for (sum, channel) in total.iter_mut().zip(channels) {
+            *sum += channel;
+        }
+        count += 1;
+    }
+    let average = total.map(|sum| sum / count);
+    let intensity = bright as f32 / count as f32;
+    let most = average[0].max(average[1]).max(average[2]) as f32;
+    let [r, g, b] = average.map(|c| (c as f32 * intensity / most) as i32);
+    r << 16 | g << 8 | b
 }
 
 fn upgrade(enchantments: &mut Vec<(usize, i32)>, enchantment: usize, level: i32) {
@@ -1280,6 +1387,11 @@ impl Parser<'_> {
                 Box::new(self.number(&value["n"])?),
                 Box::new(self.number(&value["p"])?),
             )),
+            "minecraft:sum" => {
+                let list = value["summands"].as_array().into_iter().flatten();
+                let list = list.map(|v| self.number(v));
+                Ok(Number::Sum(list.collect::<Result<_>>()?))
+            }
             "minecraft:uniform" => Ok(Number::Uniform(
                 Box::new(self.number(&value["min"])?),
                 Box::new(self.number(&value["max"])?),
@@ -1317,7 +1429,10 @@ impl Parser<'_> {
             }
             "minecraft:location_check" => {
                 let biomes = &c["predicate"]["biomes"];
-                Condition::Biome(names(self.data, "worldgen/biome", biomes)?)
+                let list = names(self.data, "worldgen/biome", biomes)?;
+                // биомы в чанках названы без пространства имен
+                let short = |name: String| name.replacen("minecraft:", "", 1);
+                Condition::Biome(list.into_iter().map(short).collect())
             }
             "minecraft:block_state_property" => Condition::State(
                 full_id(c["block"].as_str().unwrap_or("")),
@@ -1436,7 +1551,11 @@ impl Parser<'_> {
     }
 
     fn functions(&self, value: &Value) -> Result<Vec<Function>> {
-        let list = value["functions"].as_array();
+        self.listed(&value["functions"])
+    }
+
+    fn listed(&self, value: &Value) -> Result<Vec<Function>> {
+        let list = value.as_array();
         list.into_iter()
             .flatten()
             .map(|f| {
@@ -1448,11 +1567,30 @@ impl Parser<'_> {
                     "minecraft:enchant_randomly" => Change::EnchantRandomly(
                         self.enchantment_list(&f["options"])?,
                         f["only_compatible"].as_bool().unwrap_or(true),
+                        f["include_additional_cost_component"].as_bool() == Some(true),
                     ),
                     "minecraft:enchant_with_levels" => Change::EnchantWithLevels(
                         self.number(&f["levels"])?,
                         self.enchantment_list(&f["options"])?,
+                        f["include_additional_cost_component"].as_bool() == Some(true),
                     ),
+                    "minecraft:discard" => Change::Discard,
+                    "minecraft:filtered" => {
+                        let fail = f["on_fail"]["function"].as_str();
+                        let predicates = f["item_filter"]["predicates"].as_object();
+                        let need = predicates
+                            .and_then(|p| p.keys().find_map(|k| trades::need(&full_id(k))));
+                        match (need, fail.map(full_id).as_deref()) {
+                            (Some(need), Some("minecraft:discard")) => Change::Require(need),
+                            _ => return Err(format!("неизвестный отбор {f}")),
+                        }
+                    }
+                    "minecraft:set_random_dyes" => {
+                        Change::SetRandomDyes(self.number(&f["number_of_dyes"])?)
+                    }
+                    "minecraft:set_random_potion" => {
+                        Change::SetRandomPotion(names(self.data, "potion", &f["options"])?)
+                    }
                     "minecraft:set_enchantments" => {
                         let map = f["enchantments"].as_object();
                         let mut list = Vec::new();
@@ -1690,6 +1828,7 @@ impl Loot {
                 let number = |v: &Value| v.as_i64().map(|n| n as i32);
                 Ok(ItemInfo {
                     max_damage: number(&c["minecraft:max_damage"]),
+                    stack: number(&c["minecraft:max_stack_size"]).unwrap_or(1),
                     enchantability: number(&c["minecraft:enchantable"]["value"]),
                     instrument: c["minecraft:instrument"].as_str().map(full_id),
                     amplifier: number(&c["minecraft:ominous_bottle_amplifier"]),
@@ -1737,8 +1876,10 @@ impl Loot {
         ] {
             read(format!("gameplay/{name}"))?;
         }
+        let trade_sets = parser.trade_sets(&root)?;
         Ok(Self {
             tables,
+            trade_sets,
             enchantments,
             info,
             types: Types {
@@ -1752,6 +1893,7 @@ impl Loot {
                 custom_name: component("minecraft:custom_name")?,
                 amplifier: component("minecraft:ominous_bottle_amplifier")?,
                 block_state: component("minecraft:block_state")?,
+                dyed_color: component("minecraft:dyed_color")?,
             },
             block_tables,
             sequences: Mutex::default(),
@@ -1824,6 +1966,8 @@ mod tests {
                 read(&mut r, n * 2);
             } else if kind == types.potion_contents {
                 read(&mut r, 5);
+            } else if kind == types.dyed_color {
+                numbers.push(r.i32().unwrap());
             } else if kind == types.block_state {
                 let n = r.varint().unwrap();
                 let pairs: Vec<Tag> = (0..n * 2)
@@ -1894,6 +2038,112 @@ mod tests {
         let drops = loot.break_block(&items, &broken, 1);
         let fields = items.block_fields("chest", &drops[0]);
         assert_eq!(fields, vec![("CustomName", Tag::String("Box".into()))]);
+    }
+
+    /// Бамбук ловится только в джунглях: биом называется так же, как в чанках.
+    #[test]
+    fn jungle_fishing_brings_bamboo() {
+        let Some(data) = DataDir::vanilla() else {
+            eprintln!("reference/vanilla-data не найден, тест пропущен");
+            return;
+        };
+        let registries = Registries::load(&data).unwrap();
+        let items = Items::load(&data, &registries).unwrap();
+        let loot = Loot::load(&data, &registries, &items).unwrap();
+        let bamboo = items.id("minecraft:bamboo").unwrap();
+        let caught = |biome: &str| {
+            (0..3000).any(|_| {
+                let hooked = (0.0, false);
+                let stacks = loot.fish(&items, "minecraft:gameplay/fishing", hooked, biome, 7);
+                stacks.iter().any(|s| s.item == bamboo)
+            })
+        };
+        assert!(caught("jungle"));
+        assert!(!caught("plains"));
+    }
+
+    /// Наборы сделок жителей и бродячего торговца совпадают с ванильными по порядку и составу.
+    #[test]
+    fn trades_match_vanilla() {
+        let Some(data) = DataDir::vanilla() else {
+            eprintln!("reference/vanilla-data не найден, тест пропущен");
+            return;
+        };
+        let registries = Registries::load(&data).unwrap();
+        let items = Items::load(&data, &registries).unwrap();
+        let loot = Loot::load(&data, &registries, &items).unwrap();
+        let golden = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/golden/trades.txt"
+        ))
+        .unwrap();
+        // компоненты предмета в сетевом виде и в NBT, порядок у обоих неважен
+        let stack = |name: &str, count: i32, wire: &str, saved: &str| {
+            let wire = components(&loot, &unhex(wire));
+            let saved = sorted(&parse_network(&unhex(saved)));
+            format!("{name} {count} {wire:?} {saved:?}")
+        };
+        let price = |p: &Price| {
+            let potion = p.potion.as_deref().unwrap_or("-");
+            format!("{},{},{potion}", items.name(p.item), p.count)
+        };
+        let mut cases = 0;
+        let mut failures = Vec::new();
+        for line in golden.lines() {
+            let mut parts = line.split(' ');
+            let set = parts.next().unwrap();
+            let seed: i64 = parts.next().unwrap().parse().unwrap();
+            cases += 1;
+            let expected: Vec<String> = parts
+                .map(|offer| {
+                    let f: Vec<&str> = offer.split(';').collect();
+                    let s: Vec<&str> = f[2].split(',').collect();
+                    let sell = stack(s[0], s[1].parse().unwrap(), s[2], s[3]);
+                    let multiplier: f32 = f[5].parse().unwrap();
+                    format!("{} {} {sell} {} {} {multiplier}", f[0], f[1], f[3], f[4])
+                })
+                .collect();
+            let actual: Vec<String> = loot
+                .deals_from(set, "-", seed)
+                .iter()
+                .map(|deal| {
+                    let patch = &deal.sell.components;
+                    let mut wire = Writer::new();
+                    wire.varint(patch.added.len() as i32);
+                    wire.varint(patch.removed.len() as i32);
+                    for (kind, value) in &patch.added {
+                        wire.varint(*kind);
+                        wire.bytes(value);
+                    }
+                    let saved = deal.sell.saved.as_deref().cloned();
+                    let saved = sorted(&saved.unwrap_or(Tag::Compound(Vec::new())));
+                    let wire = components(&loot, &wire.into_vec());
+                    let name = items.name(deal.sell.item);
+                    let count = deal.sell.count;
+                    let sell = format!("{name} {count} {wire:?} {saved:?}");
+                    let second = deal.buy_b.as_ref().map_or_else(|| "-".into(), price);
+                    format!(
+                        "{} {second} {sell} {} {} {}",
+                        price(&deal.buy),
+                        deal.max_uses,
+                        deal.xp,
+                        deal.multiplier
+                    )
+                })
+                .collect();
+            if actual != expected {
+                failures.push(format!(
+                    "{set} seed {seed}\n  ваниль {expected:?}\n  у нас {actual:?}"
+                ));
+            }
+        }
+        assert!(cases > 2000, "мало случаев: {cases}");
+        assert!(
+            failures.is_empty(),
+            "расхождений {}: {:#?}",
+            failures.len(),
+            &failures[..failures.len().min(5)]
+        );
     }
 
     #[test]

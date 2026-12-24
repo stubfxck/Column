@@ -354,6 +354,7 @@ fn crafting_clicks_match_vanilla() {
             let (what, changes) = click.split_once(':').unwrap();
             let what: Vec<i32> = what.trim().split(' ').map(|s| s.parse().unwrap()).collect();
             let mut menu = Menu {
+                market: None,
                 slots: &mut slots,
                 layout,
                 offhand: &mut offhand,
@@ -660,6 +661,7 @@ fn replay_station(game: &Vanilla, station: Station, line: &str, failures: &mut V
             };
             let book = station_rules(game, field.as_deref(), levels);
             let mut menu = Menu {
+                market: None,
                 slots: &mut slots,
                 layout,
                 offhand: &mut offhand,
@@ -909,6 +911,7 @@ fn furnace_clicks_match_vanilla() {
             let (what, changes) = click.split_once(':').unwrap();
             let what: Vec<i32> = what.trim().split(' ').map(|s| s.parse().unwrap()).collect();
             let mut menu = Menu {
+                market: None,
                 slots: &mut slots,
                 layout: Layout::Furnace(furnace.cooker),
                 offhand: &mut offhand,

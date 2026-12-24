@@ -8,6 +8,7 @@ mod husbandry;
 pub(in crate::game) mod leash;
 mod nether;
 mod tame;
+mod villager;
 mod witch;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,7 +16,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use column_protocol::clientbound::play::{self, EntityData};
 use column_protocol::text::Text;
 use column_worldgen::blocks::StateId;
-use column_worldgen::features::level::BlockData;
 use column_worldgen::nbt::Tag;
 use column_worldgen::random::Random;
 use column_worldgen::service::ChunkService;
@@ -40,6 +40,7 @@ use crate::loot::Slain;
 use crate::mobs::{Kind, Temper};
 use crate::placement::Pos;
 use crate::rules::Rule;
+use column_worldgen::data::full_id;
 
 const GRAVITY: f64 = 0.08;
 const JUMP: f64 = 0.42;
@@ -204,6 +205,9 @@ struct Sent {
     owner: Option<u128>,
     collar: u8,
     angry: bool,
+    /// Ремесло со ступенью и мотает ли житель головой.
+    trade: Option<(String, i32)>,
+    unhappy: bool,
 }
 
 pub(super) struct Mob {
@@ -255,6 +259,7 @@ pub(super) struct Mob {
     pet: tame::Pet,
     /// Окрас животного из реестра вариантов.
     variant: Option<String>,
+    villager: Option<Box<villager::Villager>>,
     /// Лодка, в которой сидит.
     pub(super) riding: Option<i32>,
     /// Только что высаженный не садится обратно столько тиков.
@@ -344,6 +349,8 @@ impl Mob {
                 owner: None,
                 collar: tame::RED,
                 angry: false,
+                trade: None,
+                unhappy: false,
             },
             watchers: BTreeSet::new(),
             hit_by: None,
@@ -363,6 +370,7 @@ impl Mob {
             leash: None,
             pet: tame::Pet::default(),
             variant: None,
+            villager: None,
             riding: None,
             boarding: 0,
         }
@@ -439,7 +447,8 @@ impl Mob {
     }
 
     /// Запись в файле сущностей: свои поля поверх прочитанных.
-    pub(super) fn save(&self, kind: &Kind, blocks: &BlockData) -> Tag {
+    pub(super) fn save(&self, kind: &Kind, shared: &Shared, dimension: &str) -> Tag {
+        let blocks = &shared.world.blocks;
         let common = Common {
             uuid: self.uuid,
             position: self.position,
@@ -461,6 +470,9 @@ impl Mob {
         }
         if let Some(variant) = &self.variant {
             own.push(("variant", Tag::String(variant.clone())));
+        }
+        if let Some(villager) = &self.villager {
+            villager.write(&shared.item_table, dimension, &mut own);
         }
         if kind.name == "minecraft:sheep" {
             own.push(("Color", Tag::Byte(self.color as i8)));
@@ -503,7 +515,8 @@ impl Mob {
     }
 
     /// Запись из файла; `kind` уже найден по ее `id`.
-    pub(super) fn load(record: &Tag, kind: usize, look: &Kind, blocks: &BlockData) -> Option<Self> {
+    pub(super) fn load(record: &Tag, kind: usize, look: &Kind, shared: &Shared) -> Option<Self> {
+        let blocks = &shared.world.blocks;
         let common = Common::read(record)?;
         let yaw = match record.get("Rotation").and_then(Tag::as_list) {
             Some([Tag::Float(yaw), _]) if yaw.is_finite() => *yaw,
@@ -545,6 +558,13 @@ impl Mob {
         if let Some(variant) = record.get("variant").and_then(Tag::as_str) {
             mob.variant = Some(variant.to_string());
             mob.record.retain(|f| f.0 != "variant");
+        }
+        if look.name == villager::VILLAGER {
+            let found = villager::Villager::read(&shared.item_table, record);
+            mob.persistent |= found.xp > 0 || found.profession != "none";
+            mob.villager = Some(Box::new(found));
+            mob.record
+                .retain(|f| !villager::FIELDS.contains(&f.0.as_str()));
         }
         Some(mob)
     }
@@ -598,6 +618,10 @@ impl Game<'_> {
             };
         }
         mob.variant = self.pick_variant(&look.name, position);
+        if look.name == villager::VILLAGER {
+            let biome = self.biome_at(cell(position));
+            mob.villager = Some(Box::new(villager::Villager::native_to(biome)));
+        }
         let id = shared.entity_id();
         self.mobs.insert(id, mob);
         id
@@ -608,17 +632,15 @@ impl Game<'_> {
         let shared = self.shared;
         let biome = self.biome_at(cell(position));
         let registries = &shared.registries;
-        let here = registries.id("worldgen/biome", biome).ok();
-        let in_biome = |spec: &str| match spec.strip_prefix('#') {
-            Some(tag) => registries
-                .tag("worldgen/biome", tag)
-                .is_some_and(|list| here.is_some_and(|here| list.contains(&here))),
-            None => spec == biome,
+        let here = registries.id("worldgen/biome", &full_id(biome)).ok();
+        let tagged = |tag: &str| {
+            let list = registries.tag("worldgen/biome", tag);
+            here.is_some_and(|here| list.is_some_and(|list| list.contains(&here)))
         };
         // яркость луны по ее фазе: полнолуние раз в восемь суток
         const MOON: [f64; 8] = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75];
         let moon = MOON[(self.day_time().div_euclid(24_000).rem_euclid(8)) as usize];
-        let found = shared.kinds.variants.matching(kind, in_biome, moon);
+        let found = shared.kinds.variants.matching(kind, biome, tagged, moon);
         if found.is_empty() {
             return None;
         }
@@ -808,6 +830,7 @@ impl Game<'_> {
         mob.brain.cooldown = (mob.brain.cooldown - 1).max(0);
         mob.stride = [0.0; 3];
         self.tick_leash(mob, kind);
+        let asleep = mob.villager.as_ref().is_some_and(|v| v.sleeping);
         // сидящего несет лодка: сам он никуда не движется
         let seated = mob.riding.is_some();
         if seated {
@@ -830,7 +853,7 @@ impl Game<'_> {
             return false;
         }
         self.ripen(id, mob, kind, service);
-        if mob.inert || kind.anchored() {
+        if mob.inert || kind.anchored() || asleep && !self.restless(id, mob, kind, service) {
             mob.velocity = [0.0; 3];
         } else if kind.ghast() && mob.riding.is_none() {
             self.float_ghast(id, mob, kind);
@@ -854,7 +877,7 @@ impl Game<'_> {
                 self.drive(mob, kind, &wish);
             }
         }
-        if !seated {
+        if !seated && !asleep {
             self.crowd(id, mob, kind, service);
         }
         self.suffer(id, mob, kind, service);
@@ -927,7 +950,14 @@ impl Game<'_> {
             kind.temper,
             Temper::Hostile | Temper::Shooting | Temper::Exploding
         );
-        if let Some(wish) = self.shy(id, mob, kind) {
+        let shy = self.shy(id, mob, kind);
+        if mob.villager.is_some() {
+            let afraid = shy.is_some() || mob.brain.panic > 0;
+            if let Some(wish) = self.villager_wish(id, mob, kind, service, afraid) {
+                return wish;
+            }
+        }
+        if let Some(wish) = shy {
             return wish;
         }
         if tame::tameable(kind)
@@ -2174,6 +2204,18 @@ impl Game<'_> {
                 mob.sent.wool = husbandry::wool(mob);
                 data.push(EntityData::Wool(mob.sent.wool));
             }
+            if let Some(villager) = &mob.villager {
+                let trade = Some((villager.profession.clone(), villager.level));
+                if trade != mob.sent.trade {
+                    mob.sent.trade = trade;
+                    data.push(villager.look(shared));
+                }
+                let unhappy = villager.unhappy > 0;
+                if unhappy != mob.sent.unhappy {
+                    mob.sent.unhappy = unhappy;
+                    data.push(EntityData::Unhappy(villager.unhappy));
+                }
+            }
             if !data.is_empty() {
                 updates.push(play::set_entity_data(id, &data));
             }
@@ -2249,6 +2291,13 @@ impl Game<'_> {
                 }
                 if sheep {
                     data.push(EntityData::Wool(husbandry::wool(mob)));
+                }
+                if let Some(villager) = &mob.villager {
+                    data.push(villager.look(shared));
+                    if let Some(bed) = villager.lying() {
+                        data.push(EntityData::Pose(villager::SLEEPING));
+                        data.push(EntityData::SleepingPos(Some(bed)));
+                    }
                 }
                 if baby {
                     data.push(EntityData::Baby(true));

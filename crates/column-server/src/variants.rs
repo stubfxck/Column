@@ -40,8 +40,19 @@ impl Variants {
         Self { by_kind }
     }
 
-    /// Подходящие здесь окрасы вида; `in_biome` отвечает на имя биома или тег.
-    pub fn matching(&self, kind: &str, in_biome: impl Fn(&str) -> bool, moon: f64) -> Vec<&str> {
+    /// Подходящие здесь окрасы вида. `biome` назван так же, как в чанках, без пространства имен,
+    /// а `tagged` отвечает, входит ли он в тег.
+    pub fn matching(
+        &self,
+        kind: &str,
+        biome: &str,
+        tagged: impl Fn(&str) -> bool,
+        moon: f64,
+    ) -> Vec<&str> {
+        let here = |spec: &str| match spec.strip_prefix('#') {
+            Some(tag) => tagged(tag),
+            None => spec.strip_prefix("minecraft:").unwrap_or(spec) == biome,
+        };
         let mut best = i32::MIN;
         let mut found = Vec::new();
         for variant in self.by_kind.get(kind).into_iter().flatten() {
@@ -50,7 +61,7 @@ impl Variants {
                 .iter()
                 .filter(|(_, when)| match when {
                     When::Always => true,
-                    When::Biomes(list) => list.iter().any(|biome| in_biome(biome)),
+                    When::Biomes(list) => list.iter().any(|spec| here(spec)),
                     When::Moon(least) => moon >= *least,
                     When::Never => false,
                 })
@@ -122,13 +133,14 @@ mod tests {
             return;
         };
         let variants = Variants::load(&data);
-        let taiga = variants.matching("minecraft:wolf", |b| b == "minecraft:snowy_taiga", 0.0);
+        let none = |_: &str| false;
+        let taiga = variants.matching("minecraft:wolf", "snowy_taiga", none, 0.0);
         assert_eq!(taiga, ["minecraft:ashen"]);
-        let plains = variants.matching("minecraft:wolf", |b| b == "minecraft:plains", 0.0);
+        let plains = variants.matching("minecraft:wolf", "plains", none, 0.0);
         assert_eq!(plains, ["minecraft:pale"]);
-        let cats = variants.matching("minecraft:cat", |_| false, 0.0);
+        let cats = variants.matching("minecraft:cat", "plains", none, 0.0);
         assert!(!cats.contains(&"minecraft:all_black"));
-        let night = variants.matching("minecraft:cat", |_| false, 1.0);
+        let night = variants.matching("minecraft:cat", "plains", none, 1.0);
         assert!(night.contains(&"minecraft:all_black"));
     }
 }

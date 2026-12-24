@@ -41,6 +41,8 @@ final class StructureOracle {
          var context = layers.getAccessForLoading(RegistryLayer.WORLDGEN);
          var lookups = TagLoader.buildUpdatedLookups(context, staticTags);
          var worldgen = RegistryDataLoader.load(resources, lookups, RegistryDataLoader.WORLDGEN_REGISTRIES, Runnable::run).join();
+         // как в игре: иначе наборы вроде зелий на продажу остаются не привязанными
+         staticTags.forEach(Registry.PendingTags::apply);
          loaded = layers.replaceFrom(RegistryLayer.WORLDGEN, worldgen).compositeAccess();
          TagLoader.loadTagsForExistingRegistries(resources, loaded).forEach(Registry.PendingTags::apply);
       }

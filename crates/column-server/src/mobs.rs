@@ -74,6 +74,14 @@ impl Kind {
         )
     }
 
+    pub fn blaze(&self) -> bool {
+        self.name == "minecraft:blaze"
+    }
+
+    pub fn ghast(&self) -> bool {
+        self.name == "minecraft:ghast"
+    }
+
     pub fn magma(&self) -> bool {
         self.name == "minecraft:magma_cube"
     }
@@ -162,7 +170,7 @@ pub(crate) struct Spawners {
 }
 
 /// Виды, чье движение сервер пока не умеет: прыгуны, летуны и водные.
-const UNABLE: [&str; 5] = ["ghast", "happy_ghast", "strider", "phantom", "shulker"];
+const UNABLE: [&str; 4] = ["happy_ghast", "strider", "phantom", "shulker"];
 
 #[derive(Default)]
 pub(crate) struct Kinds {

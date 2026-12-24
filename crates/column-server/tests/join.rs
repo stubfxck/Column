@@ -6551,6 +6551,58 @@ fn slimes_hop_reach_the_player_and_split() {
     duel.finish();
 }
 
+/// Всполох разгорается и бьет огненными шарами, гаст раскрывает пасть и стреляет взрывным,
+/// а отбитый рукой шар летит обратно.
+#[test]
+fn blazes_and_ghasts_shoot_fireballs() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("gamerule mob_griefing false"));
+    let summon = |console: &mut column_server::Console, name: &str, away: f64| {
+        let line = format!("summon {name} {} {} {}", at[0] + away, at[1], at[2]);
+        assert!(console.run(&line));
+    };
+    summon(console, "blaze", 7.0);
+    let blaze = spot(bot, world, "minecraft:blaze");
+    // разгорается, поле 16
+    play_until(bot, world, |w| w.data.get(&(blaze, 16)) == Some(&1));
+    appeared(bot, world, "small_fireball");
+    play_until(bot, world, |w| w.health < 20.0);
+    assert!(console.run("kill @e[type=blaze]"));
+
+    summon(console, "ghast", 24.0);
+    let ghast = spot(bot, world, "minecraft:ghast");
+    play_until(bot, world, |w| w.data.get(&(ghast, 16)) == Some(&1));
+    // смотреть на гаста, чтобы отбитый шар летел к нему
+    let mut turn = Writer::packet(ids::play_sb::MOVE_PLAYER_POS_ROT);
+    for v in at {
+        turn.f64(v);
+    }
+    turn.f32(-90.0);
+    turn.f32(-6.0);
+    turn.u8(1);
+    bot.send(turn);
+    let ball = appeared(bot, world, "fireball");
+    // в тесте нельзя точно угадать тик, когда шар окажется под рукой
+    for _ in 0..150 {
+        hit(bot, ball);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    play_until(bot, world, |w| {
+        w.statuses.contains(&(ghast, 3))
+            || w.entities.get(&ball).is_some_and(|p| p[0] > at[0] + 9.0)
+    });
+    duel.finish();
+}
+
 /// Ночью вдали от игрока сами появляются чудовища, а `spawn_monsters` это отключает.
 #[test]
 fn monsters_appear_at_night() {

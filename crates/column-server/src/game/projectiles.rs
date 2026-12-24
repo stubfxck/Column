@@ -53,10 +53,14 @@ pub(super) enum Flies {
     Potion,
     Lingering,
     Trident,
+    /// Большой огненный шар гаста.
+    Fireball,
+    /// Малый огненный шар всполоха.
+    SmallFireball,
 }
 
 impl Flies {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 11] = [
         Self::Arrow,
         Self::SpectralArrow,
         Self::Snowball,
@@ -66,6 +70,8 @@ impl Flies {
         Self::Potion,
         Self::Lingering,
         Self::Trident,
+        Self::Fireball,
+        Self::SmallFireball,
     ];
 
     pub(super) fn name(self) -> &'static str {
@@ -79,6 +85,8 @@ impl Flies {
             Self::Potion => "minecraft:splash_potion",
             Self::Lingering => "minecraft:lingering_potion",
             Self::Trident => "minecraft:trident",
+            Self::Fireball => "minecraft:fireball",
+            Self::SmallFireball => "minecraft:small_fireball",
         }
     }
 
@@ -97,12 +105,23 @@ impl Flies {
             }
             Self::Bottle => 0.07,
             Self::Snowball | Self::Egg | Self::Pearl => 0.03,
+            Self::Fireball | Self::SmallFireball => 0.0,
         }
     }
 
     /// Сторона коробки.
     fn side(self) -> f64 {
-        if self.arrow() { 0.5 } else { 0.25 }
+        match self {
+            Self::Fireball => 1.0,
+            Self::SmallFireball => 0.3125,
+            _ if self.arrow() => 0.5,
+            _ => 0.25,
+        }
+    }
+
+    /// Огненный шар летит с разгоном и без тяжести.
+    pub(super) fn charge(self) -> bool {
+        matches!(self, Self::Fireball | Self::SmallFireball)
     }
 
     /// Бросок предмета из руки: что летит, с какой силой, на сколько градусов выше взгляда и с
@@ -146,7 +165,7 @@ const PEARL_COOLDOWN: i32 = 20;
 pub(super) struct Shot {
     pub flies: Flies,
     uuid: u128,
-    position: [f64; 3],
+    pub position: [f64; 3],
     pub velocity: [f64; 3],
     yaw: f32,
     pitch: f32,
@@ -173,6 +192,9 @@ pub(super) struct Shot {
     pub stuck: bool,
     /// Эффект стрелы особого скелета.
     curse: Option<(&'static str, i32)>,
+    /// Разгон огненного шара и сила его взрыва.
+    pub accel: f64,
+    pub blast: u8,
     pub life: i32,
     shake: i32,
     age: i32,
@@ -295,6 +317,8 @@ impl Shot {
             pickup: NOBODY,
             stuck: false,
             curse: None,
+            accel: 0.1,
+            blast: 1,
             life: 0,
             shake: 0,
             age: 0,
@@ -331,6 +355,10 @@ impl Shot {
 
     pub(super) fn position(&self) -> [f64; 3] {
         self.position
+    }
+
+    pub(super) fn rotation(&self) -> (f32, f32) {
+        (self.yaw, self.pitch)
     }
 
     pub(super) fn watchers(&self) -> &BTreeSet<u64> {
@@ -373,6 +401,12 @@ impl Shot {
                 ("SoundEvent", Tag::String(self.hit_sound().into())),
             ]);
         }
+        if self.flies.charge() {
+            own.push(("acceleration_power", Tag::Double(self.accel)));
+        }
+        if self.flies == Flies::Fireball {
+            own.push(("ExplosionPower", Tag::Byte(self.blast as i8)));
+        }
         if self.flies == Flies::Trident {
             own.push(("DealtDamage", Tag::Byte(i8::from(self.dealt))));
         }
@@ -410,6 +444,8 @@ impl Shot {
         shot.pierce = number("PierceLevel").unwrap_or(0).max(0);
         shot.shown_pierce = shot.pierce;
         shot.dealt = number("DealtDamage") == Some(1);
+        shot.accel = double(record, "acceleration_power").unwrap_or(0.1);
+        shot.blast = number("ExplosionPower").unwrap_or(1).clamp(0, 127) as u8;
         let sound = record.get("SoundEvent").and_then(Tag::as_str);
         shot.crossbow = sound == Some(CROSSBOW_HIT);
         Some(shot)
@@ -706,6 +742,8 @@ impl Game<'_> {
                 shot.age += 1;
                 if shot.flies.arrow() {
                     self.fly_arrow(id, &mut shot, service)
+                } else if shot.flies.charge() {
+                    self.fly_charge(&mut shot, service)
                 } else {
                     self.fly_thrown(id, &mut shot, service)
                 }
@@ -740,7 +778,7 @@ impl Game<'_> {
     }
 
     /// Вышел ли снаряд из коробки выпустившего (`checkLeftOwner`).
-    fn check_left(&self, shot: &mut Shot) {
+    pub(super) fn check_left(&self, shot: &mut Shot) {
         if shot.left_owner {
             return;
         }
@@ -767,7 +805,12 @@ impl Game<'_> {
     }
 
     /// Первое, что снаряд заденет на пути, и на какой его доле.
-    fn first_hit(&self, shot: &Shot, from: [f64; 3], to: [f64; 3]) -> Option<(Target, f64)> {
+    pub(super) fn first_hit(
+        &self,
+        shot: &Shot,
+        from: [f64; 3],
+        to: [f64; 3],
+    ) -> Option<(Target, f64)> {
         if shot.dealt {
             return None;
         }
@@ -1224,6 +1267,7 @@ impl Game<'_> {
             Flies::Potion => self.splash(shot, target.is_some(), service),
             Flies::Lingering => self.shatter_lingering(shot),
             Flies::Arrow | Flies::SpectralArrow | Flies::Trident => {}
+            Flies::Fireball | Flies::SmallFireball => {}
         }
     }
 
@@ -1411,7 +1455,7 @@ impl Game<'_> {
         }
     }
 
-    fn sync_shot(&mut self, id: i32) {
+    pub(super) fn sync_shot(&mut self, id: i32) {
         let limit = self.shared.config.view_distance.max(2);
         let Some(owner) = self.shots.get(&id).map(|s| s.owner) else {
             return;

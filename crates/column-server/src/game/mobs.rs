@@ -3,6 +3,7 @@
 
 mod cubes;
 mod husbandry;
+mod nether;
 
 use std::collections::BTreeSet;
 
@@ -132,6 +133,15 @@ struct Brain {
     turning: i32,
     crouch: i32,
     airborne: bool,
+    /// Шаг очереди всполоха и заряд гаста; сколько тиков цель не видна.
+    volley: i32,
+    unseen: i32,
+    /// На сколько выше своих глаз всполох терпит цель и когда передумает.
+    hover: f64,
+    hover_in: i32,
+    /// Куда плывет гаст и когда толкнется снова.
+    goal: Option<[f64; 3]>,
+    drifting: i32,
 }
 
 /// Что о существе уже разослано.
@@ -151,6 +161,8 @@ struct Sent {
     charged: bool,
     wool: u8,
     size: u8,
+    /// Гаст с раскрытой пастью или разгоревшийся всполох.
+    lit: bool,
 }
 
 pub(super) struct Mob {
@@ -267,6 +279,7 @@ impl Mob {
                 charged: false,
                 wool: 0,
                 size: 1,
+                lit: false,
             },
             watchers: BTreeSet::new(),
             hit_by: None,
@@ -320,6 +333,13 @@ impl Mob {
 
     pub(super) fn charge(&mut self) {
         self.charged = true;
+    }
+
+    /// Сила взрыва шаров гаста: `ExplosionPower` из записи.
+    fn blast(&self) -> u8 {
+        let written = self.record.iter().find(|f| f.0 == "ExplosionPower");
+        let power = written.and_then(|f| f.1.as_int()).unwrap_or(1);
+        power.clamp(0, 127) as u8
     }
 
     /// Нижний и верхний углы коробки.
@@ -676,9 +696,13 @@ impl Game<'_> {
         self.ripen(id, mob, kind, service);
         if mob.inert || kind.anchored() {
             mob.velocity = [0.0; 3];
+        } else if kind.ghast() && mob.riding.is_none() {
+            self.float_ghast(id, mob, kind);
         } else {
             let wish = if kind.cube() {
                 self.hop(id, mob, kind, service)
+            } else if kind.blaze() {
+                self.blaze(id, mob, kind, service)
             } else {
                 self.think(id, mob, kind, service)
             };
@@ -1881,6 +1905,11 @@ impl Game<'_> {
                 mob.sent.charged = mob.charged;
                 data.push(EntityData::Powered(mob.charged));
             }
+            let lit = lit(mob, kind);
+            if lit != mob.sent.lit {
+                mob.sent.lit = lit;
+                data.push(glow(kind, lit));
+            }
             if mob.size != mob.sent.size {
                 mob.sent.size = mob.size;
                 data.push(EntityData::CubeSize(i32::from(mob.size)));
@@ -1945,6 +1974,9 @@ impl Game<'_> {
                 if kind.cube() {
                     data.push(EntityData::CubeSize(i32::from(mob.size)));
                 }
+                if mob.sent.lit {
+                    data.push(glow(kind, true));
+                }
                 if swelling {
                     data.push(EntityData::SwellDirection(1));
                 }
@@ -1965,6 +1997,23 @@ impl Game<'_> {
             }
             mob.watchers = now;
         }
+    }
+}
+
+fn lit(mob: &Mob, kind: &Kind) -> bool {
+    if kind.blaze() {
+        mob.brain.volley > 0
+    } else {
+        kind.ghast() && mob.brain.volley > 10
+    }
+}
+
+/// Поле, которым клиенту показывают заряд.
+fn glow(kind: &Kind, lit: bool) -> EntityData {
+    if kind.blaze() {
+        EntityData::BlazeFlags(u8::from(lit))
+    } else {
+        EntityData::Charging(lit)
     }
 }
 

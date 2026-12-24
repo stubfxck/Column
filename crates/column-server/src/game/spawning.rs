@@ -229,7 +229,9 @@ impl Game<'_> {
                 }
                 self.spawn_mob(kind, at, false);
                 born.push(at);
-                if born.len() as i32 >= CLUSTER {
+                // гасты поодиночке
+                let alone = self.shared.kinds.get(kind).ghast();
+                if alone || born.len() as i32 >= CLUSTER {
                     return born;
                 }
             }
@@ -238,7 +240,7 @@ impl Game<'_> {
     }
 
     /// Первый свободный блок над поверхностью (`WORLD_SURFACE`).
-    fn surface(&self, x: i32, z: i32) -> Option<i32> {
+    pub(in crate::game) fn surface(&self, x: i32, z: i32) -> Option<i32> {
         let cached = self.slots.get(&(x >> 4, z >> 4))?.chunk.as_ref()?;
         let data = &self.shared.world.blocks;
         let min_y = self.dimension.vert.min_y;
@@ -368,6 +370,7 @@ impl Game<'_> {
             // свет не важен
             "blaze" | "breeze" | "zoglin" | "magma_cube" => true,
             "slime" => self.slime_spot(at),
+            "ghast" => self.random.next_int_bounded(20) == 0,
             "zombified_piglin" | "piglin" | "hoglin" => under != "minecraft:nether_wart_block",
             // только под открытым небом
             "husk" | "stray" | "parched" | "camel_husk" => {

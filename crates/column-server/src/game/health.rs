@@ -74,6 +74,7 @@ pub(crate) enum Cause {
     /// Удар существа.
     Mob,
     Arrow,
+    Fireball,
     Trident,
     /// Копье другого игрока.
     Spear,
@@ -116,6 +117,7 @@ impl Cause {
             Self::Attack => "minecraft:player_attack",
             Self::Mob => "minecraft:mob_attack",
             Self::Arrow => "minecraft:arrow",
+            Self::Fireball => "minecraft:fireball",
             Self::Trident => "minecraft:trident",
             Self::Spear => "minecraft:spear",
             Self::EnderPearl => "minecraft:ender_pearl",
@@ -147,6 +149,7 @@ impl Cause {
             Self::Attack => "player",
             Self::Mob => "mob",
             Self::Arrow => "arrow",
+            Self::Fireball => "fireball",
             Self::Trident => "trident",
             Self::Spear => "spear",
             Self::Thorns => "thorns",
@@ -167,6 +170,7 @@ impl Cause {
             | Self::Attack
             | Self::Mob
             | Self::Arrow
+            | Self::Fireball
             | Self::Trident
             | Self::Spear
             | Self::Thorns
@@ -208,14 +212,25 @@ impl Cause {
     fn has_killer(self) -> bool {
         matches!(
             self,
-            Self::Attack | Self::Mob | Self::Thorns | Self::Arrow | Self::Trident | Self::Spear
+            Self::Attack
+                | Self::Mob
+                | Self::Thorns
+                | Self::Arrow
+                | Self::Fireball
+                | Self::Trident
+                | Self::Spear
         )
     }
 
     fn is_fire(self) -> bool {
         matches!(
             self,
-            Self::Lava | Self::InFire | Self::Campfire | Self::OnFire | Self::HotFloor
+            Self::Lava
+                | Self::InFire
+                | Self::Campfire
+                | Self::OnFire
+                | Self::HotFloor
+                | Self::Fireball
         )
     }
 }

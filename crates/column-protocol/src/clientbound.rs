@@ -1212,6 +1212,10 @@ pub mod play {
         Baby(bool),
         /// Размер слизня или магмового куба.
         CubeSize(i32),
+        /// Гаст раскрыл пасть перед выстрелом.
+        Charging(bool),
+        /// Всполох разгорелся (0x01).
+        BlazeFlags(u8),
         /// Куда смотрит рамка или картина.
         HangingDirection(i32),
         /// Что вставлено в рамку.
@@ -1262,6 +1266,8 @@ pub mod play {
         const CREEPER_POWERED: u8 = 17;
         const SHEEP_WOOL: u8 = 18;
         const CUBE_SIZE: u8 = 18;
+        const GHAST_CHARGING: u8 = 16;
+        const BLAZE_FLAGS: u8 = 16;
         let mut w = Writer::packet(id::SET_ENTITY_DATA);
         w.varint(entity_id);
         for value in values {
@@ -1389,6 +1395,16 @@ pub mod play {
                     w.u8(16);
                     w.varint(BOOLEAN);
                     w.bool(baby);
+                }
+                EntityData::Charging(charging) => {
+                    w.u8(GHAST_CHARGING);
+                    w.varint(BOOLEAN);
+                    w.bool(charging);
+                }
+                EntityData::BlazeFlags(flags) => {
+                    w.u8(BLAZE_FLAGS);
+                    w.varint(BYTE);
+                    w.u8(flags);
                 }
                 EntityData::CubeSize(size) => {
                     w.u8(CUBE_SIZE);

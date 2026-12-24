@@ -15,7 +15,7 @@ use column_worldgen::service::ChunkService;
 use super::dragon_path::{NODES, Route, spots};
 use super::health::{Attacker, Cause};
 use super::mobs::Blow;
-use super::stored::Common;
+use super::stored::{self, Common};
 use super::survival::{CREATIVE, SPECTATOR};
 use super::{Game, chunk_of, ticking};
 use crate::placement::{self, Pos};
@@ -156,6 +156,8 @@ pub(super) struct Dragon {
     pub position: [f64; 3],
     pub velocity: [f64; 3],
     pub yaw: f32,
+    /// Метки `/tag`.
+    pub tags: BTreeSet<String>,
     /// Скорость разворота (`yRotA`).
     pub turn: f32,
     pub health: f32,
@@ -270,6 +272,7 @@ impl Dragon {
             timer: 0,
             flames: 0,
             perch_damage: 0.0,
+            tags: BTreeSet::new(),
             rising: true,
             history: History {
                 samples: [(0.0, 0.0); 64],
@@ -350,16 +353,17 @@ impl Dragon {
             velocity: self.velocity,
             on_ground: false,
         };
-        let mut tag = common.write(
-            DRAGON,
-            vec![
-                ("Health", Tag::Float(self.health)),
-                ("DragonPhase", Tag::Int(self.phase.id())),
-                ("DragonDeathTime", Tag::Int(self.death)),
-                ("sitting_damage_received", Tag::Float(self.perch_damage)),
-                ("PersistenceRequired", Tag::Byte(1)),
-            ],
-        );
+        let mut own = vec![
+            ("Health", Tag::Float(self.health)),
+            ("DragonPhase", Tag::Int(self.phase.id())),
+            ("DragonDeathTime", Tag::Int(self.death)),
+            ("sitting_damage_received", Tag::Float(self.perch_damage)),
+            ("PersistenceRequired", Tag::Byte(1)),
+        ];
+        if !self.tags.is_empty() {
+            own.push(("Tags", stored::tag_list(&self.tags)));
+        }
+        let mut tag = common.write(DRAGON, own);
         if let Tag::Compound(fields) = &mut tag
             && let Some(rotation) = fields.iter_mut().find(|f| f.0 == "Rotation")
         {
@@ -382,6 +386,7 @@ impl Dragon {
         let phase = number("DragonPhase").map_or(Phase::Hover, Phase::from_id);
         let mut dragon = Self::new(common.uuid, common.position, yaw, phase);
         dragon.velocity = common.velocity;
+        dragon.tags = stored::read_tags(record);
         dragon.health = float("Health").unwrap_or(MAX_HEALTH).min(MAX_HEALTH);
         dragon.death = number("DragonDeathTime").unwrap_or(0);
         dragon.perch_damage = float("sitting_damage_received").unwrap_or(0.0);
@@ -416,9 +421,11 @@ impl Game<'_> {
     }
 
     /// Номер, uuid, место и поворот каждого: для селекторов команд.
-    pub(super) fn dragon_views(&self) -> impl Iterator<Item = (i32, u128, [f64; 3], f32)> + '_ {
+    pub(super) fn dragon_views(
+        &self,
+    ) -> impl Iterator<Item = (i32, u128, [f64; 3], f32, &BTreeSet<String>)> {
         let all = self.dragons.iter().filter(|(_, d)| d.alive());
-        all.map(|(&id, d)| (id, d.uuid, d.position, d.yaw))
+        all.map(|(&id, d)| (id, d.uuid, d.position, d.yaw, &d.tags))
     }
 
     pub(super) fn move_dragon(&mut self, id: i32, position: [f64; 3], yaw: f32) {

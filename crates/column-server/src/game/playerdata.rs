@@ -3,7 +3,7 @@
 
 use super::actions::{HOTBAR, OFFHAND};
 use super::sleeping::Respawn;
-use super::{Player, health, survival};
+use super::{Player, health, stored, survival};
 use crate::effects::{Effects, Instance};
 use crate::items::{Items, Stack};
 use column_storage::DATA_VERSION;
@@ -146,6 +146,7 @@ pub(super) fn restore(player: &mut Player, data: &Tag, table: &Items, effects: &
     let held = data.get("SelectedItemSlot").and_then(Tag::as_int);
     player.held = held.map_or(0, |h| h.clamp(0, 8) as usize);
     player.seen_credits = data.get("seenCredits").and_then(Tag::as_int) == Some(1);
+    player.tags = stored::read_tags(data);
     player.respawn = respawn(data);
     player.sleep.counter = number(data, "SleepTimer").map_or(0, |t| t.clamp(0.0, 100.0) as u32);
     player.portal_cooldown = data
@@ -308,6 +309,10 @@ pub(super) fn snapshot(
         .collect();
     if !held.is_empty() {
         fields.push(("active_effects".to_string(), Tag::List(held)));
+    }
+    fields.retain(|(name, _)| name != "Tags");
+    if !player.tags.is_empty() {
+        fields.push(("Tags".to_string(), stored::tag_list(&player.tags)));
     }
     fields.retain(|(name, _)| name != "respawn");
     if let Some(point) = player.respawn {

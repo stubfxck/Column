@@ -2,6 +2,7 @@
 //! Разбор ничего не делает с миром, исполнение в `game/commands.rs`.
 
 pub mod args;
+pub mod component;
 mod reader;
 pub mod selector;
 mod snbt;
@@ -22,6 +23,32 @@ use tree::{Step, Tree};
 
 /// Часы мира, которыми управляет `/time`.
 pub const CLOCKS: [&str; 2] = ["minecraft:overworld", "minecraft:the_end"];
+
+/// Дорожки звука (`SoundSource`) по номерам.
+pub const SOUND_SOURCES: [&str; 11] = [
+    "master", "music", "record", "weather", "block", "hostile", "neutral", "player", "ambient",
+    "voice", "ui",
+];
+
+/// Действие `/tag`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TagAction {
+    Add(String),
+    Remove(String),
+    List,
+}
+
+/// Действие `/title`; компоненты как пришли в доводе.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TitleAction {
+    Clear,
+    Reset,
+    /// Появление, показ и угасание в тиках.
+    Times(i32, i32, i32),
+    Title(Tag),
+    Subtitle(Tag),
+    Actionbar(Tag),
+}
 
 /// Значение довода.
 #[derive(Debug, Clone, PartialEq)]
@@ -81,6 +108,28 @@ pub enum XpAction {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
+    DefaultGameMode(u8),
+    /// Включить или выключить сохранение по расписанию.
+    AutoSave(bool),
+    SpawnPoint {
+        targets: Option<Selector>,
+        pos: Option<Coords>,
+        rotation: Option<(Coord, Coord)>,
+    },
+    Tags(Selector, TagAction),
+    TellRaw(Selector, Tag),
+    Title(Selector, TitleAction),
+    PlaySound {
+        sound: String,
+        source: u8,
+        targets: Option<Selector>,
+        pos: Option<Coords>,
+        volume: f32,
+        pitch: f32,
+        min_volume: f32,
+    },
+    /// Кому, какую дорожку и какой звук.
+    StopSound(Selector, Option<u8>, Option<String>),
     Help(Option<String>),
     List {
         uuids: bool,
@@ -433,6 +482,33 @@ fn text(path: &[Step], name: &str) -> Option<String> {
     }
 }
 
+fn component(path: &[Step], name: &str) -> Option<Tag> {
+    match find(path, name) {
+        Some(Value::Nbt(tag)) => Some(tag.clone()),
+        _ => None,
+    }
+}
+
+/// Дорожка звука, названная в команде.
+fn sound_source(path: &[Step]) -> Option<u8> {
+    let at = SOUND_SOURCES.iter().position(|name| has(path, name))?;
+    Some(at as u8)
+}
+
+/// Селектор из строки целиком, как в компоненте текста.
+pub fn selector_from(input: &str, context: &Context) -> Option<Selector> {
+    let kind = args::Kind::Entity {
+        single: false,
+        players: false,
+    };
+    let mut reader = reader::Reader::new(input);
+    let value = args::parse(&kind, &mut reader, context).ok()?;
+    match value {
+        Value::Selector(selector) if reader.rest().is_empty() => Some(selector),
+        _ => None,
+    }
+}
+
 /// Команда по пройденным узлам. Дерево гарантирует, что нужные доводы на месте.
 fn build(name: &str, path: &[Step]) -> Command {
     const ARGUMENT: &str = "довод есть в дереве";
@@ -503,6 +579,64 @@ fn build(name: &str, path: &[Step]) -> Command {
             Command::Experience(selector(path, "target").expect(ARGUMENT), action)
         }
         "save-all" => Command::SaveAll,
+        "save-off" => Command::AutoSave(false),
+        "save-on" => Command::AutoSave(true),
+        "defaultgamemode" => {
+            let Some(&Value::GameMode(mode)) = find(path, "gamemode") else {
+                unreachable!("{ARGUMENT}");
+            };
+            Command::DefaultGameMode(mode)
+        }
+        "spawnpoint" => Command::SpawnPoint {
+            targets: selector(path, "targets"),
+            pos: coords(path, "pos"),
+            rotation: rotation(path),
+        },
+        "tag" => {
+            let action = if has(path, "add") {
+                TagAction::Add(text(path, "name").expect(ARGUMENT))
+            } else if has(path, "remove") {
+                TagAction::Remove(text(path, "name").expect(ARGUMENT))
+            } else {
+                TagAction::List
+            };
+            Command::Tags(targets(), action)
+        }
+        "tellraw" => Command::TellRaw(targets(), component(path, "message").expect(ARGUMENT)),
+        "title" => {
+            let shown = || component(path, "title").expect(ARGUMENT);
+            let ticks = |name| number(path, name).expect(ARGUMENT);
+            let action = if has(path, "clear") {
+                TitleAction::Clear
+            } else if has(path, "reset") {
+                TitleAction::Reset
+            } else if has(path, "times") {
+                TitleAction::Times(ticks("fadeIn"), ticks("stay"), ticks("fadeOut"))
+            } else if has(path, "actionbar") {
+                TitleAction::Actionbar(shown())
+            } else if has(path, "subtitle") {
+                TitleAction::Subtitle(shown())
+            } else {
+                TitleAction::Title(shown())
+            };
+            Command::Title(targets(), action)
+        }
+        "playsound" => {
+            let level = |name, default| match find(path, name) {
+                Some(&Value::Float(v)) => v,
+                _ => default,
+            };
+            Command::PlaySound {
+                sound: text(path, "sound").expect(ARGUMENT),
+                source: sound_source(path).unwrap_or(0),
+                targets: selector(path, "targets"),
+                pos: coords(path, "pos"),
+                volume: level("volume", 1.0),
+                pitch: level("pitch", 1.0),
+                min_volume: level("minVolume", 0.0),
+            }
+        }
+        "stopsound" => Command::StopSound(targets(), sound_source(path), text(path, "sound")),
         "me" => Command::Me(message(path, "action").expect(ARGUMENT)),
         "say" => Command::Say(message(path, "message").expect(ARGUMENT)),
         "msg" => Command::Msg(targets(), message(path, "message").expect(ARGUMENT)),

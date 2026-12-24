@@ -147,6 +147,10 @@ struct Shared {
     config: Config,
     rules: Rules,
     difficulty: AtomicU8,
+    /// Режим новых игроков, его меняет `/defaultgamemode`.
+    default_mode: AtomicU8,
+    /// Пишется ли мир на диск по расписанию (`/save-off`, `/save-on`).
+    autosave: AtomicBool,
     world: World,
     registries: Registries,
     encoder: ChunkEncoder,
@@ -365,6 +369,8 @@ impl Server {
             address,
             shared: Arc::new(Shared {
                 difficulty: AtomicU8::new(config.difficulty),
+                default_mode: AtomicU8::new(config.game_mode),
+                autosave: AtomicBool::new(true),
                 rules,
                 config,
                 world,

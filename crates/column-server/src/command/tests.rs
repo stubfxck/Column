@@ -144,6 +144,12 @@ fn failure(level: u8, input: &str, error: &ParseError) -> String {
             Content::Translate(key, _) => key.as_str(),
         })
         .collect();
+    // текст внутри этой ошибки у ванили собран кодеком Java, сверяются только ключ и место
+    let args = if key == "argument.component.invalid" {
+        Vec::new()
+    } else {
+        args
+    };
     // ваниль у слишком длинного сообщения не называет место
     let cursor = error.cursor;
     format!(

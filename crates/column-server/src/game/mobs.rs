@@ -19,7 +19,7 @@ use super::drops::normalize;
 use super::entities::{angle, delta};
 use super::grid::{Grid, Placed};
 use super::health::{Attacker, Cause, after_armor};
-use super::stored::Common;
+use super::stored::{self, Common};
 use super::survival::{ADVENTURE, SPECTATOR, SURVIVAL};
 use super::tnt::{Body, Boom, Target};
 use super::{Game, chunk_of, ticking};
@@ -78,8 +78,9 @@ const COLORS: [&str; 16] = [
     "black",
 ];
 /// Поля записи, которые сервер пишет сам; остальные берутся из прочитанного как есть.
-const OWN: [&str; 7] = [
+const OWN: [&str; 8] = [
     "Health",
+    "Tags",
     "Color",
     "PersistenceRequired",
     "Age",
@@ -179,6 +180,8 @@ pub(super) struct Mob {
     sheared: bool,
     /// Крипер после удара молнии.
     charged: bool,
+    /// Метки `/tag`.
+    pub(super) tags: BTreeSet<String>,
     record: Vec<(String, Tag)>,
     /// Лодка, в которой сидит.
     pub(super) riding: Option<i32>,
@@ -263,6 +266,7 @@ impl Mob {
             courting: 0,
             sheared: false,
             charged: false,
+            tags: BTreeSet::new(),
             record: Vec::new(),
             riding: None,
             boarding: 0,
@@ -337,6 +341,9 @@ impl Mob {
             ("Health", Tag::Float(self.health)),
             ("PersistenceRequired", Tag::Byte(i8::from(self.persistent))),
         ];
+        if !self.tags.is_empty() {
+            own.push(("Tags", stored::tag_list(&self.tags)));
+        }
         if kind.name == "minecraft:sheep" {
             own.push(("Color", Tag::Byte(self.color as i8)));
             own.push(("Sheared", Tag::Byte(i8::from(self.sheared))));
@@ -384,6 +391,7 @@ impl Mob {
         mob.love = number("InLove").unwrap_or(0).max(0);
         mob.sheared = number("Sheared") == Some(1);
         mob.charged = number("powered") == Some(1);
+        mob.tags = stored::read_tags(record);
         mob.record = Common::foreign(record, &OWN);
         Some(mob)
     }
@@ -396,6 +404,7 @@ pub(super) struct View {
     pub position: [f64; 3],
     pub rotation: (f32, f32),
     pub alive: bool,
+    pub tags: BTreeSet<String>,
 }
 
 /// Кто бьет существо.
@@ -443,6 +452,7 @@ impl Game<'_> {
                 position: mob.position,
                 rotation: (mob.yaw, mob.pitch),
                 alive: mob.alive(),
+                tags: mob.tags.clone(),
             };
             (id, view)
         })

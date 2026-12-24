@@ -4,6 +4,7 @@
 
 use crate::tuning::{self, Tuning};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -270,7 +271,7 @@ impl Dimensions<'_, '_> {
         self.travel();
         lap.mark("порталы");
         if self.games[0].game_time() % AUTOSAVE_EVERY == 0 {
-            self.save();
+            self.save(self.shared.autosave.load(Ordering::Relaxed));
             lap.mark("сохранение");
         }
         lap.finish(|| "тик сервера".into());
@@ -329,7 +330,8 @@ impl Dimensions<'_, '_> {
     }
 
     /// Сведения о мире и порталы; чанки пишутся порциями самими измерениями.
-    pub(super) fn save(&mut self) {
+    /// Сведения о мире и игроки пишутся всегда, сам мир только при `world`.
+    pub(super) fn save(&mut self, world: bool) {
         if let Some(saved) = self.saved {
             let level = saved.dir.save_level(&self.games[0].level());
             if let Err(e) =
@@ -339,9 +341,11 @@ impl Dimensions<'_, '_> {
             }
         }
         for game in &mut self.games {
-            game.save_points();
-            game.save_entities();
-            game.save_fight();
+            if world {
+                game.save_points();
+                game.save_entities();
+                game.save_fight();
+            }
             game.write_players();
         }
     }

@@ -324,6 +324,8 @@ struct World {
     block_events: Vec<((i32, i32, i32), u8, u8)>,
     /// Номера услышанных звуков.
     sounds: Vec<i32>,
+    /// Заголовки, остановки звука и звуки вне реестра, строками.
+    shown: Vec<String>,
     /// Полосы боссов по uuid и их заполнение.
     bosses: BTreeMap<u128, f32>,
     /// Предметы на земле: номер сущности и стопка.
@@ -756,7 +758,37 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 let event = (r.u8().unwrap(), r.u8().unwrap());
                 world.block_events.push((pos, event.0, event.1));
             }
-            cb::SOUND => world.sounds.push(r.varint().unwrap() - 1),
+            cb::SOUND => {
+                let sound = r.varint().unwrap() - 1;
+                if sound < 0 {
+                    let name = r.string(32767).unwrap();
+                    world.shown.push(format!("sound {name}"));
+                }
+                world.sounds.push(sound);
+            }
+            cb::STOP_SOUND => {
+                let flags = r.u8().unwrap();
+                let source = (flags & 1 != 0).then(|| r.varint().unwrap());
+                let name = (flags & 2 != 0).then(|| r.string(32767).unwrap());
+                world.shown.push(format!("stop {source:?} {name:?}"));
+            }
+            cb::SET_TITLE_TEXT | cb::SET_SUBTITLE_TEXT | cb::SET_ACTION_BAR_TEXT => {
+                let part = match id {
+                    cb::SET_TITLE_TEXT => "title",
+                    cb::SET_SUBTITLE_TEXT => "subtitle",
+                    _ => "actionbar",
+                };
+                let text = component(&body[body.len() - r.remaining()..]);
+                world.shown.push(format!("{part} {text}"));
+            }
+            cb::SET_TITLES_ANIMATION => {
+                let times = [(); 3].map(|()| r.i32().unwrap());
+                world.shown.push(format!("times {times:?}"));
+            }
+            cb::CLEAR_TITLES => {
+                let reset = r.u8().unwrap() != 0;
+                world.shown.push(format!("clear {reset}"));
+            }
             cb::EXPLODE => {
                 for _ in 0..3 {
                     r.f64().unwrap();
@@ -819,6 +851,12 @@ fn component(data: &[u8]) -> String {
     fn flatten(tag: &Tag) -> String {
         let mut out = match tag {
             Tag::String(text) => return text.clone(),
+            Tag::Int(value) => return value.to_string(),
+            Tag::List(parts) => return parts.iter().map(flatten).collect(),
+            // элемент разнородного списка обернут в тег с пустым именем
+            Tag::Compound(fields) if fields.len() == 1 && fields[0].0.is_empty() => {
+                return flatten(&fields[0].1);
+            }
             _ => match (tag.get("translate"), tag.get("text")) {
                 (Some(Tag::String(key)), _) => match tag.get("with") {
                     Some(Tag::List(args)) => {
@@ -842,10 +880,14 @@ fn component(data: &[u8]) -> String {
             let len = usize::from(u16::from_be_bytes([data[1], data[2]]));
             String::from_utf8(data[3..3 + len].to_vec()).unwrap()
         }
-        // сетевой корень без имени, разборщику нужно пустое
+        // составной корень без имени; после него в пакете могут идти другие поля, их разборщик
+        // не читает
+        10 => flatten(&column_nbt::parse(&[&[10, 0, 0][..], &data[1..]].concat()).unwrap()),
+        // прочие корни (список) разборщику подаются внутри составного
         kind => {
-            let named = [&[kind, 0, 0][..], &data[1..]].concat();
-            flatten(&column_nbt::parse(&named).unwrap())
+            let named = [&[10, 0, 0, kind, 0, 1, b'x'][..], &data[1..], &[0]].concat();
+            let root = column_nbt::parse(&named).unwrap();
+            flatten(root.get("x").unwrap())
         }
     }
 }
@@ -901,6 +943,7 @@ fn new_world() -> World {
         closed: Vec::new(),
         block_events: Vec::new(),
         sounds: Vec::new(),
+        shown: Vec::new(),
         bosses: BTreeMap::new(),
         items: BTreeMap::new(),
         block_entities: BTreeMap::new(),
@@ -1328,6 +1371,7 @@ fn client_joins_loads_chunks_moves_and_chats() {
     let server = Server::bind(config.clone()).unwrap();
     let address = server.address();
     let stopper = server.stopper();
+    let console = server.console();
     let running = std::thread::spawn(move || server.run());
 
     let mut ping = Bot::connect(address, 1);
@@ -1344,6 +1388,8 @@ fn client_joins_loads_chunks_moves_and_chats() {
 
     let mut first = Bot::join(address, "Bot");
     let login = first.expect(ids::play_cb::LOGIN);
+    // метка переживает перезапуск вместе с игроком
+    assert!(console.run("tag Bot add keeper"));
     let mut world = new_world();
     let count = visible((0, 0)).len();
     play_until(&mut first, &mut world, |w| w.loaded.len() == count);
@@ -1638,6 +1684,7 @@ fn client_joins_loads_chunks_moves_and_chats() {
     assert_eq!(server.seed(), 12345);
     let address = server.address();
     let stopper = server.stopper();
+    let console = server.console();
     let running = std::thread::spawn(move || server.run());
     let mut again = Bot::join(address, "Bot");
     assert_eq!(again.expect(ids::play_cb::LOGIN), login);
@@ -1647,6 +1694,12 @@ fn client_joins_loads_chunks_moves_and_chats() {
     });
     // игрок входит там же, где вышел
     assert_eq!(reloaded.spawn, spot);
+    assert!(console.run("say @a[tag=keeper]"));
+    play_until(&mut again, &mut reloaded, |w| {
+        w.chat
+            .iter()
+            .any(|line| line == "chat.type.announcement(Server, Bot)")
+    });
     // мир живет: вода и лава из генератора дотекают, смытые растения меняют соседей. Прочитанный с
     // диска чанк отличается от отправленного лишь такими клетками, их мало против потерянной секции
     for (pos, packet) in &reloaded.packets {
@@ -2054,6 +2107,202 @@ fn commands_run_from_chat_and_console() {
 fn done(bot: &mut Bot, world: &mut World, line: &str, reply: &str) {
     command(bot, line);
     answer(bot, world, reply);
+}
+
+/// `tellraw`, `title`, звуки, метки, точка возрождения, режим по умолчанию и сохранение.
+#[test]
+fn message_tag_and_setting_commands() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        foe,
+        seen,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
+
+    command(
+        bot,
+        r#"tellraw Victim {"text":"привет ","color":"gold","extra":[{"selector":"@s"}]}"#,
+    );
+    play_until(foe, seen, |w| w.chat.iter().any(|l| l == "привет Victim"));
+    command(
+        bot,
+        r#"tellraw @a ["раз ",{translate:"key",with:["два",3]}]"#,
+    );
+    play_until(foe, seen, |w| {
+        w.chat.iter().any(|l| l.starts_with("раз key(два"))
+    });
+    // чужой тип поля клиент не простил бы, такое не уходит вовсе
+    command(bot, "tellraw Victim {text:5}");
+    answer(bot, world, "argument.component.invalid");
+    command(bot, r#"tellraw Victim {selector:"@q"}"#);
+    answer(bot, world, "argument.component.invalid");
+
+    let title = |bot: &mut Bot, world: &mut World, what: &str, reply: &str| {
+        done(bot, world, &format!("title Victim {what}"), reply);
+    };
+    title(
+        bot,
+        world,
+        "times 1s 2s 10",
+        "commands.title.times.single(Victim)",
+    );
+    title(
+        bot,
+        world,
+        "subtitle \"мелко\"",
+        "commands.title.show.subtitle.single(Victim)",
+    );
+    title(
+        bot,
+        world,
+        "title {text:\"крупно\"}",
+        "commands.title.show.title.single(Victim)",
+    );
+    title(
+        bot,
+        world,
+        "actionbar \"снизу\"",
+        "commands.title.show.actionbar.single(Victim)",
+    );
+    title(bot, world, "clear", "commands.title.cleared.single(Victim)");
+    title(bot, world, "reset", "commands.title.reset.single(Victim)");
+    play_until(foe, seen, |w| w.shown.len() == 6);
+    assert_eq!(
+        seen.shown,
+        [
+            "times [20, 40, 10]",
+            "subtitle мелко",
+            "title крупно",
+            "actionbar снизу",
+            "clear false",
+            "clear true",
+        ]
+    );
+
+    seen.shown.clear();
+    let sounds = seen.sounds.len();
+    done(
+        bot,
+        world,
+        "playsound entity.experience_orb.pickup master Victim",
+        "commands.playsound.success.single(minecraft:entity.experience_orb.pickup, Victim)",
+    );
+    done(
+        bot,
+        world,
+        "playsound column:nothing.here ambient Victim",
+        "commands.playsound.success.single(column:nothing.here, Victim)",
+    );
+    play_until(foe, seen, |w| w.shown == ["sound column:nothing.here"]);
+    assert!(seen.sounds[sounds..].iter().any(|&s| s >= 0));
+    let far = "playsound entity.experience_orb.pickup master Victim ~1000 ~ ~";
+    done(bot, world, far, "commands.playsound.failed");
+    // с наименьшей громкостью звук слышен и издалека
+    done(
+        bot,
+        world,
+        &format!("{far} 1 1 0.5"),
+        "commands.playsound.success.single",
+    );
+    seen.shown.clear();
+    done(
+        bot,
+        world,
+        "stopsound Victim master",
+        "commands.stopsound.success.source.any(master)",
+    );
+    done(
+        bot,
+        world,
+        "stopsound Victim * entity.experience_orb.pickup",
+        "commands.stopsound.success.sourceless.sound(minecraft:entity.experience_orb.pickup)",
+    );
+    play_until(foe, seen, |w| w.shown.len() == 2);
+    assert_eq!(
+        seen.shown,
+        [
+            "stop Some(0) None",
+            "stop None Some(\"minecraft:entity.experience_orb.pickup\")",
+        ]
+    );
+
+    done(
+        bot,
+        world,
+        "tag Victim add red",
+        "commands.tag.add.success.single(red, Victim)",
+    );
+    done(bot, world, "tag Victim add red", "commands.tag.add.failed");
+    done(
+        bot,
+        world,
+        "tag @e[tag=red] list",
+        "commands.tag.list.single.success(Victim, 1, red)",
+    );
+    done(
+        bot,
+        world,
+        "tag @a[tag=!red] list",
+        "commands.tag.list.single.empty(Striker)",
+    );
+    done(
+        bot,
+        world,
+        "tag @a[tag=] add bare",
+        "commands.tag.add.success.single(bare, Striker)",
+    );
+    command(bot, "summon pig ~ ~ ~");
+    answer(bot, world, "commands.summon.success");
+    done(
+        bot,
+        world,
+        "tag @e[type=pig] add oink",
+        "commands.tag.add.success.single(oink, ",
+    );
+    done(
+        bot,
+        world,
+        "tag @e[tag=oink] list",
+        "commands.tag.list.single.success(entity.minecraft.pig, 1, oink)",
+    );
+    done(
+        bot,
+        world,
+        "tag Victim remove red",
+        "commands.tag.remove.success.single(red, Victim)",
+    );
+    done(
+        bot,
+        world,
+        "tag Victim remove red",
+        "commands.tag.remove.failed",
+    );
+
+    command(bot, "spawnpoint Victim 3 70 -2 90 10");
+    answer(
+        bot,
+        world,
+        "commands.spawnpoint.success.single(3, 70, -2, 90.0, 10.0, minecraft:overworld, Victim)",
+    );
+
+    done(bot, world, "save-off", "commands.save.disabled");
+    done(bot, world, "save-off", "commands.save.alreadyOff");
+    done(bot, world, "save-on", "commands.save.enabled");
+    done(bot, world, "save-on", "commands.save.alreadyOn");
+    done(
+        bot,
+        world,
+        "defaultgamemode adventure",
+        "commands.defaultgamemode.success(gameMode.adventure)",
+    );
+    duel.finish();
 }
 
 #[test]

@@ -56,6 +56,7 @@ pub(crate) use tnt::Blast;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use column_protocol::clientbound::play;
@@ -231,6 +232,8 @@ struct Player {
     /// Сон в кровати и своя точка возрождения.
     sleep: sleeping::Sleep,
     respawn: Option<sleeping::Respawn>,
+    /// Метки `/tag`.
+    tags: BTreeSet<String>,
     /// Прочитанное из файла игрока при входе: поля, которых сервер не знает, уйдут обратно.
     saved: Option<Arc<Tag>>,
 }
@@ -576,6 +579,11 @@ impl<'a> Game<'a> {
             return;
         };
         saved.stores[self.dimension.index()].set_time(self.game_time);
+        // после `save-off` на диск не уходит ничего из мира, поэтому и выгружать нечего
+        if !self.shared.autosave.load(Ordering::Relaxed) {
+            self.autosaving = false;
+            return;
+        }
         if self.game_time % UNLOAD_EVERY == 0 {
             service.unload(UNLOAD_GRACE, UNLOAD_AT_ONCE);
         }
@@ -1006,7 +1014,7 @@ impl<'a> Game<'a> {
 
     /// Новый игрок; `others` это игроки всех измерений для его списка, `saved` его данные из мира.
     fn join(&mut self, joined: Joined, others: &[(u128, String, u8)], saved: Option<Arc<Tag>>) {
-        let mode = self.shared.config.game_mode;
+        let mode = self.shared.default_mode.load(Ordering::Relaxed);
         let entity_id = self.shared.entity_id();
         let teleport = self.shared.teleport_id();
         let mut player = Player {
@@ -1056,6 +1064,7 @@ impl<'a> Game<'a> {
             seen_credits: false,
             sleep: Default::default(),
             respawn: None,
+            tags: BTreeSet::new(),
             saved,
         };
         if let Some(data) = player.saved.clone() {

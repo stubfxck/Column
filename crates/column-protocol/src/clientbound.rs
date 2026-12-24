@@ -760,6 +760,84 @@ pub mod play {
         w.into_vec()
     }
 
+    /// Сообщение с готовым компонентом.
+    pub fn system_chat_tag(text: &Tag, overlay: bool) -> Vec<u8> {
+        let mut w = Writer::packet(id::SYSTEM_CHAT);
+        w.nbt(text);
+        w.bool(overlay);
+        w.into_vec()
+    }
+
+    fn component(id: i32, text: &Tag) -> Vec<u8> {
+        let mut w = Writer::packet(id);
+        w.nbt(text);
+        w.into_vec()
+    }
+
+    pub fn title_text(text: &Tag) -> Vec<u8> {
+        component(id::SET_TITLE_TEXT, text)
+    }
+
+    pub fn subtitle_text(text: &Tag) -> Vec<u8> {
+        component(id::SET_SUBTITLE_TEXT, text)
+    }
+
+    pub fn action_bar_text(text: &Tag) -> Vec<u8> {
+        component(id::SET_ACTION_BAR_TEXT, text)
+    }
+
+    /// Появление, показ и угасание заголовка в тиках.
+    pub fn titles_animation(fade_in: i32, stay: i32, fade_out: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_TITLES_ANIMATION);
+        w.i32(fade_in);
+        w.i32(stay);
+        w.i32(fade_out);
+        w.into_vec()
+    }
+
+    /// Убирает заголовок; `reset` возвращает и времена.
+    pub fn clear_titles(reset: bool) -> Vec<u8> {
+        let mut w = Writer::packet(id::CLEAR_TITLES);
+        w.bool(reset);
+        w.into_vec()
+    }
+
+    pub fn stop_sound(source: Option<i32>, sound: Option<&str>) -> Vec<u8> {
+        let mut w = Writer::packet(id::STOP_SOUND);
+        w.u8(u8::from(source.is_some()) | u8::from(sound.is_some()) << 1);
+        if let Some(source) = source {
+            w.varint(source);
+        }
+        if let Some(sound) = sound {
+            w.string(sound);
+        }
+        w.into_vec()
+    }
+
+    /// Звук по имени, которого нет в реестре: клиент берет его из своих ресурсов.
+    pub fn named_sound(
+        sound: &str,
+        source: i32,
+        position: [f64; 3],
+        volume: f32,
+        pitch: f32,
+        seed: i64,
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(id::SOUND);
+        // ноль: звук описан прямо здесь, имя и без своей дальности
+        w.varint(0);
+        w.string(sound);
+        w.bool(false);
+        w.varint(source);
+        for axis in position {
+            w.i32((axis * 8.0) as i32);
+        }
+        w.f32(volume);
+        w.f32(pitch);
+        w.i64(seed);
+        w.into_vec()
+    }
+
     pub fn system_chat(text: &Text, overlay: bool) -> Vec<u8> {
         let mut w = Writer::packet(id::SYSTEM_CHAT);
         w.nbt(&text.tag());

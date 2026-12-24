@@ -44,9 +44,18 @@ import net.minecraft.world.flag.FeatureFlags;
 final class CommandOracle {
    /** Команды, которые умеет сервер, в порядке регистрации. */
    private static final List<String> COMMANDS = List.of(
-      "clear", "difficulty", "effect", "me", "experience", "xp", "fill", "gamemode", "gamerule", "give", "help", "kick", "kill", "list", "msg", "tell", "w", "say", "seed", "setblock",
-      "setworldspawn", "summon", "teleport", "tp", "time", "weather", "ban-ip", "banlist", "ban", "deop", "op", "pardon",
-      "pardon-ip", "save-all", "stop", "whitelist");
+      "clear", "defaultgamemode", "difficulty", "effect", "me", "experience", "xp", "fill", "gamemode", "gamerule", "give", "help",
+      "kick", "kill", "list", "msg", "tell", "w", "playsound", "say", "seed", "setblock", "spawnpoint", "setworldspawn",
+      "stopsound", "summon", "tag", "teleport", "tp", "tellraw", "time", "title", "weather", "ban-ip", "banlist", "ban", "deop",
+      "op", "pardon", "pardon-ip", "save-all", "save-off", "save-on", "stop", "whitelist");
+
+   private static final String[] COMPONENTS = {
+      "hello", "\"two words\"", "{text:\"a\"}", "{text:5}", "{}", "[]", "[\"a\",{text:\"b\",bold:1b}]",
+      "{translate:\"k\",with:[1,\"a\",{text:\"c\"}]}", "{selector:\"@q\"}", "{selector:\"@a\"}", "{color:\"red\"}",
+      "{text:\"a\",color:\"#12345\"}", "{text:\"a\",color:\"nope\"}", "1", "{keybind:\"key.jump\"}", "{text:\"a\",extra:[]}",
+      "{text:\"a\",click_event:{action:\"run_command\",command:\"/help\"}}", "{text:\"a\",hover_event:{action:\"show_text\",value:\"b\"}}",
+      "{text:\"a\",italic:\"yes\"}", "{\"text\":\"json\",\"color\":\"gold\"}", "{text:\"a\"", "[{text:\"a\"},2]"
+   };
 
    private static final String[] NAMES = {
       "Steve", "Alex", "\"Steve\"", "\"two words\"", "abcdefghijklmnop", "abcdefghijklmnopq", "100",
@@ -102,6 +111,11 @@ final class CommandOracle {
       "127.0.0.1", "10.0.0.1", "Steve", "1.2.3", "256.1.1.1", "::1", "a_b", "x+y", "\"q\"", "@a", "ips"
    };
 
+   /** Битые записи SNBT: случайный подбор их почти не дает. */
+   private static final String[] BROKEN = {
+      "{a:1", "{a:1 ", "{a 1}", "{a:1 b:2}", "{a:[1 2]}", "{a:[1,2}", "{a:\"b}", "{:1}", "{a:}", "{,}", "{a:1,}", "{a:{b:1}", "{a:1}}", "{a:\"\\q\"}", "{a:1;}", "{\"a\":1", "{a:[", "{a", "{", "{a:,b:1}", "{a:[1,,2]}", "{a: 1 }", "{a:999b}", "{a:1.5.5}", "{a:true,b:FALSE}", "{a:bool(1)}", "[", "[1", "[1 2]", "[1,", "\"open", "'open", "{a:\"x\" y}", "[{}", "{a:[}", "{a:]", "}", "]", ",", "{a::1}", "[B;1", "[B;1,x]", "[I;1.5]", "[L;\"a\"]", "[B; 1b, 2b]", "{a:- 1}", "{a:.}", "{a:1e}"
+   };
+
    private static final StringBuilder OUT = new StringBuilder();
 
    static void run(Path out, int cases) throws IOException {
@@ -125,6 +139,10 @@ final class CommandOracle {
       for (int i = 0; i < cases; i++) {
          int level = random.nextInt(4) == 0 ? random.nextInt(5) : 4;
          parse(dispatcher, input(dispatcher, random), level, sources[level]);
+      }
+      for (String broken : BROKEN) {
+         parse(dispatcher, "summon cow ~ ~ ~ " + broken, 4, sources[4]);
+         parse(dispatcher, "tellraw @a " + broken, 4, sources[4]);
       }
       Files.writeString(out, OUT.toString());
    }
@@ -246,6 +264,7 @@ final class CommandOracle {
                default -> RESOURCES;
             }));
             case "CompoundTagArgument" -> out.append(pick(random, COMPOUNDS));
+            case "ComponentArgument" -> out.append(pick(random, COMPONENTS));
             case "IdentifierArgument" -> out.append(pick(random, LOCATIONS));
             case "BlockStateArgument", "BlockPredicateArgument" -> out.append(pick(random, BLOCKS));
             case "GameModeArgument" -> out.append(pick(random, MODES));
@@ -297,6 +316,10 @@ final class CommandOracle {
          List<String> args = new ArrayList<>();
          for (Object arg : contents.getArgs()) {
             args.add(arg instanceof Component component ? component.getString() : String.valueOf(arg));
+         }
+         // текст внутри этой ошибки собран кодеком, сервер его не повторяет
+         if (contents.getKey().equals("argument.component.invalid")) {
+            args.clear();
          }
          line("parse", String.valueOf(level), input, "error", contents.getKey(), String.valueOf(error.getCursor()), String.join("|", args));
          return;

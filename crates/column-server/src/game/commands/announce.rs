@@ -1,0 +1,419 @@
+//! Команды, что меняют не мир, а показанное и настройки: `tellraw`, `title`, `playsound`,
+//! `stopsound`, `tag`, `spawnpoint`, `defaultgamemode`, `save-off` и `save-on`.
+
+use std::collections::BTreeSet;
+use std::sync::atomic::Ordering;
+
+use column_protocol::clientbound::play;
+use column_protocol::text::Text;
+use column_worldgen::dimension::Dimension;
+use column_worldgen::nbt::Tag;
+use column_worldgen::random::Random;
+
+use super::super::dimensions::Dimensions;
+use super::super::sleeping::Respawn;
+use super::super::survival::MODES;
+use super::{Found, Other, Outcome, Source, error, list, number, translate, wrap_degrees};
+use crate::command::component::unwrap;
+use crate::command::{Coord, Coords, SOUND_SOURCES, Selector, TagAction, TitleAction};
+
+/// Больше меток у одной сущности не бывает.
+const MOST_TAGS: usize = 1024;
+
+/// Сколько блоков слышен звук этой громкости (`SoundEvent.getRange`).
+fn audible(volume: f32) -> f64 {
+    f64::from(if volume > 1.0 { 16.0 * volume } else { 16.0 })
+}
+
+/// `@s` в показанном тексте это тот, кому он показан (`withEntityOverride`).
+fn seen_by(source: &Source, target: &Found) -> Source {
+    Source {
+        player: Some(target.id),
+        ..source.clone()
+    }
+}
+
+/// Звук, как его задала команда.
+pub(super) struct Noise {
+    pub sound: String,
+    pub source: u8,
+    pub targets: Option<Selector>,
+    pub pos: Option<Coords>,
+    pub volume: f32,
+    pub pitch: f32,
+    pub min_volume: f32,
+}
+
+impl Dimensions<'_, '_> {
+    /// Вызвавший, если целей не назвали.
+    fn or_self(&mut self, source: &Source, targets: Option<&Selector>) -> Result<Vec<Found>, Text> {
+        match targets {
+            Some(targets) => self.players(source, targets),
+            None if source.player.is_some() => self.players(source, &Selector::Source),
+            None => Err(error("permissions.requires.player")),
+        }
+    }
+
+    pub(super) fn default_game_mode(&mut self, source: &Source, mode: u8) {
+        self.shared.default_mode.store(mode, Ordering::Relaxed);
+        let name = MODES[usize::from(mode) % MODES.len()];
+        let name = translate(&format!("gameMode.{name}"), Vec::new());
+        let text = translate("commands.defaultgamemode.success", vec![name]);
+        self.report(source, text);
+    }
+
+    pub(super) fn set_autosave(&mut self, source: &Source, on: bool) -> Outcome {
+        if self.shared.autosave.swap(on, Ordering::Relaxed) == on {
+            let key = if on {
+                "commands.save.alreadyOn"
+            } else {
+                "commands.save.alreadyOff"
+            };
+            return Err(error(key));
+        }
+        let key = if on {
+            "commands.save.enabled"
+        } else {
+            "commands.save.disabled"
+        };
+        self.report(source, error(key));
+        Ok(())
+    }
+
+    pub(super) fn spawn_point(
+        &mut self,
+        source: &Source,
+        targets: Option<&Selector>,
+        pos: Option<Coords>,
+        rotation: Option<(Coord, Coord)>,
+    ) -> Outcome {
+        let targets = self.or_self(source, targets)?;
+        let place = pos.map_or(source.position, |p| {
+            p.resolve(source.position, source.rotation)
+        });
+        let [x, y, z] = place.map(|v| v.floor() as i32);
+        let (yaw, pitch) = rotation.map_or((0.0, 0.0), |(yaw, pitch)| {
+            let turn = |c: Coord, base: f32| c.resolve(f64::from(base)) as f32;
+            (turn(yaw, source.rotation.0), turn(pitch, source.rotation.1))
+        });
+        let yaw = wrap_degrees(yaw);
+        let pitch = pitch.clamp(-90.0, 90.0);
+        let respawn = Respawn {
+            dimension: source.game,
+            pos: (x, y, z),
+            yaw,
+            pitch,
+            forced: true,
+        };
+        for target in &targets {
+            if let Some(player) = self.games[target.game].players.get_mut(&target.id) {
+                player.respawn = Some(respawn);
+            }
+        }
+        let mut args = vec![
+            number(x),
+            number(y),
+            number(z),
+            Text::literal(format!("{yaw:?}")),
+            Text::literal(format!("{pitch:?}")),
+            Text::literal(Dimension::ALL[source.game].id),
+        ];
+        let key = if let [one] = targets.as_slice() {
+            args.push(self.display(one));
+            "commands.spawnpoint.success.single"
+        } else {
+            args.push(number(targets.len()));
+            "commands.spawnpoint.success.multiple"
+        };
+        self.report(source, translate(key, args));
+        Ok(())
+    }
+
+    /// Метки найденного.
+    fn tags_of(&mut self, found: &Found) -> Option<&mut BTreeSet<String>> {
+        let game = &mut self.games[found.game];
+        match found.mob {
+            None => game.players.get_mut(&found.id).map(|p| &mut p.tags),
+            Some((entity, Other::Mob(_))) => game.mobs.get_mut(&entity).map(|m| &mut m.tags),
+            Some((entity, Other::Dragon)) => game.dragons.get_mut(&entity).map(|d| &mut d.tags),
+        }
+    }
+
+    pub(super) fn tags(
+        &mut self,
+        source: &Source,
+        targets: &Selector,
+        action: TagAction,
+    ) -> Outcome {
+        let targets = self.entities(source, targets)?;
+        let one = (targets.len() == 1).then(|| self.display(&targets[0]));
+        let count = number(targets.len());
+        let (name, add) = match action {
+            TagAction::Add(name) => (name, true),
+            TagAction::Remove(name) => (name, false),
+            TagAction::List => {
+                let mut all = BTreeSet::new();
+                for target in &targets {
+                    all.extend(self.tags_of(target).into_iter().flat_map(|t| t.clone()));
+                }
+                let size = number(all.len());
+                let names = list(
+                    all.iter()
+                        .map(|t| Text::literal(t.clone()).colored("green")),
+                );
+                let (key, args) = match (one, all.is_empty()) {
+                    (Some(who), true) => ("commands.tag.list.single.empty", vec![who]),
+                    (Some(who), false) => {
+                        ("commands.tag.list.single.success", vec![who, size, names])
+                    }
+                    (None, true) => ("commands.tag.list.multiple.empty", vec![count]),
+                    (None, false) => (
+                        "commands.tag.list.multiple.success",
+                        vec![count, size, names],
+                    ),
+                };
+                self.tell(source, translate(key, args));
+                return Ok(());
+            }
+        };
+        let mut changed = 0;
+        for target in &targets {
+            if let Some(tags) = self.tags_of(target) {
+                let done = if add {
+                    tags.len() < MOST_TAGS && tags.insert(name.clone())
+                } else {
+                    tags.remove(&name)
+                };
+                changed += usize::from(done);
+            }
+        }
+        let verb = if add { "add" } else { "remove" };
+        if changed == 0 {
+            return Err(error(&format!("commands.tag.{verb}.failed")));
+        }
+        let name = Text::literal(name);
+        let text = match one {
+            Some(who) => translate(
+                &format!("commands.tag.{verb}.success.single"),
+                vec![name, who],
+            ),
+            None => translate(
+                &format!("commands.tag.{verb}.success.multiple"),
+                vec![name, count],
+            ),
+        };
+        self.report(source, text);
+        Ok(())
+    }
+
+    /// Компонент, где селекторы заменены именами найденных.
+    fn resolved(&mut self, source: &Source, tag: &Tag) -> Tag {
+        match tag {
+            Tag::List(items) => {
+                let items = items.iter().map(|i| self.resolved(source, unwrap(i)));
+                Tag::List(wrapped(items.collect()))
+            }
+            Tag::Compound(fields) => {
+                let selector = tag.get("selector").and_then(Tag::as_str);
+                let found = selector.and_then(|s| {
+                    let selector = self.parse_selector(s)?;
+                    Some(self.select(source, &selector))
+                });
+                let mut out = Vec::new();
+                for (name, value) in fields {
+                    match name.as_str() {
+                        "selector" | "separator" if found.is_some() => {}
+                        // селектор бывает и в дополнениях, и в доводах перевода
+                        "extra" | "with" => {
+                            out.push((name.clone(), self.resolved(source, value)));
+                        }
+                        _ => out.push((name.clone(), value.clone())),
+                    }
+                }
+                if let Some(found) = found {
+                    let separator = match tag.get("separator") {
+                        Some(own) => self.resolved(source, own),
+                        None => Text::literal(", ").colored("gray").tag(),
+                    };
+                    let mut names = Vec::new();
+                    for (i, one) in found.iter().enumerate() {
+                        if i > 0 {
+                            names.push(separator.clone());
+                        }
+                        names.push(self.display(one).tag());
+                    }
+                    out.push(("text".to_string(), Tag::String(String::new())));
+                    if !names.is_empty() {
+                        // свои дополнения компонента идут после имен
+                        match out.iter_mut().find(|f| f.0 == "extra") {
+                            Some((_, Tag::List(extra))) => {
+                                names.append(extra);
+                                *extra = wrapped(names);
+                            }
+                            _ => out.push(("extra".to_string(), Tag::List(wrapped(names)))),
+                        }
+                    }
+                }
+                Tag::Compound(out)
+            }
+            other => other.clone(),
+        }
+    }
+
+    pub(super) fn tell_raw(
+        &mut self,
+        source: &Source,
+        targets: &Selector,
+        message: &Tag,
+    ) -> Outcome {
+        for target in self.players(source, targets)? {
+            let message = self.resolved(&seen_by(source, &target), message);
+            if let Some(player) = self.games[target.game].players.get(&target.id) {
+                player.out.packet(play::system_chat_tag(&message, false));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn title(
+        &mut self,
+        source: &Source,
+        targets: &Selector,
+        action: TitleAction,
+    ) -> Outcome {
+        let targets = self.players(source, targets)?;
+        for target in &targets {
+            let reader = seen_by(source, target);
+            let packet = match &action {
+                TitleAction::Clear => play::clear_titles(false),
+                TitleAction::Reset => play::clear_titles(true),
+                &TitleAction::Times(rise, stay, fall) => play::titles_animation(rise, stay, fall),
+                TitleAction::Title(text) => play::title_text(&self.resolved(&reader, text)),
+                TitleAction::Subtitle(text) => play::subtitle_text(&self.resolved(&reader, text)),
+                TitleAction::Actionbar(text) => {
+                    play::action_bar_text(&self.resolved(&reader, text))
+                }
+            };
+            if let Some(player) = self.games[target.game].players.get(&target.id) {
+                player.out.packet(packet);
+            }
+        }
+        let kind = match action {
+            TitleAction::Clear => "cleared",
+            TitleAction::Reset => "reset",
+            TitleAction::Times(..) => "times",
+            TitleAction::Title(_) => "show.title",
+            TitleAction::Subtitle(_) => "show.subtitle",
+            TitleAction::Actionbar(_) => "show.actionbar",
+        };
+        let text = if let [one] = targets.as_slice() {
+            let who = self.display(one);
+            translate(&format!("commands.title.{kind}.single"), vec![who])
+        } else {
+            let count = number(targets.len());
+            translate(&format!("commands.title.{kind}.multiple"), vec![count])
+        };
+        self.report(source, text);
+        Ok(())
+    }
+
+    pub(super) fn play_sound(&mut self, source: &Source, noise: Noise) -> Outcome {
+        let targets = self.or_self(source, noise.targets.as_ref())?;
+        let at = noise.pos.map_or(source.position, |p| {
+            p.resolve(source.position, source.rotation)
+        });
+        let id = self.shared.registries.id("sound_event", &noise.sound).ok();
+        let range = audible(noise.volume);
+        let seed = self.games[source.game].random.next_long();
+        let mut heard = Vec::new();
+        for target in targets {
+            if target.game != source.game {
+                continue;
+            }
+            let delta: [f64; 3] = std::array::from_fn(|i| at[i] - target.position[i]);
+            let far: f64 = delta.iter().map(|d| d * d).sum();
+            let (position, volume) = if far <= range * range {
+                (at, noise.volume)
+            } else if noise.min_volume > 0.0 {
+                // издалека слышно рядом с игроком, с той же стороны
+                let length = far.sqrt();
+                let near = std::array::from_fn(|i| target.position[i] + delta[i] / length * 2.0);
+                (near, noise.min_volume)
+            } else {
+                continue;
+            };
+            let source = i32::from(noise.source);
+            let packet = match id {
+                Some(id) => play::sound(id, source, position, volume, noise.pitch, seed),
+                None => {
+                    play::named_sound(&noise.sound, source, position, volume, noise.pitch, seed)
+                }
+            };
+            if let Some(player) = self.games[target.game].players.get(&target.id) {
+                player.out.packet(packet);
+                heard.push(target);
+            }
+        }
+        let sound = Text::literal(noise.sound);
+        let text = match heard.as_slice() {
+            [] => return Err(error("commands.playsound.failed")),
+            [one] => {
+                let who = self.display(one);
+                translate("commands.playsound.success.single", vec![sound, who])
+            }
+            all => {
+                let count = number(all.len());
+                translate("commands.playsound.success.multiple", vec![sound, count])
+            }
+        };
+        self.report(source, text);
+        Ok(())
+    }
+
+    pub(super) fn stop_sound(
+        &mut self,
+        source: &Source,
+        targets: &Selector,
+        channel: Option<u8>,
+        sound: Option<String>,
+    ) -> Outcome {
+        let targets = self.players(source, targets)?;
+        let packet = play::stop_sound(channel.map(i32::from), sound.as_deref());
+        for target in &targets {
+            if let Some(player) = self.games[target.game].players.get(&target.id) {
+                player.out.packet(packet.clone());
+            }
+        }
+        let channel = channel.map(|c| Text::literal(SOUND_SOURCES[usize::from(c)]));
+        let sound = sound.map(Text::literal);
+        let (key, args) = match (channel, sound) {
+            (Some(channel), Some(sound)) => (
+                "commands.stopsound.success.source.sound",
+                vec![sound, channel],
+            ),
+            (Some(channel), None) => ("commands.stopsound.success.source.any", vec![channel]),
+            (None, Some(sound)) => ("commands.stopsound.success.sourceless.sound", vec![sound]),
+            (None, None) => ("commands.stopsound.success.sourceless.any", Vec::new()),
+        };
+        self.report(source, translate(key, args));
+        Ok(())
+    }
+}
+
+/// Список NBT одного типа: разные виды компонентов оборачиваются.
+fn wrapped(items: Vec<Tag>) -> Vec<Tag> {
+    let kind = items.first().map(std::mem::discriminant);
+    if items
+        .iter()
+        .all(|i| Some(std::mem::discriminant(i)) == kind)
+    {
+        return items;
+    }
+    items
+        .into_iter()
+        .map(|item| match item {
+            compound @ Tag::Compound(_) => compound,
+            other => Tag::Compound(vec![(String::new(), other)]),
+        })
+        .collect()
+}

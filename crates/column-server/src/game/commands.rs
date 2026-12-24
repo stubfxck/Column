@@ -1,5 +1,6 @@
 //! Исполнение команд. Оно идет в общем цикле: командам видны все измерения сразу.
 
+use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::sync::atomic::Ordering;
 
@@ -16,6 +17,7 @@ use super::actions::chunk_of_block;
 use super::dimensions::Dimensions;
 use super::dragon::{DRAGON, SIZE};
 use super::health::Cause;
+use crate::Shared;
 use crate::access::Ban;
 use crate::command::args::{Context, java_float};
 use crate::command::selector::{Query, Range, Sort, TypeFilter};
@@ -37,7 +39,10 @@ type Outcome = Result<(), Text>;
 /// Высота глаз стоящего игрока над ногами.
 const EYE_HEIGHT: f64 = 1.62;
 
+mod announce;
+
 /// Кто вызвал команду.
+#[derive(Clone)]
 pub(super) struct Source {
     /// Соединение игрока; `None` у консоли.
     player: Option<u64>,
@@ -61,6 +66,8 @@ struct Found {
     mode: u8,
     level: i32,
     alive: bool,
+    /// Метки `/tag`.
+    tags: BTreeSet<String>,
     /// Номер сущности и что это; у игрока нет.
     mob: Option<(i32, Other)>,
 }
@@ -80,6 +87,15 @@ fn mob_key(entity: i32) -> u64 {
 
 fn squared(a: [f64; 3], b: [f64; 3]) -> f64 {
     (0..3).map(|i| (a[i] - b[i]).powi(2)).sum()
+}
+
+/// Есть ли запись реестра; с `#` спрашивают про тег.
+fn known(shared: &Shared, registry: &str, name: &str) -> bool {
+    if let Some(registry) = registry.strip_prefix('#') {
+        return shared.registries.tag(registry, name).is_some();
+    }
+    let registry = registry.trim_start_matches("minecraft:");
+    shared.registries.id(registry, name).is_ok()
 }
 
 /// `Mth.wrapDegrees`: угол в промежутке от -180 до 180.
@@ -185,15 +201,21 @@ impl Dimensions<'_, '_> {
         self.execute(&source, line);
     }
 
+    /// Селектор из компонента текста.
+    fn parse_selector(&self, input: &str) -> Option<Selector> {
+        let shared = self.shared;
+        let resources = |registry: &str, name: &str| known(shared, registry, name);
+        let context = Context {
+            data: &shared.world.blocks,
+            selectors: true,
+            resources: &resources,
+        };
+        command::selector_from(input, &context)
+    }
+
     fn execute(&mut self, source: &Source, line: &str) {
         let shared = self.shared;
-        let resources = |registry: &str, name: &str| {
-            if let Some(registry) = registry.strip_prefix('#') {
-                return shared.registries.tag(registry, name).is_some();
-            }
-            let registry = registry.trim_start_matches("minecraft:");
-            shared.registries.id(registry, name).is_ok()
-        };
+        let resources = |registry: &str, name: &str| known(shared, registry, name);
         let context = Context {
             data: &shared.world.blocks,
             selectors: source.level >= 2,
@@ -284,6 +306,7 @@ impl Dimensions<'_, '_> {
                     mode: p.game_mode,
                     level: p.xp.level,
                     alive: p.vitals.alive(),
+                    tags: p.tags.clone(),
                     mob: None,
                 })
             })
@@ -310,6 +333,7 @@ impl Dimensions<'_, '_> {
                 mode: u8::MAX,
                 level: 0,
                 alive: mob.alive,
+                tags: mob.tags,
                 mob: Some((entity, Other::Mob(mob.kind))),
             })
             .collect();
@@ -320,7 +344,7 @@ impl Dimensions<'_, '_> {
         for (at, game) in self.games.iter().enumerate() {
             out.extend(
                 game.dragon_views()
-                    .map(|(entity, uuid, position, yaw)| Found {
+                    .map(|(entity, uuid, position, yaw, tags)| Found {
                         game: at,
                         id: mob_key(entity),
                         uuid,
@@ -330,6 +354,7 @@ impl Dimensions<'_, '_> {
                         mode: u8::MAX,
                         level: 0,
                         alive: true,
+                        tags: tags.clone(),
                         mob: Some((entity, Other::Dragon)),
                     }),
             );
@@ -428,7 +453,7 @@ impl Dimensions<'_, '_> {
                 id.is_some_and(|id| list.is_some_and(|l| l.contains(&id)))
             }
         };
-        // команд и меток у игроков пока нет, поэтому сравнивается пустая строка и пустой список
+        // команд у игроков пока нет, поэтому сравнивается пустая строка
         all.retain(|p| {
             let (half, height) = match p.mob {
                 None => (0.3, 1.8),
@@ -485,7 +510,15 @@ impl Dimensions<'_, '_> {
                     .teams
                     .iter()
                     .all(|(team, not)| team.is_empty() != *not)
-                && query.tags.iter().all(|(tag, not)| tag.is_empty() != *not)
+                && query.tags.iter().all(|(tag, not)| {
+                    // пустое имя спрашивает про отсутствие меток вообще
+                    let has = if tag.is_empty() {
+                        p.tags.is_empty()
+                    } else {
+                        p.tags.contains(tag)
+                    };
+                    has != *not
+                })
         });
         match query.sort.unwrap_or(query.default_sort()) {
             Sort::Arbitrary => {}
@@ -537,6 +570,39 @@ impl Dimensions<'_, '_> {
     fn perform(&mut self, source: &Source, command: Command, context: &Context) -> Outcome {
         match command {
             Command::Help(asked) => self.help(source, asked.as_deref(), context)?,
+            Command::DefaultGameMode(mode) => self.default_game_mode(source, mode),
+            Command::AutoSave(on) => self.set_autosave(source, on)?,
+            Command::SpawnPoint {
+                targets,
+                pos,
+                rotation,
+            } => self.spawn_point(source, targets.as_ref(), pos, rotation)?,
+            Command::Tags(targets, action) => self.tags(source, &targets, action)?,
+            Command::TellRaw(targets, message) => self.tell_raw(source, &targets, &message)?,
+            Command::Title(targets, action) => self.title(source, &targets, action)?,
+            Command::PlaySound {
+                sound,
+                source: channel,
+                targets,
+                pos,
+                volume,
+                pitch,
+                min_volume,
+            } => {
+                let noise = announce::Noise {
+                    sound,
+                    source: channel,
+                    targets,
+                    pos,
+                    volume,
+                    pitch,
+                    min_volume,
+                };
+                self.play_sound(source, noise)?;
+            }
+            Command::StopSound(targets, channel, sound) => {
+                self.stop_sound(source, &targets, channel, sound)?;
+            }
             Command::List { uuids } => self.list_players(source, uuids),
             Command::Seed => {
                 let seed = translate("chat.square_brackets", vec![number(self.shared.world.seed)]);
@@ -595,7 +661,7 @@ impl Dimensions<'_, '_> {
             }
             Command::SaveAll => {
                 self.tell(source, error("commands.save.saving"));
-                self.save();
+                self.save(true);
                 for service in self.services {
                     service.save_dirty(usize::MAX);
                 }

@@ -32,6 +32,17 @@ pub(super) struct Common {
     pub on_ground: bool,
 }
 
+/// Метки `/tag` списком, как в поле `Tags`.
+pub(super) fn tag_list(tags: &BTreeSet<String>) -> Tag {
+    Tag::List(tags.iter().map(|t| Tag::String(t.clone())).collect())
+}
+
+pub(super) fn read_tags(record: &Tag) -> BTreeSet<String> {
+    let list = record.get("Tags").and_then(Tag::as_list);
+    let names = list.into_iter().flatten().filter_map(Tag::as_str);
+    names.map(str::to_string).collect()
+}
+
 impl Common {
     pub(super) fn write(&self, id: &str, own: Vec<(&str, Tag)>) -> Tag {
         let vector = |v: [f64; 3]| Tag::List(v.map(Tag::Double).to_vec());

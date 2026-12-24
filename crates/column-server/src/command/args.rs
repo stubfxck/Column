@@ -42,6 +42,8 @@ pub enum Kind {
     Anchor,
     /// Составной тег в записи SNBT.
     Nbt,
+    /// Текстовый компонент в записи SNBT.
+    Component,
     BlockState,
     BlockPredicate,
     ItemStack,
@@ -107,6 +109,18 @@ pub fn parse(kind: &Kind, r: &mut Reader, context: &Context) -> Parsed<Value> {
         }
         Kind::BlockState => Value::Block(block_input(r, context.data)?),
         Kind::Nbt => Value::Nbt(super::snbt::compound(r)?),
+        Kind::Component => {
+            let start = r.cursor();
+            let tag = super::snbt::any(r)?;
+            let parses = |text: &str| super::selector_from(text, context).is_some();
+            if !super::component::valid(&tag) || !super::component::selectors_parse(&tag, &parses) {
+                // у ванили здесь текст кодека Java, нам хватает самого непонятого значения
+                let shown = Text::literal(&r.text()[start..r.cursor()]);
+                let key = "argument.component.invalid";
+                return Err(ParseError::with(key, vec![shown], start));
+            }
+            Value::Nbt(tag)
+        }
         Kind::BlockPredicate => Value::Filter(block_filter(r, context.data)?),
         Kind::ItemStack => {
             let start = r.cursor();

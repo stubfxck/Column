@@ -126,6 +126,69 @@ fn time() -> Spec {
     time.then(literal("of").then(clock))
 }
 
+fn spawnpoint() -> Spec {
+    let pos = argument("pos", Kind::BlockPos)
+        .runs()
+        .then(argument("rotation", Kind::Rotation).runs());
+    literal("spawnpoint")
+        .requires(GAMEMASTERS)
+        .runs()
+        .then(argument("targets", PLAYERS).runs().then(pos))
+}
+
+fn tag() -> Spec {
+    let name = || argument("name", Kind::Word).runs();
+    literal("tag").requires(GAMEMASTERS).then(
+        argument("targets", ENTITIES)
+            .then(literal("add").then(name()))
+            .then(literal("remove").then(name()))
+            .then(literal("list").runs()),
+    )
+}
+
+fn title() -> Spec {
+    let text = |part: &'static str| literal(part).then(argument("title", Kind::Component).runs());
+    let time = |name| argument(name, Kind::Time { min: 0 });
+    let times =
+        literal("times").then(time("fadeIn").then(time("stay").then(time("fadeOut").runs())));
+    literal("title").requires(GAMEMASTERS).then(
+        argument("targets", PLAYERS)
+            .then(literal("clear").runs())
+            .then(literal("reset").runs())
+            .then(text("title"))
+            .then(text("subtitle"))
+            .then(text("actionbar"))
+            .then(times),
+    )
+}
+
+fn playsound() -> Spec {
+    let float = |name, max| argument(name, Kind::Float { min: 0.0, max }).runs();
+    let mut sound = argument("sound", Kind::Location).runs();
+    sound.children = super::SOUND_SOURCES
+        .map(|source| {
+            let pitch = float("pitch", 2.0).then(float("minVolume", 1.0));
+            let volume = float("volume", f32::MAX).then(pitch);
+            let pos = argument("pos", Kind::Vec3).runs().then(volume);
+            literal(source)
+                .runs()
+                .then(argument("targets", PLAYERS).runs().then(pos))
+        })
+        .into();
+    literal("playsound").requires(GAMEMASTERS).then(sound)
+}
+
+fn stopsound() -> Spec {
+    let sound = || argument("sound", Kind::Location).runs();
+    let mut targets = argument("targets", PLAYERS)
+        .runs()
+        .then(literal("*").then(sound()));
+    targets
+        .children
+        .extend(super::SOUND_SOURCES.map(|source| literal(source).runs().then(sound())));
+    literal("stopsound").requires(GAMEMASTERS).then(targets)
+}
+
 fn fill() -> Spec {
     let modes = || {
         [
@@ -343,6 +406,9 @@ fn commands() -> Vec<Spec> {
     };
     vec![
         clear(),
+        literal("defaultgamemode")
+            .requires(GAMEMASTERS)
+            .then(argument("gamemode", Kind::GameMode).runs()),
         difficulty(),
         effect(),
         literal("me").then(message("action")),
@@ -370,20 +436,28 @@ fn commands() -> Vec<Spec> {
         literal("msg").then(player("targets").then(message("message"))),
         literal("tell").redirect("msg"),
         literal("w").redirect("msg"),
+        playsound(),
         literal("say")
             .requires(GAMEMASTERS)
             .then(message("message")),
         literal("seed").requires(GAMEMASTERS).runs(),
         set_block,
+        spawnpoint(),
         literal("setworldspawn").requires(GAMEMASTERS).runs().then(
             argument("pos", Kind::BlockPos)
                 .runs()
                 .then(argument("rotation", Kind::Rotation).runs()),
         ),
+        stopsound(),
         summon(),
+        tag(),
         teleport(),
         literal("tp").requires(GAMEMASTERS).redirect("teleport"),
+        literal("tellraw")
+            .requires(GAMEMASTERS)
+            .then(argument("targets", PLAYERS).then(argument("message", Kind::Component).runs())),
         time(),
+        title(),
         weather(),
         ban_ip(),
         banlist(),
@@ -398,6 +472,8 @@ fn commands() -> Vec<Spec> {
             .requires(OWNERS)
             .runs()
             .then(literal("flush").runs()),
+        literal("save-off").requires(OWNERS).runs(),
+        literal("save-on").requires(OWNERS).runs(),
         literal("stop").requires(OWNERS).runs(),
         whitelist(),
     ]
@@ -800,6 +876,7 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
         Kind::Rotation => "minecraft:rotation",
         Kind::Anchor => "minecraft:entity_anchor",
         Kind::Nbt => "minecraft:nbt_compound_tag",
+        Kind::Component => "minecraft:component",
         Kind::BlockState => "minecraft:block_state",
         Kind::BlockPredicate => "minecraft:block_predicate",
         Kind::GameMode => "minecraft:gamemode",
@@ -820,7 +897,8 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
 }
 
 /// Все имена разборщиков, которые встречаются в дереве.
-pub const PARSERS: [&str; 20] = [
+pub const PARSERS: [&str; 21] = [
+    "minecraft:component",
     "brigadier:string",
     "brigadier:float",
     "minecraft:message",

@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use column_protocol::clientbound::play::{self, EntityData};
+use column_protocol::text::Text;
 use column_worldgen::nbt::Tag;
 use column_worldgen::random::Random;
 use column_worldgen::service::ChunkService;
@@ -16,6 +17,7 @@ use super::stored::Common;
 use super::survival::{ADVENTURE, SPECTATOR, SURVIVAL};
 use super::tnt::{Body, Boom, Target};
 use super::{Game, chunk_of, ticking};
+use crate::effects::{Instance, Work};
 use crate::furnace::Cooker;
 use crate::loot::Slain;
 use crate::mobs::{Kind, Temper};
@@ -323,6 +325,8 @@ pub(super) struct Blow {
     pub player: Option<u64>,
     /// Откуда удар: от этой точки отбрасывает и отсюда убегают.
     pub from: Option<[f64; 3]>,
+    /// Тип урона, если это не рука игрока и не среда.
+    pub kind: Option<&'static str>,
 }
 
 impl Game<'_> {
@@ -373,6 +377,7 @@ impl Game<'_> {
         let blow = Blow {
             player: None,
             from: None,
+            kind: None,
         };
         self.harm_mob(id, &mut mob, f32::MAX, blow, false, service);
         self.mobs.insert(id, mob);
@@ -443,7 +448,7 @@ impl Game<'_> {
         self.raise(&record)
     }
 
-    fn new_uuid(&mut self) -> u128 {
+    pub(super) fn new_uuid(&mut self) -> u128 {
         (self.random.next_long() as u64 as u128) << 64 | u128::from(self.random.next_long() as u64)
     }
 
@@ -1050,6 +1055,7 @@ impl Game<'_> {
         let around = Blow {
             player: None,
             from: None,
+            kind: None,
         };
         if mob.on_ground && mob.fall > 0.0 {
             let damage = (mob.fall - 3.0).ceil();
@@ -1106,7 +1112,8 @@ impl Game<'_> {
     ) -> bool {
         let shared = self.shared;
         let kind = shared.kinds.get(mob.kind);
-        if !mob.alive() || amount <= 0.0 {
+        // брошенное без урона все равно толкает
+        if !mob.alive() || amount < 0.0 || amount == 0.0 && blow.kind.is_none() {
             return false;
         }
         let amount = if armored {
@@ -1129,10 +1136,10 @@ impl Game<'_> {
             mob.hit_by = Some((player, self.game_time));
         }
         if fresh {
-            let cause = if blow.player.is_some() {
-                "minecraft:player_attack"
-            } else {
-                "minecraft:generic"
+            let cause = match blow.kind {
+                Some(kind) => kind,
+                None if blow.player.is_some() => "minecraft:player_attack",
+                None => "minecraft:generic",
             };
             if let Ok(cause) = shared.registries.id("damage_type", cause) {
                 let source = blow
@@ -1168,6 +1175,121 @@ impl Game<'_> {
             }
         }
         true
+    }
+
+    pub(super) fn mob_by_uuid(&self, uuid: u128) -> Option<i32> {
+        let found = self.mobs.iter().find(|(_, mob)| mob.uuid == uuid);
+        found.map(|(&id, _)| id)
+    }
+
+    pub(super) fn mobs_around(&self, low: [f64; 3], high: [f64; 3]) -> Vec<i32> {
+        self.mobs.around(low, high)
+    }
+
+    /// Коробка живого существа.
+    pub(super) fn mob_box(&self, id: i32) -> Option<([f64; 3], [f64; 3])> {
+        let mob = self.mobs.get(&id).filter(|mob| mob.alive())?;
+        Some(mob.bounds(self.shared.kinds.get(mob.kind)))
+    }
+
+    pub(super) fn mob_uuid(&self, id: i32) -> Option<u128> {
+        self.mobs.get(&id).map(|mob| mob.uuid)
+    }
+
+    pub(super) fn mob_position(&self, id: i32) -> Option<[f64; 3]> {
+        self.mobs.get(&id).map(|mob| mob.position)
+    }
+
+    pub(super) fn mob_title(&self, id: i32) -> Option<Text> {
+        self.mobs
+            .get(&id)
+            .map(|mob| self.shared.kinds.get(mob.kind).title())
+    }
+
+    pub(super) fn mob_kind_name(&self, id: i32) -> Option<&str> {
+        self.mobs
+            .get(&id)
+            .map(|mob| self.shared.kinds.get(mob.kind).name.as_str())
+    }
+
+    /// Урон существу по номеру; `false`, если он не прошел.
+    pub(super) fn shot_mob(
+        &mut self,
+        id: i32,
+        amount: f32,
+        blow: Blow,
+        service: &ChunkService,
+    ) -> bool {
+        let Some(mut mob) = self.mobs.remove(&id) else {
+            return false;
+        };
+        let hit = self.harm_mob(id, &mut mob, amount, blow, true, service);
+        self.mobs.insert(id, mob);
+        hit
+    }
+
+    pub(super) fn ignite_mob(&mut self, id: i32, ticks: i32) {
+        let kinds = &self.shared.kinds;
+        if let Some(mob) = self.mobs.get_mut(&id)
+            && !kinds.get(mob.kind).fire_immune
+            && kinds.get(mob.kind).name != "minecraft:enderman"
+        {
+            mob.fire = mob.fire.max(ticks);
+        }
+    }
+
+    pub(super) fn push_mob(&mut self, id: i32, push: [f64; 3]) {
+        if let Some(mob) = self.mobs.get_mut(&id) {
+            for (v, add) in mob.velocity.iter_mut().zip(push) {
+                *v += add;
+            }
+            let packet = play::set_entity_motion(id, mob.velocity);
+            let watchers = mob.watchers.clone();
+            self.send_to_all(&watchers, &packet);
+        }
+    }
+
+    /// Мгновенное зелье на существе; прочие эффекты мобы пока не носят. Нежити вред лечит, а
+    /// лечение ранит.
+    pub(super) fn splash_mob(
+        &mut self,
+        id: i32,
+        effect: &Instance,
+        scale: f64,
+        shooter: Option<u64>,
+        service: &ChunkService,
+    ) {
+        let shared = self.shared;
+        let Some(mob) = self.mobs.get(&id) else {
+            return;
+        };
+        let heals = match shared.effects.get(effect.effect).map(|e| e.work) {
+            Some(Work::InstantHealth) => true,
+            Some(Work::InstantDamage) => false,
+            _ => return,
+        };
+        let kind = shared.kinds.get(mob.kind);
+        let inverted = shared
+            .registries
+            .tag("entity_type", "minecraft:inverted_healing_and_harm")
+            .is_some_and(|tag| tag.contains(&kind.id));
+        let base = if heals == inverted { 6 } else { 4 };
+        let base = f64::from(base << effect.amplifier.min(20));
+        let amount = (scale * base + 0.5) as i32 as f32;
+        if heals != inverted {
+            if let Some(mob) = self.mobs.get_mut(&id)
+                && mob.alive()
+            {
+                mob.health = (mob.health + amount).min(kind.health);
+            }
+        } else {
+            let blow = Blow {
+                player: shooter,
+                from: None,
+                kind: Some("minecraft:indirect_magic"),
+            };
+            self.shot_mob(id, amount, blow, service);
+        }
     }
 
     /// Сколько существ вида задевает коробку.
@@ -1259,6 +1381,7 @@ impl Game<'_> {
         let blow = Blow {
             player: None,
             from: None,
+            kind: None,
         };
         self.harm_mob(id, &mut mob, damage, blow, true, service);
         for (speed, push) in mob.velocity.iter_mut().zip(knockback) {

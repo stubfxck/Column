@@ -100,7 +100,7 @@ pub(super) fn flags(player: &Player) -> u8 {
     flags | player.vitals.aura
 }
 
-/// Занята ли рука едой или щитом и какая.
+/// Занята ли рука едой, щитом или луком и какая.
 fn living(player: &Player) -> u8 {
     match player.vitals.eating {
         Some(eating) if eating.slot == actions::OFFHAND => 0x03,
@@ -108,7 +108,11 @@ fn living(player: &Player) -> u8 {
         None => match player.combat.raised_hand() {
             Some(true) => 0x03,
             Some(false) => 0x01,
-            None => 0,
+            None => match player.combat.drawing {
+                Some(draw) if draw.slot == actions::OFFHAND => 0x03,
+                Some(_) => 0x01,
+                None => 0,
+            },
         },
     }
 }

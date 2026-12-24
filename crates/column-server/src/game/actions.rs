@@ -34,7 +34,7 @@ const EYE_HEIGHT: f64 = 1.62;
 const SNEAK_EYE_HEIGHT: f64 = 1.27;
 /// Ячейки инвентаря: броня, основная часть, пояс и вторая рука.
 const ARMOR: usize = 5;
-const MAIN: usize = 9;
+pub(super) const MAIN: usize = 9;
 pub(super) const HOTBAR: usize = 36;
 pub(super) const OFFHAND: usize = 45;
 /// `LevelEvent`: звук и частицы разрушения блока.
@@ -218,8 +218,9 @@ impl Game<'_> {
             3 => return self.throw_held(id, true),
             4 => return self.throw_held(id, false),
             6 => return self.swap_hands(id),
-            // отпустил кнопку: есть перестал и щит опустил
+            // отпустил кнопку: есть перестал, щит опустил, из лука выстрелил
             5 => {
+                self.loose(id);
                 if let Some(player) = self.players.get_mut(&id) {
                     player.vitals.eating = None;
                     player.combat.lower();
@@ -347,7 +348,20 @@ impl Game<'_> {
                 0 => HOTBAR + p.held,
                 _ => OFFHAND,
             });
-        if !slot.is_some_and(|slot| self.start_eating(id, slot) || self.raise_shield(id, slot)) {
+        if let Some(player) = self.players.get_mut(&id)
+            && player.teleport.is_none()
+            && used.yaw.is_finite()
+            && used.pitch.is_finite()
+        {
+            // бросают и стреляют туда, куда смотрят в миг щелчка
+            player.rotation = (wrap_degrees(used.yaw), wrap_degrees(used.pitch));
+        }
+        if !slot.is_some_and(|slot| {
+            self.start_eating(id, slot)
+                || self.raise_shield(id, slot)
+                || self.draw_bow(id, slot)
+                || self.throw_item(id, slot)
+        }) {
             self.use_bucket(id, &used, service);
         }
         if let Some(player) = self.players.get(&id) {

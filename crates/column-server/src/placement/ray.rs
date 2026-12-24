@@ -1,5 +1,6 @@
 //! Луч взгляда по блокам (`BlockGetter.clip`): контуры блоков и источники жидкостей.
 
+use column_worldgen::blocks::StateId;
 use column_worldgen::features::level::{BlockData, BlockView};
 use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::fluid::Fluid;
@@ -45,6 +46,19 @@ pub fn clip(
     sources: bool,
 ) -> Option<Hit> {
     walk(from, to, |pos| cell_hit(data, view, pos, from, to, sources))
+}
+
+/// Первое столкновение отрезка с коллизией блоков: доля пути, клетка и грань.
+pub fn impact(
+    data: &BlockData,
+    state_at: impl Fn(Pos) -> StateId,
+    from: [f64; 3],
+    to: [f64; 3],
+) -> Option<(f64, Pos)> {
+    walk(from, to, |pos| {
+        let shape = data.collision.boxes(state_at(pos), pos);
+        clip_boxes(&shape, pos, from, to).map(|touch| (touch.distance, pos))
+    })
 }
 
 /// `clip` с `ClipContext.Block.COLLIDER`: заслоняет ли что-нибудь отрезок своей коллизией.

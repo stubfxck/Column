@@ -19,7 +19,7 @@ mod piston;
 mod portal;
 mod rail;
 mod random_tick;
-mod ray;
+pub(crate) mod ray;
 mod redstone;
 mod signal;
 mod standup;

@@ -257,6 +257,8 @@ pub struct Effect {
     pub name: String,
     pub work: Work,
     pub particle: Particle,
+    /// Цвет самого эффекта: им красятся брызги зелья.
+    pub tint: Option<i32>,
     pub modifiers: Vec<Modifier>,
 }
 
@@ -290,7 +292,8 @@ impl Effects {
                     };
                     attributes.insert(id("attribute", name)?, (name.to_string(), attribute));
                 }
-                ["effect", name, particle, color] => {
+                ["effect", name, particle, color, ref rest @ ..] => {
+                    let tint = rest.first().map(|t| whole(t)).transpose()?;
                     let effect = Effect {
                         name: name.to_string(),
                         work: Work::of(name),
@@ -298,8 +301,11 @@ impl Effects {
                             kind: id("particle_type", particle)?,
                             color: (color != "-").then(|| whole(color)).transpose()?,
                         },
+                        tint,
                         modifiers: Vec::new(),
                     };
+                    let mut effect = effect;
+                    effect.tint = effect.tint.or(effect.particle.color);
                     effects.insert(id("mob_effect", name)?, effect);
                 }
                 ["modifier", name, attribute, amount, operation, key] => {

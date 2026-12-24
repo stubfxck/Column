@@ -14,6 +14,7 @@ use super::drops::Dropped;
 use super::grid::Placed;
 use super::mobs::Mob;
 use super::orbs::Orb;
+use super::projectiles::{Flies, Shot};
 use super::tnt::Lit;
 use super::{Game, chunk_of};
 
@@ -141,6 +142,11 @@ impl Game<'_> {
             Some("minecraft:tnt") => Lit::load(record)
                 .map(|lit| self.tnt.insert(shared.entity_id(), lit))
                 .is_some(),
+            Some(name) if Flies::from_name(name).is_some() => {
+                Shot::load(record, &shared.item_table)
+                    .map(|shot| self.shots.insert(shared.entity_id(), shot))
+                    .is_some()
+            }
             Some(name) => shared.kinds.find(name).is_some_and(|kind| {
                 let Some(mob) = Mob::load(record, kind, shared.kinds.get(kind)) else {
                     return false;
@@ -158,10 +164,12 @@ impl Game<'_> {
         let orbs = self.orbs.iter().map(|(_, orb)| orb.position());
         let tnt = self.tnt.values().map(Lit::position);
         let mobs = self.mobs.iter().map(|(_, mob)| mob.position());
+        let shots = self.shots.values().map(Shot::position);
         items
             .chain(orbs)
             .chain(tnt)
             .chain(mobs)
+            .chain(shots)
             .map(chunk_of)
             .filter(|pos| wanted.is_none_or(|w| w.contains(pos)))
             .collect()
@@ -202,6 +210,12 @@ impl Game<'_> {
             if mob.alive() && wanted.is_none_or(|w| w.contains(&pos)) {
                 let kind = self.shared.kinds.get(mob.kind);
                 records.entry(pos).or_default().push(mob.save(kind));
+            }
+        }
+        for shot in self.shots.values() {
+            let pos = chunk_of(shot.position());
+            if wanted.is_none_or(|w| w.contains(&pos)) {
+                records.entry(pos).or_default().push(shot.save(table));
             }
         }
         let Some(stored) = &mut self.stored else {
@@ -270,6 +284,17 @@ impl Game<'_> {
         for id in mobs {
             if let Some(mob) = self.mobs.remove(&id) {
                 self.send_to_all(&mob.watchers, &play::remove_entities(&[id]));
+            }
+        }
+        let shots: Vec<i32> = self
+            .shots
+            .iter()
+            .filter(|(_, shot)| inside(shot.position()))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in shots {
+            if let Some(shot) = self.shots.remove(&id) {
+                self.send_to_all(shot.watchers(), &play::remove_entities(&[id]));
             }
         }
         let tnt: Vec<i32> = self

@@ -21,6 +21,7 @@ mod hoppers;
 mod mobs;
 mod orbs;
 mod playerdata;
+mod projectiles;
 pub(crate) mod signs;
 mod sleeping;
 mod spawn;
@@ -304,6 +305,7 @@ pub struct Game<'a> {
     stands: FxHashMap<Pos, stands::Live>,
     campfires: FxHashMap<Pos, campfires::Live>,
     spawners: spawners::Cages,
+    shots: projectiles::Shots,
     spawn: [f64; 3],
     spawn_angle: (f32, f32),
     game_time: i64,
@@ -378,6 +380,7 @@ impl<'a> Game<'a> {
             stands: FxHashMap::default(),
             campfires: FxHashMap::default(),
             spawners: spawners::Cages::default(),
+            shots: projectiles::Shots::new(),
             requested: HashSet::default(),
             dirty: Vec::new(),
             spawn: [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
@@ -564,6 +567,7 @@ impl<'a> Game<'a> {
         self.spawn_naturally();
         self.tick_spawners(service);
         self.tick_mobs(service);
+        self.tick_shots(service);
         lap.mark("существа");
         self.run_moving_blocks(service);
         lap.mark("поршни");

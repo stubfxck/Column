@@ -83,6 +83,8 @@ final class PacketCheck {
       java.util.Set<Integer> orbs = new java.util.HashSet<>();
       // существа по номерам: у видов свои поля данных
       Map<Integer, net.minecraft.world.entity.EntityType<?>> mobs = new java.util.HashMap<>();
+      // снаряды по номерам
+      Map<Integer, net.minecraft.world.entity.EntityType<?>> shots = new java.util.HashMap<>();
       for (String text : Files.readAllLines(file)) {
          line++;
          String[] parts = text.split(" ");
@@ -108,15 +110,19 @@ final class PacketCheck {
                // у нового соединения свои номера сущностей: в дампе лежат разные серверы
                List.of(falling, items, primed, orbs).forEach(java.util.Set::clear);
                mobs.clear();
+               shots.clear();
             } else if (packet instanceof ClientboundRespawnPacket respawn) {
                dimension = dimensionOf(respawn.commonPlayerSpawnInfo());
                List.of(falling, items, primed, orbs).forEach(java.util.Set::clear);
                mobs.clear();
+               shots.clear();
             } else if (packet instanceof ClientboundAddEntityPacket add) {
                var type = add.getType();
                boolean mob = type != EntityTypes.PLAYER && net.minecraft.world.entity.ai.attributes.DefaultAttributes.hasSupplier(type);
                check(mob || type == EntityTypes.PLAYER || type == EntityTypes.FALLING_BLOCK || type == EntityTypes.ITEM
-                     || type == EntityTypes.TNT || type == EntityTypes.EXPERIENCE_ORB, "тип сущности " + type);
+                     || type == EntityTypes.TNT || type == EntityTypes.EXPERIENCE_ORB || shot(type), "тип сущности " + type);
+               if (shot(type)) shots.put(add.getId(), type);
+               else shots.remove(add.getId());
                if (mob) mobs.put(add.getId(), type);
                else mobs.remove(add.getId());
                if (type == EntityTypes.EXPERIENCE_ORB) orbs.add(add.getId());
@@ -132,6 +138,7 @@ final class PacketCheck {
                else if (primed.contains(data.id())) checkData(data, "динамита", List.of(accessor(net.minecraft.world.entity.item.PrimedTnt.class, "DATA_FUSE_ID")));
                else if (orbs.contains(data.id())) checkData(data, "сферы опыта", List.of(accessor(net.minecraft.world.entity.ExperienceOrb.class, "DATA_VALUE")));
                else if (mobs.containsKey(data.id())) checkMobData(data, mobs.get(data.id()));
+               else if (shots.containsKey(data.id())) checkShotData(data, shots.get(data.id()));
                else checkPlayerData(data);
             } else if (packet instanceof ClientboundSetTimePacket time) {
                for (var clock : time.clockUpdates().keySet()) {
@@ -297,7 +304,28 @@ final class PacketCheck {
          accessor(Entity.class, "DATA_SHARED_FLAGS_ID"), accessor(net.minecraft.world.entity.LivingEntity.class, "DATA_HEALTH_ID")));
       if (type == EntityTypes.CREEPER) known.add(accessor(net.minecraft.world.entity.monster.Creeper.class, "DATA_SWELL_DIR"));
       if (type == EntityTypes.SHEEP) known.add(accessor(net.minecraft.world.entity.animal.sheep.Sheep.class, "DATA_WOOL_ID"));
+      known.add(accessor(net.minecraft.world.entity.Mob.class, "DATA_MOB_FLAGS_ID"));
+      known.add(accessor(net.minecraft.world.entity.LivingEntity.class, "DATA_LIVING_ENTITY_FLAGS"));
       checkData(packet, "существа " + type, known);
+   }
+
+   /** Типы сущностей появляются только после запуска реестров, поэтому не в поле класса. */
+   private static boolean shot(net.minecraft.world.entity.EntityType<?> type) {
+      return type == EntityTypes.ARROW || type == EntityTypes.SPECTRAL_ARROW || type == EntityTypes.SNOWBALL || type == EntityTypes.EGG
+         || type == EntityTypes.ENDER_PEARL || type == EntityTypes.EXPERIENCE_BOTTLE || type == EntityTypes.SPLASH_POTION;
+   }
+
+   private static void checkShotData(ClientboundSetEntityDataPacket packet, net.minecraft.world.entity.EntityType<?> type) {
+      var known = new ArrayList<EntityDataAccessor<?>>();
+      if (type == EntityTypes.ARROW || type == EntityTypes.SPECTRAL_ARROW) {
+         var arrow = net.minecraft.world.entity.projectile.arrow.AbstractArrow.class;
+         known.add(accessor(arrow, "ID_FLAGS"));
+         known.add(accessor(arrow, "IN_GROUND"));
+         if (type == EntityTypes.ARROW) known.add(accessor(net.minecraft.world.entity.projectile.arrow.Arrow.class, "ID_EFFECT_COLOR"));
+      } else {
+         known.add(accessor(net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile.class, "DATA_ITEM_STACK"));
+      }
+      checkData(packet, "снаряда " + type, known);
    }
 
    private static void checkData(ClientboundSetEntityDataPacket packet, String of, List<EntityDataAccessor<?>> known) {

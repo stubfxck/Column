@@ -59,8 +59,18 @@ pub(super) struct Combat {
     fall: f64,
     /// Поднятый щит.
     raised: Option<Raised>,
+    /// Натянутый лук.
+    pub(super) drawing: Option<Drawing>,
     /// Перезаряжающиеся предметы и сколько тиков им осталось.
     cooldowns: Vec<(i32, i32)>,
+}
+
+/// Лук, который натягивают.
+#[derive(Clone, Copy)]
+pub(super) struct Drawing {
+    pub slot: usize,
+    pub item: i32,
+    pub ticks: i32,
 }
 
 #[derive(Clone, Copy)]
@@ -79,6 +89,21 @@ impl Combat {
     /// Отпустили правую кнопку.
     pub(super) fn lower(&mut self) {
         self.raised = None;
+        self.drawing = None;
+    }
+
+    /// Последний сдвиг игрока: брошенное получает и его.
+    pub(super) fn movement(&self) -> [f64; 3] {
+        self.movement
+    }
+
+    pub(super) fn cooling(&self, item: i32) -> bool {
+        self.cooldowns.iter().any(|c| c.0 == item)
+    }
+
+    pub(super) fn cool(&mut self, item: i32, ticks: i32) {
+        self.cooldowns.retain(|c| c.0 != item);
+        self.cooldowns.push((item, ticks));
     }
 
     pub(super) fn swing(&mut self) {
@@ -123,6 +148,7 @@ impl Combat {
         self.movement = [0.0; 3];
         self.fall = 0.0;
         self.raised = None;
+        self.drawing = None;
     }
 
     fn tick(&mut self, held: Option<i32>) {
@@ -202,6 +228,17 @@ impl Game<'_> {
             let in_hand = raised.slot == OFFHAND || raised.slot == HOTBAR + player.held;
             if !same || !in_hand || !player.vitals.alive() {
                 player.combat.raised = None;
+            }
+        }
+        // так же с натянутым луком
+        if let Some(drawing) = &mut player.combat.drawing {
+            drawing.ticks += 1;
+            let same = player.inventory[drawing.slot]
+                .as_ref()
+                .is_some_and(|s| s.item == drawing.item);
+            let in_hand = drawing.slot == OFFHAND || drawing.slot == HOTBAR + player.held;
+            if !same || !in_hand || !player.vitals.alive() {
+                player.combat.drawing = None;
             }
         }
         let cooldowns = &mut player.combat.cooldowns;
@@ -649,6 +686,7 @@ impl Game<'_> {
         let blow = Blow {
             player: Some(id),
             from: Some(at),
+            kind: None,
         };
         if !self.harm_mob(entity, &mut mob, total, blow, true, service) {
             self.mobs.insert(entity, mob);
@@ -743,6 +781,7 @@ impl Game<'_> {
             let blow = Blow {
                 player: Some(id),
                 from: Some(at),
+                kind: None,
             };
             if apart < 9.0
                 && beside(centre, size, mob.position(), other)
@@ -884,6 +923,17 @@ impl Game<'_> {
             up,
             vz / 2.0 - zd / length * power,
         ];
+    }
+
+    /// Добавка к скорости от отдачи лука (`Entity.push`).
+    pub(super) fn push_player(&mut self, id: u64, push: [f64; 3]) {
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        for (v, add) in player.combat.velocity.iter_mut().zip(push) {
+            *v += add;
+        }
+        self.send_motion(id);
     }
 
     /// Скорость игрока ему самому и тем, кто его видит.

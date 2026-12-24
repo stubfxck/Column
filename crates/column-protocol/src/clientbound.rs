@@ -1053,6 +1053,12 @@ pub mod play {
         Wool(u8),
         /// Изголовье кровати, в которой лежат.
         SleepingPos(Option<(i32, i32, i32)>),
+        /// Крит стрелы (0x01).
+        ArrowFlags(u8),
+        /// Стрела воткнулась в блок.
+        ArrowInGround(bool),
+        /// Цвет пыли у стрелы с зельем.
+        ArrowColor(i32),
     }
 
     pub fn set_entity_data(entity_id: i32, values: &[EntityData]) -> Vec<u8> {
@@ -1083,6 +1089,21 @@ pub mod play {
                     w.u8(8);
                     w.varint(ITEM_STACK);
                     ItemStack::write(&mut w, Some(stack));
+                }
+                EntityData::ArrowFlags(flags) => {
+                    w.u8(8);
+                    w.varint(BYTE);
+                    w.u8(flags);
+                }
+                EntityData::ArrowInGround(stuck) => {
+                    w.u8(10);
+                    w.varint(BOOLEAN);
+                    w.bool(stuck);
+                }
+                EntityData::ArrowColor(color) => {
+                    w.u8(11);
+                    w.varint(INT);
+                    w.varint(color);
                 }
                 EntityData::SwellDirection(direction) => {
                     w.u8(CREEPER_SWELL);

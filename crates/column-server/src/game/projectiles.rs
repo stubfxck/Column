@@ -1,0 +1,1233 @@
+//! Летящие предметы (`Projectile`): стрелы, снежки, яйца, эндер-жемчуг, пузырьки опыта и
+//! взрывные зелья. Полет считает сервер, клиент повторяет его по начальной скорости и
+//! поправляется редкими посылками места.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use column_protocol::clientbound::play::{self, EntityData};
+use column_worldgen::features::level::flag;
+use column_worldgen::nbt::Tag;
+use column_worldgen::random::Random;
+use column_worldgen::service::ChunkService;
+
+use super::actions::{HOTBAR, MAIN, OFFHAND, eye_position};
+use super::combat::Drawing;
+use super::containers::{SEEN, add_to_inventory};
+use super::health::{Attacker, Cause};
+use super::mobs::Blow;
+use super::stored::Common;
+use super::survival::{CREATIVE, SPECTATOR};
+use super::{Game, chunk_of, ticking};
+use crate::effects::Instance;
+use crate::items::{Items, Stack};
+use crate::placement::{Pos, ray};
+use crate::rules::Rule;
+
+/// Через столько тиков в блоке стрела пропадает.
+const ARROW_LIFE: i32 = 1200;
+/// Во что стрела бьет без зачарований.
+const ARROW_DAMAGE: f64 = 2.0;
+/// Дальше этой высоты под дном мира снаряд пропадает.
+const VOID: i32 = 64;
+/// `ClientboundGameEventPacket.ARROW_HIT_PLAYER`.
+const HIT_PLAYER: u8 = 6;
+/// Событие мира: склянка разбилась, цветные брызги.
+const SPLASH: i32 = 2002;
+/// То же для мгновенного действия.
+const INSTANT_SPLASH: i32 = 2007;
+/// Цвет брызг пузырька опыта.
+const BOTTLE_COLOR: i32 = -13_083_194;
+/// Событие сущности: брошенное разлетелось.
+const BROKE: u8 = 3;
+
+/// Что летит.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Flies {
+    Arrow,
+    SpectralArrow,
+    Snowball,
+    Egg,
+    Pearl,
+    Bottle,
+    Potion,
+}
+
+impl Flies {
+    const ALL: [Self; 7] = [
+        Self::Arrow,
+        Self::SpectralArrow,
+        Self::Snowball,
+        Self::Egg,
+        Self::Pearl,
+        Self::Bottle,
+        Self::Potion,
+    ];
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Arrow => "minecraft:arrow",
+            Self::SpectralArrow => "minecraft:spectral_arrow",
+            Self::Snowball => "minecraft:snowball",
+            Self::Egg => "minecraft:egg",
+            Self::Pearl => "minecraft:ender_pearl",
+            Self::Bottle => "minecraft:experience_bottle",
+            Self::Potion => "minecraft:splash_potion",
+        }
+    }
+
+    pub(super) fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|f| f.name() == name)
+    }
+
+    fn arrow(self) -> bool {
+        matches!(self, Self::Arrow | Self::SpectralArrow)
+    }
+
+    fn gravity(self) -> f64 {
+        match self {
+            Self::Arrow | Self::SpectralArrow | Self::Potion => 0.05,
+            Self::Bottle => 0.07,
+            Self::Snowball | Self::Egg | Self::Pearl => 0.03,
+        }
+    }
+
+    /// Сторона коробки.
+    fn side(self) -> f64 {
+        if self.arrow() { 0.5 } else { 0.25 }
+    }
+
+    /// Бросок предмета из руки: что летит, с какой силой, на сколько градусов выше взгляда и с
+    /// каким звуком.
+    pub(super) fn thrown(item: &str) -> Option<(Self, f64, f32, &'static str)> {
+        match item {
+            "minecraft:snowball" => Some((Self::Snowball, 1.5, 0.0, "entity.snowball.throw")),
+            "minecraft:egg" => Some((Self::Egg, 1.5, 0.0, "entity.egg.throw")),
+            "minecraft:ender_pearl" => Some((Self::Pearl, 1.5, 0.0, "entity.ender_pearl.throw")),
+            "minecraft:experience_bottle" => {
+                Some((Self::Bottle, 0.7, -20.0, "entity.experience_bottle.throw"))
+            }
+            "minecraft:splash_potion" => {
+                Some((Self::Potion, 0.5, -20.0, "entity.splash_potion.throw"))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Кто может подобрать воткнувшуюся стрелу.
+pub(super) const NOBODY: i8 = 0;
+pub(super) const ANYONE: i8 = 1;
+pub(super) const CREATIVE_ONLY: i8 = 2;
+
+/// Чем стреляют из лука.
+const AMMO: [&str; 3] = [
+    "minecraft:arrow",
+    "minecraft:spectral_arrow",
+    "minecraft:tipped_arrow",
+];
+/// Разброс выстрела (`shoot`).
+const SPREAD: f64 = 0.017_227_5;
+/// Перезарядка эндер-жемчуга.
+const PEARL_COOLDOWN: i32 = 20;
+
+/// Один снаряд.
+pub(super) struct Shot {
+    pub flies: Flies,
+    uuid: u128,
+    position: [f64; 3],
+    pub velocity: [f64; 3],
+    yaw: f32,
+    pitch: f32,
+    /// Кто выпустил.
+    pub owner: Option<u128>,
+    /// Что подбирается или брошено.
+    pub item: Option<Stack>,
+    pub damage: f64,
+    pub critical: bool,
+    /// Уровень отдачи лука.
+    pub punch: i32,
+    pub burning: bool,
+    pub pickup: i8,
+    stuck: bool,
+    life: i32,
+    shake: i32,
+    age: i32,
+    /// Вышел из коробки выпустившего и может попасть и в него.
+    left_owner: bool,
+    /// Что клиенты знают о том, воткнулась ли стрела.
+    shown_stuck: bool,
+    watchers: BTreeSet<u64>,
+}
+
+pub(super) type Shots = BTreeMap<i32, Shot>;
+
+/// Во что попал снаряд.
+#[derive(Clone, Copy)]
+enum Target {
+    Player(u64),
+    Mob(i32),
+}
+
+fn length(v: [f64; 3]) -> f64 {
+    v.iter().map(|a| a * a).sum::<f64>().sqrt()
+}
+
+fn cell(p: [f64; 3]) -> Pos {
+    (
+        p[0].floor() as i32,
+        p[1].floor() as i32,
+        p[2].floor() as i32,
+    )
+}
+
+/// Доля отрезка, на которой он входит в коробку.
+fn enters(from: [f64; 3], to: [f64; 3], min: [f64; 3], max: [f64; 3]) -> Option<f64> {
+    let (mut near, mut far) = (0.0_f64, 1.0_f64);
+    for a in 0..3 {
+        let step = to[a] - from[a];
+        if step.abs() < 1.0e-12 {
+            if from[a] < min[a] || from[a] > max[a] {
+                return None;
+            }
+            continue;
+        }
+        let one = (min[a] - from[a]) / step;
+        let other = (max[a] - from[a]) / step;
+        near = near.max(one.min(other));
+        far = far.min(one.max(other));
+        if near > far {
+            return None;
+        }
+    }
+    Some(near)
+}
+
+/// `lerpRotation`: угол идет к новому плавно и по короткой дуге.
+fn turn(old: f32, new: f32) -> f32 {
+    let mut old = old;
+    while new - old < -180.0 {
+        old -= 360.0;
+    }
+    while new - old >= 180.0 {
+        old += 360.0;
+    }
+    old + (new - old) * 0.2
+}
+
+fn heading(v: [f64; 3]) -> (f32, f32) {
+    let flat = v[0].hypot(v[2]);
+    (
+        v[0].atan2(v[2]).to_degrees() as f32,
+        v[1].atan2(flat).to_degrees() as f32,
+    )
+}
+
+fn double(tag: &Tag, key: &str) -> Option<f64> {
+    match tag.get(key) {
+        Some(Tag::Double(v)) => Some(*v),
+        _ => None,
+    }
+}
+
+impl Shot {
+    pub(super) fn new(flies: Flies, uuid: u128, position: [f64; 3]) -> Self {
+        Self {
+            flies,
+            uuid,
+            position,
+            velocity: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            owner: None,
+            item: None,
+            damage: ARROW_DAMAGE,
+            critical: false,
+            punch: 0,
+            burning: false,
+            pickup: NOBODY,
+            stuck: false,
+            life: 0,
+            shake: 0,
+            age: 0,
+            left_owner: false,
+            shown_stuck: false,
+            watchers: BTreeSet::new(),
+        }
+    }
+
+    /// Задает скорость и смотрит туда же.
+    pub(super) fn launch(&mut self, velocity: [f64; 3]) {
+        self.velocity = velocity;
+        (self.yaw, self.pitch) = heading(velocity);
+    }
+
+    pub(super) fn position(&self) -> [f64; 3] {
+        self.position
+    }
+
+    pub(super) fn watchers(&self) -> &BTreeSet<u64> {
+        &self.watchers
+    }
+
+    fn bounds(&self) -> ([f64; 3], [f64; 3]) {
+        let side = self.flies.side();
+        let [x, y, z] = self.position;
+        (
+            [x - side / 2.0, y, z - side / 2.0],
+            [x + side / 2.0, y + side, z + side / 2.0],
+        )
+    }
+
+    pub(super) fn save(&self, table: &Items) -> Tag {
+        let common = Common {
+            uuid: self.uuid,
+            position: self.position,
+            velocity: self.velocity,
+            on_ground: self.stuck,
+        };
+        let mut own = vec![
+            ("HasBeenShot", Tag::Byte(1)),
+            ("LeftOwner", Tag::Byte(i8::from(self.left_owner))),
+        ];
+        if let Some(owner) = self.owner {
+            let words = [96, 64, 32, 0].map(|shift| (owner >> shift) as i32);
+            own.push(("Owner", Tag::IntArray(words.to_vec())));
+        }
+        if self.flies.arrow() {
+            own.extend([
+                ("life", Tag::Short(self.life as i16)),
+                ("shake", Tag::Byte(self.shake as i8)),
+                ("inGround", Tag::Byte(i8::from(self.stuck))),
+                ("pickup", Tag::Byte(self.pickup)),
+                ("damage", Tag::Double(self.damage)),
+                ("crit", Tag::Byte(i8::from(self.critical))),
+            ]);
+        }
+        if let Some(item) = &self.item {
+            let key = if self.flies.arrow() { "item" } else { "Item" };
+            own.push((key, table.write_item(item)));
+        }
+        common.write(self.flies.name(), own)
+    }
+
+    pub(super) fn load(record: &Tag, table: &Items) -> Option<Self> {
+        let flies = Flies::from_name(record.get("id")?.as_str()?)?;
+        let common = Common::read(record)?;
+        let number = |name: &str| record.get(name).and_then(Tag::as_int);
+        let mut shot = Self::new(flies, common.uuid, common.position);
+        shot.launch(common.velocity);
+        shot.owner = match record.get("Owner") {
+            Some(Tag::IntArray(words)) if words.len() == 4 => Some(
+                words
+                    .iter()
+                    .fold(0, |all, &word| all << 32 | u128::from(word as u32)),
+            ),
+            _ => None,
+        };
+        let key = if flies.arrow() { "item" } else { "Item" };
+        shot.item = record.get(key).and_then(|t| table.read(t)).map(|i| i.1);
+        shot.left_owner = number("LeftOwner") == Some(1);
+        shot.stuck = number("inGround") == Some(1);
+        shot.shown_stuck = shot.stuck;
+        shot.life = number("life").unwrap_or(0);
+        shot.shake = number("shake").unwrap_or(0);
+        shot.pickup = number("pickup").unwrap_or(0) as i8;
+        shot.damage = double(record, "damage").unwrap_or(ARROW_DAMAGE);
+        shot.critical = number("crit") == Some(1);
+        Some(shot)
+    }
+}
+
+impl Game<'_> {
+    /// Где лежат стрелы: сначала в левой руке и в правой, потом по всему инвентарю.
+    fn ammo_slot(&self, id: u64) -> Option<usize> {
+        let player = self.players.get(&id)?;
+        let table = &self.shared.item_table;
+        [OFFHAND, HOTBAR + player.held]
+            .into_iter()
+            .chain(HOTBAR..HOTBAR + 9)
+            .chain(MAIN..HOTBAR)
+            .find(|&slot| {
+                let held = player.inventory[slot].as_ref();
+                held.is_some_and(|s| AMMO.contains(&table.name(s.item)))
+            })
+    }
+
+    /// Правая кнопка с луком в руке: `true`, если в этой ячейке лук.
+    pub(super) fn draw_bow(&mut self, id: u64, slot: usize) -> bool {
+        let ammo = self.ammo_slot(id).is_some();
+        let table = &self.shared.item_table;
+        let Some(player) = self.players.get_mut(&id) else {
+            return false;
+        };
+        let Some(item) = player.inventory[slot].as_ref().map(|s| s.item) else {
+            return false;
+        };
+        if table.name(item) != "minecraft:bow" {
+            return false;
+        }
+        if player.vitals.alive() && (ammo || player.creative()) {
+            player.vitals.eating = None;
+            player.combat.drawing = Some(Drawing {
+                slot,
+                item,
+                ticks: 0,
+            });
+        }
+        true
+    }
+
+    /// Отпустили натянутый лук (`BowItem.releaseUsing`).
+    pub(super) fn loose(&mut self, id: u64) {
+        let ammo = self.ammo_slot(id);
+        let shared = self.shared;
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        let Some(drawn) = player.combat.drawing.take() else {
+            return;
+        };
+        let Some(bow) = &player.inventory[drawn.slot] else {
+            return;
+        };
+        let drawn_for = f64::from(drawn.ticks) / 20.0;
+        let power = ((drawn_for * drawn_for + drawn_for * 2.0) / 3.0).min(1.0);
+        if power < 0.1 || player.teleport.is_some() {
+            return;
+        }
+        let enchantments = shared.loot.enchantments(bow);
+        let level = |name: &str| {
+            let found = enchantments.iter().find(|e| e.0 == name);
+            found.map_or(0, |e| e.1)
+        };
+        let creative = player.creative();
+        let arrows = ammo.and_then(|slot| player.inventory[slot].clone().map(|s| (slot, s)));
+        let (from, mut stack) = match arrows {
+            Some((slot, stack)) => (Some(slot), stack),
+            None if creative => {
+                let Ok(arrow) = shared.registries.id("item", "minecraft:arrow") else {
+                    return;
+                };
+                (None, Stack::new(arrow, 1))
+            }
+            None => return,
+        };
+        stack.count = 1;
+        let name = shared.item_table.name(stack.item);
+        // бесконечность бережет только обычные стрелы
+        let free = creative || name == "minecraft:arrow" && level("minecraft:infinity") > 0;
+        let flies = if name == "minecraft:spectral_arrow" {
+            Flies::SpectralArrow
+        } else {
+            Flies::Arrow
+        };
+        let punch = level("minecraft:punch");
+        let burning = level("minecraft:flame") > 0;
+        let strength = level("minecraft:power");
+        let mut shot = self.launched(id, flies, power * 3.0, 0.0);
+        shot.item = Some(stack);
+        shot.pickup = if free { CREATIVE_ONLY } else { ANYONE };
+        shot.critical = power >= 1.0;
+        shot.punch = punch;
+        shot.burning = burning;
+        if strength > 0 {
+            shot.damage += 1.0 + 0.5 * f64::from(strength - 1);
+        }
+        let at = shot.position();
+        self.add_shot(shot);
+        if !free && let Some(slot) = from {
+            self.consume(id, slot);
+        }
+        self.wear(id, drawn.slot, 1);
+        let pitch = 1.0 / (self.random.next_float() * 0.4 + 1.2) + power as f32 * 0.5;
+        self.sound_at(at, "minecraft:entity.arrow.shoot", 1.0, pitch, None);
+    }
+
+    /// Снаряд от руки игрока: место, скорость с разбросом и движением бросившего.
+    fn launched(&mut self, id: u64, flies: Flies, power: f64, lift: f32) -> Shot {
+        let uuid = self.new_uuid();
+        let Some(player) = self.players.get(&id) else {
+            return Shot::new(flies, uuid, [0.0; 3]);
+        };
+        let [x, y, z] = eye_position(player);
+        let (yaw, pitch) = player.rotation;
+        let movement = player.combat.movement();
+        let (owner, on_ground) = (player.uuid, player.on_ground);
+        let (yaw, level) = (yaw.to_radians(), pitch.to_radians());
+        let look = [
+            f64::from(-yaw.sin() * level.cos()),
+            f64::from(-(pitch + lift).to_radians().sin()),
+            f64::from(yaw.cos() * level.cos()),
+        ];
+        let size = length(look).max(1.0e-5);
+        let velocity = look.map(|v| {
+            let spread = SPREAD * (self.random.next_double() - self.random.next_double());
+            (v / size + spread) * power
+        });
+        let lift = if on_ground { 0.0 } else { movement[1] };
+        let mut shot = Shot::new(flies, uuid, [x, y - 0.1, z]);
+        shot.launch([
+            velocity[0] + movement[0],
+            velocity[1] + lift,
+            velocity[2] + movement[2],
+        ]);
+        shot.owner = Some(owner);
+        shot
+    }
+
+    /// Правая кнопка с бросаемым в руке: `true`, если в этой ячейке такое.
+    pub(super) fn throw_item(&mut self, id: u64, slot: usize) -> bool {
+        let table = &self.shared.item_table;
+        let Some(player) = self.players.get(&id) else {
+            return false;
+        };
+        let Some(held) = &player.inventory[slot] else {
+            return false;
+        };
+        let Some((flies, power, lift, sound)) = Flies::thrown(table.name(held.item)) else {
+            return false;
+        };
+        if !player.vitals.alive() || player.combat.cooling(held.item) {
+            return true;
+        }
+        let mut stack = held.clone();
+        stack.count = 1;
+        let item = stack.item;
+        let at = player.position;
+        let pitch = 0.4 / (self.random.next_float() * 0.4 + 0.8);
+        self.sound_at(at, &format!("minecraft:{sound}"), 0.5, pitch, None);
+        let mut shot = self.launched(id, flies, power, lift);
+        shot.item = Some(stack);
+        self.add_shot(shot);
+        if flies == Flies::Pearl
+            && let Some(player) = self.players.get_mut(&id)
+        {
+            player.combat.cool(item, PEARL_COOLDOWN);
+            let group = self.shared.item_table.name(item);
+            player.out.packet(play::cooldown(group, PEARL_COOLDOWN));
+        }
+        self.consume(id, slot);
+        true
+    }
+
+    /// Что стрела с зельем или спектральная оставляет на цели.
+    fn tip_effects(&self, shot: &Shot) -> Vec<Instance> {
+        if shot.flies == Flies::SpectralArrow {
+            let glowing = self.shared.effects.id("minecraft:glowing");
+            return glowing
+                .map(|e| Instance::new(e, 200, 0))
+                .into_iter()
+                .collect();
+        }
+        let Some(item) = &shot.item else {
+            return Vec::new();
+        };
+        let mut effects = self.potion_effects(item);
+        // у стрелы с зельем действие в восемь раз короче
+        for effect in &mut effects {
+            if !self.instant(effect.effect) && effect.duration > 0 {
+                effect.duration = (effect.duration / 8).max(1);
+            }
+        }
+        effects
+    }
+
+    /// Добавляет снаряд в мир.
+    pub(super) fn add_shot(&mut self, shot: Shot) -> i32 {
+        let id = self.shared.entity_id();
+        self.shots.insert(id, shot);
+        // как в ваниле, клиенты узнают о нем сразу, даже если он кончится в тот же тик
+        self.sync_shot(id);
+        id
+    }
+
+    /// Номер сущности того, кто выпустил снаряд.
+    fn owner_entity(&self, owner: Option<u128>) -> Option<i32> {
+        let uuid = owner?;
+        match self.player_by_uuid(uuid) {
+            Some(id) => self.players.get(&id).map(|p| p.entity_id),
+            None => self.mob_by_uuid(uuid),
+        }
+    }
+
+    /// Задевает ли коробка со стороной `2 * half` вокруг точки чью-нибудь коллизию.
+    fn touches(&self, point: [f64; 3], half: f64) -> bool {
+        let data = &self.shared.world.blocks;
+        let min = point.map(|v| v - half);
+        let max = point.map(|v| v + half);
+        let (low, high) = (cell(min), cell(max));
+        (low.0..=high.0).any(|x| {
+            (low.1..=high.1).any(|y| {
+                (low.2..=high.2).any(|z| {
+                    let origin = [f64::from(x), f64::from(y), f64::from(z)];
+                    let state = self.block((x, y, z));
+                    data.collision.boxes(state, (x, y, z)).iter().any(|b| {
+                        (0..3).all(|a| origin[a] + b[a] < max[a] && origin[a] + b[a + 3] > min[a])
+                    })
+                })
+            })
+        })
+    }
+
+    pub(super) fn tick_shots(&mut self, service: &ChunkService) {
+        if self.shots.is_empty() {
+            return;
+        }
+        let ids: Vec<i32> = self.shots.keys().copied().collect();
+        for id in ids {
+            let Some(mut shot) = self.shots.remove(&id) else {
+                continue;
+            };
+            let stays = !ticking(&self.slots, chunk_of(shot.position)) || {
+                shot.age += 1;
+                if shot.flies.arrow() {
+                    self.fly_arrow(id, &mut shot, service)
+                } else {
+                    self.fly_thrown(id, &mut shot, service)
+                }
+            };
+            if stays {
+                self.shots.insert(id, shot);
+            } else {
+                self.send_to_all(&shot.watchers, &play::remove_entities(&[id]));
+            }
+        }
+        self.pick_shots();
+        self.sync_shots();
+    }
+
+    /// Вышел ли снаряд из коробки выпустившего (`checkLeftOwner`).
+    fn check_left(&self, shot: &mut Shot) {
+        if shot.left_owner {
+            return;
+        }
+        let (mut min, mut max) = shot.bounds();
+        for a in 0..3 {
+            min[a] += shot.velocity[a].min(0.0) - 1.0;
+            max[a] += shot.velocity[a].max(0.0) + 1.0;
+        }
+        let meets =
+            |low: [f64; 3], high: [f64; 3]| (0..3).all(|a| low[a] < max[a] && high[a] > min[a]);
+        let owner = shot.owner;
+        let player = self.players.values().any(|p| {
+            let (width, height) = p.size();
+            let [x, y, z] = p.position;
+            let half = width / 2.0;
+            Some(p.uuid) == owner
+                && meets([x - half, y, z - half], [x + half, y + height, z + half])
+        });
+        let mob = owner
+            .and_then(|uuid| self.mob_by_uuid(uuid))
+            .and_then(|id| self.mob_box(id))
+            .is_some_and(|(low, high)| meets(low, high));
+        shot.left_owner = !player && !mob;
+    }
+
+    /// Первое, что снаряд заденет на пути, и на какой его доле.
+    fn first_hit(&self, shot: &Shot, from: [f64; 3], to: [f64; 3]) -> Option<(Target, f64)> {
+        let margin = (f64::from(shot.age - 2) / 20.0).clamp(0.0, 0.3);
+        let spare = |uuid: u128| !shot.left_owner && Some(uuid) == shot.owner;
+        let mut best: Option<(Target, f64)> = None;
+        let mut offer = |target: Target, min: [f64; 3], max: [f64; 3]| {
+            let min = min.map(|v| v - margin);
+            let max = max.map(|v| v + margin);
+            if let Some(at) = enters(from, to, min, max)
+                && best.is_none_or(|b| at < b.1)
+            {
+                best = Some((target, at));
+            }
+        };
+        for (&id, p) in &self.players {
+            if p.won || !p.vitals.alive() || p.game_mode == SPECTATOR || spare(p.uuid) {
+                continue;
+            }
+            let (width, height) = p.size();
+            let [x, y, z] = p.position;
+            let half = width / 2.0;
+            offer(
+                Target::Player(id),
+                [x - half, y, z - half],
+                [x + half, y + height, z + half],
+            );
+        }
+        let low: [f64; 3] = std::array::from_fn(|a| from[a].min(to[a]) - 3.0);
+        let high: [f64; 3] = std::array::from_fn(|a| from[a].max(to[a]) + 3.0);
+        for id in self.mobs_around(low, high) {
+            if let Some((min, max)) = self.mob_box(id)
+                && !self.mob_uuid(id).is_some_and(spare)
+            {
+                offer(Target::Mob(id), min, max);
+            }
+        }
+        best
+    }
+
+    /// Тик стрелы; `false`, если она пропала.
+    fn fly_arrow(&mut self, id: i32, shot: &mut Shot, service: &ChunkService) -> bool {
+        if !shot.stuck && self.touches(shot.position, 1.0e-4) {
+            shot.velocity = [0.0; 3];
+            shot.stuck = true;
+        }
+        shot.shake = (shot.shake - 1).max(0);
+        let data = &self.shared.world.blocks;
+        let wet = data.has(self.block(cell(shot.position)), flag::WATER);
+        if wet {
+            shot.burning = false;
+        }
+        if shot.stuck {
+            if self.touches(shot.position, 0.06) {
+                shot.life += 1;
+                return shot.life < ARROW_LIFE;
+            }
+            // блок убрали: стрела падает дальше
+            shot.stuck = false;
+            shot.velocity = shot
+                .velocity
+                .map(|v| v * f64::from(self.random.next_float() * 0.2));
+            shot.life = 0;
+            return true;
+        }
+        let movement = shot.velocity;
+        if wet {
+            shot.velocity = shot.velocity.map(|v| v * 0.6);
+        }
+        let (yaw, pitch) = heading(movement);
+        (shot.yaw, shot.pitch) = (turn(shot.yaw, yaw), turn(shot.pitch, pitch));
+        self.check_left(shot);
+        let from = shot.position;
+        let to: [f64; 3] = std::array::from_fn(|a| from[a] + movement[a]);
+        let data = &self.shared.world.blocks;
+        let wall = ray::impact(data, |pos| self.block(pos), from, to);
+        let end = wall.map_or(to, |(at, _)| {
+            std::array::from_fn(|a| from[a] + movement[a] * at)
+        });
+        if let Some((target, at)) = self.first_hit(shot, from, end) {
+            shot.position = std::array::from_fn(|a| from[a] + (end[a] - from[a]) * at);
+            if self.arrow_strikes(id, shot, target, service) {
+                return false;
+            }
+        } else if wall.is_some() {
+            // не доходит до грани на волосок, чтобы не оказаться внутри
+            shot.position = std::array::from_fn(|a| end[a] - shot.velocity[a].signum() * 0.05);
+            shot.velocity = [0.0; 3];
+            shot.stuck = true;
+            shot.shake = 7;
+            shot.critical = false;
+            shot.punch = 0;
+            self.arrow_thud(shot.position);
+        } else {
+            shot.position = to;
+        }
+        if !wet {
+            shot.velocity = shot.velocity.map(|v| v * 0.99);
+        }
+        if !shot.stuck {
+            shot.velocity[1] -= shot.flies.gravity();
+        }
+        shot.position[1] > f64::from(self.dimension.vert.min_y - VOID)
+    }
+
+    fn arrow_thud(&mut self, at: [f64; 3]) {
+        let pitch = 1.2 / (self.random.next_float() * 0.2 + 0.9);
+        self.sound_at(at, "minecraft:entity.arrow.hit", 1.0, pitch, None);
+    }
+
+    /// `onHitEntity` стрелы: `true`, если она на этом кончилась.
+    fn arrow_strikes(
+        &mut self,
+        id: i32,
+        shot: &mut Shot,
+        target: Target,
+        service: &ChunkService,
+    ) -> bool {
+        let speed = length(shot.velocity);
+        let mut damage = (speed * shot.damage)
+            .clamp(0.0, f64::from(i32::MAX / 4))
+            .ceil() as i32;
+        if shot.critical {
+            damage += self.random.next_int_bounded(damage / 2 + 2);
+        }
+        let shooter = shot.owner.and_then(|uuid| self.player_by_uuid(uuid));
+        let entity = self.owner_entity(shot.owner).unwrap_or(id);
+        // толчок идет по направлению полета: бьющий считается стоящим позади цели
+        let behind = |at: [f64; 3]| [at[0] - shot.velocity[0], at[1], at[2] - shot.velocity[2]];
+        let hurt = match target {
+            Target::Player(victim) => {
+                let Some(at) = self.players.get(&victim).map(|p| p.position) else {
+                    return false;
+                };
+                let attacker = Attacker {
+                    id: shooter,
+                    entity,
+                    position: behind(at),
+                };
+                self.shot_player(victim, Cause::Arrow, damage as f32, attacker, shot, service)
+            }
+            Target::Mob(victim) => {
+                let from = self.mob_position(victim).map(behind);
+                let blow = Blow {
+                    player: shooter,
+                    from,
+                    kind: Some("minecraft:arrow"),
+                };
+                self.shot_mob(victim, damage as f32, blow, service)
+            }
+        };
+        if !hurt {
+            // отскакивает назад и теряет почти всю скорость
+            shot.velocity = shot.velocity.map(|v| v * -0.1);
+            shot.yaw += 180.0;
+            if shot.velocity.iter().map(|v| v * v).sum::<f64>() < 1.0e-7 {
+                if shot.pickup == ANYONE
+                    && let Some(item) = shot.item.clone()
+                {
+                    self.drop_contents(cell(shot.position), item);
+                }
+                return true;
+            }
+            return false;
+        }
+        self.after_arrow(shot, target);
+        for effect in self.tip_effects(shot) {
+            match target {
+                Target::Player(id) if self.instant(effect.effect) => {
+                    self.splash_effect(id, effect, 1.0, service);
+                }
+                Target::Player(id) => {
+                    self.add_effect(id, effect);
+                }
+                Target::Mob(id) => self.splash_mob(id, &effect, 1.0, shooter, service),
+            }
+        }
+        self.arrow_thud(shot.position);
+        if let (Target::Player(victim), Some(owner)) = (target, shooter)
+            && victim != owner
+            && let Some(player) = self.players.get(&owner)
+        {
+            player.out.packet(play::game_event(HIT_PLAYER, 0.0));
+        }
+        true
+    }
+
+    /// Огонь и отдача зачарованного лука.
+    fn after_arrow(&mut self, shot: &Shot, target: Target) {
+        if shot.burning {
+            match target {
+                Target::Player(victim) => self.ignite_player(victim, 100),
+                Target::Mob(victim) => self.ignite_mob(victim, 100),
+            }
+        }
+        if shot.punch > 0 {
+            let flat = shot.velocity[0].hypot(shot.velocity[2]);
+            if flat > 0.0 {
+                let scale = f64::from(shot.punch) * 0.6 / flat;
+                let push = [shot.velocity[0] * scale, 0.1, shot.velocity[2] * scale];
+                match target {
+                    Target::Player(victim) => self.push_player(victim, push),
+                    Target::Mob(victim) => self.push_mob(victim, push),
+                }
+            }
+        }
+    }
+
+    /// Снаряд попал в игрока. `false`, если урон не прошел.
+    fn shot_player(
+        &mut self,
+        victim: u64,
+        cause: Cause,
+        amount: f32,
+        attacker: Attacker,
+        shot: &Shot,
+        service: &ChunkService,
+    ) -> bool {
+        // в сообщении о смерти назван стрелявший, а без него сам снаряд
+        let name = match attacker.id.and_then(|id| self.players.get(&id)) {
+            Some(player) => player.name.clone().into(),
+            None => self.shot_name(shot),
+        };
+        let now = self.game_time;
+        let pvp = attacker.id.is_none_or(|id| id == victim)
+            || self.shared.rules.on(crate::rules::Rule::Pvp);
+        let Some(target) = self.players.get_mut(&victim) else {
+            return false;
+        };
+        let previous = target.vitals.foe.replace(super::combat::Foe {
+            name,
+            weapon: None,
+            at: now,
+        });
+        let hit = pvp
+            .then(|| self.strike(victim, cause, amount, Some(attacker), service))
+            .flatten();
+        match hit {
+            Some(fresh) => {
+                if fresh {
+                    self.send_motion(victim);
+                }
+                true
+            }
+            None => {
+                if let Some(target) = self.players.get_mut(&victim) {
+                    target.vitals.foe = previous;
+                }
+                false
+            }
+        }
+    }
+
+    /// Имя стрелявшего существа или самого снаряда для сообщения о смерти.
+    fn shot_name(&self, shot: &Shot) -> column_protocol::text::Text {
+        let name = shot
+            .owner
+            .and_then(|uuid| self.mob_by_uuid(uuid))
+            .and_then(|id| self.mob_title(id));
+        name.unwrap_or_else(|| {
+            let key = format!("entity.{}", shot.flies.name().replace(':', "."));
+            column_protocol::text::Text::translate(key, Vec::new())
+        })
+    }
+
+    /// Тик брошенного предмета; `false`, если он разлетелся.
+    fn fly_thrown(&mut self, id: i32, shot: &mut Shot, service: &ChunkService) -> bool {
+        // жемчуг погибшего пропадает
+        if shot.flies == Flies::Pearl
+            && let Some(owner) = shot.owner.and_then(|uuid| self.player_by_uuid(uuid))
+            && self.players.get(&owner).is_some_and(|p| !p.vitals.alive())
+        {
+            return false;
+        }
+        shot.velocity[1] -= shot.flies.gravity();
+        let data = &self.shared.world.blocks;
+        let wet = data.has(self.block(cell(shot.position)), flag::WATER);
+        let drag = if wet { 0.8 } else { 0.99 };
+        shot.velocity = shot.velocity.map(|v| v * drag);
+        self.check_left(shot);
+        let from = shot.position;
+        let to: [f64; 3] = std::array::from_fn(|a| from[a] + shot.velocity[a]);
+        let data = &self.shared.world.blocks;
+        let wall = ray::impact(data, |pos| self.block(pos), from, to);
+        let end = wall.map_or(to, |(at, _)| {
+            std::array::from_fn(|a| from[a] + (to[a] - from[a]) * at)
+        });
+        let target = self.first_hit(shot, from, end);
+        shot.position = match target {
+            Some((_, at)) => std::array::from_fn(|a| from[a] + (end[a] - from[a]) * at),
+            None => end,
+        };
+        if target.is_some() || wall.is_some() {
+            self.burst(id, shot, target.map(|t| t.0), from, service);
+            return false;
+        }
+        let (yaw, pitch) = heading(shot.velocity);
+        (shot.yaw, shot.pitch) = (turn(shot.yaw, yaw), turn(shot.pitch, pitch));
+        shot.position[1] > f64::from(self.dimension.vert.min_y - VOID)
+    }
+
+    /// Брошенный предмет во что-то попал (`onHit`); `before` это место в начале тика.
+    fn burst(
+        &mut self,
+        id: i32,
+        shot: &mut Shot,
+        target: Option<Target>,
+        before: [f64; 3],
+        service: &ChunkService,
+    ) {
+        let shooter = shot.owner.and_then(|uuid| self.player_by_uuid(uuid));
+        if let Some(Target::Mob(victim)) = target
+            && matches!(shot.flies, Flies::Snowball | Flies::Egg | Flies::Pearl)
+        {
+            // снежок ранит только всполоха, остальным достается один толчок
+            let blaze = self.mob_kind_name(victim) == Some("minecraft:blaze");
+            let amount = if blaze && shot.flies == Flies::Snowball {
+                3.0
+            } else {
+                0.0
+            };
+            let from = self
+                .mob_position(victim)
+                .map(|at| [at[0] - shot.velocity[0], at[1], at[2] - shot.velocity[2]]);
+            let blow = Blow {
+                player: shooter,
+                from,
+                kind: Some("minecraft:thrown"),
+            };
+            self.shot_mob(victim, amount, blow, service);
+        }
+        match shot.flies {
+            Flies::Snowball | Flies::Egg => {
+                self.send_to_all(&shot.watchers, &play::entity_event(id, BROKE));
+            }
+            Flies::Pearl => self.land_pearl(shooter, before, service),
+            Flies::Bottle => {
+                let at = cell(shot.position);
+                let event = play::level_event(SPLASH, at, BOTTLE_COLOR);
+                self.send_near(shot.position, SEEN, &event);
+                let points = 3 + self.random.next_int_bounded(5) + self.random.next_int_bounded(5);
+                self.award(shot.position, points);
+            }
+            Flies::Potion => self.splash(shot, target.is_some(), service),
+            Flies::Arrow | Flies::SpectralArrow => {}
+        }
+    }
+
+    /// Бросивший жемчуг оказывается там, где тот был перед ударом.
+    fn land_pearl(&mut self, owner: Option<u64>, to: [f64; 3], service: &ChunkService) {
+        let Some(id) = owner else {
+            return;
+        };
+        let Some(player) = self.players.get(&id).filter(|p| p.vitals.alive() && !p.won) else {
+            return;
+        };
+        let rotation = player.rotation;
+        let left = player.position;
+        // изредка на прежнем месте остается эндермит
+        if self.random.next_float() < 0.05
+            && self.shared.rules.on(Rule::SpawnMonsters)
+            && let Some(kind) = self.shared.kinds.find("minecraft:endermite")
+        {
+            self.spawn_mob(kind, left, false);
+        }
+        self.wake(id, true, service);
+        self.teleport(id, to, rotation);
+        self.hurt(id, Cause::EnderPearl, 5.0, service);
+        self.sound_at(to, "minecraft:entity.player.teleport", 1.0, 1.0, None);
+    }
+
+    /// Разлет взрывного зелья: чем дальше, тем слабее (`onHitAsPotion`).
+    fn splash(&mut self, shot: &Shot, direct: bool, service: &ChunkService) {
+        let Some(item) = &shot.item else {
+            return;
+        };
+        let effects = self.potion_effects(item);
+        let color = self.potion_color(item);
+        let instant = effects.iter().any(|e| self.instant(e.effect));
+        let at = cell(shot.position);
+        let event = if instant { INSTANT_SPLASH } else { SPLASH };
+        self.send_near(shot.position, SEEN, &play::level_event(event, at, color));
+        if effects.is_empty() {
+            return;
+        }
+        let (min, max) = shot.bounds();
+        let margin = if direct { 0.3 } else { 0.0 };
+        // зазор между коробками склянки и цели
+        let gap = |low: [f64; 3], high: [f64; 3]| {
+            (0..3)
+                .map(|a| {
+                    (low[a] - margin - max[a])
+                        .max(min[a] - high[a] - margin)
+                        .max(0.0)
+                })
+                .map(|d| d * d)
+                .sum::<f64>()
+        };
+        let mut struck = Vec::new();
+        for (&id, p) in &self.players {
+            let (width, height) = p.size();
+            let [x, y, z] = p.position;
+            let half = width / 2.0;
+            let away = gap([x - half, y, z - half], [x + half, y + height, z + half]);
+            if p.vitals.alive() && p.game_mode != SPECTATOR && away < 16.0 {
+                struck.push((Target::Player(id), 1.0 - away.sqrt() / 4.0));
+            }
+        }
+        let low = min.map(|v| v - 8.0);
+        let high = max.map(|v| v + 8.0);
+        for id in self.mobs_around(low, high) {
+            if let Some((low, high)) = self.mob_box(id) {
+                let away = gap(low, high);
+                if away < 16.0 {
+                    struck.push((Target::Mob(id), 1.0 - away.sqrt() / 4.0));
+                }
+            }
+        }
+        let shooter = shot.owner.and_then(|uuid| self.player_by_uuid(uuid));
+        for (target, scale) in struck {
+            for effect in &effects {
+                match target {
+                    Target::Player(id) => self.splash_effect(id, effect.clone(), scale, service),
+                    Target::Mob(id) => self.splash_mob(id, effect, scale, shooter, service),
+                }
+            }
+        }
+    }
+
+    /// Воткнувшиеся стрелы подбирает тот, кто подошел.
+    fn pick_shots(&mut self) {
+        let mut taken = Vec::new();
+        for (&id, shot) in &self.shots {
+            if !shot.flies.arrow() || !shot.stuck || shot.shake > 0 || shot.pickup == NOBODY {
+                continue;
+            }
+            let (low, high) = shot.bounds();
+            let near = self.players.iter().find(|(_, p)| {
+                let [x, y, z] = p.position;
+                let (width, height) = p.size();
+                let reach = width / 2.0 + 1.0;
+                let min = [x - reach, y - 0.5, z - reach];
+                let max = [x + reach, y + height + 0.5, z + reach];
+                let present = !p.won && p.vitals.alive() && p.game_mode != SPECTATOR;
+                present
+                    && (shot.pickup == ANYONE || p.game_mode == CREATIVE)
+                    && (0..3).all(|a| low[a] < max[a] && high[a] > min[a])
+            });
+            if let Some((&player, _)) = near {
+                taken.push((id, player));
+            }
+        }
+        for (id, player_id) in taken {
+            let Some(shot) = self.shots.get(&id) else {
+                continue;
+            };
+            let item = shot.item.clone();
+            let anyone = shot.pickup == ANYONE;
+            let Some(player) = self.players.get_mut(&player_id) else {
+                continue;
+            };
+            let collector = player.entity_id;
+            if anyone
+                && let Some(item) = item
+                && add_to_inventory(&self.shared.item_table, player, &item) > 0
+                && !player.creative()
+            {
+                continue;
+            }
+            if let Some(shot) = self.shots.remove(&id) {
+                let packet = play::take_item_entity(id, collector, 1);
+                self.send_to_all(&shot.watchers, &packet);
+                self.send_to_all(&shot.watchers, &play::remove_entities(&[id]));
+                self.send_inventory(player_id);
+            }
+        }
+    }
+
+    /// Кто видит снаряды и что им слать.
+    fn sync_shots(&mut self) {
+        let ids: Vec<i32> = self.shots.keys().copied().collect();
+        for id in ids {
+            self.sync_shot(id);
+        }
+    }
+
+    fn sync_shot(&mut self, id: i32) {
+        let limit = self.shared.config.view_distance.max(2);
+        let Some(owner) = self.shots.get(&id).map(|s| s.owner) else {
+            return;
+        };
+        let owner = self.owner_entity(owner).unwrap_or(0);
+        let kind = self.shots.get(&id).map(|s| s.flies.name());
+        let kind = kind.and_then(|n| self.shared.registries.id("entity_type", n).ok());
+        // у стрелы с зельем клиент рисует пыль его цвета
+        let color = self
+            .shots
+            .get(&id)
+            .filter(|s| s.flies == Flies::Arrow)
+            .and_then(|s| s.item.as_ref())
+            .filter(|item| !self.potion_effects(item).is_empty())
+            .map(|item| self.potion_color(item));
+        let (Some(shot), Some(kind)) = (self.shots.get_mut(&id), kind) else {
+            return;
+        };
+        let chunk = chunk_of(shot.position);
+        let now: BTreeSet<u64> = self
+            .players
+            .iter()
+            .filter(|(_, p)| {
+                let range = 64.0_f64.min(f64::from(p.view_distance.clamp(2, limit) * 16));
+                let dx = p.position[0] - shot.position[0];
+                let dz = p.position[2] - shot.position[2];
+                !p.won && p.tracker.has_sent(chunk) && dx * dx + dz * dz <= range * range
+            })
+            .map(|(&viewer, _)| viewer)
+            .collect();
+        let interval = if shot.flies.arrow() { 20 } else { 10 };
+        let turned = shot.stuck != shot.shown_stuck;
+        shot.shown_stuck = shot.stuck;
+        let mut updates = Vec::new();
+        if turned || !shot.stuck && shot.age % interval == 0 {
+            updates.push(play::entity_position_sync(
+                id,
+                shot.position,
+                shot.velocity,
+                (shot.yaw, shot.pitch),
+                shot.stuck,
+            ));
+        }
+        if turned && shot.flies.arrow() {
+            updates.push(play::set_entity_data(
+                id,
+                &[EntityData::ArrowInGround(shot.stuck)],
+            ));
+        }
+        for viewer in shot.watchers.difference(&now) {
+            if let Some(other) = self.players.get(viewer) {
+                other.out.packet(play::remove_entities(&[id]));
+            }
+        }
+        for viewer in &now {
+            let Some(other) = self.players.get(viewer) else {
+                continue;
+            };
+            if shot.watchers.contains(viewer) {
+                for packet in &updates {
+                    other.out.packet(packet.clone());
+                }
+                continue;
+            }
+            other.out.packet(play::bundle_delimiter());
+            other.out.packet(play::add_entity(&play::AddEntity {
+                entity_id: id,
+                uuid: shot.uuid,
+                kind,
+                position: shot.position,
+                velocity: shot.velocity,
+                pitch: super::entities::angle(shot.pitch),
+                yaw: super::entities::angle(shot.yaw),
+                head_yaw: 0,
+                data: owner,
+            }));
+            let mut data = Vec::new();
+            if shot.flies.arrow() {
+                if shot.critical {
+                    data.push(EntityData::ArrowFlags(1));
+                }
+                if shot.stuck {
+                    data.push(EntityData::ArrowInGround(true));
+                }
+                if let Some(color) = color {
+                    data.push(EntityData::ArrowColor(color));
+                }
+            } else if let Some(item) = &shot.item {
+                data.push(EntityData::Item(item.wire()));
+            }
+            if !data.is_empty() {
+                other.out.packet(play::set_entity_data(id, &data));
+            }
+            other.out.packet(play::bundle_delimiter());
+        }
+        shot.watchers = now;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_segment_enters_a_box_at_the_near_side() {
+        let (min, max) = ([1.0, 0.0, 0.0], [2.0, 1.0, 1.0]);
+        let from = [0.0, 0.5, 0.5];
+        assert_eq!(enters(from, [4.0, 0.5, 0.5], min, max), Some(0.25));
+        assert_eq!(enters(from, [0.5, 0.5, 0.5], min, max), None);
+        assert_eq!(
+            enters([1.5, 0.5, 0.5], [3.0, 0.5, 0.5], min, max),
+            Some(0.0)
+        );
+        assert_eq!(enters(from, [4.0, 5.0, 0.5], min, max), None);
+    }
+
+    #[test]
+    fn rotation_turns_the_short_way() {
+        assert!((turn(170.0, -170.0) - (-186.0)).abs() < 1.0e-4);
+        assert!((turn(0.0, 90.0) - 18.0).abs() < 1.0e-4);
+    }
+}

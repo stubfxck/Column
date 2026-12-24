@@ -12,6 +12,9 @@ use column_protocol::wire::Reader;
 use column_worldgen::random::Random;
 use column_worldgen::service::ChunkService;
 
+/// Цвет брызг у склянки без эффектов (`BASE_POTION_COLOR`).
+const WATER_COLOR: i32 = -13_083_194;
+
 /// Как часто длящийся эффект напоминает о себе клиенту.
 const REMINDED_EVERY: i32 = 600;
 /// Прозрачность частиц фоновых эффектов (`MobEffect.AMBIENT_ALPHA`).
@@ -471,8 +474,70 @@ impl Game<'_> {
         }
     }
 
+    /// Цвет брызг зелья: среднее цветов видимых эффектов, у зелий без них цвет воды.
+    pub(super) fn potion_color(&self, stack: &Stack) -> i32 {
+        let (mut sum, mut total) = ([0i64; 3], 0i64);
+        for effect in self.potion_effects(stack) {
+            let Some(tint) = self.shared.effects.get(effect.effect).and_then(|e| e.tint) else {
+                continue;
+            };
+            if !effect.visible {
+                continue;
+            }
+            let weight = i64::from(effect.amplifier) + 1;
+            for (i, shift) in [16, 8, 0].into_iter().enumerate() {
+                sum[i] += weight * i64::from((tint >> shift) & 0xFF);
+            }
+            total += weight;
+        }
+        if total == 0 {
+            return WATER_COLOR;
+        }
+        let [red, green, blue] = sum.map(|part| (part / total) as i32);
+        0xFF00_0000_u32 as i32 | red << 16 | green << 8 | blue
+    }
+
+    /// Действует ли эффект разом.
+    pub(super) fn instant(&self, effect: i32) -> bool {
+        let found = self.shared.effects.get(effect);
+        found.is_some_and(|e| e.work.instant())
+    }
+
+    /// Эффект из разлетевшегося зелья: сила и длительность убывают с расстоянием.
+    pub(super) fn splash_effect(
+        &mut self,
+        id: u64,
+        mut effect: Instance,
+        scale: f64,
+        service: &ChunkService,
+    ) {
+        match self.shared.effects.get(effect.effect).map(|e| e.work) {
+            Some(work) if work.instant() => {
+                let base = if work == Work::InstantHealth { 4 } else { 6 };
+                let amount = scale * f64::from(base << effect.amplifier.min(20)) + 0.5;
+                let amount = amount as i32 as f32;
+                if work == Work::InstantHealth {
+                    if let Some(player) = self.players.get_mut(&id) {
+                        player.vitals.heal(amount);
+                    }
+                } else {
+                    self.hurt(id, Cause::Magic, amount, service);
+                }
+            }
+            _ => {
+                if effect.duration != INFINITE {
+                    effect.duration = (scale * f64::from(effect.duration) + 0.5) as i32;
+                    if effect.duration <= 20 {
+                        return;
+                    }
+                }
+                self.add_effect(id, effect);
+            }
+        }
+    }
+
     /// Эффекты зелья в предмете и его собственные (`potion_contents`).
-    fn potion_effects(&self, stack: &Stack) -> Vec<Instance> {
+    pub(super) fn potion_effects(&self, stack: &Stack) -> Vec<Instance> {
         let shared = self.shared;
         let table = &shared.item_table;
         let Some(kind) = table.component_kind("minecraft:potion_contents") else {

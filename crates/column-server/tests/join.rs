@@ -6154,6 +6154,8 @@ fn monsters_appear_at_night() {
     } = &mut duel;
     assert!(console.run("gamemode spectator Victim"));
     assert!(console.run("gamerule spawn_monsters false"));
+    // кто успел появиться в пещерах до запрета, убирается
+    assert!(console.run("kill @e[type=!player]"));
     assert!(console.run("time set midnight"));
     let kinds: Vec<i32> = [
         "zombie",
@@ -6169,6 +6171,9 @@ fn monsters_appear_at_night() {
     .collect();
     let monsters = |w: &World| w.kinds.values().filter(|k| kinds.contains(k)).count();
     stand_at(bot, world.spawn);
+    let until = Instant::now() + Duration::from_secs(1);
+    play_until(bot, world, |_| Instant::now() > until);
+    world.kinds.clear();
     // пока запрещено, за две секунды никто не появится
     let until = Instant::now() + Duration::from_secs(2);
     play_until(bot, world, |_| Instant::now() > until);
@@ -6223,5 +6228,168 @@ fn spawner_cells_take_an_egg_and_spawn() {
     });
     let blaze = spot(bot, world, "minecraft:blaze");
     assert!(world.entities.contains_key(&blaze));
+    duel.finish();
+}
+
+/// Площадка высоко над местностью, бивший стоит в ее середине; возвращает его место.
+fn arena(duel: &mut Duel) -> [f64; 3] {
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = duel;
+    assert!(console.run("gamemode spectator Victim"));
+    assert!(console.run("gamerule spawn_mobs false"));
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    let floor = y + 30;
+    assert!(console.run(&format!(
+        "fill {} {} {} {} {} {} stone",
+        x - 8,
+        floor - 1,
+        z - 8,
+        x + 8,
+        floor - 1,
+        z + 8
+    )));
+    let at = [f64::from(x) + 0.5, f64::from(floor), f64::from(z) + 0.5];
+    assert!(console.run(&format!("tp Striker {} {} {}", at[0], at[1], at[2])));
+    play_until(bot, world, |w| w.spawn == at);
+    stand_at(bot, at);
+    at
+}
+
+/// Номер прилетевшей сущности этого типа.
+fn appeared(bot: &mut Bot, world: &mut World, name: &str) -> i32 {
+    let kind = report_id("minecraft:entity_type", &format!("minecraft:{name}"));
+    play_until(bot, world, |w| w.kinds.values().any(|&k| k == kind));
+    let found = world.kinds.iter().find(|(_, k)| **k == kind);
+    let id = *found.unwrap().0;
+    world.kinds.remove(&id);
+    id
+}
+
+fn holds(world: &World, slot: usize, item: &str, count: i32) -> bool {
+    let item = report_id("minecraft:item", &format!("minecraft:{item}"));
+    world.inventory.get(slot) == Some(&Some((item, count)))
+}
+
+/// Стрела из натянутого лука ранит, воткнувшуюся в пол подбирают обратно.
+#[test]
+fn arrows_hurt_stick_and_are_picked_up() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("give Striker bow"));
+    assert!(console.run("give Striker arrow 4"));
+    play_until(bot, world, |w| holds(w, 37, "arrow", 4));
+    let line = format!(
+        "summon iron_golem {} {} {} {{NoAI:1b}}",
+        at[0] + 5.0,
+        at[1],
+        at[2]
+    );
+    assert!(console.run(&line));
+    let golem = spot(bot, world, "minecraft:iron_golem");
+    let eye = [at[0], at[1] + 1.62, at[2]];
+    let shoot = |bot: &mut Bot, target: [f64; 3], sequence: i32| {
+        use_at(bot, eye, target, sequence);
+        // лук натягивается секунду
+        std::thread::sleep(Duration::from_millis(1200));
+        mine(bot, 5, (0, 0, 0), sequence + 1);
+    };
+    shoot(bot, [at[0] + 5.0, at[1] + 1.4, at[2]], 1);
+    let arrow = appeared(bot, world, "arrow");
+    // полная тетива бьет на шесть и больше из ста
+    play_until(bot, world, |w| {
+        w.data.get(&(golem, 9)).is_some_and(|&h| h <= 94)
+    });
+    play_until(bot, world, |w| !w.entities.contains_key(&arrow));
+    play_until(bot, world, |w| holds(w, 37, "arrow", 3));
+
+    shoot(bot, [at[0], at[1], at[2] + 4.0], 3);
+    let arrow = appeared(bot, world, "arrow");
+    play_until(bot, world, |w| holds(w, 37, "arrow", 2));
+    // дрожь в полсекунды, потом ее можно взять
+    std::thread::sleep(Duration::from_millis(1000));
+    stand_at(bot, [at[0], at[1], at[2] + 3.0]);
+    play_until(bot, world, |w| {
+        holds(w, 37, "arrow", 3) && !w.entities.contains_key(&arrow)
+    });
+    duel.finish();
+}
+
+/// Брошенное из руки: жемчуг переносит и ранит, склянки разлетаются, снежок тратится.
+#[test]
+fn thrown_things_land_and_act() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let eye = [at[0], at[1] + 1.62, at[2]];
+    let under = [at[0], at[1], at[2]];
+
+    assert!(console.run("give Striker snowball"));
+    play_until(bot, world, |w| holds(w, 36, "snowball", 1));
+    use_at(bot, eye, under, 1);
+    let ball = appeared(bot, world, "snowball");
+    play_until(bot, world, |w| {
+        w.statuses.contains(&(ball, 3)) && !w.entities.contains_key(&ball)
+    });
+    play_until(bot, world, |w| w.inventory.get(36) == Some(&None));
+
+    assert!(console.run("give Striker experience_bottle"));
+    play_until(bot, world, |w| holds(w, 36, "experience_bottle", 1));
+    use_at(bot, eye, under, 2);
+    // шары опыта из пузырька достаются стоящему тут же
+    play_until(bot, world, |w| w.total >= 3);
+
+    // зелье вреда под ноги: шесть урона самому бросившему
+    assert!(console.run("gamemode creative Striker"));
+    // режим меняется на тике сервера: пакет бота не должен его обогнать
+    play_until(bot, world, |w| w.game_events.contains(&(3, 1.0)));
+    let potion = report_id("minecraft:item", "minecraft:splash_potion");
+    let contents = report_id("minecraft:data_component_type", "minecraft:potion_contents");
+    let harming = report_id("minecraft:potion", "minecraft:harming");
+    creative_made(
+        bot,
+        36,
+        potion,
+        1,
+        &[(contents, &[1, harming as u8, 0, 0, 0])],
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(console.run("gamemode survival Striker"));
+    play_until(bot, world, |w| w.health == 20.0);
+    stand_at(bot, at);
+    use_at(bot, eye, under, 3);
+    play_until(bot, world, |w| w.health == 14.0);
+
+    assert!(console.run("give Striker ender_pearl"));
+    let goal = [at[0] + 5.0, at[1], at[2]];
+    play_until(bot, world, |w| {
+        w.inventory
+            .iter()
+            .flatten()
+            .any(|s| s.0 == report_id("minecraft:item", "minecraft:ender_pearl"))
+    });
+    // после удара полсекунды более слабый урон не проходит
+    std::thread::sleep(Duration::from_millis(1000));
+    use_at(bot, eye, goal, 4);
+    // переносит туда, где жемчуг был перед ударом, и отнимает пять
+    play_until(bot, world, |w| w.spawn[0] > at[0] + 2.0 && w.health == 9.0);
     duel.finish();
 }

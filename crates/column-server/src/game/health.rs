@@ -73,6 +73,8 @@ pub(crate) enum Cause {
     Attack,
     /// Удар существа.
     Mob,
+    Arrow,
+    EnderPearl,
     Thorns,
 }
 
@@ -109,6 +111,8 @@ impl Cause {
             Self::Wither => "minecraft:wither",
             Self::Attack => "minecraft:player_attack",
             Self::Mob => "minecraft:mob_attack",
+            Self::Arrow => "minecraft:arrow",
+            Self::EnderPearl => "minecraft:ender_pearl",
             Self::Thorns => "minecraft:thorns",
         }
     }
@@ -116,7 +120,7 @@ impl Cause {
     /// `message_id` типа урона.
     fn message(self) -> &'static str {
         match self {
-            Self::Fall => "fall",
+            Self::Fall | Self::EnderPearl => "fall",
             Self::Stalagmite => "stalagmite",
             Self::Drown => "drown",
             Self::Lava => "lava",
@@ -135,6 +139,7 @@ impl Cause {
             Self::Wither => "wither",
             Self::Attack => "player",
             Self::Mob => "mob",
+            Self::Arrow => "arrow",
             Self::Thorns => "thorns",
         }
     }
@@ -151,6 +156,7 @@ impl Cause {
             | Self::BadRespawn
             | Self::Attack
             | Self::Mob
+            | Self::Arrow
             | Self::Thorns => 0.1,
             _ => 0.0,
         }
@@ -164,6 +170,7 @@ impl Cause {
                 | Self::Drown
                 | Self::Starve
                 | Self::Fall
+                | Self::EnderPearl
                 | Self::Stalagmite
                 | Self::OutOfWorld
                 | Self::Kill
@@ -181,7 +188,12 @@ impl Cause {
     }
 
     fn is_fall(self) -> bool {
-        matches!(self, Self::Fall | Self::Stalagmite)
+        matches!(self, Self::Fall | Self::Stalagmite | Self::EnderPearl)
+    }
+
+    /// Сообщение о смерти называет того, кто это сделал.
+    fn has_killer(self) -> bool {
+        matches!(self, Self::Attack | Self::Mob | Self::Thorns | Self::Arrow)
     }
 
     fn is_fire(self) -> bool {
@@ -437,9 +449,7 @@ impl Vitals {
         if cause != Cause::Fall {
             let key = format!("death.attack.{}", cause.message());
             return match foe {
-                Some(foe) if matches!(cause, Cause::Attack | Cause::Mob | Cause::Thorns) => {
-                    named(key, foe)
-                }
+                Some(foe) if cause.has_killer() => named(key, foe),
                 _ => plain(key),
             };
         }
@@ -457,9 +467,7 @@ impl Vitals {
                 ("death.fell.accident.generic".into(), Vec::new())
             }
             Some(push) if highest > DEADLY_FALL => match foe {
-                Some(foe) if matches!(push, Cause::Attack | Cause::Mob | Cause::Thorns) => {
-                    named("death.fell.assist".into(), foe)
-                }
+                Some(foe) if push.has_killer() => named("death.fell.assist".into(), foe),
                 _ => ("death.fell.killer".into(), Vec::new()),
             },
             _ => plain("death.attack.fall".into()),
@@ -1150,6 +1158,16 @@ impl Game<'_> {
         let damage = ((fall + 1.0e-6 - player.vitals.safe_fall) * scale).floor();
         if damage > 0.0 {
             self.hurt(id, cause, damage as f32, service);
+        }
+    }
+
+    /// Поджигает игрока на `ticks` тиков (`igniteForTicks`).
+    pub(super) fn ignite_player(&mut self, id: u64, ticks: i32) {
+        if let Some(player) = self.players.get_mut(&id)
+            && !matches!(player.game_mode, CREATIVE | SPECTATOR)
+        {
+            let lit = player.vitals.ignited(ticks);
+            player.vitals.fire = player.vitals.fire.max(lit);
         }
     }
 

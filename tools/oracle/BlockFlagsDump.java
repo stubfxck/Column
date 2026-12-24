@@ -186,6 +186,7 @@ final class BlockFlagsDump {
       pickItems(file.resolveSibling("pick_items.txt"));
       holders(file.resolveSibling("holders.txt"));
       brewing(file.resolveSibling("brewing.txt"));
+      effects(file.resolveSibling("effects.txt"));
       lootTables(file.resolveSibling("loot_tables.txt"));
       mining(file.resolveSibling("mining.txt"));
       sounds(file.resolveSibling("sounds.txt"));
@@ -431,6 +432,44 @@ final class BlockFlagsDump {
                         .append(item.getRegisteredName()).append(' ').append(to.getRegisteredName()).append('\n'));
          }
       }
+      Files.writeString(file, out.toString());
+   }
+
+   /** Атрибуты игрока, эффекты с частицами и добавками к атрибутам, эффекты зелий. */
+   private static void effects(Path file) throws IOException {
+      var attributes = net.minecraft.core.registries.BuiltInRegistries.ATTRIBUTE;
+      var player = net.minecraft.world.entity.player.Player.createAttributes().build();
+      StringBuilder out = new StringBuilder();
+      attributes.listElements().forEach(holder -> {
+         if (!player.hasAttribute(holder)) {
+            return;
+         }
+         var attribute = holder.value();
+         var range = attribute instanceof net.minecraft.world.entity.ai.attributes.RangedAttribute ranged ? ranged : null;
+         out.append("attribute ").append(holder.getRegisteredName()).append(' ').append(player.getBaseValue(holder)).append(' ')
+               .append(range == null ? -Double.MAX_VALUE : range.getMinValue()).append(' ')
+               .append(range == null ? Double.MAX_VALUE : range.getMaxValue()).append(' ')
+               .append(attribute.isClientSyncable() ? 1 : 0).append('\n');
+      });
+      net.minecraft.core.registries.BuiltInRegistries.MOB_EFFECT.listElements().forEach(holder -> {
+         var effect = holder.value();
+         var particle = effect.createParticleOptions(new net.minecraft.world.effect.MobEffectInstance(holder, 1, 0));
+         String kind = net.minecraft.core.registries.BuiltInRegistries.PARTICLE_TYPE.getKey(particle.getType()).toString();
+         boolean colored = particle instanceof net.minecraft.core.particles.ColorParticleOption;
+         out.append("effect ").append(holder.getRegisteredName()).append(' ').append(kind).append(' ')
+               .append(colored ? Integer.toString(effect.getColor()) : "-").append('\n');
+         effect.createModifiers(0, (attribute, modifier) -> out.append("modifier ").append(holder.getRegisteredName()).append(' ')
+               .append(attribute.getRegisteredName()).append(' ').append(modifier.amount()).append(' ')
+               .append(modifier.operation().id()).append(' ').append(modifier.id()).append('\n'));
+      });
+      net.minecraft.core.registries.BuiltInRegistries.POTION.listElements().forEach(holder -> {
+         for (var effect : holder.value().getEffects()) {
+            out.append("potion ").append(holder.getRegisteredName()).append(' ').append(effect.getEffect().getRegisteredName())
+                  .append(' ').append(effect.getDuration()).append(' ').append(effect.getAmplifier()).append(' ')
+                  .append(effect.isAmbient() ? 1 : 0).append(' ').append(effect.isVisible() ? 1 : 0).append(' ')
+                  .append(effect.showIcon() ? 1 : 0).append('\n');
+         }
+      });
       Files.writeString(file, out.toString());
    }
 

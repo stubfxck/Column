@@ -100,6 +100,10 @@ pub enum Command {
     Stop,
     SaveAll,
     Experience(Selector, XpAction),
+    /// Кому, что, на сколько секунд (`-1` навсегда), усиление и видны ли частицы.
+    Effect(Selector, String, Option<i32>, i32, bool),
+    /// Без целей очищается вызвавший, без эффекта снимаются все.
+    EffectClear(Option<Selector>, Option<String>),
     Give(Selector, String, i32),
     /// Без целей очищается вызвавший, без предела убирается все.
     Clear(Option<Selector>, ItemFilter, Option<i32>),
@@ -452,6 +456,18 @@ fn build(name: &str, path: &[Step]) -> Command {
             };
             Command::Clear(selector(path, "targets"), filter, number(path, "maxCount"))
         }
+        "effect" if has(path, "give") => {
+            let seconds = if has(path, "infinite") {
+                Some(-1)
+            } else {
+                number(path, "seconds")
+            };
+            let hide = matches!(find(path, "hideParticles"), Some(Value::Bool(true)));
+            let effect = text(path, "effect").expect(ARGUMENT);
+            let amplifier = number(path, "amplifier").unwrap_or(0);
+            Command::Effect(targets(), effect, seconds, amplifier, !hide)
+        }
+        "effect" => Command::EffectClear(selector(path, "targets"), text(path, "effect")),
         "experience" | "xp" => {
             let levels = has(path, "levels");
             let amount = number(path, "amount");

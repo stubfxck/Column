@@ -23,6 +23,9 @@ struct Tool {
 pub struct Digger {
     /// Уровень эффективности на инструменте.
     pub efficiency: i32,
+    /// Усиление спешки или силы источника и усталости, если они есть.
+    pub haste: Option<i32>,
+    pub fatigue: Option<i32>,
     /// Глаза под водой.
     pub submerged: bool,
     pub on_ground: bool,
@@ -123,6 +126,17 @@ impl Mining {
         if speed > 1.0 && digger.efficiency > 0 {
             // зачарование прибавляет квадрат уровня и еще единицу
             speed += (digger.efficiency * digger.efficiency + 1) as f32;
+        }
+        if let Some(level) = digger.haste {
+            speed *= 1.0 + (level + 1) as f32 * 0.2;
+        }
+        if let Some(level) = digger.fatigue {
+            speed *= match level {
+                0 => 0.3,
+                1 => 0.09,
+                2 => 0.0027,
+                _ => 8.1e-4,
+            };
         }
         if digger.submerged {
             speed *= 0.2;

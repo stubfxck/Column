@@ -11,6 +11,7 @@ use column_worldgen::service::ChunkService;
 use super::Game;
 use super::actions::HOTBAR;
 use super::survival::{CREATIVE, SPECTATOR};
+use crate::effects::Instance;
 use crate::items::Stack;
 use crate::placement::Pos;
 use crate::rules::Rule;
@@ -64,6 +65,9 @@ pub(crate) enum Cause {
     Kill,
     Explosion,
     BadRespawn,
+    /// Яд и зелья вреда.
+    Magic,
+    Wither,
 }
 
 impl Cause {
@@ -86,6 +90,8 @@ impl Cause {
             Self::Kill => "minecraft:generic_kill",
             Self::Explosion => "minecraft:explosion",
             Self::BadRespawn => "minecraft:bad_respawn_point",
+            Self::Magic => "minecraft:magic",
+            Self::Wither => "minecraft:wither",
         }
     }
 
@@ -107,6 +113,8 @@ impl Cause {
             Self::Kill => "genericKill",
             Self::Explosion => "explosion",
             Self::BadRespawn => "badRespawnPoint",
+            Self::Magic => "magic",
+            Self::Wither => "wither",
         }
     }
 
@@ -135,6 +143,8 @@ impl Cause {
                 | Self::Stalagmite
                 | Self::OutOfWorld
                 | Self::Kill
+                | Self::Magic
+                | Self::Wither
         )
     }
 
@@ -193,6 +203,30 @@ pub(super) struct Vitals {
     sent: Option<(f32, i32, bool)>,
     /// Что клиент знает о своем воздухе и о том, горит ли он.
     sent_air: (i32, bool),
+    pub effects: Vec<Instance>,
+    /// Желтые сердца.
+    pub absorption: f32,
+    /// Пределы из атрибутов.
+    pub max_health: f32,
+    pub max_absorption: f32,
+    pub safe_fall: f64,
+    /// Атрибуты, которые уже меняли эффекты: об их возвращении тоже надо сказать.
+    pub touched: Vec<i32>,
+    /// Что клиент знает о себе из-за эффектов.
+    pub sent_effects: SentEffects,
+    /// Тиков жизни: по ним тикают бесконечные эффекты.
+    pub lived: i32,
+    /// Частицы эффектов и флаги невидимости и свечения: пересчитываются при смене эффектов.
+    pub haze: super::effects::Haze,
+    pub aura: u8,
+}
+
+/// Разосланное клиенту о нем самом.
+#[derive(Default)]
+pub(super) struct SentEffects {
+    pub haze: super::effects::Haze,
+    pub absorption: f32,
+    pub flags: u8,
 }
 
 impl Default for Vitals {
@@ -217,6 +251,16 @@ impl Default for Vitals {
             dead: None,
             sent: None,
             sent_air: (MAX_AIR, false),
+            effects: Vec::new(),
+            absorption: 0.0,
+            max_health: MAX_HEALTH,
+            max_absorption: 0.0,
+            safe_fall: SAFE_FALL,
+            touched: Vec::new(),
+            sent_effects: SentEffects::default(),
+            lived: 0,
+            haze: (Vec::new(), false),
+            aura: 0,
         }
     }
 }
@@ -233,6 +277,7 @@ impl Vitals {
     /// Клиенту пора прислать здоровье заново.
     pub(super) fn forget_sent(&mut self) {
         self.sent = None;
+        self.sent_effects = SentEffects::default();
     }
 
     pub(super) fn needs_food(&self) -> bool {
@@ -249,8 +294,8 @@ impl Vitals {
         self.saturation = (self.saturation + saturation).clamp(0.0, self.food as f32);
     }
 
-    fn heal(&mut self, amount: f32) {
-        self.health = (self.health + amount).min(MAX_HEALTH);
+    pub(super) fn heal(&mut self, amount: f32) {
+        self.health = (self.health + amount).min(self.max_health);
     }
 
     /// Расход еды и лечение за тик; `true`, если пора получить урон от голода. `regenerates` это
@@ -264,7 +309,7 @@ impl Vitals {
                 self.food = (self.food - 1).max(0);
             }
         }
-        let hurt = regenerates && self.health < MAX_HEALTH;
+        let hurt = regenerates && self.health < self.max_health;
         if self.saturation > 0.0 && hurt && self.food >= MAX_FOOD {
             self.food_timer += 1;
             if self.food_timer >= 10 {
@@ -388,6 +433,11 @@ impl Game<'_> {
         if !self.vulnerable(id, cause) {
             return false;
         }
+        let fireproof =
+            |p: &super::Player| self.amplifier(p, "minecraft:fire_resistance").is_some();
+        if cause.is_fire() && self.players.get(&id).is_some_and(fireproof) {
+            return false;
+        }
         // урон будит
         self.wake(id, true, service);
         let Some(player) = self.players.get_mut(&id) else {
@@ -462,17 +512,30 @@ impl Game<'_> {
             }
             amount = after_armor(amount, armor, toughness);
         }
+        // голод мимо эффектов и чар
         if cause != Cause::Starve {
+            let resistance = self
+                .players
+                .get(&id)
+                .and_then(|p| self.amplifier(p, "minecraft:resistance"));
+            if let Some(level) = resistance.filter(|_| !cause.bypasses_invulnerability()) {
+                let left = 25 - 5 * (level + 1);
+                amount = (amount * left as f32 / 25.0).max(0.0);
+            }
             amount = after_protection(amount, protection as f32);
-        }
-        if amount == 0.0 {
-            return;
         }
         let now = self.game_time;
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
         let vitals = &mut player.vitals;
+        // сначала тратятся желтые сердца
+        let absorbed = amount.min(vitals.absorption);
+        vitals.absorption -= absorbed;
+        amount -= absorbed;
+        if amount == 0.0 {
+            return;
+        }
         vitals.exhaust(cause.exhaustion());
         if now - vitals.hit_at > COMBAT_FORGOTTEN {
             vitals.log.clear();
@@ -649,7 +712,8 @@ impl Game<'_> {
                 self.breathe(id, service);
                 self.burn(id, service);
                 self.starve(id, service);
-                self.chew(id);
+                self.tick_effects(id, service);
+                self.chew(id, service);
             }
             self.fall_out(id, service);
             self.report_vitals(id);
@@ -675,12 +739,18 @@ impl Game<'_> {
             let kept = f64::from(respiration + 1);
             self.random.next_double() >= 1.0 / kept
         };
+        let lungs = ["minecraft:water_breathing", "minecraft:conduit_power"]
+            .iter()
+            .any(|name| self.amplifier(player, name).is_some());
+        let nautilus = self
+            .amplifier(player, "minecraft:breath_of_the_nautilus")
+            .is_some();
         let immortal = player.game_mode == CREATIVE;
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
         let vitals = &mut player.vitals;
-        if under_water && !immortal {
+        if under_water && !immortal && !lungs && !nautilus {
             if !saved {
                 vitals.air -= 1;
             }
@@ -688,7 +758,7 @@ impl Game<'_> {
                 vitals.air = 0;
                 self.hurt(id, Cause::Drown, 2.0, service);
             }
-        } else if vitals.air < MAX_AIR {
+        } else if vitals.air < MAX_AIR && (!nautilus || lungs || !under_water) {
             vitals.air = (vitals.air + 4).min(MAX_AIR);
         }
     }
@@ -798,6 +868,7 @@ impl Game<'_> {
                 .out
                 .packet(play::set_entity_data(player.entity_id, &data));
         }
+        self.report_effects(id);
     }
 
     /// Игрок пришел ногами в `to` из `from`: копится или кончается падение и тратится еда.
@@ -810,6 +881,11 @@ impl Game<'_> {
     ) {
         let around = self.surroundings(id);
         let under_water = self.players.get(&id).is_some_and(|p| self.eyes_in_water(p));
+        let floating = self.players.get(&id).is_some_and(|p| {
+            ["minecraft:slow_falling", "minecraft:levitation"]
+                .iter()
+                .any(|name| self.amplifier(p, name).is_some())
+        });
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
@@ -839,7 +915,10 @@ impl Game<'_> {
             vitals.fall = 0.0;
             return;
         }
-        if dy < 0.0 {
+        if floating {
+            vitals.fall = 0.0;
+        }
+        if dy < 0.0 && !floating {
             vitals.fall -= dy;
         }
         if around.lava {
@@ -909,7 +988,7 @@ impl Game<'_> {
             _ if name.ends_with("_bed") => (Cause::Fall, fall * 0.5, 1.0),
             _ => (Cause::Fall, fall, 1.0),
         };
-        let damage = ((fall + 1.0e-6 - SAFE_FALL) * scale).floor();
+        let damage = ((fall + 1.0e-6 - player.vitals.safe_fall) * scale).floor();
         if damage > 0.0 {
             self.hurt(id, cause, damage as f32, service);
         }
@@ -941,8 +1020,8 @@ impl Game<'_> {
         true
     }
 
-    /// Жует дальше, а дожевав, получает сытость и остатки посуды.
-    fn chew(&mut self, id: u64) {
+    /// Жует дальше, а дожевав, получает сытость, эффекты и остатки посуды.
+    fn chew(&mut self, id: u64, service: &ChunkService) {
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
@@ -972,7 +1051,11 @@ impl Game<'_> {
         }
         // `ITEM_USE_FINISHED`: клиент доигрывает поедание
         player.out.packet(play::entity_event(player.entity_id, 9));
-        if player.game_mode == CREATIVE {
+        let creative = player.game_mode == CREATIVE;
+        if let Some(stack) = player.inventory[eating.slot].clone() {
+            self.consumed(id, &stack, service);
+        }
+        if creative {
             return;
         }
         self.consume(id, eating.slot);

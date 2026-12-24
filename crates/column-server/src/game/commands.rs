@@ -21,6 +21,7 @@ use crate::command::{
     Selector, SetMode, Sky, Teleport, TimeAction, Whitelist, XpAction,
 };
 use crate::connection::offline_uuid;
+use crate::effects::{INFINITE, Instance};
 use crate::game::health::DIFFICULTIES;
 use crate::items::Stack;
 use crate::placement::{self, Pos};
@@ -62,6 +63,11 @@ fn error(key: &str) -> Text {
 
 fn translate(key: &str, args: Vec<Text>) -> Text {
     Text::translate(key, args)
+}
+
+/// Название эффекта из языкового файла клиента.
+fn effect_label(name: &str) -> Text {
+    translate(&format!("effect.{}", name.replace(':', ".")), Vec::new())
 }
 
 fn number(value: impl ToString) -> Text {
@@ -340,6 +346,15 @@ impl Dimensions<'_, '_> {
             Command::GameMode(mode, targets) => self.game_mode(source, mode, targets)?,
             Command::Kill(targets) => self.kill(source, targets)?,
             Command::Experience(targets, action) => self.experience(source, &targets, action)?,
+            Command::Effect(targets, effect, seconds, amplifier, particles) => {
+                let mut new = Instance::new(self.effect_id(&effect)?, 0, amplifier);
+                new.visible = particles;
+                new.icon = particles;
+                self.give_effect(source, &targets, &effect, seconds, new)?;
+            }
+            Command::EffectClear(targets, effect) => {
+                self.take_effects(source, targets, effect.as_deref())?;
+            }
             Command::Give(targets, item, count) => self.give(source, &targets, &item, count)?,
             Command::Clear(targets, filter, limit) => {
                 self.clear(source, targets.as_ref(), &filter, limit)?;
@@ -769,6 +784,98 @@ impl Dimensions<'_, '_> {
         };
         self.report(source, translate(&key, args));
         self.settle();
+        Ok(())
+    }
+
+    fn effect_id(&self, name: &str) -> Result<i32, Text> {
+        let unknown = || {
+            let args = vec![name.into(), "minecraft:mob_effect".into()];
+            translate("argument.resource.not_found", args)
+        };
+        self.shared.effects.id(name).ok_or_else(unknown)
+    }
+
+    fn give_effect(
+        &mut self,
+        source: &Source,
+        targets: &Selector,
+        name: &str,
+        seconds: Option<i32>,
+        mut new: Instance,
+    ) -> Outcome {
+        let targets = self.entities(source, targets)?;
+        let held = self.shared.effects.get(new.effect);
+        let instant = held.is_some_and(|e| e.work.instant());
+        // мгновенным секунды идут тиками как есть
+        new.duration = match seconds {
+            Some(seconds) if instant => seconds,
+            Some(INFINITE) => INFINITE,
+            Some(seconds) => seconds * 20,
+            None if instant => 1,
+            None => 600,
+        };
+        let mut changed = 0;
+        for target in &targets {
+            if self.games[target.game].add_effect(target.id, new.clone()) {
+                changed += 1;
+            }
+        }
+        if changed == 0 {
+            return Err(error("commands.effect.give.failed"));
+        }
+        let shown = number(new.duration / 20);
+        let label = effect_label(name);
+        let text = match targets.as_slice() {
+            [one] => {
+                let args = vec![label, one.name.clone().into(), shown];
+                translate("commands.effect.give.success.single", args)
+            }
+            many => {
+                let args = vec![label, number(many.len()), shown];
+                translate("commands.effect.give.success.multiple", args)
+            }
+        };
+        self.report(source, text);
+        Ok(())
+    }
+
+    fn take_effects(
+        &mut self,
+        source: &Source,
+        targets: Option<Selector>,
+        name: Option<&str>,
+    ) -> Outcome {
+        let targets = match targets {
+            Some(selector) => self.entities(source, &selector)?,
+            None if source.player.is_some() => self.entities(source, &Selector::Source)?,
+            None => return Err(error("permissions.requires.entity")),
+        };
+        let kind = name.map(|name| self.effect_id(name)).transpose()?;
+        let mut changed = 0;
+        for target in &targets {
+            let game = &mut self.games[target.game];
+            let removed = match kind {
+                Some(kind) => game.remove_effect(target.id, kind),
+                None => game.clear_effects(target.id),
+            };
+            if removed {
+                changed += 1;
+            }
+        }
+        let (what, label) = match name {
+            Some(name) => ("specific", Some(effect_label(name))),
+            None => ("everything", None),
+        };
+        if changed == 0 {
+            return Err(error(&format!("commands.effect.clear.{what}.failed")));
+        }
+        let (count, who) = match targets.as_slice() {
+            [one] => ("single", one.name.clone().into()),
+            many => ("multiple", number(many.len())),
+        };
+        let args = label.into_iter().chain([who]).collect();
+        let key = format!("commands.effect.clear.{what}.success.{count}");
+        self.report(source, translate(&key, args));
         Ok(())
     }
 

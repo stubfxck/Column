@@ -44,7 +44,7 @@ import net.minecraft.world.flag.FeatureFlags;
 final class CommandOracle {
    /** Команды, которые умеет сервер, в порядке регистрации. */
    private static final List<String> COMMANDS = List.of(
-      "clear", "difficulty", "me", "experience", "xp", "fill", "gamemode", "gamerule", "give", "help", "kick", "kill", "list", "msg", "tell", "w", "say", "seed", "setblock",
+      "clear", "difficulty", "effect", "me", "experience", "xp", "fill", "gamemode", "gamerule", "give", "help", "kick", "kill", "list", "msg", "tell", "w", "say", "seed", "setblock",
       "setworldspawn", "teleport", "tp", "time", "weather", "ban-ip", "banlist", "ban", "deop", "op", "pardon",
       "pardon-ip", "save-all", "stop", "whitelist");
 
@@ -64,6 +64,10 @@ final class CommandOracle {
    private static final String[] RESOURCES = {
       "minecraft:overworld", "overworld", "the_end", "minecraft:the_end", "nether", "minecraft:day",
       "day", "moon", "early_game", "villager_schedule", "Bad", "a:b:c", ":x", "noon"
+   };
+   private static final String[] EFFECTS = {
+      "speed", "minecraft:speed", "poison", "instant_health", "minecraft:instant_damage", "nothing", "Bad", "a:b:c",
+      "minecraft:overworld"
    };
    private static final String[] LOCATIONS = {
       "noon", "day", "night", "midnight", "minecraft:noon", "wake_up_from_sleep", "nothing", "a:b:c", "UP"
@@ -230,7 +234,7 @@ final class CommandOracle {
             case "RotationArgument" -> out.append(coordinates(random, random.nextInt(8) == 0 ? 1 : 2));
             case "TimeArgument" -> out.append(pick(random, TIMES));
             case "FloatArgumentType" -> out.append(pick(random, FLOATS));
-            case "ResourceArgument" -> out.append(pick(random, RESOURCES));
+            case "ResourceArgument" -> out.append(pick(random, argument.getName().equals("effect") ? EFFECTS : RESOURCES));
             case "IdentifierArgument" -> out.append(pick(random, LOCATIONS));
             case "BlockStateArgument", "BlockPredicateArgument" -> out.append(pick(random, BLOCKS));
             case "GameModeArgument" -> out.append(pick(random, MODES));

@@ -43,9 +43,9 @@ const SYNCED: &[&str] = &[
     "timeline",
 ];
 
-/// Встроенные реестры, для которых есть теги: номера их записей берутся из отчета.
 /// Встроенные реестры без тегов, номера из которых нужны серверу.
 const BUILTIN_PLAIN: &[&str] = &[
+    "attribute",
     "command_argument_type",
     "data_component_type",
     "menu",
@@ -55,6 +55,7 @@ const BUILTIN_PLAIN: &[&str] = &[
     "sound_event",
 ];
 
+/// Встроенные реестры, для которых есть теги: номера их записей берутся из отчета.
 const BUILTIN_TAGGED: &[&str] = &[
     "block",
     "entity_type",

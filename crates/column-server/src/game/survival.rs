@@ -228,7 +228,13 @@ impl Game<'_> {
             let all = stack.map_or_else(Vec::new, |s| shared.loot.enchantments(s));
             all.iter().find(|e| e.0 == name).map_or(0, |e| e.1)
         };
+        let haste = ["minecraft:haste", "minecraft:conduit_power"]
+            .iter()
+            .filter_map(|name| self.amplifier(player, name))
+            .max();
         let digger = Digger {
+            haste,
+            fatigue: self.amplifier(player, "minecraft:mining_fatigue"),
             efficiency: level(HOTBAR + player.held, "minecraft:efficiency"),
             submerged: self.eyes_in_water(player) && level(HEAD, "minecraft:aqua_affinity") == 0,
             on_ground: player.on_ground,

@@ -922,6 +922,54 @@ pub mod play {
         w.into_vec()
     }
 
+    /// `flags`: фоновый (1), с частицами (2), со значком (4), только что наложен (8).
+    pub fn update_mob_effect(
+        entity_id: i32,
+        effect: i32,
+        amplifier: i32,
+        duration: i32,
+        flags: u8,
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(id::UPDATE_MOB_EFFECT);
+        w.varint(entity_id);
+        w.varint(effect);
+        w.varint(amplifier);
+        w.varint(duration);
+        w.u8(flags);
+        w.into_vec()
+    }
+
+    pub fn remove_mob_effect(entity_id: i32, effect: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::REMOVE_MOB_EFFECT);
+        w.varint(entity_id);
+        w.varint(effect);
+        w.into_vec()
+    }
+
+    /// Атрибут целиком: основа и все добавки (имя, величина, действие).
+    pub struct Attribute<'a> {
+        pub id: i32,
+        pub base: f64,
+        pub modifiers: Vec<(&'a str, f64, u8)>,
+    }
+
+    pub fn update_attributes(entity_id: i32, attributes: &[Attribute]) -> Vec<u8> {
+        let mut w = Writer::packet(id::UPDATE_ATTRIBUTES);
+        w.varint(entity_id);
+        w.varint(attributes.len() as i32);
+        for attribute in attributes {
+            w.varint(attribute.id);
+            w.f64(attribute.base);
+            w.varint(attribute.modifiers.len() as i32);
+            for &(name, amount, operation) in &attribute.modifiers {
+                w.string(name);
+                w.f64(amount);
+                w.varint(i32::from(operation));
+            }
+        }
+        w.into_vec()
+    }
+
     /// Поля данных сущностей (`SynchedEntityData`).
     pub enum EntityData {
         /// Приседание (0x02), бег (0x08) и прочие флаги.
@@ -940,6 +988,12 @@ pub mod play {
         /// Рука занята предметом (0x01), и это вторая рука (0x02).
         Living(u8),
         Health(f32),
+        /// Частицы эффектов: номер частицы и ее цвет, если она цветная.
+        EffectParticles(Vec<(i32, Option<i32>)>),
+        /// Все видимые эффекты фоновые.
+        EffectAmbient(bool),
+        /// Желтые сердца игрока.
+        Absorption(f32),
         /// Тиков до взрыва динамита.
         Fuse(i32),
         /// Сколько опыта в сфере.
@@ -953,6 +1007,8 @@ pub mod play {
         const BYTE: i32 = 0;
         const INT: i32 = 1;
         const FLOAT: i32 = 3;
+        const BOOLEAN: i32 = 8;
+        const PARTICLES: i32 = 17;
         const ITEM_STACK: i32 = 7;
         const BLOCK_POS: i32 = 10;
         const OPTIONAL_BLOCK_POS: i32 = 11;
@@ -1011,6 +1067,27 @@ pub mod play {
                     w.u8(9);
                     w.varint(FLOAT);
                     w.f32(health);
+                }
+                EntityData::EffectParticles(ref particles) => {
+                    w.u8(10);
+                    w.varint(PARTICLES);
+                    w.varint(particles.len() as i32);
+                    for &(kind, color) in particles {
+                        w.varint(kind);
+                        if let Some(color) = color {
+                            w.i32(color);
+                        }
+                    }
+                }
+                EntityData::EffectAmbient(ambient) => {
+                    w.u8(11);
+                    w.varint(BOOLEAN);
+                    w.bool(ambient);
+                }
+                EntityData::Absorption(amount) => {
+                    w.u8(17);
+                    w.varint(FLOAT);
+                    w.f32(amount);
                 }
                 EntityData::FallStart((x, y, z)) => {
                     w.u8(8);

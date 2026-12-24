@@ -4,6 +4,7 @@
 use super::actions::{HOTBAR, OFFHAND};
 use super::sleeping::Respawn;
 use super::{Player, health, survival};
+use crate::effects::{Effects, Instance};
 use crate::items::{Items, Stack};
 use column_storage::DATA_VERSION;
 use column_worldgen::dimension::Dimension;
@@ -102,7 +103,7 @@ fn respawn(data: &Tag) -> Option<Respawn> {
 }
 
 /// Переносит сохраненное в только что созданного игрока.
-pub(super) fn restore(player: &mut Player, data: &Tag, table: &Items) {
+pub(super) fn restore(player: &mut Player, data: &Tag, table: &Items, effects: &Effects) {
     if let Some(position) = numbers::<3>(data, "Pos") {
         player.position = position;
     }
@@ -153,8 +154,19 @@ pub(super) fn restore(player: &mut Player, data: &Tag, table: &Items) {
         .unwrap_or(0);
 
     let vitals = &mut player.vitals;
+    let held = data.get("active_effects").and_then(Tag::as_list);
+    vitals.effects = held
+        .into_iter()
+        .flatten()
+        .filter_map(|tag| {
+            let name = tag.get("id")?.as_str()?;
+            Some(Instance::load(effects.id(name)?, tag))
+        })
+        .collect();
+    vitals.absorption = number(data, "AbsorptionAmount").map_or(0.0, |a| a.max(0.0) as f32);
+    // пределы от эффектов пересчитаются, когда игрок войдет; до того здоровье не режется
     if let Some(health) = number(data, "Health") {
-        vitals.health = (health as f32).clamp(0.0, health::MAX_HEALTH);
+        vitals.health = (health as f32).clamp(0.0, 1024.0);
     }
     if let Some(food) = number(data, "foodLevel") {
         vitals.food = (food as i32).clamp(0, health::MAX_FOOD);
@@ -227,6 +239,7 @@ pub(super) fn snapshot(
     player: &Player,
     dimension: &str,
     table: &Items,
+    effects: &Effects,
     previous: Option<&Tag>,
 ) -> Tag {
     let mut fields = match previous {
@@ -271,6 +284,7 @@ pub(super) fn snapshot(
         ("Air", Tag::Short(vitals.air as i16)),
         ("PortalCooldown", Tag::Int(player.portal_cooldown)),
         ("Health", Tag::Float(vitals.health)),
+        ("AbsorptionAmount", Tag::Float(vitals.absorption)),
         ("foodLevel", Tag::Int(vitals.food)),
         ("foodTickTimer", Tag::Int(vitals.food_timer)),
         ("foodSaturationLevel", Tag::Float(vitals.saturation)),
@@ -285,6 +299,15 @@ pub(super) fn snapshot(
     ];
     for (name, value) in own.into_iter().chain(player.xp.save()) {
         set(&mut fields, name, value);
+    }
+    fields.retain(|(name, _)| name != "active_effects");
+    let held: Vec<Tag> = vitals
+        .effects
+        .iter()
+        .filter_map(|e| Some(e.save(Some(&effects.get(e.effect)?.name))))
+        .collect();
+    if !held.is_empty() {
+        fields.push(("active_effects".to_string(), Tag::List(held)));
     }
     fields.retain(|(name, _)| name != "respawn");
     if let Some(point) = player.respawn {

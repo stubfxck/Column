@@ -8,6 +8,7 @@ mod commands;
 mod containers;
 mod dimensions;
 mod drops;
+mod effects;
 mod entities;
 mod experience;
 mod falling;
@@ -949,7 +950,8 @@ impl<'a> Game<'a> {
             saved,
         };
         if let Some(data) = player.saved.clone() {
-            playerdata::restore(&mut player, &data, &self.shared.item_table);
+            let (table, effects) = (&self.shared.item_table, &self.shared.effects);
+            playerdata::restore(&mut player, &data, table, effects);
             player.sent = entities::Sent::new(player.position, player.skin_parts, player.main_hand);
         }
         let mode = player.game_mode;
@@ -999,6 +1001,7 @@ impl<'a> Game<'a> {
 
         self.players.insert(joined.id, player);
         self.send_inventory(joined.id);
+        self.resend_effects(joined.id);
         self.focus_changed = true;
         self.update_view(joined.id);
     }
@@ -1010,6 +1013,7 @@ impl<'a> Game<'a> {
             player,
             self.dimension.id,
             &self.shared.item_table,
+            &self.shared.effects,
             player.saved.as_deref(),
         );
         Some((player.uuid, data))

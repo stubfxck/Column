@@ -85,6 +85,7 @@ fn resources(registry: &str, name: &str) -> bool {
     let known: &[&str] = match registry {
         "minecraft:world_clock" => &["overworld", "the_end"],
         "minecraft:timeline" => &["day", "early_game", "moon", "villager_schedule"],
+        "minecraft:mob_effect" => &["speed", "poison", "instant_health", "instant_damage"],
         _ => &[],
     };
     name.strip_prefix("minecraft:")

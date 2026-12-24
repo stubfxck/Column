@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use crate::effects::{self, Consume};
 use crate::registries::Registries;
 use column_protocol::item::{ItemStack, Patch};
 use column_protocol::text::Text;
@@ -39,6 +40,8 @@ pub struct Items {
     max_damage: Vec<Option<i32>>,
     /// Что можно съесть или выпить и что защищает как броня.
     meals: Vec<Option<Meal>>,
+    /// Что делают съеденные и выпитые предметы.
+    consumes: FxHashMap<i32, Vec<Consume>>,
     guards: Vec<Option<Guard>>,
     /// Ячейка инвентаря, в которую предмет надевается.
     equips: Vec<Option<usize>>,
@@ -152,6 +155,7 @@ impl Items {
         let mut guards = Vec::with_capacity(names.len());
         let mut equips = Vec::with_capacity(names.len());
         let mut songs = Vec::new();
+        let mut consumes = FxHashMap::default();
         let (mut dyes, mut stencils) = (FxHashMap::default(), FxHashMap::default());
         let ids: FxHashMap<String, i32> = names.iter().cloned().zip(0..).collect();
         for name in &names {
@@ -167,6 +171,10 @@ impl Items {
             );
             meals.push(meal(components, &ids));
             let id = meals.len() as i32 - 1;
+            let found = effects::consumes(components, registries);
+            if !found.is_empty() {
+                consumes.insert(id, found);
+            }
             if let Some(color) = components["minecraft:dye"].as_str() {
                 dyes.insert(id, color.to_string());
             }
@@ -228,6 +236,7 @@ impl Items {
             labels,
             max_damage,
             meals,
+            consumes,
             guards,
             equips,
             songs,
@@ -258,6 +267,10 @@ impl Items {
 
     pub fn meal(&self, item: i32) -> Option<Meal> {
         *self.meals.get(usize::try_from(item).ok()?)?
+    }
+
+    pub fn consumes(&self, item: i32) -> &[Consume] {
+        self.consumes.get(&item).map_or(&[], Vec::as_slice)
     }
 
     pub fn armor(&self, item: i32) -> Option<Guard> {

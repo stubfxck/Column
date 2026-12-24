@@ -274,6 +274,9 @@ final class PacketCheck {
          accessor(Entity.class, "DATA_AIR_SUPPLY_ID"), accessor(net.minecraft.world.entity.LivingEntity.class, "DATA_LIVING_ENTITY_FLAGS"),
          accessor(net.minecraft.world.entity.LivingEntity.class, "DATA_HEALTH_ID"),
          accessor(net.minecraft.world.entity.LivingEntity.class, "SLEEPING_POS_ID"),
+         accessor(net.minecraft.world.entity.LivingEntity.class, "DATA_EFFECT_PARTICLES"),
+         accessor(net.minecraft.world.entity.LivingEntity.class, "DATA_EFFECT_AMBIENCE_ID"),
+         accessor(net.minecraft.world.entity.player.Player.class, "DATA_PLAYER_ABSORPTION_ID"),
          accessor(Avatar.class, "DATA_PLAYER_MAIN_HAND"), accessor(Avatar.class, "DATA_PLAYER_MODE_CUSTOMISATION")));
    }
 

@@ -45,6 +45,7 @@ pub(super) struct Sent {
     main_hand: i32,
     living: u8,
     health: f32,
+    haze: super::effects::Haze,
     gear: Gear,
     since_sync: u32,
 }
@@ -63,6 +64,7 @@ impl Sent {
             main_hand,
             living: 0,
             health: 20.0,
+            haze: (Vec::new(), false),
             gear: std::array::from_fn(|_| None),
             since_sync: 0,
         }
@@ -95,7 +97,7 @@ pub(super) fn flags(player: &Player) -> u8 {
     if player.sprinting {
         flags |= SPRINTING;
     }
-    flags
+    flags | player.vitals.aura
 }
 
 /// Занята ли рука едой и какая.
@@ -127,6 +129,7 @@ fn dirty_data(player: &Player) -> bool {
         || player.main_hand != sent.main_hand
         || living(player) != sent.living
         || player.vitals.health != sent.health
+        || player.vitals.haze != sent.haze
 }
 
 fn gear(player: &Player) -> Gear {
@@ -225,6 +228,11 @@ fn changes(player: &mut Player, tick: i64) -> Vec<Vec<u8>> {
         sent.health = now_health;
         data.push(EntityData::Health(now_health));
     }
+    if player.vitals.haze != sent.haze {
+        sent.haze = player.vitals.haze.clone();
+        data.push(EntityData::EffectParticles(sent.haze.0.clone()));
+        data.push(EntityData::EffectAmbient(sent.haze.1));
+    }
     if !data.is_empty() {
         packets.push(play::set_entity_data(id, &data));
     }
@@ -267,6 +275,10 @@ fn pairing(player: &Player, kind: i32) -> Vec<Vec<u8>> {
     }
     if sent.living != 0 {
         data.push(EntityData::Living(sent.living));
+    }
+    if !sent.haze.0.is_empty() {
+        data.push(EntityData::EffectParticles(sent.haze.0.clone()));
+        data.push(EntityData::EffectAmbient(sent.haze.1));
     }
     // клиент считает новую сущность едва живой, пока не скажут иное
     data.push(EntityData::Health(sent.health));

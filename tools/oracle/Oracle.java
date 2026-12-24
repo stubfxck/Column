@@ -680,6 +680,11 @@ public class Oracle {
                Integer.parseInt(System.getenv().getOrDefault("CASES", "1500")));
          return;
       }
+      if ("effects".equals(System.getenv("ORACLE_ONLY"))) {
+         EffectOracle.run(dir.resolve("../../../column-server/tests/golden/effects.txt").normalize(),
+               Integer.parseInt(System.getenv().getOrDefault("CASES", "4000")));
+         return;
+      }
       if ("contents".equals(System.getenv("ORACLE_ONLY"))) {
          Path golden = dir.resolve("../../../column-server/tests/golden/contents.txt").normalize();
          ContentsOracle.run(golden, Integer.parseInt(System.getenv().getOrDefault("CASES", "300")));

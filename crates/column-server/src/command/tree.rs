@@ -254,6 +254,33 @@ fn clear() -> Spec {
         .then(argument("targets", PLAYERS).runs().then(item))
 }
 
+fn effect() -> Spec {
+    let target = || argument("targets", ENTITIES);
+    let effect = || argument("effect", resource("minecraft:mob_effect")).runs();
+    // `amplifier` и `hideParticles` идут и за числом секунд, и за `infinite`
+    let amplifier = || {
+        let hide = argument("hideParticles", Kind::Bool).runs();
+        argument("amplifier", Kind::Int { min: 0, max: 255 })
+            .runs()
+            .then(hide)
+    };
+    let seconds = argument(
+        "seconds",
+        Kind::Int {
+            min: 1,
+            max: 1_000_000,
+        },
+    )
+    .runs()
+    .then(amplifier());
+    let infinite = literal("infinite").runs().then(amplifier());
+    let given = effect().then(seconds).then(infinite);
+    literal("effect")
+        .requires(GAMEMASTERS)
+        .then(literal("clear").runs().then(target().runs().then(effect())))
+        .then(literal("give").then(target().then(given)))
+}
+
 fn ban_ip() -> Spec {
     let reason = argument("reason", Kind::Message).runs();
     literal("ban-ip")
@@ -308,6 +335,7 @@ fn commands() -> Vec<Spec> {
     vec![
         clear(),
         difficulty(),
+        effect(),
         literal("me").then(message("action")),
         experience(),
         literal("xp").requires(GAMEMASTERS).redirect("experience"),

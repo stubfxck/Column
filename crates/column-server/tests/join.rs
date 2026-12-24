@@ -333,6 +333,10 @@ struct World {
     worn: Vec<i32>,
     /// Ячейка пояса, которую выбрал сервер.
     held: Option<i32>,
+    /// Эффекты: (сущность, эффект) и усиление, длительность, флаги.
+    effects: BTreeMap<(i32, i32), (i32, i32, u8)>,
+    /// Атрибуты со всеми добавками: (сущность, атрибут) и значение.
+    attributes: BTreeMap<(i32, i32), f64>,
 }
 
 /// Читает пакеты игры, отвечая на них как клиент, пока `done` не станет истинным.
@@ -582,10 +586,53 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                             }
                             i32::from(some)
                         }
+                        8 => i32::from(r.u8().unwrap()),
+                        // частицы эффектов: у цветной за видом идет цвет
+                        17 => {
+                            let count = r.varint().unwrap();
+                            for _ in 0..count {
+                                let tinted =
+                                    report_id("minecraft:particle_type", "minecraft:entity_effect");
+                                if r.varint().unwrap() == tinted {
+                                    r.i32().unwrap();
+                                }
+                            }
+                            count
+                        }
                         20 | 42 => r.varint().unwrap(),
                         other => panic!("неизвестный тип данных {other}"),
                     };
                     world.data.insert((id, field), value);
+                }
+            }
+            cb::UPDATE_MOB_EFFECT => {
+                let key = (r.varint().unwrap(), r.varint().unwrap());
+                let amplifier = r.varint().unwrap();
+                let duration = r.varint().unwrap();
+                world
+                    .effects
+                    .insert(key, (amplifier, duration, r.u8().unwrap()));
+            }
+            cb::REMOVE_MOB_EFFECT => {
+                let key = (r.varint().unwrap(), r.varint().unwrap());
+                world.effects.remove(&key);
+            }
+            cb::UPDATE_ATTRIBUTES => {
+                let id = r.varint().unwrap();
+                for _ in 0..r.varint().unwrap() {
+                    let attribute = r.varint().unwrap();
+                    let base = r.f64().unwrap();
+                    let mut by_operation = [Vec::new(), Vec::new(), Vec::new()];
+                    for _ in 0..r.varint().unwrap() {
+                        r.string(256).unwrap();
+                        let amount = r.f64().unwrap();
+                        by_operation[r.varint().unwrap() as usize].push(amount);
+                    }
+                    let [added, scaled, multiplied] = by_operation;
+                    let start = base + added.iter().sum::<f64>();
+                    let value = start + start * scaled.iter().sum::<f64>();
+                    let value = multiplied.iter().fold(value, |v, a| v * (1.0 + a));
+                    world.attributes.insert((id, attribute), value);
                 }
             }
             cb::OPEN_SCREEN => {
@@ -784,7 +831,23 @@ fn new_world() -> World {
         inventory: Vec::new(),
         worn: Vec::new(),
         held: None,
+        effects: BTreeMap::new(),
+        attributes: BTreeMap::new(),
     }
+}
+
+/// Номер записи реестра из отчета генератора данных.
+fn report_id(registry: &str, name: &str) -> i32 {
+    static REPORT: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    let report = REPORT.get_or_init(|| {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../reference/vanilla-data/reports/registries.json"
+        );
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    });
+    let entry = &report[registry]["entries"][name]["protocol_id"];
+    entry.as_i64().unwrap() as i32
 }
 
 /// Номер предмета и количество; из компонентов ждут разве что износ.
@@ -5465,4 +5528,143 @@ fn brewing_stand_brews_what_a_hopper_brings() {
 
     stopper.stop();
     running.join().unwrap().unwrap();
+}
+
+#[test]
+fn effects_change_the_player_and_survive_rejoining() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let world_dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("effects");
+    let _ = std::fs::remove_dir_all(&world_dir);
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        world_dir: Some(world_dir.clone()),
+        seed: Some(12345),
+        view_distance: VIEW,
+        simulation_distance: 2,
+        random_tick_speed: Some(0),
+        ..Config::default()
+    })
+    .unwrap();
+    let address = server.address();
+    let console = server.console();
+    let stopper = server.stopper();
+    let running = std::thread::spawn(move || server.run());
+    let effect = |name| report_id("minecraft:mob_effect", name);
+    let speed = effect("minecraft:speed");
+    let regeneration = effect("minecraft:regeneration");
+    let movement = report_id("minecraft:attribute", "minecraft:movement_speed");
+    let apple = report_id("minecraft:item", "minecraft:golden_apple");
+
+    let mut bot = Bot::join(address, "Drinker");
+    let login = bot.expect(ids::play_cb::LOGIN);
+    let me = i32::from_be_bytes(login[..4].try_into().unwrap());
+    let mut world = new_world();
+    play_until(&mut bot, &mut world, |w| {
+        w.loaded.len() == visible((0, 0)).len() && w.health == 20.0
+    });
+    let run = |line: &str| assert!(console.run(line), "команда не принята: {line}");
+    // пока клиент грузится, урон его не берет
+    bot.send(Writer::packet(ids::play_sb::PLAYER_LOADED));
+    run("/gamemode survival Drinker");
+
+    run("/effect give Drinker minecraft:speed 100 1");
+    play_until(&mut bot, &mut world, |w| {
+        w.effects.contains_key(&(me, speed))
+            && w.attributes
+                .get(&(me, movement))
+                .is_some_and(|v| (v - 0.14).abs() < 1.0e-6)
+    });
+    // с частицами и значком, только что наложен
+    assert_eq!(world.effects[&(me, speed)], (1, 2000, 2 | 4 | 8));
+
+    // шесть урона: четыре берут на себя желтые сердца
+    run("/effect give Drinker minecraft:absorption 100 0");
+    play_until(&mut bot, &mut world, |w| w.data.get(&(me, 17)) == Some(&4));
+    run("/effect give Drinker minecraft:instant_damage");
+    play_until(&mut bot, &mut world, |w| {
+        w.health == 18.0 && w.data.get(&(me, 17)) == Some(&0)
+    });
+
+    // невидимость это общий флаг сущности, частицы идут ее данными: у скорости и невидимости,
+    // поглощение кончилось вместе с желтыми сердцами
+    run("/effect give Drinker minecraft:invisibility 100");
+    play_until(&mut bot, &mut world, |w| {
+        w.data.get(&(me, 0)).is_some_and(|f| f & 0x20 != 0) && w.data.get(&(me, 10)) == Some(&2)
+    });
+
+    world.game_events.clear();
+    run("/gamemode creative Drinker");
+    play_until(&mut bot, &mut world, |w| w.game_events.contains(&(3, 1.0)));
+    creative_slot(&mut bot, 36, apple, 1);
+    // консоль и соединение идут разными очередями: сначала дождаться, что ячейка дошла
+    command(&mut bot, "seed");
+    answer(&mut bot, &mut world, "command.unknown.command");
+    run("/gamemode survival Drinker");
+    play_until(&mut bot, &mut world, |w| w.game_events.contains(&(3, 0.0)));
+    use_at(&mut bot, [0.0; 3], [0.0, 0.0, 1.0], 1);
+    play_until(&mut bot, &mut world, |w| {
+        w.effects.contains_key(&(me, regeneration)) && w.data.get(&(me, 17)) == Some(&4)
+    });
+    assert_eq!(world.effects[&(me, regeneration)].0, 1);
+
+    // зелье пьется так же: его эффекты берутся из компонента предмета
+    let potion = report_id("minecraft:item", "minecraft:potion");
+    let kind = report_id("minecraft:data_component_type", "minecraft:potion_contents");
+    let fireproof = effect("minecraft:fire_resistance");
+    // зелье из реестра, без своего цвета, эффектов и имени
+    let brew = report_id("minecraft:potion", "minecraft:fire_resistance");
+    let mut contents = Writer::default();
+    contents.bool(true);
+    contents.varint(brew);
+    contents.bool(false);
+    contents.varint(0);
+    contents.bool(false);
+    let contents = contents.into_vec();
+    world.game_events.clear();
+    run("/gamemode creative Drinker");
+    play_until(&mut bot, &mut world, |w| w.game_events.contains(&(3, 1.0)));
+    creative_made(&mut bot, 36, potion, 1, &[(kind, &contents)]);
+    command(&mut bot, "seed");
+    answer(&mut bot, &mut world, "command.unknown.command");
+    run("/gamemode survival Drinker");
+    play_until(&mut bot, &mut world, |w| w.game_events.contains(&(3, 0.0)));
+    use_at(&mut bot, [0.0; 3], [0.0, 0.0, 1.0], 2);
+    play_until(&mut bot, &mut world, |w| {
+        w.effects.contains_key(&(me, fireproof))
+    });
+    assert_eq!(world.effects[&(me, fireproof)].1, 3600);
+
+    // эффекты лежат в данных игрока и при входе присылаются заново
+    drop(bot);
+    let mut bot = Bot::join(address, "Drinker");
+    let login = bot.expect(ids::play_cb::LOGIN);
+    let me = i32::from_be_bytes(login[..4].try_into().unwrap());
+    let mut world = new_world();
+    play_until(&mut bot, &mut world, |w| {
+        w.effects.contains_key(&(me, speed)) && w.data.get(&(me, 17)) == Some(&4)
+    });
+    let (amplifier, duration, flags) = world.effects[&(me, speed)];
+    assert!(amplifier == 1 && duration < 2000 && flags == 2 | 4);
+
+    run("/effect clear Drinker minecraft:speed");
+    play_until(&mut bot, &mut world, |w| {
+        !w.effects.contains_key(&(me, speed))
+            && w.attributes
+                .get(&(me, movement))
+                .is_some_and(|v| (v - 0.1).abs() < 1.0e-6)
+    });
+    run("/effect clear Drinker");
+    play_until(&mut bot, &mut world, |w| {
+        w.effects.is_empty() && w.data.get(&(me, 17)) == Some(&0)
+    });
+
+    drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
+    std::fs::remove_dir_all(&world_dir).unwrap();
 }

@@ -1,0 +1,503 @@
+//! Эффекты игроков: наложение и снятие, тик, атрибуты и то, что видит клиент
+//! (`LivingEntity.addEffect`, `tickEffects`, `updateInvisibilityStatus`).
+
+use super::health::Cause;
+use super::{Game, Player};
+use crate::effects::{self, Consume, INFINITE, Instance, Work};
+use crate::items::Stack;
+use column_protocol::clientbound::play;
+use column_protocol::clientbound::play::EntityData;
+use column_protocol::wire::Reader;
+use column_worldgen::random::Random;
+use column_worldgen::service::ChunkService;
+
+/// Как часто длящийся эффект напоминает о себе клиенту.
+const REMINDED_EVERY: i32 = 600;
+/// Прозрачность частиц фоновых эффектов (`MobEffect.AMBIENT_ALPHA`).
+const AMBIENT_ALPHA: i32 = 38;
+/// Добавка бега: клиент держит ее сам, но присланный атрибут должен ее нести.
+const SPRINTING: (&str, f64, effects::Operation) = (
+    "minecraft:sprinting",
+    0.3,
+    effects::Operation::MultipliedTotal,
+);
+/// Биты общих флагов сущности.
+const INVISIBLE: u8 = 0x20;
+const GLOWING: u8 = 0x40;
+/// Эффект зловещего пузырька длится сто минут.
+const OMEN_TICKS: i32 = 120_000;
+
+/// Что клиент видит вокруг игрока: частицы и все ли они фоновые.
+pub(super) type Haze = (Vec<(i32, Option<i32>)>, bool);
+
+impl Game<'_> {
+    pub(super) fn amplifier(&self, player: &Player, name: &str) -> Option<i32> {
+        let effect = self.shared.effects.id(name)?;
+        let found = player.vitals.effects.iter().find(|e| e.effect == effect);
+        found.map(|e| e.amplifier)
+    }
+
+    /// Флаги невидимости и свечения от эффектов.
+    fn aura(&self, player: &Player) -> u8 {
+        let has = |name| self.amplifier(player, name).is_some();
+        let invisible = u8::from(has("minecraft:invisibility")) * INVISIBLE;
+        let glowing = u8::from(has("minecraft:glowing")) * GLOWING;
+        invisible | glowing
+    }
+
+    /// Частицы эффектов игрока (`updateSynchronizedMobEffectParticles`).
+    fn haze(&self, player: &Player) -> Haze {
+        let visible = player.vitals.effects.iter().filter(|e| e.visible);
+        // без эффектов клиент не считает их фоновыми
+        let mut ambient = !player.vitals.effects.is_empty();
+        let particles = visible
+            .filter_map(|held| {
+                ambient &= held.ambient;
+                let particle = self.shared.effects.get(held.effect)?.particle;
+                let alpha = if held.ambient { AMBIENT_ALPHA } else { 255 };
+                let color = particle.color.map(|c| c & 0xFF_FFFF | alpha << 24);
+                Some((particle.kind, color))
+            })
+            .collect();
+        (particles, ambient)
+    }
+
+    fn send_effect(&self, player: &Player, held: &Instance, added: bool) {
+        let flags = u8::from(held.ambient)
+            | u8::from(held.visible) << 1
+            | u8::from(held.icon) << 2
+            | u8::from(added) << 3;
+        player.out.packet(play::update_mob_effect(
+            player.entity_id,
+            held.effect,
+            held.amplifier,
+            held.duration,
+            flags,
+        ));
+    }
+
+    /// `addEffect`: `true`, если что-то изменилось.
+    pub(super) fn add_effect(&mut self, id: u64, new: Instance) -> bool {
+        let Some(player) = self.players.get_mut(&id) else {
+            return false;
+        };
+        if !player.vitals.alive() {
+            return false;
+        }
+        let kind = new.effect;
+        let amplifier = new.amplifier;
+        let effects = &mut player.vitals.effects;
+        let (changed, added) = match effects.iter_mut().find(|e| e.effect == kind) {
+            Some(held) => (held.update(&new), false),
+            None => {
+                effects.push(new);
+                (true, true)
+            }
+        };
+        if changed {
+            let player = &self.players[&id];
+            if let Some(held) = player.vitals.effects.iter().find(|e| e.effect == kind) {
+                self.send_effect(player, held, added);
+            }
+            self.refit(id);
+        }
+        // `onEffectStarted`: поглощение дает сердца при каждом наложении
+        let work = self.shared.effects.get(kind).map(|e| e.work);
+        if work == Some(Work::Absorption)
+            && let Some(player) = self.players.get_mut(&id)
+        {
+            let vitals = &mut player.vitals;
+            let hearts = 4.0 * (amplifier + 1) as f32;
+            vitals.absorption = vitals.absorption.max(hearts).min(vitals.max_absorption);
+        }
+        changed
+    }
+
+    pub(super) fn remove_effect(&mut self, id: u64, effect: i32) -> bool {
+        let Some(player) = self.players.get_mut(&id) else {
+            return false;
+        };
+        let held = player.vitals.effects.len();
+        player.vitals.effects.retain(|e| e.effect != effect);
+        if player.vitals.effects.len() == held {
+            return false;
+        }
+        player
+            .out
+            .packet(play::remove_mob_effect(player.entity_id, effect));
+        self.refit(id);
+        true
+    }
+
+    pub(super) fn clear_effects(&mut self, id: u64) -> bool {
+        let Some(player) = self.players.get(&id) else {
+            return false;
+        };
+        let held: Vec<i32> = player.vitals.effects.iter().map(|e| e.effect).collect();
+        for &effect in &held {
+            self.remove_effect(id, effect);
+        }
+        !held.is_empty()
+    }
+
+    /// Пересчитывает то, что зависит от атрибутов, и рассылает их.
+    pub(super) fn refit(&mut self, id: u64) {
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        let table = &self.shared.effects;
+        let vitals = &player.vitals;
+        // атрибуты, которых эффекты касаются сейчас или касались раньше
+        let mut touched = vitals.touched.clone();
+        for held in &vitals.effects {
+            let modifiers = table.get(held.effect).map_or(&[][..], |e| &e.modifiers);
+            touched.extend(modifiers.iter().map(|m| m.attribute));
+        }
+        touched.sort_unstable();
+        touched.dedup();
+
+        let mut sent = Vec::new();
+        let mut values = Vec::new();
+        for &kind in &touched {
+            let Some((name, attribute)) = table.attribute(kind) else {
+                continue;
+            };
+            let mut modifiers = Vec::new();
+            for held in &vitals.effects {
+                let Some(effect) = table.get(held.effect) else {
+                    continue;
+                };
+                for m in effect.modifiers.iter().filter(|m| m.attribute == kind) {
+                    let amount = m.amount * f64::from(held.amplifier + 1);
+                    modifiers.push((m.key.as_str(), amount, m.operation));
+                }
+            }
+            if name == "minecraft:movement_speed" && player.sprinting {
+                modifiers.push(SPRINTING);
+            }
+            let amounts: Vec<_> = modifiers.iter().map(|m| (m.2, m.1)).collect();
+            values.push((name, effects::value(&attribute, &amounts)));
+            if attribute.synced {
+                sent.push(play::Attribute {
+                    id: kind,
+                    base: attribute.base,
+                    modifiers: modifiers
+                        .into_iter()
+                        .map(|(key, amount, operation)| (key, amount, operation as u8))
+                        .collect(),
+                });
+            }
+        }
+        if !sent.is_empty() {
+            player
+                .out
+                .packet(play::update_attributes(player.entity_id, &sent));
+        }
+        let vitals = &mut player.vitals;
+        vitals.touched = touched;
+        for (name, value) in values {
+            match name {
+                "minecraft:max_health" => {
+                    vitals.max_health = value as f32;
+                    vitals.health = vitals.health.min(vitals.max_health);
+                }
+                "minecraft:max_absorption" => {
+                    vitals.max_absorption = value as f32;
+                    vitals.absorption = vitals.absorption.min(vitals.max_absorption);
+                }
+                "minecraft:safe_fall_distance" => vitals.safe_fall = value,
+                _ => {}
+            }
+        }
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        let (haze, aura) = (self.haze(player), self.aura(player));
+        if let Some(player) = self.players.get_mut(&id) {
+            player.vitals.haze = haze;
+            player.vitals.aura = aura;
+        }
+    }
+
+    /// Все эффекты заново: после входа, возрождения и перехода.
+    pub(super) fn resend_effects(&mut self, id: u64) {
+        self.refit(id);
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        for held in &player.vitals.effects {
+            self.send_effect(player, held, false);
+        }
+    }
+
+    /// Поля своих данных, которые меняются эффектами.
+    pub(super) fn report_effects(&mut self, id: u64) {
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        let flags = super::entities::flags(player);
+        let absorption = player.vitals.absorption;
+        let haze = player.vitals.haze.clone();
+        let sent = &mut player.vitals.sent_effects;
+        let mut data = Vec::new();
+        if sent.haze != haze {
+            data.push(EntityData::EffectParticles(haze.0.clone()));
+            data.push(EntityData::EffectAmbient(haze.1));
+            sent.haze = haze;
+        }
+        if sent.absorption != absorption {
+            sent.absorption = absorption;
+            data.push(EntityData::Absorption(absorption));
+        }
+        if sent.flags != flags {
+            sent.flags = flags;
+            data.push(EntityData::SharedFlags(flags));
+        }
+        if !data.is_empty() {
+            player
+                .out
+                .packet(play::set_entity_data(player.entity_id, &data));
+        }
+    }
+
+    /// `tickEffects` одного игрока.
+    pub(super) fn tick_effects(&mut self, id: u64, service: &ChunkService) {
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        player.vitals.lived = player.vitals.lived.wrapping_add(1);
+        let lived = player.vitals.lived;
+        let held: Vec<i32> = player.vitals.effects.iter().map(|e| e.effect).collect();
+        for kind in held {
+            // действие предыдущего эффекта могло убить или все снять
+            let Some(now) = self.players.get(&id).and_then(|p| {
+                let found = p.vitals.effects.iter().find(|e| e.effect == kind);
+                found.filter(|_| p.vitals.alive()).cloned()
+            }) else {
+                continue;
+            };
+            let work = self.shared.effects.get(kind).map(|e| e.work);
+            let work = work.unwrap_or_default();
+            let ticks = if now.duration == INFINITE {
+                lived
+            } else {
+                now.duration
+            };
+            if work.due(ticks, now.amplifier) && !self.apply_work(id, work, now.amplifier, service)
+            {
+                self.remove_effect(id, kind);
+                continue;
+            }
+            let Some(player) = self.players.get_mut(&id) else {
+                return;
+            };
+            let effects = &mut player.vitals.effects;
+            let Some(held) = effects.iter_mut().find(|e| e.effect == kind) else {
+                continue;
+            };
+            let uncovered = held.pass();
+            let (alive, duration) = (held.alive(), held.duration);
+            if !alive {
+                self.remove_effect(id, kind);
+            } else if uncovered || duration % REMINDED_EVERY == 0 {
+                let player = &self.players[&id];
+                if let Some(held) = player.vitals.effects.iter().find(|e| e.effect == kind) {
+                    self.send_effect(player, held, false);
+                }
+                if uncovered {
+                    self.refit(id);
+                }
+            }
+        }
+    }
+
+    /// `applyEffectTick`; `false`, если эффекту пора кончиться.
+    fn apply_work(&mut self, id: u64, work: Work, amplifier: i32, service: &ChunkService) -> bool {
+        let Some(player) = self.players.get_mut(&id) else {
+            return true;
+        };
+        let vitals = &mut player.vitals;
+        let level = amplifier + 1;
+        match work {
+            Work::None => {}
+            Work::Regeneration => vitals.heal(1.0),
+            Work::Poison => {
+                if vitals.health > 1.0 {
+                    self.hurt(id, Cause::Magic, 1.0, service);
+                }
+            }
+            Work::Wither => {
+                self.hurt(id, Cause::Wither, 1.0, service);
+            }
+            Work::Hunger => vitals.exhaust(0.005 * level as f32),
+            // `FoodData.eat` с множителем насыщения единица
+            Work::Saturation => vitals.eat(level, 2.0 * level as f32),
+            Work::InstantHealth => vitals.heal(4_i32.wrapping_shl(amplifier as u32).max(0) as f32),
+            Work::InstantDamage => {
+                let amount = 6_i32.wrapping_shl(amplifier as u32);
+                self.hurt(id, Cause::Magic, amount as f32, service);
+            }
+            Work::Absorption => return vitals.absorption > 0.0,
+        }
+        true
+    }
+
+    /// Выпитое или наложенное разом: мгновенные эффекты действуют сразу (`applyToLivingEntity`).
+    fn imbibe(&mut self, id: u64, effect: Instance, service: &ChunkService) {
+        match self.shared.effects.get(effect.effect).map(|e| e.work) {
+            Some(work) if work.instant() => {
+                self.apply_work(id, work, effect.amplifier, service);
+            }
+            _ => {
+                self.add_effect(id, effect);
+            }
+        }
+    }
+
+    /// Что делает дожеванное или допитое, кроме сытости.
+    pub(super) fn consumed(&mut self, id: u64, stack: &Stack, service: &ChunkService) {
+        let shared = self.shared;
+        for consume in shared.item_table.consumes(stack.item) {
+            match consume {
+                Consume::Apply(list, chance) => {
+                    if self.random.next_float() >= *chance {
+                        continue;
+                    }
+                    for effect in list {
+                        self.add_effect(id, effect.clone());
+                    }
+                }
+                Consume::Remove(list) => {
+                    for &effect in list {
+                        self.remove_effect(id, effect);
+                    }
+                }
+                Consume::ClearAll => {
+                    self.clear_effects(id);
+                }
+            }
+        }
+        for effect in self.potion_effects(stack) {
+            self.imbibe(id, effect, service);
+        }
+        for effect in self.stew_effects(stack) {
+            self.add_effect(id, effect);
+        }
+        if let Some(amplifier) = self.omen_amplifier(stack)
+            && let Some(omen) = shared.effects.id("minecraft:bad_omen")
+        {
+            let mut effect = Instance::new(omen, OMEN_TICKS, amplifier);
+            effect.visible = false;
+            self.add_effect(id, effect);
+        }
+    }
+
+    /// Эффекты зелья в предмете и его собственные (`potion_contents`).
+    fn potion_effects(&self, stack: &Stack) -> Vec<Instance> {
+        let shared = self.shared;
+        let table = &shared.item_table;
+        let Some(kind) = table.component_kind("minecraft:potion_contents") else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        match table.component(stack, kind) {
+            (Some(wire), _) => {
+                let mut r = Reader::new(wire);
+                let mut read = || -> column_protocol::Result<()> {
+                    if r.bool()? {
+                        found.extend_from_slice(shared.effects.potion(r.varint()?));
+                    }
+                    if r.bool()? {
+                        r.i32()?;
+                    }
+                    for _ in 0..r.varint()? {
+                        found.push(wire_effect(&mut r)?);
+                    }
+                    Ok(())
+                };
+                // обрывок компонента: берется то, что прочиталось
+                let _ = read();
+            }
+            (None, Some(saved)) => {
+                let potion = saved.as_str().or_else(|| saved.get("potion")?.as_str());
+                if let Some(potion) =
+                    potion.and_then(|name| shared.registries.id("potion", name).ok())
+                {
+                    found.extend_from_slice(shared.effects.potion(potion));
+                }
+                let custom = saved.get("custom_effects").and_then(|t| t.as_list());
+                found.extend(custom.into_iter().flatten().filter_map(|tag| {
+                    let name = tag.get("id")?.as_str()?;
+                    Some(Instance::load(shared.effects.id(name)?, tag))
+                }));
+            }
+            (None, None) => {}
+        }
+        found
+    }
+
+    /// Эффекты подозрительной похлебки: пары из эффекта и длительности.
+    fn stew_effects(&self, stack: &Stack) -> Vec<Instance> {
+        let shared = self.shared;
+        let table = &shared.item_table;
+        let Some(kind) = table.component_kind("minecraft:suspicious_stew_effects") else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        match table.component(stack, kind) {
+            (Some(wire), _) => {
+                let mut r = Reader::new(wire);
+                let count = r.varint().unwrap_or(0);
+                for _ in 0..count {
+                    let (Ok(effect), Ok(duration)) = (r.varint(), r.varint()) else {
+                        break;
+                    };
+                    found.push(Instance::new(effect, duration, 0));
+                }
+            }
+            (None, Some(saved)) => {
+                let list = saved.as_list().into_iter().flatten();
+                found.extend(list.filter_map(|tag| {
+                    let name = tag.get("id")?.as_str()?;
+                    let duration = tag.get("duration").and_then(|d| d.as_int());
+                    let effect = shared.effects.id(name)?;
+                    Some(Instance::new(effect, duration.unwrap_or(160), 0))
+                }));
+            }
+            (None, None) => {}
+        }
+        found
+    }
+
+    fn omen_amplifier(&self, stack: &Stack) -> Option<i32> {
+        let table = &self.shared.item_table;
+        if table.name(stack.item) != "minecraft:ominous_bottle" {
+            return None;
+        }
+        let kind = table.component_kind("minecraft:ominous_bottle_amplifier")?;
+        Some(match table.component(stack, kind) {
+            (Some(wire), _) => Reader::new(wire).varint().unwrap_or(0),
+            (None, saved) => saved.and_then(|t| t.as_int()).unwrap_or(0),
+        })
+    }
+}
+
+/// `MobEffectInstance.STREAM_CODEC`: номер эффекта и подробности, спрятанные вложены.
+fn wire_effect(r: &mut Reader) -> column_protocol::Result<Instance> {
+    let effect = r.varint()?;
+    wire_details(r, effect, 0)
+}
+
+fn wire_details(r: &mut Reader, effect: i32, depth: u32) -> column_protocol::Result<Instance> {
+    let amplifier = r.varint()?;
+    let duration = r.varint()?;
+    let mut instance = Instance::new(effect, duration, amplifier);
+    instance.ambient = r.bool()?;
+    instance.visible = r.bool()?;
+    instance.icon = r.bool()?;
+    // глубже сотни прячут только нарочно
+    if r.bool()? && depth < 100 {
+        instance.hidden = Some(Box::new(wire_details(r, effect, depth + 1)?));
+    }
+    Ok(instance)
+}

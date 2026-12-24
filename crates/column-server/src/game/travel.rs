@@ -591,6 +591,7 @@ impl Game<'_> {
 
         self.players.insert(id, player);
         self.send_inventory(id);
+        self.resend_effects(id);
         self.focus_changed = true;
         self.update_view(id);
     }

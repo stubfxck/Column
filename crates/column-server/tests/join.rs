@@ -266,6 +266,8 @@ struct World {
     events: Vec<(i32, (i32, i32, i32), i32)>,
     /// Игроки в поле зрения: номер сущности и место.
     entities: BTreeMap<i32, [f64; 3]>,
+    /// Кто в ком сидит: номер транспорта и номера седоков.
+    passengers: BTreeMap<i32, Vec<i32>>,
     heads: BTreeMap<i32, u8>,
     /// Поля данных сущностей: (номер сущности, номер поля) и значение.
     data: BTreeMap<(i32, u8), i32>,
@@ -563,6 +565,12 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                     *v += f64::from(r.i16().unwrap()) / 4096.0;
                 }
             }
+            cb::SET_PASSENGERS => {
+                let vehicle = r.varint().unwrap();
+                let count = r.varint().unwrap();
+                let riders = (0..count).map(|_| r.varint().unwrap()).collect();
+                world.passengers.insert(vehicle, riders);
+            }
             cb::ENTITY_POSITION_SYNC => {
                 let id = r.varint().unwrap();
                 let position = [r.f64().unwrap(), r.f64().unwrap(), r.f64().unwrap()];
@@ -579,11 +587,24 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                         0 => i32::from(r.u8().unwrap()),
                         1 => r.varint().unwrap(),
                         3 => r.f32().unwrap() as i32,
-                        7 => {
-                            let stack = read_stack(&mut r).expect("пустой предмет на земле");
-                            world.items.insert(id, stack);
-                            stack.1
+                        // пустой бывает только у рамки
+                        7 => match read_stack(&mut r) {
+                            Some(stack) => {
+                                world.items.insert(id, stack);
+                                stack.1
+                            }
+                            None => {
+                                world.items.remove(&id);
+                                0
+                            }
+                        },
+                        9 => {
+                            for _ in 0..3 {
+                                r.f32().unwrap();
+                            }
+                            0
                         }
+                        12 | 34 => r.varint().unwrap(),
                         10 => {
                             let start = unpack_position(r.i64().unwrap());
                             let thrown = world.falling.iter_mut().find(|t| t.0 == id);
@@ -739,6 +760,7 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                     );
                     world.data.retain(|&(entity, _), _| entity != id);
                     world.items.remove(&id);
+                    world.passengers.remove(&id);
                     world.gear.retain(|&(entity, _), _| entity != id);
                 }
             }
@@ -806,6 +828,7 @@ fn new_world() -> World {
         relit: BTreeSet::new(),
         events: Vec::new(),
         entities: BTreeMap::new(),
+        passengers: BTreeMap::new(),
         heads: BTreeMap::new(),
         data: BTreeMap::new(),
         gear: BTreeMap::new(),
@@ -6591,5 +6614,189 @@ fn farm_animals_breed_and_are_shorn_and_milked() {
         .unwrap();
     interact(bot, milked);
     play_until(bot, world, |w| holds(w, 36, "milk_bucket", 1));
+    duel.finish();
+}
+
+/// Правый щелчок по точке существа, заданной от его ног.
+fn interact_at(bot: &mut Bot, target: i32, at: [f64; 3]) {
+    let mut w = Writer::packet(ids::play_sb::INTERACT);
+    w.varint(target);
+    w.varint(0);
+    w.lp_vec3(at);
+    w.bool(false);
+    bot.send(w);
+}
+
+/// Рамка берет предмет и крутит его, картина вешается на стену, стойка одевается и раздевается,
+/// а сломанное возвращает вещи.
+#[test]
+fn decorations_are_placed_used_and_broken() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    let wall = format!(
+        "fill {} {y} {} {} {} {} stone",
+        x - 3,
+        z + 3,
+        x + 3,
+        y + 3,
+        z + 3
+    );
+    assert!(console.run(&wall));
+    play_until(bot, world, |w| w.blocks.contains_key(&(x, y + 1, z + 3)));
+    let item = |name: &str| report_id("minecraft:item", &format!("minecraft:{name}"));
+    let give = |bot: &mut Bot, world: &mut World, name: &str| {
+        console.run("clear Striker");
+        assert!(console.run(&format!("give Striker {name}")));
+        play_until(bot, world, |w| holds(w, 36, name, 1));
+    };
+
+    give(bot, world, "item_frame");
+    click_face(bot, (x, y + 1, z + 3), 2, 1);
+    let frame = appeared(bot, world, "item_frame");
+    play_until(bot, world, |w| w.data.get(&(frame, 8)) == Some(&2));
+    play_until(bot, world, |w| w.inventory.get(36) == Some(&None));
+    give(bot, world, "diamond");
+    interact_at(bot, frame, [0.0; 3]);
+    play_until(bot, world, |w| {
+        w.items.get(&frame).is_some_and(|s| s.0 == item("diamond"))
+    });
+    interact_at(bot, frame, [0.0; 3]);
+    play_until(bot, world, |w| w.data.get(&(frame, 10)) == Some(&1));
+    // первый удар выбивает предмет, второй снимает рамку
+    hit(bot, frame);
+    play_until(bot, world, |w| !w.items.contains_key(&frame));
+    play_until(bot, world, |w| {
+        let mut seen = w.items.values().chain(w.inventory.iter().flatten());
+        seen.any(|s| s.0 == item("diamond"))
+    });
+    hit(bot, frame);
+    play_until(bot, world, |w| !w.entities.contains_key(&frame));
+
+    give(bot, world, "painting");
+    click_face(bot, (x, y + 1, z + 3), 2, 2);
+    let painting = appeared(bot, world, "painting");
+    play_until(bot, world, |w| {
+        w.data.get(&(painting, 8)) == Some(&2) && w.data.contains_key(&(painting, 9))
+    });
+    hit(bot, painting);
+    play_until(bot, world, |w| !w.entities.contains_key(&painting));
+
+    give(bot, world, "armor_stand");
+    click_top(bot, (x + 2, y - 1, z), 3);
+    let stand = appeared(bot, world, "armor_stand");
+    give(bot, world, "iron_helmet");
+    interact_at(bot, stand, [0.0, 1.0, 0.0]);
+    let helmet = item("iron_helmet");
+    play_until(bot, world, |w| {
+        w.gear.get(&(stand, 5)) == Some(&Some(helmet))
+    });
+    play_until(bot, world, |w| w.inventory.get(36) == Some(&None));
+    // пустой рукой по голове: шлем возвращается
+    interact_at(bot, stand, [0.0, 1.7, 0.0]);
+    play_until(bot, world, |w| holds(w, 36, "iron_helmet", 1));
+    hit(bot, stand);
+    play_until(bot, world, |w| w.statuses.contains(&(stand, 32)));
+    hit(bot, stand);
+    play_until(bot, world, |w| !w.entities.contains_key(&stand));
+    duel.finish();
+}
+
+/// Лодка спускается на воду и всплывает, в нее садятся, гребут и выходят, а удар мечом ее ломает.
+#[test]
+fn boat_floats_carries_and_breaks() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        foe,
+        seen,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    for (level, block) in [(y - 2, "stone"), (y - 1, "water")] {
+        assert!(console.run(&format!(
+            "fill {} {level} {} {} {level} {} {block}",
+            x - 2,
+            z + 2,
+            x + 2,
+            z + 7
+        )));
+    }
+    play_until(bot, world, |w| w.blocks.contains_key(&(x, y - 1, z + 3)));
+    let give = |bot: &mut Bot, world: &mut World, name: &str| {
+        console.run("clear Striker");
+        assert!(console.run(&format!("give Striker {name}")));
+        play_until(bot, world, |w| holds(w, 36, name, 1));
+    };
+    give(bot, world, "oak_boat");
+    let eye = [at[0], at[1] + 1.62, at[2]];
+    let water = [at[0], at[1] - 0.12, at[2] + 3.0];
+    use_at(bot, eye, water, 1);
+    let boat = appeared(bot, world, "oak_boat");
+    play_until(bot, world, |w| w.inventory.get(36) == Some(&None));
+    // осадка: вода на 8/9, днище примерно на треть блока ниже нее
+    let floats = |w: &World| {
+        let height = w.entities.get(&boat).map(|p| p[1] - at[1]);
+        height.is_some_and(|h| (-0.55..-0.4).contains(&h))
+    };
+    play_until(foe, seen, floats);
+
+    interact(bot, boat);
+    play_until(bot, world, |w| {
+        w.passengers.get(&boat).is_some_and(|p| p.len() == 1)
+    });
+    play_until(foe, seen, |w| {
+        let riders = w.passengers.get(&boat);
+        riders.is_some_and(|p| p.len() == 1 && w.entities.contains_key(&p[0]))
+    });
+    let ahead = [at[0], at[1] - 0.45, at[2] + 4.5];
+    let mut w = Writer::packet(ids::play_sb::MOVE_VEHICLE);
+    for v in ahead {
+        w.f64(v);
+    }
+    w.f32(0.0);
+    w.f32(0.0);
+    w.bool(false);
+    bot.send(w);
+    let mut w = Writer::packet(ids::play_sb::PADDLE_BOAT);
+    w.bool(true);
+    w.bool(false);
+    bot.send(w);
+    play_until(foe, seen, |w| {
+        w.entities.get(&boat) == Some(&ahead) && w.data.get(&(boat, 11)) == Some(&1)
+    });
+
+    let keys = |bot: &mut Bot, held: u8| {
+        let mut w = Writer::packet(ids::play_sb::PLAYER_INPUT);
+        w.u8(held);
+        bot.send(w);
+    };
+    keys(bot, 32);
+    // под бортом вода, поэтому высаживает на крышу лодки
+    play_until(bot, world, |w| {
+        w.passengers.get(&boat).is_some_and(Vec::is_empty) && w.spawn[2] == ahead[2]
+    });
+    keys(bot, 0);
+    give(bot, world, "diamond_sword");
+    hit(bot, boat);
+    play_until(bot, world, |w| !w.entities.contains_key(&boat));
+    let item = report_id("minecraft:item", "minecraft:oak_boat");
+    play_until(bot, world, |w| {
+        let mut around = w.items.values().chain(w.inventory.iter().flatten());
+        around.any(|s| s.0 == item)
+    });
     duel.finish();
 }

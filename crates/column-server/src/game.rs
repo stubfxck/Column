@@ -2,11 +2,13 @@
 //! состояние измерения принадлежит его [`Game`].
 
 mod actions;
+mod boats;
 mod campfires;
 mod clock;
 mod combat;
 mod commands;
 mod containers;
+pub(crate) mod decor;
 mod dimensions;
 mod drops;
 mod effects;
@@ -186,6 +188,8 @@ struct Player {
     /// Выбранная ячейка пояса, 0..9.
     held: usize,
     sneaking: bool,
+    /// Номер лодки, в которой сидит.
+    riding: Option<i32>,
     sprinting: bool,
     flying: bool,
     on_ground: bool,
@@ -324,6 +328,9 @@ pub struct Game<'a> {
     orbs: orbs::Orbs,
     /// Существа по номерам сущностей.
     mobs: mobs::Mobs,
+    /// Рамки, картины и стойки.
+    decor: grid::Grid<decor::Decor>,
+    boats: grid::Grid<boats::Boat>,
     /// Отдача от щита существам: номер и направление. Отдается после их тика.
     recoils: Vec<(i32, f64, f64)>,
     /// Кто сейчас правит табличку на этом месте.
@@ -396,6 +403,8 @@ impl<'a> Game<'a> {
             drops: drops::Drops::default(),
             orbs: Default::default(),
             mobs: Default::default(),
+            decor: Default::default(),
+            boats: Default::default(),
             recoils: Vec::new(),
             sign_editors: Default::default(),
             hoppers: Default::default(),
@@ -571,6 +580,8 @@ impl<'a> Game<'a> {
         self.tick_spawners(service);
         self.tick_mobs(service);
         self.tick_shots(service);
+        self.tick_decor();
+        self.tick_boats();
         lap.mark("существа");
         self.run_moving_blocks(service);
         lap.mark("поршни");
@@ -952,6 +963,7 @@ impl<'a> Game<'a> {
             ender: vec![None; 27],
             held: 0,
             sneaking: false,
+            riding: None,
             sprinting: false,
             flying: mode == survival::SPECTATOR,
             on_ground: false,
@@ -1099,6 +1111,7 @@ impl<'a> Game<'a> {
 
     /// Переносит игрока в пределах измерения.
     fn teleport(&mut self, id: u64, position: [f64; 3], rotation: (f32, f32)) {
+        self.unseat(id);
         let teleport = self.shared.teleport_id();
         let Some(player) = self.players.get_mut(&id) else {
             return;
@@ -1156,7 +1169,10 @@ impl<'a> Game<'a> {
                     let wrap = actions::wrap_degrees;
                     player.rotation = (wrap(rotation.0), wrap(rotation.1));
                 }
-                if let Some(position) = position {
+                // сидящего несет лодка: от клиента нужен только взгляд
+                if let Some(position) = position
+                    && player.riding.is_none()
+                {
                     let sane = position
                         .iter()
                         .all(|v| v.is_finite() && v.abs() <= MAX_COORDINATE);
@@ -1184,7 +1200,9 @@ impl<'a> Game<'a> {
                         }
                     }
                 }
-                self.moved(id, from, was_on_ground, service);
+                if self.players.get(&id).is_some_and(|p| p.riding.is_none()) {
+                    self.moved(id, from, was_on_ground, service);
+                }
             }
             Play::Chat(text) => {
                 let args = vec![player.name.clone().into(), text.into()];
@@ -1242,7 +1260,19 @@ impl<'a> Game<'a> {
                     self.throw(id, thrown);
                 }
             }
-            Play::PlayerInput(keys) => player.sneaking = keys & 32 != 0,
+            Play::PlayerInput(keys) => {
+                player.sneaking = keys & 32 != 0;
+                if player.sneaking && player.riding.is_some() {
+                    self.dismount(id);
+                }
+            }
+            Play::MoveVehicle {
+                position,
+                yaw,
+                on_ground,
+                ..
+            } => self.steer(id, position, yaw, on_ground),
+            Play::PaddleBoat(left, right) => self.paddle(id, left, right),
             Play::PlayerCommand(0) => self.wake(id, false, service),
             Play::PlayerCommand(1) => player.sprinting = true,
             Play::PlayerCommand(2) => player.sprinting = false,
@@ -1275,7 +1305,7 @@ impl<'a> Game<'a> {
                 }
             }
             Play::Attack(entity) => self.attack(id, entity, service),
-            Play::Interact { entity, hand } => self.interact(id, entity, hand),
+            Play::Interact { entity, hand, at } => self.interact(id, entity, hand, at),
             Play::TickEnd => player.combat.tick_end(),
             Play::PlayerCommand(_) | Play::Other(_) => {}
         }

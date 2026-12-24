@@ -10,6 +10,8 @@ use column_worldgen::fxhash::{FxHashMap, FxHashSet};
 use column_worldgen::nbt::Tag;
 use column_worldgen::service::ChunkPos;
 
+use super::boats::{Boat, is_boat};
+use super::decor::Decor;
 use super::drops::Dropped;
 use super::grid::Placed;
 use super::mobs::Mob;
@@ -53,6 +55,30 @@ impl Common {
                 .map(|(name, value)| (name.to_string(), value))
                 .collect(),
         )
+    }
+
+    /// Поля записи помимо общих и названных в `own`: сервер их не понимает и хранит как есть.
+    pub(super) fn foreign(tag: &Tag, own: &[&str]) -> Vec<(String, Tag)> {
+        const SHARED: [&str; 11] = [
+            "id",
+            "Pos",
+            "Motion",
+            "Rotation",
+            "fall_distance",
+            "Fire",
+            "Air",
+            "OnGround",
+            "Invulnerable",
+            "PortalCooldown",
+            "UUID",
+        ];
+        let Tag::Compound(fields) = tag else {
+            return Vec::new();
+        };
+        let kept = fields
+            .iter()
+            .filter(|f| !SHARED.contains(&f.0.as_str()) && !own.contains(&f.0.as_str()));
+        kept.cloned().collect()
     }
 
     /// `None`, если у записи нет годного места.
@@ -147,6 +173,22 @@ impl Game<'_> {
                     .map(|shot| self.shots.insert(shared.entity_id(), shot))
                     .is_some()
             }
+            Some(name) if is_boat(name) => Boat::load(record)
+                .map(|boat| self.boats.insert(shared.entity_id(), boat))
+                .is_some(),
+            Some(
+                "minecraft:item_frame"
+                | "minecraft:glow_item_frame"
+                | "minecraft:painting"
+                | "minecraft:armor_stand",
+            ) => {
+                let uuid = Common::read(record).map(|c| c.uuid);
+                uuid.and_then(|uuid| {
+                    Decor::load(record, uuid, &shared.item_table, &shared.paintings)
+                })
+                .map(|decor| self.decor.insert(shared.entity_id(), decor))
+                .is_some()
+            }
             Some(name) => shared.kinds.find(name).is_some_and(|kind| {
                 let Some(mob) = Mob::load(record, kind, shared.kinds.get(kind)) else {
                     return false;
@@ -165,11 +207,15 @@ impl Game<'_> {
         let tnt = self.tnt.values().map(Lit::position);
         let mobs = self.mobs.iter().map(|(_, mob)| mob.position());
         let shots = self.shots.values().map(Shot::position);
+        let decor = self.decor.iter().map(|(_, decor)| decor.position());
+        let boats = self.boats.iter().map(|(_, boat)| boat.position());
         items
             .chain(orbs)
             .chain(tnt)
             .chain(mobs)
             .chain(shots)
+            .chain(decor)
+            .chain(boats)
             .map(chunk_of)
             .filter(|pos| wanted.is_none_or(|w| w.contains(pos)))
             .collect()
@@ -210,6 +256,18 @@ impl Game<'_> {
             if mob.alive() && wanted.is_none_or(|w| w.contains(&pos)) {
                 let kind = self.shared.kinds.get(mob.kind);
                 records.entry(pos).or_default().push(mob.save(kind));
+            }
+        }
+        for (_, decor) in self.decor.iter() {
+            let pos = chunk_of(decor.position());
+            if wanted.is_none_or(|w| w.contains(&pos)) {
+                records.entry(pos).or_default().push(decor.save(table));
+            }
+        }
+        for (_, boat) in self.boats.iter() {
+            let pos = chunk_of(boat.position());
+            if wanted.is_none_or(|w| w.contains(&pos)) {
+                records.entry(pos).or_default().push(boat.save());
             }
         }
         for shot in self.shots.values() {
@@ -296,6 +354,26 @@ impl Game<'_> {
             if let Some(shot) = self.shots.remove(&id) {
                 self.send_to_all(shot.watchers(), &play::remove_entities(&[id]));
             }
+        }
+        let decor: Vec<i32> = self
+            .decor
+            .iter()
+            .filter(|(_, decor)| inside(decor.position()))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in decor {
+            if let Some(decor) = self.decor.remove(&id) {
+                self.send_to_all(decor.watchers(), &play::remove_entities(&[id]));
+            }
+        }
+        let boats: Vec<i32> = self
+            .boats
+            .iter()
+            .filter(|(_, boat)| inside(boat.position()))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in boats {
+            self.unload_boat(id);
         }
         let tnt: Vec<i32> = self
             .tnt

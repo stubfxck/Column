@@ -431,6 +431,10 @@ impl Game<'_> {
         for (_, item) in self.drops.iter_mut() {
             item.watchers.remove(&id);
         }
+        for (_, decor) in self.decor.iter_mut() {
+            decor.forget(id);
+        }
+        self.forget_boats(id);
         for (_, orb) in self.orbs.iter_mut() {
             orb.watchers.remove(&id);
         }

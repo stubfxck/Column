@@ -85,6 +85,8 @@ final class PacketCheck {
       Map<Integer, net.minecraft.world.entity.EntityType<?>> mobs = new java.util.HashMap<>();
       // снаряды по номерам
       Map<Integer, net.minecraft.world.entity.EntityType<?>> shots = new java.util.HashMap<>();
+      Map<Integer, net.minecraft.world.entity.EntityType<?>> decors = new java.util.HashMap<>();
+      java.util.Set<Integer> boats = new java.util.HashSet<>();
       for (String text : Files.readAllLines(file)) {
          line++;
          String[] parts = text.split(" ");
@@ -118,9 +120,15 @@ final class PacketCheck {
                shots.clear();
             } else if (packet instanceof ClientboundAddEntityPacket add) {
                var type = add.getType();
-               boolean mob = type != EntityTypes.PLAYER && net.minecraft.world.entity.ai.attributes.DefaultAttributes.hasSupplier(type);
+               // у стойки свои поля, хоть она и живая
+               boolean mob = type != EntityTypes.PLAYER && type != EntityTypes.ARMOR_STAND
+                     && net.minecraft.world.entity.ai.attributes.DefaultAttributes.hasSupplier(type);
                check(mob || type == EntityTypes.PLAYER || type == EntityTypes.FALLING_BLOCK || type == EntityTypes.ITEM
-                     || type == EntityTypes.TNT || type == EntityTypes.EXPERIENCE_ORB || shot(type), "тип сущности " + type);
+                     || type == EntityTypes.TNT || type == EntityTypes.EXPERIENCE_ORB || shot(type) || decor(type) || boat(type), "тип сущности " + type);
+               if (boat(type)) boats.add(add.getId());
+               else boats.remove(add.getId());
+               if (decor(type)) decors.put(add.getId(), type);
+               else decors.remove(add.getId());
                if (shot(type)) shots.put(add.getId(), type);
                else shots.remove(add.getId());
                if (mob) mobs.put(add.getId(), type);
@@ -139,6 +147,8 @@ final class PacketCheck {
                else if (orbs.contains(data.id())) checkData(data, "сферы опыта", List.of(accessor(net.minecraft.world.entity.ExperienceOrb.class, "DATA_VALUE")));
                else if (mobs.containsKey(data.id())) checkMobData(data, mobs.get(data.id()));
                else if (shots.containsKey(data.id())) checkShotData(data, shots.get(data.id()));
+               else if (decors.containsKey(data.id())) checkDecorData(data, decors.get(data.id()));
+               else if (boats.contains(data.id())) checkBoatData(data);
                else checkPlayerData(data);
             } else if (packet instanceof ClientboundSetTimePacket time) {
                for (var clock : time.clockUpdates().keySet()) {
@@ -318,6 +328,46 @@ final class PacketCheck {
    private static boolean shot(net.minecraft.world.entity.EntityType<?> type) {
       return type == EntityTypes.ARROW || type == EntityTypes.SPECTRAL_ARROW || type == EntityTypes.SNOWBALL || type == EntityTypes.EGG
          || type == EntityTypes.ENDER_PEARL || type == EntityTypes.EXPERIENCE_BOTTLE || type == EntityTypes.SPLASH_POTION;
+   }
+
+   private static boolean boat(net.minecraft.world.entity.EntityType<?> type) {
+      String name = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath();
+      return name.endsWith("_boat") || name.endsWith("_raft");
+   }
+
+   /** Поля лодки: удар и весла. */
+   private static void checkBoatData(ClientboundSetEntityDataPacket packet) {
+      var vehicle = net.minecraft.world.entity.vehicle.VehicleEntity.class;
+      var boat = net.minecraft.world.entity.vehicle.boat.AbstractBoat.class;
+      checkData(packet, "лодки", List.of(accessor(vehicle, "DATA_ID_HURT"), accessor(vehicle, "DATA_ID_HURTDIR"),
+            accessor(vehicle, "DATA_ID_DAMAGE"), accessor(boat, "DATA_ID_PADDLE_LEFT"), accessor(boat, "DATA_ID_PADDLE_RIGHT")));
+   }
+
+   private static boolean decor(net.minecraft.world.entity.EntityType<?> type) {
+      return type == EntityTypes.ITEM_FRAME || type == EntityTypes.GLOW_ITEM_FRAME || type == EntityTypes.PAINTING
+         || type == EntityTypes.ARMOR_STAND;
+   }
+
+   /** Поля рамки, картины и стойки для брони. */
+   private static void checkDecorData(ClientboundSetEntityDataPacket packet, net.minecraft.world.entity.EntityType<?> type) {
+      var known = new ArrayList<EntityDataAccessor<?>>();
+      known.add(accessor(Entity.class, "DATA_SHARED_FLAGS_ID"));
+      if (type == EntityTypes.ARMOR_STAND) {
+         var stand = net.minecraft.world.entity.decoration.ArmorStand.class;
+         for (String name : List.of("DATA_CLIENT_FLAGS", "DATA_HEAD_POSE", "DATA_BODY_POSE", "DATA_LEFT_ARM_POSE",
+               "DATA_RIGHT_ARM_POSE", "DATA_LEFT_LEG_POSE", "DATA_RIGHT_LEG_POSE")) {
+            known.add(accessor(stand, name));
+         }
+      } else {
+         known.add(accessor(net.minecraft.world.entity.decoration.HangingEntity.class, "DATA_DIRECTION"));
+         if (type == EntityTypes.PAINTING) {
+            known.add(accessor(net.minecraft.world.entity.decoration.painting.Painting.class, "DATA_PAINTING_VARIANT_ID"));
+         } else {
+            known.add(accessor(net.minecraft.world.entity.decoration.ItemFrame.class, "DATA_ITEM"));
+            known.add(accessor(net.minecraft.world.entity.decoration.ItemFrame.class, "DATA_ROTATION"));
+         }
+      }
+      checkData(packet, "украшения " + type, known);
    }
 
    private static void checkShotData(ClientboundSetEntityDataPacket packet, net.minecraft.world.entity.EntityType<?> type) {

@@ -327,7 +327,14 @@ impl Game<'_> {
                 || signed
                 || valid && slot.is_some_and(|s| self.use_campfire(id, pos, s, service))
                 || valid && self.use_anchor(id, pos, click.hand, service);
-            if valid && !used {
+            // рамки, картины и стойки ставятся сущностями, а не блоками
+            let placed = valid
+                && !used
+                && slot.is_some_and(|s| {
+                    let face = click.face as u8;
+                    self.place_decor(id, s, pos, face).is_some()
+                });
+            if valid && !used && !placed {
                 self.click(id, &click, face, service);
             }
             // Клиент уже нарисовал результат по своему предсказанию: вернуть ему настоящее.
@@ -361,6 +368,7 @@ impl Game<'_> {
                 || self.raise_shield(id, slot)
                 || self.draw_bow(id, slot)
                 || self.throw_item(id, slot)
+                || self.launch_boat(id, slot)
         }) {
             self.use_bucket(id, &used, service);
         }

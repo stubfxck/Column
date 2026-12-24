@@ -953,6 +953,27 @@ pub mod play {
         w.into_vec()
     }
 
+    pub fn set_passengers(vehicle: i32, riders: &[i32]) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_PASSENGERS);
+        w.varint(vehicle);
+        w.varint(riders.len() as i32);
+        for &rider in riders {
+            w.varint(rider);
+        }
+        w.into_vec()
+    }
+
+    /// Поправка клиенту, правящему транспортом: где тот на самом деле.
+    pub fn move_vehicle(position: [f64; 3], yaw: f32, pitch: f32) -> Vec<u8> {
+        let mut w = Writer::packet(id::MOVE_VEHICLE);
+        for v in position {
+            w.f64(v);
+        }
+        w.f32(yaw);
+        w.f32(pitch);
+        w.into_vec()
+    }
+
     pub fn remove_entities(ids: &[i32]) -> Vec<u8> {
         let mut w = Writer::packet(id::REMOVE_ENTITIES);
         w.varint(ids.len() as i32);
@@ -1021,6 +1042,12 @@ pub mod play {
 
     /// Поля данных сущностей (`SynchedEntityData`).
     pub enum EntityData {
+        /// Транспорт: сколько тиков качается, в какую сторону и как сильно побит.
+        HurtTime(i32),
+        HurtDir(i32),
+        Damage(f32),
+        /// Весло лодки: 0 левое, 1 правое.
+        Paddle(u8, bool),
         /// Приседание (0x02), бег (0x08) и прочие флаги.
         SharedFlags(u8),
         Pose(i32),
@@ -1059,6 +1086,17 @@ pub mod play {
         ArrowInGround(bool),
         /// Детеныш.
         Baby(bool),
+        /// Куда смотрит рамка или картина.
+        HangingDirection(i32),
+        /// Что вставлено в рамку.
+        Framed(Option<ItemStack>),
+        FrameRotation(i32),
+        /// Номер картины в реестре.
+        Painting(i32),
+        /// Мелкая (0x01), с руками (0x04), без плиты (0x08), метка (0x10).
+        StandFlags(u8),
+        /// Часть тела стойки и ее углы.
+        StandPose(u8, [f32; 3]),
         /// Цвет пыли у стрелы с зельем.
         ArrowColor(i32),
         /// Флаги моба: без разума (0x01), левша (0x02), нападает (0x04).
@@ -1071,6 +1109,9 @@ pub mod play {
         const INT: i32 = 1;
         const FLOAT: i32 = 3;
         const BOOLEAN: i32 = 8;
+        const ROTATIONS: i32 = 9;
+        const DIRECTION: i32 = 12;
+        const PAINTING_VARIANT: i32 = 34;
         const PARTICLES: i32 = 17;
         const ITEM_STACK: i32 = 7;
         const BLOCK_POS: i32 = 10;
@@ -1103,6 +1144,59 @@ pub mod play {
                     w.u8(10);
                     w.varint(BOOLEAN);
                     w.bool(stuck);
+                }
+                EntityData::HangingDirection(side) => {
+                    w.u8(8);
+                    w.varint(DIRECTION);
+                    w.varint(side);
+                }
+                EntityData::Framed(ref stack) => {
+                    w.u8(9);
+                    w.varint(ITEM_STACK);
+                    ItemStack::write(&mut w, stack.as_ref());
+                }
+                EntityData::FrameRotation(turns) => {
+                    w.u8(10);
+                    w.varint(INT);
+                    w.varint(turns);
+                }
+                EntityData::Painting(variant) => {
+                    w.u8(9);
+                    w.varint(PAINTING_VARIANT);
+                    // ссылка на реестр: номер со сдвигом на единицу
+                    w.varint(variant + 1);
+                }
+                EntityData::StandFlags(flags) => {
+                    w.u8(15);
+                    w.varint(BYTE);
+                    w.u8(flags);
+                }
+                EntityData::StandPose(part, angles) => {
+                    w.u8(16 + part);
+                    w.varint(ROTATIONS);
+                    for angle in angles {
+                        w.f32(angle);
+                    }
+                }
+                EntityData::HurtTime(ticks) => {
+                    w.u8(8);
+                    w.varint(INT);
+                    w.varint(ticks);
+                }
+                EntityData::HurtDir(side) => {
+                    w.u8(9);
+                    w.varint(INT);
+                    w.varint(side);
+                }
+                EntityData::Damage(damage) => {
+                    w.u8(10);
+                    w.varint(FLOAT);
+                    w.f32(damage);
+                }
+                EntityData::Paddle(side, rowing) => {
+                    w.u8(11 + side);
+                    w.varint(BOOLEAN);
+                    w.bool(rowing);
                 }
                 EntityData::Baby(baby) => {
                     w.u8(16);

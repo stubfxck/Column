@@ -11,6 +11,7 @@ use column_worldgen::nbt::Tag;
 use column_worldgen::random::Random;
 use column_worldgen::service::ChunkService;
 
+use super::boats::is_boat;
 use super::drops::normalize;
 use super::entities::{angle, delta};
 use super::grid::{Grid, Placed};
@@ -74,18 +75,7 @@ const COLORS: [&str; 16] = [
     "black",
 ];
 /// Поля записи, которые сервер пишет сам; остальные берутся из прочитанного как есть.
-const OWN: [&str; 17] = [
-    "id",
-    "Pos",
-    "Motion",
-    "Rotation",
-    "fall_distance",
-    "Fire",
-    "Air",
-    "OnGround",
-    "Invulnerable",
-    "PortalCooldown",
-    "UUID",
+const OWN: [&str; 6] = [
     "Health",
     "Color",
     "PersistenceRequired",
@@ -352,10 +342,7 @@ impl Mob {
         mob.growth = number("Age").unwrap_or(0);
         mob.love = number("InLove").unwrap_or(0).max(0);
         mob.sheared = number("Sheared") == Some(1);
-        if let Tag::Compound(fields) = record {
-            let foreign = fields.iter().filter(|f| !OWN.contains(&f.0.as_str()));
-            mob.record = foreign.cloned().collect();
-        }
+        mob.record = Common::foreign(record, &OWN);
         Some(mob)
     }
 }
@@ -454,12 +441,19 @@ impl Game<'_> {
     pub(super) fn summon(&mut self, name: &str, position: [f64; 3], nbt: Option<Tag>) -> bool {
         let shared = self.shared;
         let kind = shared.kinds.find(name);
-        if kind.is_none()
-            && !matches!(
+        let known = kind.is_some()
+            || is_boat(name)
+            || matches!(
                 name,
-                "minecraft:tnt" | "minecraft:item" | "minecraft:experience_orb"
-            )
-        {
+                "minecraft:tnt"
+                    | "minecraft:item"
+                    | "minecraft:experience_orb"
+                    | "minecraft:item_frame"
+                    | "minecraft:glow_item_frame"
+                    | "minecraft:painting"
+                    | "minecraft:armor_stand"
+            );
+        if !known {
             return false;
         }
         // без доводов существо рождается как в мире: например, овца получает случайный цвет

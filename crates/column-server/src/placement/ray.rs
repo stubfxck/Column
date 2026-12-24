@@ -48,6 +48,36 @@ pub fn clip(
     walk(from, to, |pos| cell_hit(data, view, pos, from, to, sources))
 }
 
+/// Точка, где взгляд впервые задевает контур блока или жидкость любой высоты
+/// (`ClipContext.Fluid.ANY`).
+pub fn sight(
+    data: &BlockData,
+    state_at: impl Fn(Pos) -> StateId,
+    from: [f64; 3],
+    to: [f64; 3],
+) -> Option<[f64; 3]> {
+    walk(from, to, |pos| {
+        let state = state_at(pos);
+        let block = clip_boxes(&data.outline.boxes(state, pos), pos, from, to);
+        let liquid = Fluid::of(data, state).and_then(|f| {
+            let above = Fluid::of(data, state_at((pos.0, pos.1 + 1, pos.2)));
+            let height = if above.is_some_and(|a| a.lava == f.lava) {
+                1.0
+            } else {
+                f64::from(f32::from(f.amount) / 9.0)
+            };
+            clip_boxes(&[[0.0, 0.0, 0.0, 1.0, height, 1.0]], pos, from, to)
+        });
+        let nearest = [block, liquid]
+            .into_iter()
+            .flatten()
+            .min_by(|a, b| a.distance.total_cmp(&b.distance))?;
+        Some(std::array::from_fn(|i| {
+            from[i] + (to[i] - from[i]) * nearest.distance
+        }))
+    })
+}
+
 /// Первое столкновение отрезка с коллизией блоков: доля пути, клетка и грань.
 pub fn impact(
     data: &BlockData,

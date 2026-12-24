@@ -359,6 +359,10 @@ impl Game<'_> {
         };
         self.publish(edited);
         self.drop_exploded(destroyed, decay.then_some(radius));
+        if !harmless {
+            self.blast_decor(center, 2.0 * f64::from(radius));
+            self.blast_boats(center, 2.0 * f64::from(radius));
+        }
     }
 
     /// Существа, чьи коробки задевают область урона взрыва.

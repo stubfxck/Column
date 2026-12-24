@@ -184,10 +184,11 @@ pub enum Play {
     Swing(i32),
     /// Левая кнопка по сущности: ее номер.
     Attack(i32),
-    /// Правая кнопка по сущности: номер и рука.
+    /// Правая кнопка по сущности: номер, рука и точка щелчка от ее ног.
     Interact {
         entity: i32,
         hand: i32,
+        at: [f64; 3],
     },
     /// `ServerboundPlayerCommandPacket.Action`: 1 начал бежать, 2 перестал.
     PlayerCommand(i32),
@@ -228,6 +229,15 @@ pub enum Play {
     },
     /// Нажатые клавиши (`Input`), бит 32: приседание.
     PlayerInput(u8),
+    /// Ход транспорта, которым правит сам клиент.
+    MoveVehicle {
+        position: [f64; 3],
+        yaw: f32,
+        pitch: f32,
+        on_ground: bool,
+    },
+    /// Какие весла гребут: левое и правое.
+    PaddleBoat(bool, bool),
     Other(i32),
 }
 
@@ -413,12 +423,20 @@ pub fn play(packet: &[u8]) -> Result<Play> {
             button: r.varint()?,
         },
         sb::PLAYER_INPUT => Play::PlayerInput(r.u8()?),
+        sb::MOVE_VEHICLE => Play::MoveVehicle {
+            position: [r.f64()?, r.f64()?, r.f64()?],
+            yaw: r.f32()?,
+            pitch: r.f32()?,
+            on_ground: r.bool()?,
+        },
+        sb::PADDLE_BOAT => Play::PaddleBoat(r.bool()?, r.bool()?),
         sb::SWING => Play::Swing(r.varint()?),
         sb::ATTACK => Play::Attack(r.varint()?),
-        // место щелчка и присед дальше в пакете здесь не нужны
+        // присед дальше в пакете здесь не нужен
         sb::INTERACT => Play::Interact {
             entity: r.varint()?,
             hand: r.varint()?,
+            at: r.lp_vec3()?,
         },
         sb::CHANGE_GAME_MODE => Play::ChangeGameMode(r.varint()?),
         sb::PICK_ITEM_FROM_BLOCK => Play::PickBlock {

@@ -59,6 +59,16 @@ pub(super) struct Dropped {
     pub(super) watchers: BTreeSet<u64>,
 }
 
+/// `Block.getFriction`.
+pub(super) fn friction_of(name: &str) -> f32 {
+    match name {
+        "minecraft:ice" | "minecraft:packed_ice" | "minecraft:frosted_ice" => 0.98,
+        "minecraft:blue_ice" => 0.989,
+        "minecraft:slime_block" => 0.8,
+        _ => 0.6,
+    }
+}
+
 impl Dropped {
     pub(super) fn position(&self) -> [f64; 3] {
         self.position
@@ -736,12 +746,7 @@ impl Game<'_> {
     /// Насколько скользит то, на чем лежит предмет (`getFriction`).
     pub(super) fn friction(&self, position: [f64; 3]) -> f32 {
         let [x, y, z] = position;
-        match self.name_at(x, y - f64::from(0.999_999f32), z) {
-            "minecraft:ice" | "minecraft:packed_ice" | "minecraft:frosted_ice" => 0.98,
-            "minecraft:blue_ice" => 0.989,
-            "minecraft:slime_block" => 0.8,
-            _ => 0.6,
-        }
+        friction_of(self.name_at(x, y - f64::from(0.999_999f32), z))
     }
 
     /// Урон за тик от того, в чем оказалась коробка; `burns`, если огонь и лава ей не нипочем.

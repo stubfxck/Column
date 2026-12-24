@@ -246,6 +246,26 @@ impl<'a> Reader<'a> {
         Ok(f64::from_bits(u64::from_be_bytes(self.array()?)))
     }
 
+    /// `LpVec3.read`.
+    pub fn lp_vec3(&mut self) -> Result<[f64; 3]> {
+        let lowest = self.u8()?;
+        if lowest == 0 {
+            return Ok([0.0; 3]);
+        }
+        let middle = self.u8()?;
+        let highest = u64::from(self.i32()? as u32);
+        let bits = highest << 16 | u64::from(middle) << 8 | u64::from(lowest);
+        let mut scale = u64::from(lowest & 3);
+        if lowest & 4 != 0 {
+            scale |= u64::from(self.varint()? as u32) << 2;
+        }
+        let part = |shift: u32| {
+            let packed = (bits >> shift & 32767).min(32766) as f64;
+            (packed * 2.0 / 32766.0 - 1.0) * scale as f64
+        };
+        Ok([part(3), part(18), part(33)])
+    }
+
     pub fn varint(&mut self) -> Result<i32> {
         let mut v = 0u32;
         for i in 0..5 {
@@ -285,6 +305,19 @@ mod tests {
     use super::*;
 
     /// Байты сняты с `LpVec3.write` ванили 26.2.
+    #[test]
+    fn lp_vec3_reads_back() {
+        for v in [[0.0, 1.5, 0.0], [-0.25, 0.9, 0.3], [12.0, -3.5, 0.01]] {
+            let mut w = Writer::default();
+            w.lp_vec3(v);
+            let bytes = w.into_vec();
+            let read = Reader::new(&bytes).lp_vec3().unwrap();
+            for (a, b) in read.iter().zip(v) {
+                assert!((a - b).abs() < 1.0e-3, "{read:?} {v:?}");
+            }
+        }
+    }
+
     #[test]
     fn lp_vec3_matches_vanilla() {
         let cases: [([f64; 3], &str); 7] = [

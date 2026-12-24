@@ -22,8 +22,6 @@ use crate::rules::Rule;
 const RANGE: i32 = 8;
 /// На сколько чанков делится предел сорта (квадрат 17x17).
 const AREA: usize = 289;
-const MONSTERS: usize = 70;
-const CREATURES: usize = 10;
 /// Животные пробуют появиться раз в столько тиков.
 const CREATURE_PERIOD: i64 = 400;
 /// Стайка не больше этого (`getMaxSpawnClusterSize`).
@@ -76,7 +74,9 @@ impl Game<'_> {
         if !rules.on(Rule::SpawnMobs) {
             return;
         }
-        let enemies = rules.on(Rule::SpawnMonsters) && self.shared.difficulty() > 0;
+        let enemies = rules.on(Rule::SpawnMonsters)
+            && self.shared.difficulty() > 0
+            && self.game_time % self.tuning.monster_spawn_period == 0;
         let friends = self.game_time % CREATURE_PERIOD == 0;
         let players: Vec<(u64, [f64; 3])> = self
             .players
@@ -116,10 +116,10 @@ impl Game<'_> {
             }
         }
         let mut wanted = Vec::with_capacity(2);
-        if enemies && total[0] < cap(MONSTERS) {
+        if enemies && total[0] < cap(self.tuning.monster_limit) {
             wanted.push(Category::Monster);
         }
-        if friends && total[1] < cap(CREATURES) {
+        if friends && total[1] < cap(self.tuning.creature_limit) {
             wanted.push(Category::Creature);
         }
         if wanted.is_empty() {
@@ -144,8 +144,8 @@ impl Game<'_> {
         for chunk in chunks {
             for &category in &wanted {
                 let (index, max) = match category {
-                    Category::Monster => (0, MONSTERS),
-                    Category::Creature => (1, CREATURES),
+                    Category::Monster => (0, self.tuning.monster_limit),
+                    Category::Creature => (1, self.tuning.creature_limit),
                 };
                 // место есть, если хоть у одного игрока рядом с чанком не набран его предел
                 let open = players.iter().any(|&(id, position)| {

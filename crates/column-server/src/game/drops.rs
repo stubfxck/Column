@@ -34,8 +34,6 @@ const DRAG: f32 = 0.98;
 const HEALTH: i32 = 5;
 /// Соседи по горизонтали в порядке `Direction.Plane.HORIZONTAL`.
 const SIDES: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
-/// Предмет пропадает через пять минут.
-const LIFETIME: i32 = 6000;
 /// Дальность, с которой клиент видит предмет (`clientTrackingRange`), в блоках.
 const RANGE: f64 = 6.0 * 16.0;
 /// Место рассылается раз в двадцать тиков (`updateInterval`).
@@ -838,7 +836,7 @@ impl Game<'_> {
         let (min, max) = shrunk(item.position, 1.0e-5);
         item.health -= self.harm(min, max, burns);
         let floor = f64::from(self.dimension.vert.min_y) - 64.0;
-        item.health > 0 && item.age < LIFETIME && item.position[1] > floor
+        item.health > 0 && item.age < self.tuning.item_lifetime && item.position[1] > floor
     }
 
     pub(super) fn tick_drops(&mut self) {
@@ -889,10 +887,11 @@ impl Game<'_> {
             return false;
         };
         let max = self.shared.item_table.max_stack(&item.stack);
-        if item.stack.count >= max || item.age >= LIFETIME {
+        if item.stack.count >= max || item.age >= self.tuning.item_lifetime {
             return false;
         }
-        let reach = [0.5 + HALF * 2.0, HEIGHT, 0.5 + HALF * 2.0];
+        let side = self.tuning.item_merge_radius + HALF * 2.0;
+        let reach = [side, HEIGHT, side];
         let low = std::array::from_fn(|i| item.position[i] - reach[i]);
         let high = std::array::from_fn(|i| item.position[i] + reach[i]);
         let found = self.drops.around(low, high).into_iter().find_map(|other| {

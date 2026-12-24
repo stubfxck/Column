@@ -298,6 +298,9 @@ impl Game<'_> {
     }
 
     pub(super) fn tick_hoppers(&mut self, service: &ChunkService) {
+        if !self.tuning.hoppers {
+            return;
+        }
         for pos in self.hoppers.order.clone() {
             if !super::ticking(&self.slots, chunk_of_block(pos)) {
                 continue;

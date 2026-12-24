@@ -17,6 +17,8 @@ const USAGE: &str = "column [параметры]
   --threads N           потоки генерации (по числу ядер)
   --motd ТЕКСТ          строка в списке серверов
   --profile             печатать долгие тики, ожидание чанков и время генерации
+  --tuning ФАЙЛ         режим и настройки ядра, перечитываются на ходу
+                        (customisation/core.properties)
 
 Команды вводятся в консоли с чертой или без, список по help.
 stop или Ctrl+C останавливает сервер и сохраняет мир.";
@@ -29,6 +31,7 @@ fn parse(args: Vec<String>) -> Result<Config, String> {
         ops_file: Some("ops.json".into()),
         lists_dir: Some(".".into()),
         properties_file: Some("server.properties".into()),
+        tuning_file: Some("customisation/core.properties".into()),
         ..Config::default()
     };
     let asked = args.iter().position(|a| a == "--properties");
@@ -79,6 +82,7 @@ fn parse(args: Vec<String>) -> Result<Config, String> {
             "--threads" => config.threads = number(value()?, 1, 1024)? as usize,
             "--motd" => config.motd = value()?,
             "--profile" => config.profile = true,
+            "--tuning" => config.tuning_file = Some(value()?.into()),
             _ => return Err(format!("неизвестный параметр {name}")),
         }
     }

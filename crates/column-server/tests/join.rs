@@ -5804,6 +5804,11 @@ struct Duel {
 impl Duel {
     /// `None`, если данных ванили нет и проверять нечем.
     fn start() -> Option<Self> {
+        Self::start_with(None)
+    }
+
+    /// То же с файлом настроек ядра.
+    fn start_with(tuning_file: Option<std::path::PathBuf>) -> Option<Self> {
         let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
         if !std::path::Path::new(data_dir).join("data").is_dir() {
             eprintln!("reference/vanilla-data не найден, тест пропущен");
@@ -5816,6 +5821,7 @@ impl Duel {
             view_distance: VIEW,
             simulation_distance: 2,
             random_tick_speed: Some(0),
+            tuning_file,
             ..Config::default()
         })
         .unwrap();
@@ -6392,4 +6398,46 @@ fn thrown_things_land_and_act() {
     // переносит туда, где жемчуг был перед ударом, и отнимает пять
     play_until(bot, world, |w| w.spawn[0] > at[0] + 2.0 && w.health == 9.0);
     duel.finish();
+}
+
+/// Выключенные в настройках механики стоят, а после правки файла работают снова без перезапуска.
+#[test]
+fn settings_are_reread_while_running() {
+    let folder = std::env::temp_dir().join(format!("column-tuning-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("core.properties");
+    std::fs::write(
+        &file,
+        "mode=custom\nfluid-flow=false\nfalling-blocks=false\n",
+    )
+    .unwrap();
+    let Some(mut duel) = Duel::start_with(Some(file.clone())) else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    let (water, sand) = ((x + 3, y, z), (x - 3, y + 3, z));
+    let spread = (water.0 + 1, water.1, water.2);
+    let fallen = (sand.0, y, sand.2);
+    for (pos, name) in [(water, "water"), (sand, "sand")] {
+        let line = format!("setblock {} {} {} {name}", pos.0, pos.1, pos.2);
+        assert!(console.run(&line));
+        play_until(bot, world, |w| w.blocks.contains_key(&pos));
+    }
+    let until = Instant::now() + Duration::from_secs(2);
+    play_until(bot, world, |_| Instant::now() > until);
+    assert!(!world.blocks.contains_key(&spread), "вода не течет");
+    assert!(!world.blocks.contains_key(&fallen), "песок не падает");
+
+    std::fs::write(&file, "mode=vanilla\n").unwrap();
+    // отложенный шаг воды дождался включения
+    play_until(bot, world, |w| w.blocks.contains_key(&spread));
+    duel.finish();
+    std::fs::remove_dir_all(folder).unwrap();
 }

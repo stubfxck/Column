@@ -306,6 +306,8 @@ pub struct Game<'a> {
     campfires: FxHashMap<Pos, campfires::Live>,
     spawners: spawners::Cages,
     shots: projectiles::Shots,
+    /// Настройки ядра: чем оно отступает от ванили.
+    tuning: crate::tuning::Tuning,
     spawn: [f64; 3],
     spawn_angle: (f32, f32),
     game_time: i64,
@@ -381,6 +383,7 @@ impl<'a> Game<'a> {
             campfires: FxHashMap::default(),
             spawners: spawners::Cages::default(),
             shots: projectiles::Shots::new(),
+            tuning: crate::tuning::Tuning::VANILLA,
             requested: HashSet::default(),
             dirty: Vec::new(),
             spawn: [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],

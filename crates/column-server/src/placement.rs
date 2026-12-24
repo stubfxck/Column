@@ -46,6 +46,11 @@ pub use command::{command_place, command_placed};
 pub use end::{PLATFORM, end_platform, insert_eye, is_end_portal};
 pub use explosion::{FUSE, blow_up, disturb_tnt, exploded, light_tnt, seen_percent, set_fire};
 pub use falling::Falling;
+
+/// Блок из тех, что осыпаются без опоры.
+pub(crate) fn falls(data: &BlockData, state: StateId) -> bool {
+    fall_delay(data, state).is_some()
+}
 pub use fire::{ignite, is_fire};
 pub use fluid::fluid_tick;
 pub use forcer::{

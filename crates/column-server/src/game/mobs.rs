@@ -452,12 +452,30 @@ impl Game<'_> {
         (self.random.next_long() as u64 as u128) << 64 | u128::from(self.random.next_long() as u64)
     }
 
+    /// Далекий от всех игроков моб в этот тик не живет (настройка `mob-ai-range`).
+    fn resting(&self, id: i32) -> bool {
+        let range = self.tuning.mob_ai_range;
+        if range <= 0.0 || (self.game_time + i64::from(id)) % self.tuning.distant_mob_period == 0 {
+            return false;
+        }
+        let Some(at) = self.mobs.get(&id).map(|mob| mob.position) else {
+            return false;
+        };
+        self.players.values().all(|p| {
+            let square: f64 = (0..3).map(|a| (p.position[a] - at[a]).powi(2)).sum();
+            square > range * range
+        })
+    }
+
     pub(super) fn tick_mobs(&mut self, service: &ChunkService) {
         if self.mobs.is_empty() {
             return;
         }
         let ids: Vec<i32> = self.mobs.keys().copied().collect();
         for id in ids {
+            if self.resting(id) {
+                continue;
+            }
             let Some(mut mob) = self.mobs.remove(&id) else {
                 continue;
             };

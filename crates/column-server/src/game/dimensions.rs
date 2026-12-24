@@ -2,6 +2,7 @@
 //! своих потоках. Здесь то, что у них общее: вход и выход игроков, чат, переходы через порталы,
 //! сведения о мире и автосохранение.
 
+use crate::tuning::{self, Tuning};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -35,6 +36,8 @@ pub(super) struct Dimensions<'a, 's> {
     journeys: Vec<Journey>,
     /// Команда `stop` уже получена.
     pub(super) stopping: bool,
+    /// Файл настроек ядра.
+    tuning_file: tuning::Watched,
 }
 
 impl Dimensions<'_, '_> {
@@ -252,6 +255,13 @@ impl Dimensions<'_, '_> {
         for game in &mut self.games {
             game.clocks = self.clocks;
         }
+        // раз в секунду: не поменялись ли настройки
+        if self.games[0].game_time() % 20 == 0
+            && let Some(tuning) = self.tuning_file.changed()
+        {
+            apply_tuning(&mut self.games, tuning);
+            println!("настройки ядра перечитаны, режим {}", tuning.mode.name());
+        }
         self.tick_games();
         lap.mark("измерения");
         self.skip_night();
@@ -352,6 +362,12 @@ impl Dimensions<'_, '_> {
     }
 }
 
+fn apply_tuning(games: &mut [Game], tuning: Tuning) {
+    for game in games {
+        game.tuning = tuning;
+    }
+}
+
 /// Отдельная функция, чтобы службы генерации жили ровно столько, сколько тик-цикл. Возвращает
 /// сведения о мире на момент остановки; измененные чанки уже отданы хранилищу.
 pub fn run(
@@ -372,10 +388,15 @@ pub fn run(
         let (x, y, z) = level
             .spawn
             .unwrap_or_else(|| spawn::initial(shared, overworld));
-        let games = std::array::from_fn(|at| {
+        let mut games = std::array::from_fn(|at| {
             let dimension = Dimension::ALL[at];
             Game::new(shared, dimension, saved, &level, (x, y, z))
         });
+        let (tuning_file, tuning) = tuning::Watched::open(shared.config.tuning_file.clone());
+        apply_tuning(&mut games, tuning);
+        if shared.config.tuning_file.is_some() {
+            println!("режим ядра: {}", tuning.mode.name());
+        }
         let mut dimensions = Dimensions {
             shared,
             saved,
@@ -384,6 +405,7 @@ pub fn run(
             clocks: level.clocks,
             journeys: Vec::new(),
             stopping: false,
+            tuning_file,
         };
         dimensions.run(events);
         dimensions.close()

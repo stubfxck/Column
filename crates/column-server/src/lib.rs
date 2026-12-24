@@ -29,6 +29,7 @@ mod registries;
 mod rules;
 mod stations;
 mod tracking;
+mod tuning;
 mod world;
 
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -109,6 +110,8 @@ pub struct Config {
     pub enforce_whitelist: bool,
     /// Куда `whitelist on` и `off` записывают выбор.
     pub properties_file: Option<PathBuf>,
+    /// Настройки ядра и его режим, перечитываются на ходу; `None` это ваниль.
+    pub tuning_file: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -134,6 +137,7 @@ impl Default for Config {
             white_list: false,
             enforce_whitelist: false,
             properties_file: None,
+            tuning_file: None,
         }
     }
 }

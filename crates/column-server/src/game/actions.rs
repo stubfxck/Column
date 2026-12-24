@@ -778,6 +778,7 @@ impl Game<'_> {
             edits += 1;
             let data = &self.shared.world.blocks;
             let random = &mut self.random;
+            let falling = self.tuning.falling_blocks;
             let done = session.edit(chunk_of_block(batch[0].0), |view| {
                 view.set_players(players.clone());
                 view.set_in_tick();
@@ -785,6 +786,9 @@ impl Game<'_> {
                     .iter()
                     .filter_map(|&(pos, block)| {
                         view.ran_tick(pos, block);
+                        if !falling && placement::falls(data, view.get(pos.0, pos.1, pos.2)) {
+                            return None;
+                        }
                         placement::tick(data, view, pos, block, random).map(|done| (pos, done))
                     })
                     .collect::<Vec<_>>()
@@ -883,6 +887,10 @@ impl Game<'_> {
 
     /// Тики жидкостей: ваниль выполняет их после тиков блоков.
     pub(super) fn run_fluid_ticks(&mut self, service: &ChunkService) {
+        // очередь не теряется: включат обратно, и вода потечет дальше
+        if !self.tuning.fluid_flow {
+            return;
+        }
         let range = self.shared.config.simulation_distance + 1;
         let centers = self.tick_centers();
         if centers.is_empty() {
@@ -956,6 +964,7 @@ impl Game<'_> {
             count += cells.len();
             let data = &self.shared.world.blocks;
             let random = &mut self.random;
+            let decay = self.tuning.leaf_decay;
             let effects = session.edit(chunk, |view| {
                 view.set_players(players.clone());
                 view.set_in_tick();
@@ -965,6 +974,9 @@ impl Game<'_> {
                 cells
                     .iter()
                     .filter_map(|&pos| {
+                        if !decay && data.is_leaves(view.get(pos.0, pos.1, pos.2)) {
+                            return None;
+                        }
                         placement::random_tick(data, view, pos, random).map(|effect| (pos, effect))
                     })
                     .collect::<Vec<_>>()

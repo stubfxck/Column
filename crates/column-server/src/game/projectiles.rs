@@ -23,8 +23,6 @@ use crate::items::{Items, Stack};
 use crate::placement::{Pos, ray};
 use crate::rules::Rule;
 
-/// Через столько тиков в блоке стрела пропадает.
-const ARROW_LIFE: i32 = 1200;
 /// Во что стрела бьет без зачарований.
 const ARROW_DAMAGE: f64 = 2.0;
 /// Дальше этой высоты под дном мира снаряд пропадает.
@@ -677,7 +675,7 @@ impl Game<'_> {
         if shot.stuck {
             if self.touches(shot.position, 0.06) {
                 shot.life += 1;
-                return shot.life < ARROW_LIFE;
+                return shot.life < self.tuning.arrow_lifetime;
             }
             // блок убрали: стрела падает дальше
             shot.stuck = false;

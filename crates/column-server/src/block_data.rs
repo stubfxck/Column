@@ -8,7 +8,7 @@ use crate::component_wire;
 use crate::items::{Items, Stack};
 
 /// Цвета краски по номерам (`DyeColor`).
-const DYES: [&str; 16] = [
+pub const DYES: [&str; 16] = [
     "white",
     "orange",
     "magenta",
@@ -151,6 +151,31 @@ impl Items {
             ]));
         }
         Some((w.into_vec(), Tag::List(saved)))
+    }
+
+    /// Сколько узоров на знамени.
+    pub fn banner_layers(&self, stack: &Stack) -> usize {
+        match self.patterns(stack) {
+            Some(Tag::List(layers)) => layers.len(),
+            _ => 0,
+        }
+    }
+
+    /// Дописывает на знамя узор (`LoomMenu.setupResultSlot`).
+    pub fn add_banner_layer(&self, stack: &mut Stack, pattern: i32, color: &str) -> Option<()> {
+        let mut list = match self.patterns(stack) {
+            Some(Tag::List(layers)) => layers,
+            _ => Vec::new(),
+        };
+        let pattern = self.banner_patterns().get(usize::try_from(pattern).ok()?)?;
+        list.push(Tag::Compound(vec![
+            ("pattern".to_string(), text(pattern)),
+            ("color".to_string(), text(color)),
+        ]));
+        let value = self.layers(&Tag::List(list))?;
+        let kind = self.component_kind("minecraft:banner_patterns")?;
+        self.set_component(stack, kind, Some(value));
+        Some(())
     }
 
     fn layers(&self, patterns: &Tag) -> Option<(Vec<u8>, Tag)> {

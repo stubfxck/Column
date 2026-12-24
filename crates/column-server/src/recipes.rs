@@ -961,6 +961,30 @@ impl Rules for Rulebook<'_> {
         self.levels >= cost
     }
 
+    fn loom_part(&self, part: usize, stack: &Stack) -> bool {
+        match part {
+            0 => self.items.name(stack.item).ends_with("_banner"),
+            1 => self.items.dye(stack.item).is_some(),
+            _ => self.items.stencil(stack.item),
+        }
+    }
+
+    fn patterns(&self, item: Option<i32>) -> &[i32] {
+        self.items.stencil_patterns(item)
+    }
+
+    fn layers(&self, banner: &Stack) -> usize {
+        self.items.banner_layers(banner)
+    }
+
+    fn weave(&self, banner: &Stack, dye: &Stack, pattern: i32) -> Option<Stack> {
+        let color = self.items.dye(dye.item)?;
+        let mut result = banner.clone();
+        result.count = 1;
+        self.items.add_banner_layer(&mut result, pattern, color)?;
+        Some(result)
+    }
+
     fn smith(&self, parts: &[Option<Stack>]) -> Option<Stack> {
         self.recipes.smith(parts)
     }

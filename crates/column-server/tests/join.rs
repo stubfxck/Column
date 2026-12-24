@@ -3351,7 +3351,8 @@ fn anvils_and_grindstones_take_levels_and_give_experience_back() {
     done(&mut bot, &mut world, &floor, "commands.fill.success");
     // события мира бот запоминает только у своей стройки
     let (anvil, wheel) = ((x + 3, y, z + 3), (x + 3, y, z + 2));
-    for (pos, block) in [(anvil, "anvil"), (wheel, "grindstone")] {
+    let loom = (x + 3, y, z + 1);
+    for (pos, block) in [(anvil, "anvil"), (wheel, "grindstone"), (loom, "loom")] {
         let line = format!("setblock {} {} {} {block}", pos.0, pos.1, pos.2);
         done(&mut bot, &mut world, &line, "commands.setblock.success");
     }
@@ -3376,6 +3377,9 @@ fn anvils_and_grindstones_take_levels_and_give_experience_back() {
         1,
         &[(component("minecraft:enchantments"), &enchanted)],
     );
+    let (banner, dye) = (item("minecraft:white_banner"), item("minecraft:red_dye"));
+    creative_slot(&mut bot, 40, banner, 1);
+    creative_slot(&mut bot, 41, dye, 2);
     done(
         &mut bot,
         &mut world,
@@ -3439,6 +3443,30 @@ fn anvils_and_grindstones_take_levels_and_give_experience_back() {
     click_slot(&mut bot, &world, 2, 0, 1);
     play_until(&mut bot, &mut world, |w| {
         held(w, 0).is_none() && w.total > before && w.events.contains(&(1042, wheel, 0))
+    });
+    close_screen(&mut bot, &mut world);
+
+    // станок кладет узор, выбранный кнопкой, и тратит краску
+    click_top(&mut bot, loom, 3);
+    let menu = id("minecraft:menu", "minecraft:loom");
+    play_until(&mut bot, &mut world, |w| {
+        w.screen.is_some_and(|s| s.1 == menu) && w.window.len() == 40
+    });
+    click_slot(&mut bot, &world, 35, 0, 1);
+    play_until(&mut bot, &mut world, |w| held(w, 0) == Some((banner, 1)));
+    click_slot(&mut bot, &world, 36, 0, 1);
+    play_until(&mut bot, &mut world, |w| held(w, 1) == Some((dye, 2)));
+    let mut w = Writer::packet(ids::play_sb::CONTAINER_BUTTON_CLICK);
+    w.varint(world.screen.unwrap().0);
+    w.varint(0);
+    bot.send(w);
+    play_until(&mut bot, &mut world, |w| {
+        held(w, 3) == Some((banner, 1)) && w.bars[0] == 0
+    });
+    click_slot(&mut bot, &world, 3, 0, 1);
+    let woven = id("minecraft:sound_event", "minecraft:ui.loom.take_result");
+    play_until(&mut bot, &mut world, |w| {
+        held(w, 0).is_none() && held(w, 1) == Some((dye, 1)) && w.sounds.contains(&woven)
     });
     close_screen(&mut bot, &mut world);
 

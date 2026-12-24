@@ -8,6 +8,9 @@ import java.util.List;
 import java.util.Random;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.world.inventory.LoomMenu;
+import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.level.block.entity.BannerPatternLayers;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -66,6 +69,9 @@ final class StationOracle {
       }
       try (var w = new PrintWriter(Files.newBufferedWriter(golden.resolve("anvil_menus.txt"), StandardCharsets.UTF_8))) {
          for (int n = 0; n < cases; n++) anvil(w, n, new Random(n * 9001L + 11));
+      }
+      try (var w = new PrintWriter(Files.newBufferedWriter(golden.resolve("loom_menus.txt"), StandardCharsets.UTF_8))) {
+         for (int n = 0; n < cases; n++) loom(w, n, new Random(n * 1009L + 13));
       }
       System.out.println("рецептов камнереза: " + CUTS.size() + ", кузнечного стола: " + SMITHS.size());
    }
@@ -257,6 +263,57 @@ final class StationOracle {
          if (r.nextInt(5) > 0) menu.getSlot(i).set(pocket.get());
       }
       play(w, n, r, menu, player, 3, menu::getCost, menu.getCost(), null);
+   }
+
+   private static final Item[] STENCILS() {
+      return new Item[] {Items.FLOWER_BANNER_PATTERN, Items.CREEPER_BANNER_PATTERN, Items.SKULL_BANNER_PATTERN,
+         Items.MOJANG_BANNER_PATTERN, Items.GLOBE_BANNER_PATTERN, Items.PIGLIN_BANNER_PATTERN, Items.FLOW_BANNER_PATTERN,
+         Items.GUSTER_BANNER_PATTERN, Items.FIELD_MASONED_BANNER_PATTERN, Items.BORDURE_INDENTED_BANNER_PATTERN};
+   }
+
+   /** Знамя, иногда уже с узорами, вплоть до предельных шести. */
+   private static ItemStack flag(Random r, DyeColor color) {
+      var stack = new ItemStack(Items.BANNER.pick(color));
+      if (r.nextInt(3) == 0) {
+         var all = CraftOracle.registries.lookupOrThrow(Registries.BANNER_PATTERN).listElements().toList();
+         var layers = new BannerPatternLayers.Builder();
+         int count = r.nextInt(3) == 0 ? 6 : 1 + r.nextInt(5);
+         for (int i = 0; i < count; i++) layers.add(CraftOracle.any(r, all), DyeColor.byId(r.nextInt(16)));
+         stack.set(DataComponents.BANNER_PATTERNS, layers.build());
+      }
+      return stack;
+   }
+
+   private static void loom(PrintWriter w, int n, Random r) {
+      var player = MenuOracle.clicker();
+      player.enter(level);
+      player.creative = r.nextInt(5) == 0;
+      int selected = r.nextInt(9);
+      player.inventory.setSelectedSlot(selected);
+      var menu = new LoomMenu(1, player.inventory);
+      DyeColor base = DyeColor.byId(r.nextInt(16));
+      DyeColor ink = DyeColor.byId(r.nextInt(16));
+      Item stencil = CraftOracle.any(r, List.of(STENCILS()));
+      java.util.function.Supplier<ItemStack> pocket = () -> switch (r.nextInt(12)) {
+         case 0, 1, 2 -> counted(r, flag(r, base));
+         case 3 -> counted(r, flag(r, DyeColor.byId(r.nextInt(16))));
+         case 4, 5 -> counted(r, new ItemStack(Items.DYE.pick(ink)));
+         case 6 -> counted(r, new ItemStack(Items.DYE.pick(DyeColor.byId(r.nextInt(16)))));
+         case 7, 8 -> new ItemStack(stencil);
+         case 9 -> new ItemStack(CraftOracle.any(r, List.of(STENCILS())));
+         default -> counted(r, new ItemStack(CraftOracle.any(r, List.of(JUNK_NAMES()))));
+      };
+      fill(r, menu, player, 4, pocket);
+      if (r.nextInt(6) > 0) menu.getSlot(0).set(counted(r, flag(r, base)));
+      if (r.nextInt(6) > 0) menu.getSlot(1).set(counted(r, new ItemStack(Items.DYE.pick(ink))));
+      if (r.nextInt(3) == 0) menu.getSlot(2).set(new ItemStack(stencil));
+      if (!menu.getSelectablePatterns().isEmpty() && r.nextInt(3) > 0) {
+         menu.clickMenuButton(player, r.nextInt(menu.getSelectablePatterns().size()));
+      }
+      play(w, n, r, menu, player, 4, menu::getSelectedBannerPatternIndex, menu.getSelectedBannerPatternIndex(), () -> {
+         int visible = menu.getSelectablePatterns().size();
+         return r.nextInt(6) == 0 ? r.nextInt(visible + 3) - 1 : r.nextInt(Math.max(visible, 1));
+      });
    }
 
    private static void play(PrintWriter w, int n, Random r, AbstractContainerMenu menu, MenuOracle.Clicker player, int inputs,

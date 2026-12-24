@@ -71,6 +71,12 @@ final class CraftOracle {
       net.minecraft.world.level.block.entity.FuelValues fuel;
       private net.minecraft.world.item.alchemy.PotionBrewing brewing;
 
+      /** Ткацкому станку: узоры из реестра. */
+      @Override
+      public RegistryAccess registryAccess() {
+         return CraftOracle.registries;
+      }
+
       /** Варочной стойке: что годится в ингредиенты. */
       @Override
       public net.minecraft.world.item.alchemy.PotionBrewing potionBrewing() {
@@ -373,6 +379,13 @@ final class CraftOracle {
             for (var e : stack.get(DataComponents.STORED_ENCHANTMENTS).entrySet()) {
                extra.add("k" + path(e.getKey().unwrapKey().orElseThrow().identifier()) + ":" + e.getIntValue());
             }
+         } else if (type == DataComponents.BANNER_PATTERNS) {
+            // порядок узоров важен, поэтому одним отличием
+            var layers = new ArrayList<String>();
+            for (var layer : stack.get(DataComponents.BANNER_PATTERNS).layers()) {
+               layers.add(path(layer.pattern().unwrapKey().orElseThrow().identifier()) + ":" + layer.color().getName());
+            }
+            extra.add("b" + String.join(";", layers));
          } else if (type == DataComponents.TRIM) {
             var trim = stack.get(DataComponents.TRIM);
             extra.add("t" + path(trim.material().unwrapKey().orElseThrow().identifier()) + ":"

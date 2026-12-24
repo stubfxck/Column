@@ -2,7 +2,7 @@ use super::*;
 use crate::campfire::Campfire;
 use crate::furnace::Furnace;
 use crate::language::Language;
-use crate::menu::{Cut, Drag, Input, Layout, Menu};
+use crate::menu::{Cut, Drag, Input, Layout, Menu, Weave};
 
 struct Vanilla {
     items: Items,
@@ -77,6 +77,16 @@ impl Vanilla {
                 "e" => {
                     let (name, level) = value.split_once(':').unwrap();
                     enchantments.push((full_id(name), level.parse::<i32>().unwrap()));
+                }
+                "b" => {
+                    for layer in value.split(';') {
+                        let (pattern, color) = layer.split_once(':').unwrap();
+                        let pattern = self.registries.id("banner_pattern", &full_id(pattern));
+                        let added =
+                            self.items
+                                .add_banner_layer(&mut stack, pattern.unwrap(), color);
+                        added.unwrap();
+                    }
                 }
                 "t" => {
                     let (material, pattern) = value.split_once(':').unwrap();
@@ -181,6 +191,15 @@ impl Vanilla {
                         let name = self.name_of("enchantment", number());
                         extra.push(format!("{mark}{name}:{}", number()));
                     }
+                }
+                "banner_patterns" => {
+                    let layers: Vec<String> = (0..number())
+                        .map(|_| {
+                            let pattern = self.name_of("banner_pattern", number() - 1);
+                            format!("{pattern}:{}", crate::block_data::DYES[number() as usize])
+                        })
+                        .collect();
+                    extra.push(format!("b{}", layers.join(";")));
                 }
                 "suspicious_stew_effects" => {
                     for _ in 0..number() {
@@ -369,6 +388,7 @@ enum Station {
     Smithing,
     Grindstone,
     Anvil,
+    Loom,
 }
 
 impl Station {
@@ -378,13 +398,14 @@ impl Station {
             Self::Smithing => include_str!("../../tests/golden/smithing_menus.txt"),
             Self::Grindstone => include_str!("../../tests/golden/grindstone_menus.txt"),
             Self::Anvil => include_str!("../../tests/golden/anvil_menus.txt"),
+            Self::Loom => include_str!("../../tests/golden/loom_menus.txt"),
         }
     }
 
     fn size(self) -> usize {
         match self {
             Self::Cutter => 38,
-            Self::Smithing => 40,
+            Self::Smithing | Self::Loom => 40,
             Self::Grindstone | Self::Anvil => 39,
         }
     }
@@ -402,6 +423,7 @@ fn station_clicks_match_vanilla() {
         Station::Smithing,
         Station::Grindstone,
         Station::Anvil,
+        Station::Loom,
     ];
     for station in stations {
         for line in station.golden().lines() {
@@ -475,6 +497,14 @@ fn replay_station(game: &Vanilla, station: Station, line: &str, failures: &mut V
                 return;
             }
             Layout::Grindstone
+        }
+        Station::Loom => {
+            let both = slots[0].is_some() && slots[1].is_some();
+            let item = slots[2].as_ref().map(|s: &Stack| s.item);
+            Layout::Loom(Weave {
+                selected: number,
+                list: both.then_some(item),
+            })
         }
         Station::Anvil => {
             let (made, forge) = station_rules(game, None, levels).forge(&slots[..2], creative);
@@ -557,6 +587,7 @@ fn replay_station(game: &Vanilla, station: Station, line: &str, failures: &mut V
             Layout::Stonecutter(cut) => cut.selected,
             Layout::Anvil(forge) => forge.cost,
             Layout::Grindstone => 0,
+            Layout::Loom(weave) => weave.selected,
             _ => {
                 let full = slots[..3].iter().all(Option::is_some);
                 i32::from(full && slots[3].is_none())

@@ -9,7 +9,7 @@ use super::{Game, Outbox, Player};
 use crate::furnace::{self, Cooker};
 use crate::items::{Items, Stack};
 use crate::menu::Rules;
-use crate::menu::{Cut, Drag, Input, Layout, Menu, PLAYER_SLOTS};
+use crate::menu::{Cut, Drag, Input, Layout, Menu, PLAYER_SLOTS, Weave};
 use crate::placement::{self, Pos};
 use crate::recipes::Rulebook;
 use crate::stations::{self, Forge, Stations};
@@ -110,6 +110,13 @@ pub(super) enum Screen {
         pos: [Pos; 1],
         slots: [Option<Stack>; 3],
     },
+    /// Ткацкий станок: знамя, краска, шаблон, итог и тик последнего звука.
+    Loom {
+        pos: [Pos; 1],
+        slots: [Option<Stack>; 4],
+        weave: Weave,
+        heard: i64,
+    },
     /// Наковальня: предмет, добавка, итог, цена и имя из поля.
     Anvil {
         pos: [Pos; 1],
@@ -126,6 +133,7 @@ impl Screen {
         match self {
             Self::Stonecutter { cut, .. } => Some(cut.selected as i16),
             Self::Anvil { forge, .. } => Some(forge.cost as i16),
+            Self::Loom { weave, .. } => Some(weave.selected as i16),
             Self::Smithing { slots, .. } => {
                 let full = slots[..3].iter().all(Option::is_some);
                 Some(i16::from(full && slots[3].is_none()))
@@ -140,6 +148,7 @@ impl Screen {
             Self::Table { grid, .. } => &mut grid[1..],
             Self::Stonecutter { slots, .. } => &mut slots[..1],
             Self::Smithing { slots, .. } => &mut slots[..3],
+            Self::Loom { slots, .. } => &mut slots[..3],
             Self::Grindstone { slots, .. } | Self::Anvil { slots, .. } => &mut slots[..2],
             _ => return Vec::new(),
         };
@@ -183,6 +192,7 @@ impl Window {
             | Screen::Furnace { pos, .. }
             | Screen::Stonecutter { pos, .. }
             | Screen::Smithing { pos, .. }
+            | Screen::Loom { pos, .. }
             | Screen::Grindstone { pos, .. }
             | Screen::Anvil { pos, .. } => pos,
             Screen::Storage { blocks, .. } => blocks,
@@ -424,6 +434,7 @@ impl Game<'_> {
             Screen::Table { grid, .. } => grid.iter().chain(main).cloned().collect(),
             Screen::Stonecutter { slots, .. } => slots.iter().chain(main).cloned().collect(),
             Screen::Smithing { slots, .. } => slots.iter().chain(main).cloned().collect(),
+            Screen::Loom { slots, .. } => slots.iter().chain(main).cloned().collect(),
             Screen::Grindstone { slots, .. } | Screen::Anvil { slots, .. } => {
                 slots.iter().chain(main).cloned().collect()
             }
@@ -748,6 +759,17 @@ impl Game<'_> {
                 },
                 4,
             ),
+            "loom" => (
+                "minecraft:loom",
+                "container.loom",
+                Screen::Loom {
+                    pos: [pos],
+                    slots: Default::default(),
+                    weave: Weave::default(),
+                    heard: -1,
+                },
+                4,
+            ),
             "grindstone" => (
                 "minecraft:grindstone",
                 "container.grindstone_title",
@@ -796,7 +818,7 @@ impl Game<'_> {
         true
     }
 
-    /// Кнопка окна: в камнерезе это выбор рецепта.
+    /// Кнопка окна: выбор рецепта камнереза или узора ткацкого станка.
     pub(super) fn container_button(&mut self, id: u64, container: i32, button: i32) {
         let rules = Rulebook {
             items: &self.shared.item_table,
@@ -814,18 +836,18 @@ impl Game<'_> {
         let Some(window) = player.window.as_mut().filter(|w| w.id == container) else {
             return;
         };
-        let Screen::Stonecutter { slots, cut, .. } = &mut window.screen else {
-            return;
+        let (layout, inputs) = match &window.screen {
+            Screen::Stonecutter { slots, cut, .. } => (Layout::Stonecutter(*cut), slots.to_vec()),
+            Screen::Loom { slots, weave, .. } => (Layout::Loom(*weave), slots.to_vec()),
+            _ => return,
         };
-        let before = cut.selected;
-        let mut shown: Vec<_> = slots
-            .iter()
-            .chain(&player.inventory[MAIN..MAIN + PLAYER_SLOTS])
-            .cloned()
-            .collect();
+        let before = window.screen.number();
+        let size = inputs.len();
+        let mut shown = inputs;
+        shown.extend_from_slice(&player.inventory[MAIN..MAIN + PLAYER_SLOTS]);
         let mut menu = Menu {
             slots: &mut shown,
-            layout: Layout::Stonecutter(*cut),
+            layout,
             offhand: &mut None,
             carried: &mut player.carried,
             drag: &mut window.drag,
@@ -838,33 +860,39 @@ impl Game<'_> {
         if !menu.button(button) {
             return;
         }
-        if let Layout::Stonecutter(now) = menu.layout {
-            *cut = now;
+        let after = menu.layout;
+        match &mut window.screen {
+            Screen::Stonecutter { slots, cut, .. } => {
+                slots.clone_from_slice(&shown[..size]);
+                if let Layout::Stonecutter(now) = after {
+                    *cut = now;
+                }
+            }
+            Screen::Loom { slots, weave, .. } => {
+                slots.clone_from_slice(&shown[..size]);
+                if let Layout::Loom(now) = after {
+                    *weave = now;
+                }
+            }
+            _ => return,
         }
-        slots.clone_from_slice(&shown[..2]);
-        let selected = cut.selected;
+        let selected = window.screen.number();
         send_changes(window, &player.out, &player.carried, &shown);
-        if selected != before {
+        if let Some(value) = selected.filter(|_| selected != before) {
             player
                 .out
-                .packet(play::container_set_data(container, 0, selected as i16));
+                .packet(play::container_set_data(container, 0, value));
         }
     }
 
     /// Звук камнереза и событие кузнечного стола, когда из них забрали изготовленное.
     fn station_used(&mut self, pos: Pos, smithing: bool) {
-        let center = [pos.0, pos.1, pos.2].map(|v| f64::from(v) + 0.5);
         if smithing {
+            let center = [pos.0, pos.1, pos.2].map(|v| f64::from(v) + 0.5);
             self.send_near(center, SEEN, &play::level_event(SMITHING_USED, pos, 0));
             return;
         }
-        let name = "minecraft:ui.stonecutter.take_result";
-        let Ok(sound) = self.shared.registries.id("sound_event", name) else {
-            return;
-        };
-        let seed = self.random.next_long();
-        let packet = play::sound(sound, BLOCKS_SOURCE, center, 1.0, 1.0, seed);
-        self.send_near(center, HEARD, &packet);
+        self.block_sound(pos, "ui.stonecutter.take_result");
     }
 
     /// Опыт за снятые чары и звук точила.
@@ -1356,6 +1384,7 @@ impl Game<'_> {
             Screen::Furnace { cooker, .. } => (Layout::Furnace(*cooker), false),
             Screen::Stonecutter { cut, .. } => (Layout::Stonecutter(*cut), false),
             Screen::Smithing { .. } => (Layout::Smithing, false),
+            Screen::Loom { weave, .. } => (Layout::Loom(*weave), false),
             Screen::Grindstone { .. } => (Layout::Grindstone, false),
             Screen::Anvil { forge, .. } => (Layout::Anvil(*forge), false),
         };
@@ -1416,7 +1445,8 @@ impl Game<'_> {
 
         let mut changed_furnace = None;
         let mut used_station = None;
-        let (mut ground, mut forged) = (None, None);
+        let (mut ground, mut forged, mut woven) = (None, None, None);
+        let now = self.game_time;
         let changed_storage = match &mut window.screen {
             Screen::Own => {
                 player.inventory.clone_from_slice(&slots);
@@ -1447,6 +1477,25 @@ impl Game<'_> {
                 player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(main);
                 kept.clone_from_slice(own);
                 used_station = crafted.then_some((pos[0], true));
+                None
+            }
+            Screen::Loom {
+                pos,
+                slots: kept,
+                weave,
+                heard,
+            } => {
+                let (own, main) = slots.split_at(kept.len());
+                player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(main);
+                kept.clone_from_slice(own);
+                if let Layout::Loom(after) = after {
+                    *weave = after;
+                }
+                // звук не чаще раза в тик
+                if crafted && *heard != now {
+                    *heard = now;
+                    woven = Some(pos[0]);
+                }
                 None
             }
             Screen::Grindstone { pos, slots: kept } => {
@@ -1543,6 +1592,9 @@ impl Game<'_> {
         if let Some((pos, cost)) = forged {
             self.anvil_used(id, pos, cost, service);
         }
+        if let Some(pos) = woven {
+            self.block_sound(pos, "ui.loom.take_result");
+        }
         self.refresh_windows(&watched);
     }
 
@@ -1592,6 +1644,7 @@ impl Game<'_> {
                     Screen::Furnace { cooker, .. } => Cooker::of(kind) == Some(*cooker),
                     Screen::Stonecutter { .. } => kind == "stonecutter",
                     Screen::Smithing { .. } => kind == "smithing_table",
+                    Screen::Loom { .. } => kind == "loom",
                     Screen::Grindstone { .. } => kind == "grindstone",
                     Screen::Anvil { .. } => ANVILS.contains(&kind),
                     _ => kind == "crafting_table",

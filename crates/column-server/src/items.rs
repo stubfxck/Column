@@ -27,6 +27,12 @@ pub struct Items {
     /// Чем чинится каждый предмет.
     repairable: Vec<Vec<i32>>,
     banner_patterns: Vec<String>,
+    /// Цвет краски по предмету.
+    dyes: FxHashMap<i32, String>,
+    /// Узоры, которые дает шаблон ткацкого станка.
+    stencils: FxHashMap<i32, Vec<i32>>,
+    /// Узоры, для которых шаблон не нужен.
+    free_patterns: Vec<i32>,
     repair_cost_type: i32,
     custom_name_type: i32,
     /// Прочность вещей, которые изнашиваются.
@@ -146,6 +152,7 @@ impl Items {
         let mut guards = Vec::with_capacity(names.len());
         let mut equips = Vec::with_capacity(names.len());
         let mut songs = Vec::new();
+        let (mut dyes, mut stencils) = (FxHashMap::default(), FxHashMap::default());
         let ids: FxHashMap<String, i32> = names.iter().cloned().zip(0..).collect();
         for name in &names {
             let report = data.report(&format!("minecraft/components/item/{}", path(name)))?;
@@ -159,6 +166,16 @@ impl Items {
                     .map(|n| n as i32),
             );
             meals.push(meal(components, &ids));
+            let id = meals.len() as i32 - 1;
+            if let Some(color) = components["minecraft:dye"].as_str() {
+                dyes.insert(id, color.to_string());
+            }
+            let provided = components["minecraft:provides_banner_patterns"].as_str();
+            if let Some(tag) = provided.and_then(|p| p.strip_prefix('#'))
+                && let Some(list) = registries.tag("banner_pattern", tag)
+            {
+                stencils.insert(id, list.to_vec());
+            }
             let key = components["minecraft:item_name"]["translate"].as_str();
             let color = match components["minecraft:rarity"].as_str() {
                 Some("uncommon") => "yellow",
@@ -196,6 +213,12 @@ impl Items {
         let custom_name_type = kind("minecraft:custom_name")?;
         Ok(Self {
             banner_patterns: by_id(registries, "banner_pattern"),
+            dyes,
+            stencils,
+            free_patterns: registries
+                .tag("banner_pattern", "minecraft:no_item_required")
+                .map(<[i32]>::to_vec)
+                .unwrap_or_default(),
             repairable,
             repair_cost_type,
             custom_name_type,
@@ -383,6 +406,24 @@ impl Items {
             .ok()
             .and_then(|i| *self.max_damage.get(i)?)
             .unwrap_or(0)
+    }
+
+    /// Цвет краски, если предмет это краска.
+    pub fn dye(&self, item: i32) -> Option<&str> {
+        self.dyes.get(&item).map(String::as_str)
+    }
+
+    /// Шаблон ли это ткацкого станка.
+    pub fn stencil(&self, item: i32) -> bool {
+        self.stencils.contains_key(&item)
+    }
+
+    /// Узоры ткацкого станка при таком шаблоне, без него доступные всегда.
+    pub fn stencil_patterns(&self, item: Option<i32>) -> &[i32] {
+        match item {
+            Some(item) => self.stencils.get(&item).map_or(&[], Vec::as_slice),
+            None => &self.free_patterns,
+        }
     }
 
     /// Узоры знамен по номерам.

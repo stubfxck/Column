@@ -78,6 +78,26 @@ pub enum Layout {
     Grindstone,
     /// `AnvilMenu`: предмет, добавка, итог, инвентарь, полоска.
     Anvil(Forge),
+    /// `LoomMenu`: знамя, краска, шаблон, итог, инвентарь, полоска.
+    Loom(Weave),
+}
+
+/// Что выбрано в ткацком станке.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Weave {
+    /// Номер узора в списке кнопок, `-1`, если не выбрано.
+    pub selected: i32,
+    /// Шаблон, для которого составлен список. `None`: списка нет, не хватает знамени или краски.
+    pub list: Option<Option<i32>>,
+}
+
+impl Default for Weave {
+    fn default() -> Self {
+        Self {
+            selected: -1,
+            list: None,
+        }
+    }
 }
 
 /// Что выбрано в камнерезе.
@@ -98,7 +118,7 @@ impl Layout {
             Self::Inventory => 9,
             Self::Furnace(_) => furnace::SLOTS,
             Self::Stonecutter(_) => 2,
-            Self::Smithing => 4,
+            Self::Smithing | Self::Loom(_) => 4,
             Self::Grindstone | Self::Anvil(_) => 3,
         }
     }
@@ -108,7 +128,7 @@ impl Layout {
         match self {
             Self::Table | Self::Inventory => Some(0),
             Self::Stonecutter(_) => Some(1),
-            Self::Smithing => Some(3),
+            Self::Smithing | Self::Loom(_) => Some(3),
             Self::Grindstone | Self::Anvil(_) => Some(2),
             Self::Storage(_) | Self::Furnace(_) => None,
         }
@@ -156,6 +176,22 @@ pub trait Rules {
     /// Бывает ли предмет в этом слоте кузнечного стола: 0 шаблон, 1 основа, 2 добавка.
     fn smithing_part(&self, part: usize, stack: &Stack) -> bool;
     fn smith(&self, parts: &[Option<Stack>]) -> Option<Stack>;
+    /// Можно ли положить в слот ткацкого станка: 0 знамя, 1 краска, 2 шаблон.
+    fn loom_part(&self, _part: usize, _stack: &Stack) -> bool {
+        false
+    }
+    /// Узоры, которые дает шаблон (без него доступные всегда), в порядке кнопок.
+    fn patterns(&self, _item: Option<i32>) -> &[i32] {
+        &[]
+    }
+    /// Сколько узоров уже на знамени.
+    fn layers(&self, _banner: &Stack) -> usize {
+        0
+    }
+    /// Знамя с еще одним узором.
+    fn weave(&self, _banner: &Stack, _dye: &Stack, _pattern: i32) -> Option<Stack> {
+        None
+    }
     /// Можно ли положить в точило.
     fn grindable(&self, _stack: &Stack) -> bool {
         false
@@ -254,6 +290,11 @@ impl Menu<'_> {
                 _ => true,
             },
             Layout::Anvil(_) => slot != 2,
+            Layout::Loom(_) => match slot {
+                0..3 => self.rules.loom_part(slot, stack),
+                3 => false,
+                _ => true,
+            },
         }
     }
 
@@ -295,12 +336,48 @@ impl Menu<'_> {
             Layout::Anvil(forge) => {
                 (self.slots[2], *forge) = self.rules.forge(&self.slots[..2], self.creative);
             }
+            Layout::Loom(weave) => {
+                let (Some(banner), Some(dye)) = (&self.slots[0], &self.slots[1]) else {
+                    *weave = Weave::default();
+                    self.slots[3] = None;
+                    return;
+                };
+                let item = self.slots[2].as_ref().map(|s| s.item);
+                let before = weave.list.map_or(&[][..], |item| self.rules.patterns(item));
+                let chosen = usize::try_from(weave.selected)
+                    .ok()
+                    .and_then(|i| before.get(i));
+                let list = self.rules.patterns(item);
+                // единственный узор выбирается сам, иначе выбранный ищется в новом списке
+                let pick = match list.len() {
+                    1 => Some(0),
+                    _ => chosen.and_then(|c| list.iter().position(|p| p == c)),
+                };
+                let pick = pick.filter(|_| self.rules.layers(banner) < 6);
+                *weave = Weave {
+                    selected: pick.map_or(-1, |i| i as i32),
+                    list: Some(item),
+                };
+                self.slots[3] = pick.and_then(|i| self.rules.weave(banner, dye, list[i]));
+            }
             _ => {}
         }
     }
 
     /// Кнопка окна (`clickMenuButton`). `false`, если нажатие ничего не значит.
     pub fn button(&mut self, id: i32) -> bool {
+        if let Layout::Loom(weave) = &mut self.layout {
+            let list = weave.list.map_or(&[][..], |item| self.rules.patterns(item));
+            let Some(&pattern) = usize::try_from(id).ok().and_then(|i| list.get(i)) else {
+                return false;
+            };
+            // число узоров здесь не проверяется, как и в ванили
+            weave.selected = id;
+            if let (Some(banner), Some(dye)) = (&self.slots[0], &self.slots[1]) {
+                self.slots[3] = self.rules.weave(banner, dye, pattern);
+            }
+            return true;
+        }
         let Layout::Stonecutter(cut) = &mut self.layout else {
             return false;
         };
@@ -331,6 +408,13 @@ impl Menu<'_> {
             match self.layout {
                 Layout::Grindstone => {
                     self.slots[..2].fill(None);
+                    self.crafted = true;
+                    self.recraft();
+                    return;
+                }
+                Layout::Loom(_) => {
+                    split(&mut self.slots[0], 1);
+                    split(&mut self.slots[1], 1);
                     self.crafted = true;
                     self.recraft();
                     return;
@@ -507,6 +591,18 @@ impl Menu<'_> {
             }
             Layout::Grindstone | Layout::Anvil(_) if slot < main => {
                 self.move_to(stack, main..end, false)
+            }
+            Layout::Loom(_) if slot == 3 => self.move_to(stack, main..end, true),
+            Layout::Loom(_) if slot < main => self.move_to(stack, main..end, false),
+            Layout::Loom(_) => {
+                let part = stack
+                    .as_ref()
+                    .and_then(|s| (0..3).find(|&i| self.rules.loom_part(i, s)));
+                match part {
+                    Some(i) => self.move_to(stack, i..i + 1, false),
+                    None if slot < hotbar => self.move_to(stack, hotbar..end, false),
+                    None => self.move_to(stack, main..hotbar, false),
+                }
             }
             // у наковальни в инвентаре сдвиг всегда пробует только входные слоты
             Layout::Anvil(_) => self.move_to(stack, 0..2, false),
@@ -846,7 +942,29 @@ impl Menu<'_> {
 
     /// Один клик.
     pub fn click(&mut self, slot: i32, button: i32, input: Input) {
+        // станок пересчитывает итог только когда задеты его входные слоты: выбранный кнопкой
+        // седьмой узор живет, пока их не трогают (`slotsChanged`)
+        let loom = matches!(self.layout, Layout::Loom(_)).then(|| self.slots[..3].to_vec());
         self.apply(slot, button, input);
+        if let Some(before) = loom {
+            // щелчок отмечает слот измененным, даже если в нем все по-старому, а обмен
+            // только когда меняет местами две одинаковые стопки
+            let marked = usize::try_from(slot).is_ok_and(|slot| match input {
+                Input::Pickup => slot < 3,
+                Input::Swap if slot < 3 => {
+                    let source = match usize::try_from(button) {
+                        Ok(40) => &*self.offhand,
+                        Ok(key @ 0..9) => &self.slots[self.layout.hotbar() + key],
+                        _ => &None,
+                    };
+                    source.is_some() && *source == self.slots[slot]
+                }
+                _ => false,
+            });
+            if !marked && before[..] == self.slots[..3] {
+                return;
+            }
+        }
         self.recraft();
     }
 

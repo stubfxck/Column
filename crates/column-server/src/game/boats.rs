@@ -882,6 +882,20 @@ impl Game<'_> {
         }
     }
 
+    /// Молния ломает лодку с одного удара: урон 5 дает 50 повреждений при пороге 40.
+    pub(super) fn shock_boats(&mut self, low: [f64; 3], high: [f64; 3]) {
+        let wide = (low.map(|v| v - WIDTH), high.map(|v| v + WIDTH));
+        for entity in self.boats.around(wide.0, wide.1) {
+            let hit = self.boats.get(&entity).is_some_and(|boat| {
+                let (min, max) = boat.bounds();
+                (0..3).all(|a| min[a] < high[a] && max[a] > low[a])
+            });
+            if hit {
+                self.wreck(entity, true);
+            }
+        }
+    }
+
     /// Ломает лодку; груз сундука высыпается всегда, когда вещи вообще выпадают.
     fn wreck(&mut self, entity: i32, whole: bool) {
         let Some(boat) = self.boats.remove(&entity) else {

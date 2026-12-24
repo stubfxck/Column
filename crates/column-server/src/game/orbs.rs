@@ -321,6 +321,20 @@ impl Game<'_> {
         }
     }
 
+    /// Молния сжигает сферы в коробке: здоровья у них на один ее удар.
+    pub(super) fn shock_orbs(&mut self, low: [f64; 3], high: [f64; 3]) {
+        let wide = (low.map(|v| v - 1.0), high.map(|v| v + 1.0));
+        for id in self.orbs.around(wide.0, wide.1) {
+            let hit = self.orbs.get(&id).is_some_and(|orb| {
+                let (min, max) = bounds(orb.position);
+                overlap((min, max), (low, high))
+            });
+            if hit && let Some(orb) = self.orbs.remove(&id) {
+                self.forget_orb(id, &orb);
+            }
+        }
+    }
+
     pub(super) fn forget_orb(&self, id: i32, orb: &Orb) {
         self.send_to_all(&orb.watchers, &play::remove_entities(&[id]));
     }

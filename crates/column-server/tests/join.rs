@@ -1828,7 +1828,9 @@ fn portals_lead_to_the_nether_and_back() {
     running.join().unwrap().unwrap();
     let saved = |dimension: &str| {
         let dir = world_dir.join(format!("dimensions/minecraft/{dimension}/poi"));
-        column_storage::load_portals(&dir).unwrap().len()
+        column_storage::load_points(&dir, column_storage::NETHER_PORTAL)
+            .unwrap()
+            .len()
     };
     assert_eq!((saved("overworld"), saved("the_nether")), (6, 6));
     std::fs::remove_dir_all(&world_dir).unwrap();
@@ -6828,5 +6830,70 @@ fn mobs_climb_into_boats() {
     play_until(bot, world, |w| {
         !w.entities.contains_key(&boat) && w.entities.contains_key(&pig)
     });
+    duel.finish();
+}
+
+/// Молния заряжает громоотвод, чистит медь, превращает свинью, заряжает крипера и ранит.
+#[test]
+fn lightning_strikes_things() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../reference/vanilla-data/reports/blocks.json"
+    );
+    let blocks: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    // первое состояние блока: у громоотвода вверх, сухое и под нужным сигналом
+    let state = |name: &str, powered: Option<&str>| -> i32 {
+        let states = blocks[name]["states"].as_array().unwrap();
+        let fits = |s: &&serde_json::Value| {
+            let is = |key: &str, value: &str| s["properties"][key] == value;
+            powered.is_none_or(|v| {
+                is("powered", v) && is("facing", "up") && is("waterlogged", "false")
+            })
+        };
+        states.iter().find(fits).unwrap()["id"].as_i64().unwrap() as i32
+    };
+    let powered = state("minecraft:lightning_rod", Some("true"));
+    let clean = state("minecraft:copper_block", None);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    assert!(console.run("gamemode creative Striker"));
+    let strike = |x: i32, y: i32, z: i32| {
+        assert!(console.run(&format!("summon lightning_bolt {x} {y} {z}")));
+    };
+
+    let rod = (x + 6, y, z);
+    assert!(console.run(&format!("setblock {} {y} {z} lightning_rod", rod.0)));
+    strike(rod.0, y + 1, z);
+    play_until(bot, world, |w| w.blocks.get(&rod) == Some(&powered));
+
+    let copper = (x, y, z - 6);
+    assert!(console.run(&format!("setblock {x} {y} {} oxidized_copper", copper.2)));
+    strike(x, y + 1, copper.2);
+    play_until(bot, world, |w| w.blocks.get(&copper) == Some(&clean));
+
+    assert!(console.run(&format!("summon pig {x} {y} {}", z + 6)));
+    let pig = appeared(bot, world, "pig");
+    strike(x, y, z + 6);
+    appeared(bot, world, "zombified_piglin");
+    play_until(bot, world, |w| !w.entities.contains_key(&pig));
+
+    assert!(console.run(&format!("summon creeper {} {y} {z}", x - 6)));
+    let creeper = appeared(bot, world, "creeper");
+    strike(x - 6, y, z);
+    play_until(bot, world, |w| w.data.get(&(creeper, 17)) == Some(&1));
+
+    assert!(console.run("gamemode survival Striker"));
+    strike(x, y, z);
+    play_until(bot, world, |w| w.health <= 15.0);
     duel.finish();
 }

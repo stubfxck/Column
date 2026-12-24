@@ -124,7 +124,8 @@ final class PacketCheck {
                boolean mob = type != EntityTypes.PLAYER && type != EntityTypes.ARMOR_STAND
                      && net.minecraft.world.entity.ai.attributes.DefaultAttributes.hasSupplier(type);
                check(mob || type == EntityTypes.PLAYER || type == EntityTypes.FALLING_BLOCK || type == EntityTypes.ITEM
-                     || type == EntityTypes.TNT || type == EntityTypes.EXPERIENCE_ORB || shot(type) || decor(type) || boat(type), "тип сущности " + type);
+                     || type == EntityTypes.TNT || type == EntityTypes.EXPERIENCE_ORB || type == EntityTypes.LIGHTNING_BOLT
+                     || shot(type) || decor(type) || boat(type), "тип сущности " + type);
                if (boat(type)) boats.add(add.getId());
                else boats.remove(add.getId());
                if (decor(type)) decors.put(add.getId(), type);
@@ -312,7 +313,10 @@ final class PacketCheck {
    private static void checkMobData(ClientboundSetEntityDataPacket packet, net.minecraft.world.entity.EntityType<?> type) {
       var known = new ArrayList<EntityDataAccessor<?>>(List.of(
          accessor(Entity.class, "DATA_SHARED_FLAGS_ID"), accessor(net.minecraft.world.entity.LivingEntity.class, "DATA_HEALTH_ID")));
-      if (type == EntityTypes.CREEPER) known.add(accessor(net.minecraft.world.entity.monster.Creeper.class, "DATA_SWELL_DIR"));
+      if (type == EntityTypes.CREEPER) {
+         known.add(accessor(net.minecraft.world.entity.monster.Creeper.class, "DATA_SWELL_DIR"));
+         known.add(accessor(net.minecraft.world.entity.monster.Creeper.class, "DATA_IS_POWERED"));
+      }
       if (type == EntityTypes.SHEEP) known.add(accessor(net.minecraft.world.entity.animal.sheep.Sheep.class, "DATA_WOOL_ID"));
       // признак детеныша: детеныши пока только у этих
       if (type == EntityTypes.COW || type == EntityTypes.MOOSHROOM || type == EntityTypes.SHEEP

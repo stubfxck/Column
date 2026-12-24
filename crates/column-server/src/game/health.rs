@@ -76,6 +76,7 @@ pub(crate) enum Cause {
     Arrow,
     EnderPearl,
     Thorns,
+    Lightning,
 }
 
 /// Кто ударил: номер его сущности и где он стоит.
@@ -114,6 +115,7 @@ impl Cause {
             Self::Arrow => "minecraft:arrow",
             Self::EnderPearl => "minecraft:ender_pearl",
             Self::Thorns => "minecraft:thorns",
+            Self::Lightning => "minecraft:lightning_bolt",
         }
     }
 
@@ -141,6 +143,7 @@ impl Cause {
             Self::Mob => "mob",
             Self::Arrow => "arrow",
             Self::Thorns => "thorns",
+            Self::Lightning => "lightningBolt",
         }
     }
 
@@ -157,7 +160,8 @@ impl Cause {
             | Self::Attack
             | Self::Mob
             | Self::Arrow
-            | Self::Thorns => 0.1,
+            | Self::Thorns
+            | Self::Lightning => 0.1,
             _ => 0.0,
         }
     }

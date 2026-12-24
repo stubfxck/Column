@@ -76,13 +76,14 @@ const COLORS: [&str; 16] = [
     "black",
 ];
 /// Поля записи, которые сервер пишет сам; остальные берутся из прочитанного как есть.
-const OWN: [&str; 6] = [
+const OWN: [&str; 7] = [
     "Health",
     "Color",
     "PersistenceRequired",
     "Age",
     "InLove",
     "Sheared",
+    "powered",
 ];
 
 /// Что существо решило делать в этот тик.
@@ -136,6 +137,7 @@ struct Sent {
     aiming: bool,
     drawing: bool,
     baby: bool,
+    charged: bool,
     wool: u8,
 }
 
@@ -171,6 +173,8 @@ pub(super) struct Mob {
     love: i32,
     courting: i32,
     sheared: bool,
+    /// Крипер после удара молнии.
+    charged: bool,
     record: Vec<(String, Tag)>,
     /// Лодка, в которой сидит.
     pub(super) riding: Option<i32>,
@@ -241,6 +245,7 @@ impl Mob {
                 aiming: false,
                 drawing: false,
                 baby: false,
+                charged: false,
                 wool: 0,
             },
             watchers: BTreeSet::new(),
@@ -252,6 +257,7 @@ impl Mob {
             love: 0,
             courting: 0,
             sheared: false,
+            charged: false,
             record: Vec::new(),
             riding: None,
             boarding: 0,
@@ -282,6 +288,10 @@ impl Mob {
 
     pub(super) fn ignite(&mut self, ticks: i32) {
         self.fire = self.fire.max(ticks);
+    }
+
+    pub(super) fn charge(&mut self) {
+        self.charged = true;
     }
 
     /// Нижний и верхний углы коробки.
@@ -362,6 +372,7 @@ impl Mob {
         mob.growth = number("Age").unwrap_or(0);
         mob.love = number("InLove").unwrap_or(0).max(0);
         mob.sheared = number("Sheared") == Some(1);
+        mob.charged = number("powered") == Some(1);
         mob.record = Common::foreign(record, &OWN);
         Some(mob)
     }
@@ -457,6 +468,16 @@ impl Game<'_> {
         self.mobs.insert(id, mob);
     }
 
+    /// `convertTo`: на месте прежнего появляется существо вида `into`; вдали оно не пропадает.
+    pub(super) fn transform_mob(&mut self, from: &Mob, into: usize) {
+        let shared = self.shared;
+        let uuid = self.new_uuid();
+        let look = shared.kinds.get(into);
+        let mut mob = Mob::new(into, look, uuid, from.position, from.yaw);
+        mob.persistent = true;
+        self.mobs.insert(shared.entity_id(), mob);
+    }
+
     /// `/summon`: вид по имени и начальные поля. `false`, если такое сервер создать не может.
     pub(super) fn summon(&mut self, name: &str, position: [f64; 3], nbt: Option<Tag>) -> bool {
         let shared = self.shared;
@@ -473,6 +494,10 @@ impl Game<'_> {
                     | "minecraft:painting"
                     | "minecraft:armor_stand"
             );
+        if name == "minecraft:lightning_bolt" {
+            self.strike_lightning(position, false);
+            return true;
+        }
         if !known {
             return false;
         }
@@ -1713,7 +1738,7 @@ impl Game<'_> {
         }
         let boom = Boom {
             center,
-            radius: 3.0,
+            radius: if mob.charged { 6.0 } else { 3.0 },
             fire: false,
             decay: true,
             cause: Cause::Explosion,
@@ -1778,6 +1803,10 @@ impl Game<'_> {
                 mob.sent.drawing = drawing;
                 data.push(EntityData::Living(u8::from(drawing)));
             }
+            if mob.charged != mob.sent.charged {
+                mob.sent.charged = mob.charged;
+                data.push(EntityData::Powered(mob.charged));
+            }
             let baby = mob.growth < 0;
             if baby != mob.sent.baby {
                 mob.sent.baby = baby;
@@ -1831,6 +1860,9 @@ impl Game<'_> {
                 }
                 if baby {
                     data.push(EntityData::Baby(true));
+                }
+                if mob.charged {
+                    data.push(EntityData::Powered(true));
                 }
                 if swelling {
                     data.push(EntityData::SwellDirection(1));

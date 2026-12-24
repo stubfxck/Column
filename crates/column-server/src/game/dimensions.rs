@@ -339,7 +339,7 @@ impl Dimensions<'_, '_> {
             }
         }
         for game in &mut self.games {
-            game.save_portals();
+            game.save_points();
             game.save_entities();
             game.write_players();
         }
@@ -353,7 +353,7 @@ impl Dimensions<'_, '_> {
             game.flush_stands(None, service);
             game.flush_campfires(None, service);
             game.flush_spawners(None, service);
-            game.save_portals();
+            game.save_points();
             game.save_entities();
             game.write_players();
             service.close();

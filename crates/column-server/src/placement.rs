@@ -15,6 +15,7 @@ mod fire;
 mod fluid;
 mod forcer;
 mod grow;
+mod lightning;
 mod piston;
 mod portal;
 mod rail;
@@ -58,6 +59,7 @@ pub use forcer::{
     relative, search_radius,
 };
 pub use grow::{grow_tree, shape_rules};
+pub use lightning::{strike_block, strike_fire};
 pub use portal::is_portal;
 pub use random_tick::{Effect, bone_meal, random_tick};
 pub use standup::{anchor_stand_up, bed_stand_up, look_yaw};

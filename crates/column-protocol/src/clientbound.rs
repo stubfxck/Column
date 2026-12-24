@@ -1076,6 +1076,8 @@ pub mod play {
         Experience(i32),
         /// Крипер взводится (1) или остывает (-1).
         SwellDirection(i32),
+        /// Заряженный крипер.
+        Powered(bool),
         /// Цвет шерсти овцы и бит стрижки.
         Wool(u8),
         /// Изголовье кровати, в которой лежат.
@@ -1120,6 +1122,7 @@ pub mod play {
         const HUMANOID_ARM: i32 = 42;
         // номера полей из `SynchedEntityData`, проверяются `PacketCheck`
         const CREEPER_SWELL: u8 = 16;
+        const CREEPER_POWERED: u8 = 17;
         const SHEEP_WOOL: u8 = 18;
         let mut w = Writer::packet(id::SET_ENTITY_DATA);
         w.varint(entity_id);
@@ -1212,6 +1215,11 @@ pub mod play {
                     w.u8(11);
                     w.varint(INT);
                     w.varint(color);
+                }
+                EntityData::Powered(powered) => {
+                    w.u8(CREEPER_POWERED);
+                    w.varint(BOOLEAN);
+                    w.bool(powered);
                 }
                 EntityData::SwellDirection(direction) => {
                     w.u8(CREEPER_SWELL);

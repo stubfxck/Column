@@ -746,7 +746,7 @@ impl Game<'_> {
         }
     }
 
-    fn player_positions(&self) -> Vec<[f64; 3]> {
+    pub(super) fn player_positions(&self) -> Vec<[f64; 3]> {
         let present = self.players.values().filter(|p| !p.won);
         present.map(|p| p.position).collect()
     }
@@ -943,6 +943,7 @@ impl Game<'_> {
         chunks.sort_unstable();
         chunks.dedup();
         chunks.retain(|&pos| ticking(&self.slots, pos));
+        self.thunder(&chunks, service);
         if speed == 0 || chunks.is_empty() {
             return;
         }

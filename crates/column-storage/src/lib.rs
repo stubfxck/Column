@@ -11,7 +11,7 @@ mod store;
 pub use chunk::ChunkFormat;
 pub use entities::EntityFiles;
 pub use level::{CLOCK_NAMES, ClockData, LevelInfo, RuleValue, WeatherData, WorldDir};
-pub use poi::{load_portals, save_portals};
+pub use poi::{LIGHTNING_ROD, NETHER_PORTAL, load_points, save_points};
 pub use store::WorldStore;
 
 pub type Result<T> = std::result::Result<T, String>;

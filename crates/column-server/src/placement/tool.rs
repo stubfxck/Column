@@ -132,7 +132,7 @@ fn axe(data: &BlockData, state: StateId, name: &str) -> Option<Tooled> {
 }
 
 /// Медь на ступень менее окисленная.
-fn scraped(name: &str) -> Option<String> {
+pub(super) fn scraped(name: &str) -> Option<String> {
     let steps = [
         ("exposed_", ""),
         ("weathered_", "exposed_"),

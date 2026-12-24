@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use column_protocol::clientbound::play;
-use column_storage::save_portals;
+use column_storage::{LIGHTNING_ROD, NETHER_PORTAL, save_points as write_points};
 use column_worldgen::blocks::StateId;
 use column_worldgen::dimension::Dimension;
 use column_worldgen::features::level::Heightmap;
@@ -636,8 +636,18 @@ impl Game<'_> {
 
     /// Следит за порталами по изменениям блоков.
     pub(super) fn note_block(&mut self, pos: Pos, state: StateId) {
-        let hopper = placement::kind(&self.shared.world.blocks, state) == "hopper";
+        let kind = placement::kind(&self.shared.world.blocks, state);
+        let hopper = kind == "hopper";
+        let rod = matches!(kind, "lightning_rod" | "weathering_lightning_rod");
         self.note_hopper(pos, hopper);
+        let moved = if rod {
+            self.rods.insert(pos)
+        } else {
+            self.rods.remove(&pos)
+        };
+        if moved {
+            self.changed_rods.insert((pos.0 >> 4, pos.2 >> 4));
+        }
         if placement::is_portal(&self.shared.world.blocks, state) {
             if self.portals.insert(pos) {
                 self.changed_portals.insert((pos.0 >> 4, pos.2 >> 4));
@@ -647,15 +657,19 @@ impl Game<'_> {
         }
     }
 
-    /// Дописывает изменившиеся порталы в файлы мира.
-    pub(super) fn save_portals(&mut self) {
+    /// Дописывает изменившиеся порталы и громоотводы в файлы мира.
+    pub(super) fn save_points(&mut self) {
         let Some(saved) = self.saved else {
             return;
         };
         let dir = saved.dir.poi_dir(self.dimension);
-        match save_portals(&dir, &self.changed_portals, &self.portals) {
+        match write_points(&dir, &self.changed_portals, NETHER_PORTAL, &self.portals) {
             Ok(()) => self.changed_portals.clear(),
             Err(e) => eprintln!("порталы не сохранены: {e}"),
+        }
+        match write_points(&dir, &self.changed_rods, LIGHTNING_ROD, &self.rods) {
+            Ok(()) => self.changed_rods.clear(),
+            Err(e) => eprintln!("громоотводы не сохранены: {e}"),
         }
     }
 }

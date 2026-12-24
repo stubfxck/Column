@@ -293,7 +293,7 @@ fn unloading_and_restart_keep_the_world() {
     let portals = BTreeSet::from([(1, 64, 1), (1, 65, 1), (-17, -3, 40)]);
     let chunks = portals.iter().map(|p| (p.0 >> 4, p.2 >> 4)).collect();
     let poi = world.poi_dir(&Dimension::OVERWORLD);
-    column_storage::save_portals(&poi, &chunks, &portals).unwrap();
+    column_storage::save_points(&poi, &chunks, column_storage::NETHER_PORTAL, &portals).unwrap();
     let listed: String = portals
         .iter()
         .map(|(x, y, z)| format!("{x} {y} {z}\n"))

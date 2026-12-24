@@ -20,6 +20,7 @@ mod grid;
 pub(crate) mod health;
 mod holders;
 mod hoppers;
+mod lightning;
 mod mobs;
 mod orbs;
 mod playerdata;
@@ -47,7 +48,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use column_protocol::clientbound::play;
 use column_protocol::serverbound::Play;
 use column_protocol::text::Text;
-use column_storage::{ClockData, LevelInfo, load_portals};
+use column_storage::{ClockData, LIGHTNING_ROD as ROD, LevelInfo, NETHER_PORTAL, load_points};
 use column_worldgen::biome_source::obfuscate_seed;
 use column_worldgen::dimension::Dimension;
 use column_worldgen::fxhash::{FxBuild, FxHashMap, FxHashSet};
@@ -331,6 +332,9 @@ pub struct Game<'a> {
     /// Рамки, картины и стойки.
     decor: grid::Grid<decor::Decor>,
     boats: grid::Grid<boats::Boat>,
+    bolts: BTreeMap<i32, lightning::Bolt>,
+    /// Громоотводы измерения: в них целятся молнии.
+    rods: BTreeSet<Pos>,
     /// Отдача от щита существам: номер и направление. Отдается после их тика.
     recoils: Vec<(i32, f64, f64)>,
     /// Кто сейчас правит табличку на этом месте.
@@ -369,6 +373,7 @@ pub struct Game<'a> {
     /// Порталы измерения и чанки, где их список еще не записан.
     portals: BTreeSet<Pos>,
     changed_portals: BTreeSet<ChunkPos>,
+    changed_rods: BTreeSet<ChunkPos>,
 }
 
 impl<'a> Game<'a> {
@@ -405,6 +410,14 @@ impl<'a> Game<'a> {
             mobs: Default::default(),
             decor: Default::default(),
             boats: Default::default(),
+            bolts: Default::default(),
+            rods: saved.map_or_else(BTreeSet::new, |saved| {
+                load_points(&saved.dir.poi_dir(dimension), ROD).unwrap_or_else(|e| {
+                    eprintln!("громоотводы не прочитаны: {e}");
+                    BTreeSet::new()
+                })
+            }),
+            changed_rods: BTreeSet::new(),
             recoils: Vec::new(),
             sign_editors: Default::default(),
             hoppers: Default::default(),
@@ -426,7 +439,7 @@ impl<'a> Game<'a> {
             closing: Vec::new(),
             heard: Vec::new(),
             portals: saved.map_or_else(BTreeSet::new, |saved| {
-                load_portals(&saved.dir.poi_dir(dimension)).unwrap_or_else(|e| {
+                load_points(&saved.dir.poi_dir(dimension), NETHER_PORTAL).unwrap_or_else(|e| {
                     eprintln!("порталы не прочитаны: {e}");
                     BTreeSet::new()
                 })
@@ -582,6 +595,7 @@ impl<'a> Game<'a> {
         self.tick_shots(service);
         self.tick_decor();
         self.tick_boats();
+        self.tick_bolts(service);
         lap.mark("существа");
         self.run_moving_blocks(service);
         lap.mark("поршни");

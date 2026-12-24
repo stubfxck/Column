@@ -2,6 +2,8 @@
 //! первый дракон, подиум с порталом, врата и яйцо после победы. Состояние лежит в
 //! `data/minecraft/ender_dragon_fight.dat` измерения, поля ванильные.
 
+mod revival;
+
 use std::collections::BTreeSet;
 
 use column_protocol::clientbound::play;
@@ -43,8 +45,12 @@ pub(super) struct Fight {
     portal: Option<Pos>,
     /// Номера еще не открытых врат, следующие с конца.
     gateways: Vec<i32>,
-    /// Поля записи про воскрешение: пока только хранятся.
-    kept: Vec<(String, Tag)>,
+    /// Идущее воскрешение.
+    revival: Option<revival::Revival>,
+    /// На подиум только что поставили кристалл.
+    wanted: bool,
+    /// Кристалл воскрешения только что разбили.
+    broken: bool,
     seed: i64,
     crystals: i32,
     unseen: i32,
@@ -59,6 +65,23 @@ pub(super) struct Fight {
     holding: bool,
 }
 
+/// UUID в записи: четыре числа.
+fn uuid_of(tag: &Tag) -> Option<u128> {
+    match tag {
+        Tag::IntArray(words) if words.len() == 4 => Some(
+            words
+                .iter()
+                .fold(0, |all, &word| all << 32 | u128::from(word as u32)),
+        ),
+        _ => None,
+    }
+}
+
+fn uuid_tag(uuid: u128) -> Tag {
+    let words = [96, 64, 32, 0].map(|shift| (uuid >> shift) as i32);
+    Tag::IntArray(words.to_vec())
+}
+
 fn flag(record: Option<&Tag>, name: &str, default: bool) -> bool {
     record
         .and_then(|r| r.get(name))
@@ -68,14 +91,7 @@ fn flag(record: Option<&Tag>, name: &str, default: bool) -> bool {
 
 impl Fight {
     pub(super) fn load(record: Option<&Tag>, seed: i64, bar: u128) -> Self {
-        let dragon = match record.and_then(|r| r.get("dragon_uuid")) {
-            Some(Tag::IntArray(words)) if words.len() == 4 => Some(
-                words
-                    .iter()
-                    .fold(0, |all, &word| all << 32 | u128::from(word as u32)),
-            ),
-            _ => None,
-        };
+        let dragon = record.and_then(|r| r.get("dragon_uuid")).and_then(uuid_of);
         let portal = match record.and_then(|r| r.get("exit_portal_location")) {
             Some(Tag::IntArray(at)) if at.len() == 3 => Some((at[0], at[1], at[2])),
             _ => None,
@@ -94,10 +110,6 @@ impl Fight {
                 gateways.swap(i - 1, other);
             }
         }
-        let kept = ["respawn_stage", "respawn_time", "respawn_crystals"]
-            .into_iter()
-            .filter_map(|name| Some((name.to_string(), record?.get(name)?.clone())))
-            .collect();
         Self {
             needs_scan: flag(record, "needs_state_scanning", true),
             killed: flag(record, "dragon_killed", false),
@@ -105,7 +117,9 @@ impl Fight {
             dragon,
             portal,
             gateways,
-            kept,
+            revival: record.and_then(revival::Revival::load),
+            wanted: false,
+            broken: false,
             seed,
             crystals: 0,
             unseen: 0,
@@ -127,8 +141,7 @@ impl Fight {
             ("previously_killed".to_string(), byte(self.previously)),
         ];
         if let Some(uuid) = self.dragon {
-            let words = [96, 64, 32, 0].map(|shift| (uuid >> shift) as i32);
-            fields.push(("dragon_uuid".to_string(), Tag::IntArray(words.to_vec())));
+            fields.push(("dragon_uuid".to_string(), uuid_tag(uuid)));
         }
         if let Some((x, y, z)) = self.portal {
             let at = Tag::IntArray(vec![x, y, z]);
@@ -138,7 +151,11 @@ impl Fight {
             let list = self.gateways.iter().map(|&g| Tag::Int(g)).collect();
             fields.push(("gateways".to_string(), Tag::List(list)));
         }
-        fields.extend(self.kept.iter().cloned());
+        let time = revival::Revival::time(self.revival.as_ref());
+        fields.push(("respawn_time".to_string(), Tag::Int(time)));
+        if let Some(revival) = &self.revival {
+            revival.save(&mut fields);
+        }
         Tag::Compound(fields)
     }
 
@@ -180,6 +197,13 @@ impl Game<'_> {
             self.scan_arena(&mut fight, service);
             fight.needs_scan = false;
         }
+        if std::mem::take(&mut fight.broken) && fight.revival.is_some() {
+            self.abort_revival(&mut fight, service);
+        }
+        if std::mem::take(&mut fight.wanted) {
+            self.try_revival(&mut fight, service);
+        }
+        self.tick_revival(&mut fight, service);
         if !fight.killed {
             fight.unseen += 1;
             if fight.dragon.is_none() || fight.unseen >= LOST_AFTER {
@@ -430,11 +454,30 @@ impl Game<'_> {
         }
     }
 
-    /// Кристалл разбит: пересчет, а дракон, которого он лечил, получает урон и злится.
-    pub(super) fn crystal_destroyed(&mut self, crystal: i32, at: [f64; 3], player: Option<u64>) {
+    /// Поставленный кристалл может начать воскрешение.
+    pub(super) fn crystal_placed(&mut self) {
+        if let Some(fight) = &mut self.fight {
+            fight.wanted = true;
+        }
+    }
+
+    /// Кристалл разбит: пересчет, а дракон, которого он лечил, получает урон и злится. Кристалл
+    /// воскрешения обрывает его.
+    pub(super) fn crystal_destroyed(
+        &mut self,
+        crystal: i32,
+        uuid: u128,
+        at: [f64; 3],
+        player: Option<u64>,
+    ) {
         let Some(mut fight) = self.fight.take() else {
             return;
         };
+        if fight.revival.as_ref().is_some_and(|r| r.holds(uuid)) {
+            fight.broken = true;
+            self.fight = Some(fight);
+            return;
+        }
         self.count_crystals(&mut fight);
         let dragon = self
             .dragons

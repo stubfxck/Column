@@ -10,6 +10,7 @@ use column_worldgen::dimension::Dimension;
 use column_worldgen::features::level::Heightmap;
 use column_worldgen::service::{ChunkPos, ChunkService};
 
+use super::gateway::Traveller;
 use super::sleeping::Respawn;
 use super::survival::{CREATIVE, SPECTATOR};
 use super::{Game, Player, around, chunk_of, entities, hold, playerdata, survival, unhold};
@@ -85,6 +86,7 @@ enum Facing {
 enum Touched {
     Nether(Pos),
     End,
+    Gateway(Pos),
 }
 
 impl Journey {
@@ -156,6 +158,9 @@ impl Game<'_> {
                 if placement::is_portal(data, state) {
                     return Some(Touched::Nether(pos));
                 }
+                if placement::is_end_gateway(data, state) {
+                    return Some(Touched::Gateway(pos));
+                }
                 // у портала Края действует только слой от 6 до 12 шестнадцатых клетки
                 let floor = f64::from(pos.1);
                 let inside = y + DEFLATE < floor + 0.75 && y + height - DEFLATE > floor + 0.375;
@@ -191,7 +196,11 @@ impl Game<'_> {
         let mut entered = Vec::new();
         for (&id, player) in &self.players {
             if player.teleport.is_none() && !player.travelling && !player.won && !player.lying() {
-                entered.push((id, self.touched_portal(player)));
+                // зритель блоки не задевает (`Entity.isAffectedByBlocks`)
+                let touched = (player.game_mode != SPECTATOR)
+                    .then(|| self.touched_portal(player))
+                    .flatten();
+                entered.push((id, touched));
             }
         }
         let allowed =
@@ -206,16 +215,21 @@ impl Game<'_> {
                 self.show_credits(id);
                 continue;
             }
+            if let Some(Touched::Gateway(gateway)) = touched {
+                self.touch_gateway(id, gateway);
+            }
             let journey = touched
                 .as_ref()
+                .filter(|touched| !matches!(touched, Touched::Gateway(_)))
                 .filter(|_| self.players[&id].portal_cooldown == 0)
                 .filter(|touched| match touched {
                     Touched::Nether(_) => charged && allowed,
                     Touched::End => true,
+                    Touched::Gateway(_) => false,
                 })
                 .map(|touched| match *touched {
                     Touched::Nether(entry) => self.journey(id, from, entry),
-                    Touched::End => self.end_journey(id, from),
+                    _ => self.end_journey(id, from),
                 });
             let Some(player) = self.players.get_mut(&id) else {
                 continue;
@@ -233,6 +247,23 @@ impl Game<'_> {
             }
         }
         journeys
+    }
+
+    /// Игрок задел врата Края (`EndGatewayBlock.entityInside`).
+    fn touch_gateway(&mut self, id: u64, gateway: Pos) {
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        let cooled = player.portal_cooldown == 0;
+        if !player.vitals.alive() || player.riding.is_some() || self.crossing(id) {
+            return;
+        }
+        if self.wake_gateway(gateway) && cooled {
+            if let Some(player) = self.players.get_mut(&id) {
+                player.portal_cooldown = COOLDOWN;
+            }
+            self.cross_gateway(Traveller::Player(id), gateway);
+        }
     }
 
     fn journey(&self, id: u64, from: usize, entry: Pos) -> Journey {

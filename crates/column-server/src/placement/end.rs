@@ -2,6 +2,7 @@
 //! (`EndPlatformFeature.createEndPlatform`).
 
 use column_worldgen::blocks::StateId;
+use column_worldgen::features::end::Spike;
 use column_worldgen::features::level::{BlockData, BlockView};
 use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::random::Random;
@@ -17,6 +18,127 @@ const EYE_PLACED: i32 = 1503;
 
 pub fn is_end_portal(data: &BlockData, state: StateId) -> bool {
     kind(data, state) == "end_portal"
+}
+
+pub fn is_end_gateway(data: &BlockData, state: StateId) -> bool {
+    kind(data, state) == "end_gateway"
+}
+
+/// Убирает из коробки все, что не воздух (`removeBlock`).
+pub fn clear_box(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    low: Pos,
+    high: Pos,
+    random: &mut impl Random,
+) {
+    for z in low.2..=high.2 {
+        for y in low.1..=high.1 {
+            for x in low.0..=high.0 {
+                if !data.is_air_state(at(view, (x, y, z))) {
+                    replace(data, view, (x, y, z), data.air, random);
+                }
+            }
+        }
+    }
+}
+
+/// Шип Края заново (`EndSpikeFeature` без кристалла): обсидиановый столб, клетка из прутьев у
+/// двух из них, бедрок и огонь на вершине.
+pub fn end_spike(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    spike: &Spike,
+    random: &mut impl Random,
+) {
+    let state = |name: &str| data.reg.default_state(name).unwrap_or(data.air);
+    let obsidian = state("minecraft:obsidian");
+    let (cx, cz, r, height) = (spike.center_x, spike.center_z, spike.radius, spike.height);
+    for z in cz - r..=cz + r {
+        for y in 0..=height + 10 {
+            for x in cx - r..=cx + r {
+                let (dx, dz) = (x - cx, z - cz);
+                let block = if dx * dx + dz * dz <= r * r + 1 && y < height {
+                    obsidian
+                } else if y > 65 {
+                    data.air
+                } else {
+                    continue;
+                };
+                replace(data, view, (x, y, z), block, random);
+            }
+        }
+    }
+    if spike.guarded {
+        let bars = state("minecraft:iron_bars");
+        for dx in -2i32..=2 {
+            for dz in -2i32..=2 {
+                for dy in 0..=3 {
+                    let top = dy == 3;
+                    if dx.abs() != 2 && dz.abs() != 2 && !top {
+                        continue;
+                    }
+                    let x_edge = dx.abs() == 2 || top;
+                    let z_edge = dz.abs() == 2 || top;
+                    let mut block = bars;
+                    for (side, on) in [
+                        ("north", x_edge && dz != -2),
+                        ("south", x_edge && dz != 2),
+                        ("west", z_edge && dx != -2),
+                        ("east", z_edge && dx != 2),
+                    ] {
+                        let value = if on { "true" } else { "false" };
+                        block = data.reg.with_property(block, side, value).unwrap_or(block);
+                    }
+                    let pos = (cx + dx, height + dy, cz + dz);
+                    replace(data, view, pos, block, random);
+                }
+            }
+        }
+    }
+    replace(
+        data,
+        view,
+        (cx, height, cz),
+        state("minecraft:bedrock"),
+        random,
+    );
+    replace(
+        data,
+        view,
+        (cx, height + 1, cz),
+        state("minecraft:fire"),
+        random,
+    );
+}
+
+/// `EndIslandFeature`: сужающиеся книзу круги из камня Края, самый широкий на высоте `origin`.
+pub fn end_island(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    origin: Pos,
+    random: &mut impl Random,
+) {
+    let stone = data
+        .reg
+        .default_state("minecraft:end_stone")
+        .unwrap_or(data.air);
+    let mut size = random.next_int_bounded(3) as f32 + 4.0;
+    let mut y = 0;
+    while size > 0.5 {
+        let (low, high) = ((-size).floor() as i32, size.ceil() as i32);
+        let limit = (size + 1.0) * (size + 1.0);
+        for x in low..=high {
+            for z in low..=high {
+                if ((x * x + z * z) as f32) <= limit {
+                    let pos = (origin.0 + x, origin.1 + y, origin.2 + z);
+                    replace(data, view, pos, stone, random);
+                }
+            }
+        }
+        size -= random.next_int_bounded(2) as f32 + 0.5;
+        y -= 1;
+    }
 }
 
 /// Вставляет глаз в пустую рамку. `None`, если в клетке не она; `Some(Some(pos))`, если рамки

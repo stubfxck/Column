@@ -1018,6 +1018,7 @@ impl Game<'_> {
         decor.position = [low[0] + 0.5, low[1], low[2] + 0.5];
         self.add_decor(decor);
         self.consume(id, slot);
+        self.crystal_placed();
         true
     }
 
@@ -1073,7 +1074,69 @@ impl Game<'_> {
             };
             self.explode(&boom, service);
         }
-        self.crystal_destroyed(entity, decor.position, by);
+        self.crystal_destroyed(entity, decor.uuid, decor.position, by);
+    }
+
+    /// Кристаллы, задевающие коробку.
+    pub(super) fn crystal_uuids(&self, low: [f64; 3], high: [f64; 3]) -> Vec<u128> {
+        self.crystals_around(low, high)
+            .into_iter()
+            .filter(|&(_, min, max)| overlap((min, max), (low, high)))
+            .filter_map(|(id, ..)| Some(self.decor.get(&id)?.uuid))
+            .collect()
+    }
+
+    pub(super) fn crystal_by_uuid(&self, uuid: u128) -> Option<i32> {
+        let mut all = self.decor.iter();
+        all.find(|(_, d)| d.uuid == uuid && matches!(d.form, Form::Crystal { .. }))
+            .map(|(&id, _)| id)
+    }
+
+    /// Наводит лучи кристаллов.
+    pub(super) fn aim_crystals(&mut self, crystals: &[i32], target: Option<Pos>) {
+        for &id in crystals {
+            let Some(decor) = self.decor.get_mut(&id) else {
+                continue;
+            };
+            if let Form::Crystal { beam, .. } = &mut decor.form
+                && *beam != target
+            {
+                *beam = target;
+                decor.changed = true;
+                self.sync_decor(id);
+            }
+        }
+    }
+
+    /// Кристалл на перестроенном шипе: неразрушимый, с лучом.
+    pub(super) fn add_spike_crystal(&mut self, position: [f64; 3], yaw: f32, beam: Pos) {
+        let uuid = self.new_uuid();
+        let form = Form::Crystal {
+            beam: Some(beam),
+            bottom: true,
+            guarded: true,
+        };
+        let mut decor = Decor::new(uuid, form);
+        decor.position = position;
+        decor.yaw = yaw;
+        self.add_decor(decor);
+    }
+
+    /// Снова уязвим и без луча.
+    pub(super) fn release_crystal(&mut self, id: i32) {
+        self.aim_crystals(&[id], None);
+        if let Some(decor) = self.decor.get_mut(&id)
+            && let Form::Crystal { guarded, .. } = &mut decor.form
+        {
+            *guarded = false;
+        }
+    }
+
+    /// Убирает кристалл без взрыва и без вестей бою.
+    pub(super) fn discard_crystal(&mut self, id: i32) {
+        if let Some(decor) = self.decor.remove(&id) {
+            self.send_to_all(&decor.watchers, &play::remove_entities(&[id]));
+        }
     }
 
     /// Удар игрока по украшению. `false`, если это не оно.

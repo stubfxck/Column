@@ -14,6 +14,7 @@ use super::actions::{HOTBAR, MAIN, OFFHAND, eye_position};
 use super::combat::Drawing;
 use super::containers::{SEEN, add_to_inventory};
 use super::dragon::{BODY, Harm};
+use super::gateway::Traveller;
 use super::health::{Attacker, Cause};
 use super::mobs::{Blow, scaled};
 use super::stored::Common;
@@ -700,6 +701,7 @@ impl Game<'_> {
             let Some(mut shot) = self.shots.remove(&id) else {
                 continue;
             };
+            let from = shot.position;
             let stays = !ticking(&self.slots, chunk_of(shot.position)) || {
                 shot.age += 1;
                 if shot.flies.arrow() {
@@ -708,6 +710,15 @@ impl Game<'_> {
                     self.fly_thrown(id, &mut shot, service)
                 }
             };
+            // жемчуг, пролетевший сквозь врата Края, появляется на выходе из них
+            if stays
+                && shot.flies == Flies::Pearl
+                && let Some(gateway) = self.gateway_on_path(from, shot.position)
+                && self.wake_gateway(gateway)
+            {
+                self.cross_gateway(Traveller::Pearl(id, Box::new(shot)), gateway);
+                continue;
+            }
             if stays {
                 self.shots.insert(id, shot);
             } else {
@@ -716,6 +727,16 @@ impl Game<'_> {
         }
         self.pick_shots();
         self.sync_shots();
+    }
+
+    /// Выход из врат Края: жемчуг появляется там без скорости.
+    pub(super) fn arrive_shot(&mut self, id: i32, mut shot: Shot, position: [f64; 3]) {
+        shot.position = position;
+        shot.velocity = [0.0; 3];
+        let rotation = (shot.yaw, shot.pitch);
+        let packet = play::entity_position_sync(id, position, [0.0; 3], rotation, false);
+        self.send_to_all(&shot.watchers, &packet);
+        self.shots.insert(id, shot);
     }
 
     /// Вышел ли снаряд из коробки выпустившего (`checkLeftOwner`).

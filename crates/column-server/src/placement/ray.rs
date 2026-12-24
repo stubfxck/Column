@@ -114,6 +114,11 @@ pub fn source(
         .then_some(found.0)
 }
 
+/// Первая клетка на пути отрезка, что подходит под `wanted`.
+pub fn passes(from: [f64; 3], to: [f64; 3], wanted: impl Fn(Pos) -> bool) -> Option<Pos> {
+    walk(from, to, |pos| wanted(pos).then_some(pos))
+}
+
 /// `clip` с `ClipContext.Block.COLLIDER`: заслоняет ли что-нибудь отрезок своей коллизией.
 pub fn obstructed(data: &BlockData, view: &impl BlockView, from: [f64; 3], to: [f64; 3]) -> bool {
     walk(from, to, |pos| {

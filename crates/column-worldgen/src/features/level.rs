@@ -616,6 +616,11 @@ impl ChunkData {
     }
 
     /// Высота (от низа мира), выше которой только воздух.
+    /// В чанке один воздух (`getHighestFilledSectionIndex() == -1`).
+    pub fn blank(&self) -> bool {
+        self.filled_height() == 0
+    }
+
     fn filled_height(&self) -> usize {
         let top = self.non_air.iter().rposition(|&count| count > 0);
         top.map_or(0, |section| (section + 1) * 16)

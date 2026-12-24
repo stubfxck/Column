@@ -24,6 +24,7 @@ mod experience;
 mod falling;
 mod fight;
 mod furnaces;
+pub(crate) mod gateway;
 mod grid;
 pub(crate) mod health;
 mod holders;
@@ -353,6 +354,7 @@ pub struct Game<'a> {
     /// Драконы Края по номерам сущностей; за номером каждого идут номера его частей.
     dragons: BTreeMap<i32, Box<dragon::Dragon>>,
     clouds: clouds::Clouds,
+    gateways: gateway::Gateways,
     fireballs: clouds::Fireballs,
     /// Бой с драконом: только в Краю.
     fight: Option<fight::Fight>,
@@ -438,6 +440,7 @@ impl<'a> Game<'a> {
             bolts: Default::default(),
             dragons: BTreeMap::new(),
             clouds: Default::default(),
+            gateways: Default::default(),
             fireballs: Default::default(),
             fight: (dimension.id == Dimension::END.id).then(|| {
                 let record = saved.and_then(|saved| {
@@ -633,6 +636,7 @@ impl<'a> Game<'a> {
         self.tick_spawners(service);
         self.tick_mobs(service);
         self.tick_shots(service);
+        self.tick_gateways(service);
         self.tick_decor(service);
         self.tick_boats();
         self.tick_carts(service);

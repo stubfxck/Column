@@ -7725,6 +7725,179 @@ fn the_end_fight_shows_a_boss_bar_and_opens_the_exit() {
     duel.finish();
 }
 
+/// Четыре кристалла на подиуме воскрешают дракона: шипы перестраиваются, полоса возвращается.
+#[test]
+fn four_crystals_bring_the_dragon_back() {
+    let Some(mut duel) = Duel::start_seeing(None, 8) else {
+        return;
+    };
+    let blocks = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../reference/vanilla-data/reports/blocks.json"
+    );
+    let blocks: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(blocks).unwrap()).unwrap();
+    let state = |name: &str| blocks[name]["states"][0]["id"].as_i64().unwrap() as i32;
+    let portal = state("minecraft:end_portal");
+    let crystal = report_id("minecraft:item", "minecraft:end_crystal");
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let mut w = Writer::packet(ids::play_sb::CLIENT_INFORMATION);
+    w.string("ru_ru");
+    w.i8(8);
+    w.varint(0);
+    w.bool(true);
+    w.u8(0x7F);
+    w.varint(1);
+    w.bool(false);
+    w.bool(true);
+    w.varint(0);
+    bot.send(w);
+    assert!(console.run("gamemode creative Striker"));
+    assert!(console.run("gamerule spawn_mobs false"));
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    assert!(console.run(&format!("setblock {x} {y} {z} end_portal")));
+    assert!(console.run(&format!("tp Striker {x} {y} {z}")));
+    play_until(bot, world, |w| {
+        w.dimension == "minecraft:the_end" && !w.bosses.is_empty()
+    });
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
+    command(bot, "tp 0 100 0");
+    let first = appeared(bot, world, "ender_dragon");
+    play_until(bot, world, |w| w.data.get(&(first, 9)) == Some(&200));
+    command(bot, "kill @e[type=ender_dragon]");
+    play_until(bot, world, |w| {
+        w.bosses.is_empty() && w.blocks.values().any(|&s| s == portal)
+    });
+    let level = world.blocks.iter().find(|&(_, &s)| s == portal);
+    let level = level.unwrap().0.1;
+
+    let height = f64::from(level + 2);
+    command(bot, &format!("tp 1 {} 1", level + 2));
+    // щелчки до подтверждения переноса сервер не примет
+    play_until(bot, world, |w| w.spawn[1] == height);
+    creative_slot(bot, 36, crystal, 1);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut placed = Vec::new();
+    for (i, (dx, dz)) in [(3, 0), (-3, 0), (0, 3), (0, -3)].into_iter().enumerate() {
+        click_top(bot, (dx, level, dz), 10 + i as i32);
+        // новый кристалл узнается по месту: про кристаллы на шипах клиенту напоминают тоже
+        let spot = (f64::from(dx) + 0.5, f64::from(dz) + 0.5);
+        let here = |p: &[f64; 3]| (p[0], p[2]) == spot;
+        play_until(bot, world, |w| w.entities.values().any(here));
+        let found = world.entities.iter().find(|(_, p)| here(p));
+        let id = *found.unwrap().0;
+        placed.push(id);
+    }
+    // портал закрылся, а через полминуты дракон вернулся
+    play_until(bot, world, |w| {
+        w.blocks.iter().all(|(p, &s)| p.1 != level || s != portal)
+    });
+    play_until(bot, world, |w| !w.bosses.is_empty());
+    assert_eq!(world.bosses.values().copied().collect::<Vec<_>>(), [1.0]);
+    play_until(bot, world, |w| {
+        placed.iter().all(|id| !w.entities.contains_key(id))
+    });
+    assert!(world.blasts.len() >= 14, "взрывов: {}", world.blasts.len());
+
+    command(bot, "kill @e[type=ender_dragon]");
+    play_until(bot, world, |w| {
+        w.bosses.is_empty() && w.blocks.iter().any(|(p, &s)| p.1 == level && s == portal)
+    });
+    duel.finish();
+}
+
+/// Врата Края уносят на дальние острова и обратно, брошенный жемчуг тоже.
+#[test]
+fn end_gateways_carry_players_and_pearls() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let blocks = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../reference/vanilla-data/reports/blocks.json"
+    );
+    let blocks: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(blocks).unwrap()).unwrap();
+    let state = |name: &str| blocks[name]["states"][0]["id"].as_i64().unwrap() as i32;
+    let gateway = state("minecraft:end_gateway");
+    let pearl = report_id("minecraft:item", "minecraft:ender_pearl");
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("gamemode creative Striker"));
+    assert!(console.run("gamerule spawn_mobs false"));
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    assert!(console.run(&format!("setblock {x} {y} {z} end_portal")));
+    assert!(console.run(&format!("tp Striker {x} {y} {z}")));
+    play_until(bot, world, |w| w.dimension == "minecraft:the_end");
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
+
+    // в стороне от арены, чтобы дракон не мешал
+    command(bot, "tp 0 90 196");
+    // команда правит чанк только вместе с соседями
+    let around =
+        |w: &World, z: i32| (-1..=1).all(|x| (z - 1..=z + 1).all(|z| w.loaded.contains(&(x, z))));
+    play_until(bot, world, |w| around(w, 12));
+    command(bot, "setblock 0 90 200 end_gateway");
+    play_until(bot, world, |w| {
+        w.blocks.get(&(0, 90, 200)) == Some(&gateway)
+    });
+    // задержка портала после прибытия
+    std::thread::sleep(Duration::from_millis(700));
+    command(bot, "tp 0 90 200");
+    play_until(bot, world, |w| w.spawn[2] > 768.0);
+    let landed = world.spawn;
+    let [ax, ay, az] = landed.map(|v| v.floor() as i32);
+    play_until(bot, world, |w| {
+        [-6, 6].iter().all(|dx| {
+            [-6, 6]
+                .iter()
+                .all(|dz| w.packets.contains_key(&((ax + dx) >> 4, (az + dz) >> 4)))
+        })
+    });
+    // под ногами остров, а рядом врата обратно
+    let at = |x: i32, y: i32, z: i32| block_at(world, [x, y, z].map(f64::from), 0);
+    assert_ne!(at(ax, ay - 1, az), 0, "прибыли не на остров: {landed:?}");
+    let back = (-6..=6)
+        .flat_map(|dx| (-6..=6).map(move |dz| (ax + dx, az + dz)))
+        .flat_map(|(x, z)| (ay - 8..ay + 30).map(move |y| (x, y, z)))
+        .find(|&(x, y, z)| at(x, y, z) == gateway)
+        .expect("врата обратно");
+
+    std::thread::sleep(Duration::from_millis(700));
+    command(bot, &format!("tp {} {} {}", back.0, back.1, back.2));
+    play_until(bot, world, |w| w.spawn[2] < 300.0);
+    let home = world.spawn;
+    assert!(
+        home[0].abs() <= 6.0 && (home[2] - 200.5).abs() <= 6.0,
+        "вернулись не к своим вратам: {home:?}"
+    );
+
+    // жемчуг, брошенный во врата, уносит хозяина туда же
+    command(bot, "tp 0 120 227");
+    play_until(bot, world, |w| around(w, 14));
+    command(bot, "setblock 0 121 230 end_gateway");
+    play_until(bot, world, |w| {
+        w.blocks.get(&(0, 121, 230)) == Some(&gateway)
+    });
+    creative_slot(bot, 36, pearl, 1);
+    std::thread::sleep(Duration::from_millis(300));
+    use_at(bot, [0.5, 121.62, 227.5], [0.5, 121.6, 230.5], 7);
+    play_until(bot, world, |w| w.spawn[2] > 768.0);
+
+    duel.finish();
+}
+
 /// Туманное зелье оставляет облако, из облака дыхания и из воды набираются пузырьки.
 #[test]
 fn lingering_potions_leave_clouds_and_bottles_fill() {

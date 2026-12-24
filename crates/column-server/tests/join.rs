@@ -931,6 +931,7 @@ struct Ids {
     red_dye: i32,
     glow_ink_sac: i32,
     honeycomb: i32,
+    oak_planks: i32,
     /// Звуки: камень ставят, дверь открывают, ведро льют и набирают.
     heard: [i32; 4],
 }
@@ -967,6 +968,7 @@ fn ids_from_reports(data_dir: &str) -> Ids {
         red_dye: item("minecraft:red_dye"),
         glow_ink_sac: item("minecraft:glow_ink_sac"),
         honeycomb: item("minecraft:honeycomb"),
+        oak_planks: item("minecraft:oak_planks"),
         door: door[0]..=door[door.len() - 1],
         door_item: item("minecraft:oak_door"),
         helmet_item: item("minecraft:iron_helmet"),
@@ -4279,7 +4281,8 @@ fn game_rules_change_the_world() {
         w.respawned == 1 && w.health == 20.0
     });
     assert_eq!(world.inventory[36], Some((stone, 1)));
-    assert!(world.items.is_empty());
+    // листва рядом может ронять саженцы сама, камень мог выпасть только из инвентаря
+    assert!(world.items.values().all(|&(item, _)| item != stone));
 
     assert!(console.run("stop"));
     running.join().unwrap().unwrap();
@@ -4690,4 +4693,252 @@ fn signs_take_text_dye_and_wax_and_keep_them() {
     stopper.stop();
     running.join().unwrap().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn give_and_clear_change_the_inventory() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        seed: Some(12345),
+        view_distance: VIEW,
+        random_tick_speed: Some(0),
+        ..Config::default()
+    })
+    .unwrap();
+    let address = server.address();
+    let stopper = server.stopper();
+    let console = server.console();
+    let running = std::thread::spawn(move || server.run());
+    let ids_ = ids_from_reports(data_dir);
+
+    let mut bot = Bot::join(address, "Taker");
+    bot.expect(ids::play_cb::LOGIN);
+    let mut world = new_world();
+    play_until(&mut bot, &mut world, |w| {
+        w.loaded.len() == visible((0, 0)).len()
+    });
+    assert!(console.run("op Taker"));
+    answer(&mut bot, &mut world, "chat.type.admin");
+    let mut ask = |line: &str, reply: &str, world: &mut World| {
+        command(&mut bot, line);
+        let got = answer(&mut bot, world, reply.split('(').next().unwrap());
+        assert_eq!(got, reply, "{line}");
+    };
+
+    ask(
+        "give @s stone 70",
+        "commands.give.success.single(70, chat.square_brackets(block.minecraft.stone), Taker)",
+        &mut world,
+    );
+    ask(
+        "give @s diamond_sword 101",
+        "commands.give.failed.toomanyitems(100, chat.square_brackets(item.minecraft.diamond_sword))",
+        &mut world,
+    );
+    ask(
+        "clear @s stone 0",
+        "commands.clear.test.single(70, Taker)",
+        &mut world,
+    );
+    ask(
+        "clear @s stone 66",
+        "commands.clear.success.single(66, Taker)",
+        &mut world,
+    );
+    ask(
+        "clear",
+        "commands.clear.success.single(4, Taker)",
+        &mut world,
+    );
+    ask(
+        "clear @s #minecraft:planks",
+        "clear.failed.single(Taker)",
+        &mut world,
+    );
+    ask(
+        "give @s oak_planks 3",
+        "commands.give.success.single(3, chat.square_brackets(block.minecraft.oak_planks), Taker)",
+        &mut world,
+    );
+    let planks = ids_.oak_planks;
+    play_until(&mut bot, &mut world, |w| {
+        w.inventory.get(36) == Some(&Some((planks, 3)))
+    });
+    command(&mut bot, "clear @s #minecraft:planks");
+    play_until(&mut bot, &mut world, |w| w.inventory.get(36) == Some(&None));
+
+    drop(bot);
+    stopper.stop();
+    running.join().unwrap().unwrap();
+}
+
+/// Причина, по которой не пустили во входе, текстом JSON.
+fn refused(address: SocketAddr, name: &str) -> String {
+    let mut bot = Bot::connect(address, 2);
+    let mut w = Writer::packet(ids::login_sb::HELLO);
+    w.string(name);
+    w.uuid(0);
+    bot.send(w);
+    let body = bot.expect(ids::login_cb::LOGIN_DISCONNECT);
+    Reader::new(&body).string(1 << 16).unwrap().to_string()
+}
+
+/// Пропускает все до отключения и отдает его причину.
+fn kicked(bot: &mut Bot) -> String {
+    let started = Instant::now();
+    loop {
+        assert!(started.elapsed() < Duration::from_secs(30), "не выгнали");
+        let (id, body) = bot.recv();
+        if id == ids::play_cb::DISCONNECT {
+            return component(&body);
+        }
+    }
+}
+
+fn entered(address: SocketAddr, name: &str) -> Bot {
+    let mut bot = Bot::join(address, name);
+    bot.expect(ids::play_cb::LOGIN);
+    bot
+}
+
+#[test]
+fn whitelist_and_bans_keep_players_out() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("column-lists-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let properties = dir.join("server.properties");
+    std::fs::write(&properties, "motd=Test\nwhite-list=false\n").unwrap();
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        seed: Some(12345),
+        view_distance: 2,
+        random_tick_speed: Some(0),
+        lists_dir: Some(dir.clone()),
+        properties_file: Some(properties.clone()),
+        enforce_whitelist: true,
+        ..Config::default()
+    })
+    .unwrap();
+    let address = server.address();
+    let stopper = server.stopper();
+    let console = server.console();
+    let running = std::thread::spawn(move || server.run());
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+
+    let mut admin = entered(address, "Admin");
+    let mut world = new_world();
+    assert!(console.run("op Admin"));
+    answer(&mut admin, &mut world, "chat.type.admin");
+    let ask = |admin: &mut Bot, world: &mut World, line: &str, reply: &str| {
+        command(admin, line);
+        let got = answer(admin, world, reply.split('(').next().unwrap());
+        assert_eq!(got, reply, "{line}");
+    };
+
+    // оператор проходит по списку без записи, но `enforce-whitelist` выгнал бы и его
+    ask(
+        &mut admin,
+        &mut world,
+        "whitelist add Admin",
+        "commands.whitelist.add.success(Admin)",
+    );
+    ask(
+        &mut admin,
+        &mut world,
+        "whitelist on",
+        "commands.whitelist.enabled",
+    );
+    assert!(read("server.properties").contains("motd=Test\nwhite-list=true"));
+    assert!(refused(address, "Guest").contains("multiplayer.disconnect.not_whitelisted"));
+    ask(
+        &mut admin,
+        &mut world,
+        "whitelist add Guest",
+        "commands.whitelist.add.success(Guest)",
+    );
+    assert!(read("whitelist.json").contains("Guest"));
+    ask(
+        &mut admin,
+        &mut world,
+        "whitelist list",
+        "commands.whitelist.list(2, Admin, Guest)",
+    );
+    let mut guest = entered(address, "Guest");
+    command(&mut admin, "whitelist remove Guest");
+    assert_eq!(kicked(&mut guest), "multiplayer.disconnect.not_whitelisted");
+    ask(
+        &mut admin,
+        &mut world,
+        "whitelist off",
+        "commands.whitelist.disabled",
+    );
+    assert!(read("server.properties").contains("white-list=false"));
+
+    let mut guest = entered(address, "Guest");
+    world.chat.clear();
+    ask(
+        &mut admin,
+        &mut world,
+        "ban Guest griefing",
+        "commands.ban.success(Guest, griefing)",
+    );
+    assert_eq!(kicked(&mut guest), "multiplayer.disconnect.banned");
+    let reason = refused(address, "Guest");
+    assert!(
+        reason.contains("multiplayer.disconnect.banned.reason"),
+        "{reason}"
+    );
+    assert!(reason.contains("griefing"), "{reason}");
+    assert!(read("banned-players.json").contains("griefing"));
+    world.chat.clear();
+    ask(
+        &mut admin,
+        &mut world,
+        "banlist",
+        "commands.banlist.list(1)",
+    );
+    assert_eq!(
+        answer(&mut admin, &mut world, "commands.banlist.entry"),
+        "commands.banlist.entry(Guest, Admin, griefing)"
+    );
+    ask(
+        &mut admin,
+        &mut world,
+        "pardon Guest",
+        "commands.pardon.success(Guest)",
+    );
+
+    let mut guest = entered(address, "Guest");
+    assert!(console.run("ban-ip 127.0.0.1"));
+    assert_eq!(kicked(&mut guest), "multiplayer.disconnect.ip_banned");
+    assert_eq!(kicked(&mut admin), "multiplayer.disconnect.ip_banned");
+    let reason = refused(address, "Guest");
+    assert!(
+        reason.contains("multiplayer.disconnect.banned_ip.reason"),
+        "{reason}"
+    );
+    assert!(read("banned-ips.json").contains("127.0.0.1"));
+    assert!(console.run("pardon-ip 127.0.0.1"));
+    // консоль не отвечает, ждем, пока команда дойдет до тика
+    let started = Instant::now();
+    while read("banned-ips.json").contains("127.0.0.1") {
+        assert!(started.elapsed() < Duration::from_secs(30), "бан не снят");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(entered(address, "Guest"));
+
+    stopper.stop();
+    running.join().unwrap().unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
 }

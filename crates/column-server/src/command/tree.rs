@@ -223,6 +223,71 @@ fn experience() -> Spec {
         .then(literal("query").then(query))
 }
 
+fn give() -> Spec {
+    let count = argument(
+        "count",
+        Kind::Int {
+            min: 1,
+            max: i32::MAX,
+        },
+    );
+    let item = argument("item", Kind::ItemStack).runs().then(count.runs());
+    literal("give")
+        .requires(GAMEMASTERS)
+        .then(argument("targets", PLAYERS).then(item))
+}
+
+fn clear() -> Spec {
+    let count = argument(
+        "maxCount",
+        Kind::Int {
+            min: 0,
+            max: i32::MAX,
+        },
+    );
+    let item = argument("item", Kind::ItemPredicate)
+        .runs()
+        .then(count.runs());
+    literal("clear")
+        .requires(GAMEMASTERS)
+        .runs()
+        .then(argument("targets", PLAYERS).runs().then(item))
+}
+
+fn ban_ip() -> Spec {
+    let reason = argument("reason", Kind::Message).runs();
+    literal("ban-ip")
+        .requires(ADMINS)
+        .then(argument("target", Kind::Word).runs().then(reason))
+}
+
+fn banlist() -> Spec {
+    literal("banlist")
+        .requires(ADMINS)
+        .runs()
+        .then(literal("ips").runs())
+        .then(literal("players").runs())
+}
+
+fn ban() -> Spec {
+    let reason = argument("reason", Kind::Message).runs();
+    literal("ban")
+        .requires(ADMINS)
+        .then(argument("targets", Kind::GameProfile).runs().then(reason))
+}
+
+fn whitelist() -> Spec {
+    let targets = || argument("targets", Kind::GameProfile).runs();
+    literal("whitelist")
+        .requires(ADMINS)
+        .then(literal("on").runs())
+        .then(literal("off").runs())
+        .then(literal("list").runs())
+        .then(literal("add").then(targets()))
+        .then(literal("remove").then(targets()))
+        .then(literal("reload").runs())
+}
+
 fn commands() -> Vec<Spec> {
     let message = |name| argument(name, Kind::Message).runs();
     let player = |name| argument(name, PLAYERS);
@@ -241,6 +306,7 @@ fn commands() -> Vec<Spec> {
             .then(argument("pos", Kind::BlockPos).then(block))
     };
     vec![
+        clear(),
         difficulty(),
         literal("me").then(message("action")),
         experience(),
@@ -252,6 +318,7 @@ fn commands() -> Vec<Spec> {
                 .then(argument("target", PLAYERS).runs()),
         ),
         gamerule(),
+        give(),
         literal("help")
             .runs()
             .then(argument("command", Kind::Greedy).runs()),
@@ -280,13 +347,21 @@ fn commands() -> Vec<Spec> {
         literal("tp").requires(GAMEMASTERS).redirect("teleport"),
         time(),
         weather(),
+        ban_ip(),
+        banlist(),
+        ban(),
         profile("deop", ADMINS),
         profile("op", ADMINS),
+        profile("pardon", ADMINS),
+        literal("pardon-ip")
+            .requires(ADMINS)
+            .then(argument("target", Kind::Word).runs()),
         literal("save-all")
             .requires(OWNERS)
             .runs()
             .then(literal("flush").runs()),
         literal("stop").requires(OWNERS).runs(),
+        whitelist(),
     ]
 }
 
@@ -649,12 +724,19 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
             w.varint(2);
             "brigadier:string"
         }
+        Kind::Word => {
+            // `StringType.SINGLE_WORD`
+            w.varint(0);
+            "brigadier:string"
+        }
         Kind::Message => "minecraft:message",
         &Kind::Entity { single, players } => {
             w.u8(u8::from(single) | u8::from(players) << 1);
             "minecraft:entity"
         }
         Kind::GameProfile => "minecraft:game_profile",
+        Kind::ItemStack => "minecraft:item_stack",
+        Kind::ItemPredicate => "minecraft:item_predicate",
         &Kind::Time { min } => {
             w.i32(min);
             "minecraft:time"
@@ -699,7 +781,7 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
 }
 
 /// Все имена разборщиков, которые встречаются в дереве.
-pub const PARSERS: [&str; 17] = [
+pub const PARSERS: [&str; 19] = [
     "brigadier:string",
     "brigadier:float",
     "minecraft:message",
@@ -714,6 +796,8 @@ pub const PARSERS: [&str; 17] = [
     "minecraft:entity_anchor",
     "minecraft:block_state",
     "minecraft:block_predicate",
+    "minecraft:item_stack",
+    "minecraft:item_predicate",
     "minecraft:gamemode",
     "brigadier:bool",
     "brigadier:integer",

@@ -37,6 +37,27 @@ pub enum Value {
     Bool(bool),
     Block(BlockInput),
     Filter(BlockFilter),
+    Item(String),
+    ItemFilter(ItemFilter),
+}
+
+/// Действие `/whitelist`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Whitelist {
+    On,
+    Off,
+    List,
+    Reload,
+    Add(Selector),
+    Remove(Selector),
+}
+
+/// Что убирает `/clear`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ItemFilter {
+    Any,
+    Item(String),
+    Tag(String),
 }
 
 /// Сообщение и места в нем, где стоят селекторы: они заменяются именами при отправке.
@@ -79,12 +100,25 @@ pub enum Command {
     Stop,
     SaveAll,
     Experience(Selector, XpAction),
+    Give(Selector, String, i32),
+    /// Без целей очищается вызвавший, без предела убирается все.
+    Clear(Option<Selector>, ItemFilter, Option<i32>),
     /// Без значения правило только называется.
     GameRule(Rule, Option<i32>),
     /// Без номера сложность только называется.
     Difficulty(Option<u8>),
     Op(Selector),
     Deop(Selector),
+    Ban(Selector, Option<Message>),
+    /// Адрес или имя игрока в сети.
+    BanIp(String, Option<Message>),
+    Pardon(Selector),
+    PardonIp(String),
+    BanList {
+        players: bool,
+        addresses: bool,
+    },
+    Whitelist(Whitelist),
     SetBlock {
         pos: Coords,
         block: BlockInput,
@@ -405,6 +439,19 @@ fn build(name: &str, path: &[Step]) -> Command {
             let level = DIFFICULTIES.iter().position(|d| has(path, d));
             Command::Difficulty(level.map(|d| d as u8))
         }
+        "give" => {
+            let Some(Value::Item(item)) = find(path, "item") else {
+                unreachable!("{ARGUMENT}");
+            };
+            Command::Give(targets(), item.clone(), number(path, "count").unwrap_or(1))
+        }
+        "clear" => {
+            let filter = match find(path, "item") {
+                Some(Value::ItemFilter(filter)) => filter.clone(),
+                _ => ItemFilter::Any,
+            };
+            Command::Clear(selector(path, "targets"), filter, number(path, "maxCount"))
+        }
         "experience" | "xp" => {
             let levels = has(path, "levels");
             let amount = number(path, "amount");
@@ -426,6 +473,30 @@ fn build(name: &str, path: &[Step]) -> Command {
         "kick" => Command::Kick(targets(), message(path, "reason")),
         "op" => Command::Op(targets()),
         "deop" => Command::Deop(targets()),
+        "ban" => Command::Ban(targets(), message(path, "reason")),
+        "ban-ip" => Command::BanIp(
+            text(path, "target").expect(ARGUMENT),
+            message(path, "reason"),
+        ),
+        "pardon" => Command::Pardon(targets()),
+        "pardon-ip" => Command::PardonIp(text(path, "target").expect(ARGUMENT)),
+        "banlist" => Command::BanList {
+            players: !has(path, "ips"),
+            addresses: !has(path, "players"),
+        },
+        "whitelist" => Command::Whitelist(if has(path, "add") {
+            Whitelist::Add(targets())
+        } else if has(path, "remove") {
+            Whitelist::Remove(targets())
+        } else if has(path, "on") {
+            Whitelist::On
+        } else if has(path, "off") {
+            Whitelist::Off
+        } else if has(path, "reload") {
+            Whitelist::Reload
+        } else {
+            Whitelist::List
+        }),
         "teleport" => Command::Teleport(teleport(path)),
         "time" => time(path),
         "weather" => {

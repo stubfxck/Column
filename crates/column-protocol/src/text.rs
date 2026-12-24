@@ -11,6 +11,8 @@ pub struct Text {
     pub underlined: bool,
     /// Ссылка по щелчку и подсказка при наведении.
     pub link: Option<&'static Link>,
+    /// Предмет во всплывающей подсказке: имя и число.
+    pub item: Option<Box<(String, i32)>>,
     /// Продолжения, наследуют оформление.
     pub extra: Vec<Text>,
 }
@@ -36,6 +38,7 @@ impl Text {
             italic: false,
             underlined: false,
             link: None,
+            item: None,
             extra: Vec::new(),
         }
     }
@@ -68,6 +71,11 @@ impl Text {
         self
     }
 
+    pub fn shows(mut self, item: impl Into<String>, count: i32) -> Self {
+        self.item = Some(Box::new((item.into(), count)));
+        self
+    }
+
     pub fn append(mut self, next: Text) -> Self {
         self.extra.push(next);
         self
@@ -75,7 +83,7 @@ impl Text {
 
     fn unstyled(&self) -> bool {
         let plain = self.color.is_none() && !self.italic && !self.underlined;
-        plain && self.link.is_none() && self.extra.is_empty()
+        plain && self.link.is_none() && self.item.is_none() && self.extra.is_empty()
     }
 
     /// Строка без оформления идет строкой NBT, остальное составным тегом, как у ванили.
@@ -119,6 +127,14 @@ impl Text {
                 ("value".into(), text(hint)),
             ];
             fields.push(("click_event".into(), Tag::Compound(click)));
+            fields.push(("hover_event".into(), Tag::Compound(hover)));
+        }
+        if let Some((item, count)) = self.item.as_deref() {
+            let hover = vec![
+                ("action".into(), Tag::String("show_item".into())),
+                ("id".into(), Tag::String(item.clone())),
+                ("count".into(), Tag::Int(*count)),
+            ];
             fields.push(("hover_event".into(), Tag::Compound(hover)));
         }
         if !self.extra.is_empty() {

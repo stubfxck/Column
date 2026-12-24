@@ -10,8 +10,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use column_protocol::clientbound::{configuration, login, status};
 use column_protocol::serverbound::{self, Configuration, Login, Play, Status};
+use column_protocol::text::Text;
 use column_protocol::{GAME_VERSION, PROTOCOL_VERSION, frame};
 use column_worldgen::md5;
+use column_worldgen::nbt::Tag;
+use serde_json::Value;
 
 use crate::Shared;
 use crate::chunk::CachedChunk;
@@ -59,6 +62,7 @@ pub struct Joined {
     pub id: u64,
     pub name: String,
     pub uuid: u128,
+    pub ip: String,
     pub settings: Settings,
     pub out: Outbox,
 }
@@ -148,13 +152,14 @@ pub fn serve(
     let out = Outbox(sender);
     let mut input = BufReader::new(stream.try_clone()?);
 
+    let ip = stream.peer_addr()?.ip().to_string();
     let first = frame::read(&mut input, None)?;
     let hello = serverbound::handshake(&first).map_err(invalid)?;
     match hello.next {
         1 => server_status(&mut input, &out, shared),
         2 | 3 => {
             let Some((name, uuid, threshold)) =
-                log_in(&mut input, &out, shared, id, hello.protocol)?
+                log_in(&mut input, &out, shared, id, hello.protocol, &ip)?
             else {
                 out.close();
                 return Ok(());
@@ -165,6 +170,7 @@ pub fn serve(
                 id,
                 name,
                 uuid,
+                ip,
                 settings,
                 out: out.clone(),
             };
@@ -216,10 +222,10 @@ fn log_in(
     shared: &Shared,
     id: u64,
     protocol: i32,
+    ip: &str,
 ) -> io::Result<Option<(String, u128, usize)>> {
-    let refuse = |reason: &str| {
-        let json = serde_json::json!({ "text": reason });
-        out.packet(login::disconnect(&json.to_string()));
+    let refuse = |reason: Text| {
+        out.packet(login::disconnect(&json(&reason.tag()).to_string()));
         Ok(None)
     };
     let packet = frame::read(input, None)?;
@@ -227,18 +233,28 @@ fn log_in(
         return Err(invalid("ожидалось приветствие"));
     };
     if protocol != PROTOCOL_VERSION {
-        return refuse(&format!("Нужна версия {GAME_VERSION}"));
+        return refuse(format!("Нужна версия {GAME_VERSION}").into());
     }
     if name.is_empty() || !name.bytes().all(|b| b.is_ascii_graphic()) {
-        return refuse("Недопустимое имя");
+        return refuse("Недопустимое имя".into());
     }
-    if shared.online.load(Ordering::Relaxed) >= shared.config.max_players as usize {
-        return refuse("Сервер заполнен");
+    let uuid = offline_uuid(&name);
+    let (op, bypasses) = {
+        let ops = shared.ops.lock().expect("список операторов");
+        (ops.contains(uuid), ops.bypasses_limit(uuid))
+    };
+    let refused = shared.access.lock().expect("списки").refusal(uuid, ip, op);
+    if let Some(reason) = refused {
+        return refuse(reason);
+    }
+    let full = shared.online.load(Ordering::Relaxed) >= shared.config.max_players as usize;
+    if full && !bypasses {
+        let key = "multiplayer.disconnect.server_full";
+        return refuse(Text::translate(key, Vec::new()));
     }
     let threshold = shared.config.compression;
     out.packet(login::compression(threshold as i32));
     let _ = out.0.send(Out::Compression(threshold));
-    let uuid = offline_uuid(&name);
     out.packet(login::finished(uuid, &name, session_id(id)));
     loop {
         let packet = frame::read(input, Some(threshold))?;
@@ -247,6 +263,22 @@ fn log_in(
             Login::Other(_) => {}
             Login::Hello { .. } => return Err(invalid("повторное приветствие")),
         }
+    }
+}
+
+/// Компонент для пакета отказа во входе: там он идет текстом JSON, а не NBT.
+fn json(tag: &Tag) -> Value {
+    match tag {
+        Tag::String(text) => text.as_str().into(),
+        &Tag::Byte(flag) => (flag != 0).into(),
+        &Tag::Int(number) => number.into(),
+        Tag::List(items) => items.iter().map(json).collect(),
+        Tag::Compound(fields) => fields
+            .iter()
+            .map(|(name, value)| (name.clone(), json(value)))
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+        _ => Value::Null,
     }
 }
 

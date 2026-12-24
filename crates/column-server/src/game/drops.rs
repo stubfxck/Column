@@ -279,6 +279,11 @@ impl Game<'_> {
 
     /// `LivingEntity.createItemStackToDrop`: стопка вылетает по взгляду игрока.
     pub(super) fn throw(&mut self, id: u64, stack: Stack) {
+        self.throw_after(id, stack, THROWN_DELAY);
+    }
+
+    /// То же с задержкой подбора `delay`.
+    pub(super) fn throw_after(&mut self, id: u64, stack: Stack, delay: i32) {
         let Some(player) = self.players.get(&id) else {
             return;
         };
@@ -296,7 +301,7 @@ impl Game<'_> {
             f64::from(cos_yaw * cos_pitch * 0.3 + direction.sin() * spread),
         ];
         let position = [x, y + eye - f64::from(0.3f32), z];
-        self.drop_item(position, velocity, stack, THROWN_DELAY);
+        self.drop_item(position, velocity, stack, delay);
     }
 
     /// Вещи погибшего разлетаются вокруг (`Player.drop` при смерти).

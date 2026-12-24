@@ -1,6 +1,7 @@
 //! Сервер Column: принимает клиентов Java Edition в режиме без проверки учетных записей, строит
 //! мир, отдает его вокруг игроков и хранит на диске.
 
+mod access;
 mod campfire;
 mod chunk;
 mod command;
@@ -39,6 +40,7 @@ use loot::Loot;
 use mining::Mining;
 use recipes::Recipes;
 
+use crate::access::Access;
 use crate::chunk::ChunkEncoder;
 use crate::command::tree::{PARSERS, Tree};
 use crate::connection::Event;
@@ -92,6 +94,14 @@ pub struct Config {
     pub compression: usize,
     /// Файл списка операторов; `None`, чтобы держать его только в памяти.
     pub ops_file: Option<PathBuf>,
+    /// Папка белого списка и банов; `None`, чтобы держать их только в памяти.
+    pub lists_dir: Option<PathBuf>,
+    /// Пускать только по белому списку.
+    pub white_list: bool,
+    /// Выгонять и уже вошедших, которых в списке нет.
+    pub enforce_whitelist: bool,
+    /// Куда `whitelist on` и `off` записывают выбор.
+    pub properties_file: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -113,6 +123,10 @@ impl Default for Config {
             threads: std::thread::available_parallelism().map_or(1, usize::from),
             compression: 256,
             ops_file: None,
+            lists_dir: None,
+            white_list: false,
+            enforce_whitelist: false,
+            properties_file: None,
         }
     }
 }
@@ -132,6 +146,7 @@ struct Shared {
     commands: Tree,
     command_packets: [Vec<u8>; 5],
     ops: Mutex<Ops>,
+    access: Mutex<Access>,
     timelines: Timelines,
     language: Language,
     /// Номер типа сущности игрока.
@@ -286,6 +301,11 @@ impl Server {
         let command_packets =
             std::array::from_fn(|level| commands.packet(level as u8, &|name| parsers[name]));
         let ops = Mutex::new(Ops::load(config.ops_file.clone())?);
+        let access = Mutex::new(Access::load(
+            config.lists_dir.clone(),
+            config.white_list,
+            config.enforce_whitelist,
+        )?);
         let timelines = Timelines::load(&world.data)?;
         let language = Language::load(&world.data);
         let player_type = registries.id("entity_type", "minecraft:player")?;
@@ -330,6 +350,7 @@ impl Server {
                 commands,
                 command_packets,
                 ops,
+                access,
                 timelines,
                 language,
                 player_type,

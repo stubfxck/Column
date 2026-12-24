@@ -5,7 +5,9 @@ use column_protocol::text::Text;
 use column_worldgen::features::level::BlockData;
 
 use super::reader::Reader;
-use super::{BlockFilter, BlockInput, Coord, Coords, Message, ParseError, Selector, Value};
+use super::{
+    BlockFilter, BlockInput, Coord, Coords, ItemFilter, Message, ParseError, Selector, Value,
+};
 use crate::game::survival::MODES;
 
 type Parsed<T> = Result<T, ParseError>;
@@ -14,6 +16,8 @@ type Parsed<T> = Result<T, ParseError>;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
     Greedy,
+    /// `StringArgumentType.word`.
+    Word,
     Message,
     Entity {
         single: bool,
@@ -37,6 +41,8 @@ pub enum Kind {
     Anchor,
     BlockState,
     BlockPredicate,
+    ItemStack,
+    ItemPredicate,
     GameMode,
     Bool,
     /// `IntegerArgumentType` с границами.
@@ -58,6 +64,7 @@ pub struct Context<'a> {
 pub fn parse(kind: &Kind, r: &mut Reader, context: &Context) -> Parsed<Value> {
     Ok(match kind {
         Kind::Greedy => Value::Text(r.rest().to_string()),
+        Kind::Word => Value::Text(r.unquoted().to_string()),
         Kind::Message => Value::Message(message(r, context.selectors)?),
         &Kind::Entity { single, players } => {
             Value::Selector(entity(r, context.selectors, single, players)?)
@@ -99,6 +106,13 @@ pub fn parse(kind: &Kind, r: &mut Reader, context: &Context) -> Parsed<Value> {
         }
         Kind::BlockState => Value::Block(block_input(r, context.data)?),
         Kind::BlockPredicate => Value::Filter(block_filter(r, context.data)?),
+        Kind::ItemStack => {
+            let start = r.cursor();
+            let name = item_name(r, context, start)?;
+            no_components(r)?;
+            Value::Item(name)
+        }
+        Kind::ItemPredicate => Value::ItemFilter(item_filter(r, context)?),
         Kind::GameMode => {
             let name = r.unquoted();
             let Some(mode) = MODES.iter().position(|&m| m == name) else {
@@ -608,6 +622,62 @@ fn block_input(r: &mut Reader, data: &BlockData) -> Parsed<BlockInput> {
         state = data.reg.with_property(state, name, value).unwrap_or(state);
     }
     Ok(BlockInput { state, defined })
+}
+
+fn item_name(r: &mut Reader, context: &Context, start: usize) -> Parsed<String> {
+    let name = r.identifier()?;
+    if !(context.resources)("item", &name) {
+        let args = vec![name.into()];
+        return Err(ParseError::with("argument.item.id.invalid", args, start));
+    }
+    Ok(name)
+}
+
+fn no_components(r: &Reader) -> Parsed<()> {
+    if matches!(r.peek(), Some('[' | '{')) {
+        return Err(ParseError {
+            message: "Компоненты предметов в командах пока не поддерживаются".into(),
+            cursor: r.cursor(),
+        });
+    }
+    Ok(())
+}
+
+/// Имя в условии предмета: пустое здесь не имя, а неизвестную запись ваниль замечает после
+/// чтения.
+fn filter_name(r: &mut Reader, context: &Context, registry: &str, unknown: &str) -> Parsed<String> {
+    let start = r.cursor();
+    let name = r.identifier()?;
+    if r.cursor() == start {
+        return Err(r.error("argument.id.invalid"));
+    }
+    if !(context.resources)(registry, &name) {
+        let args = vec![name.into()];
+        return Err(ParseError::with(unknown, args, r.cursor()));
+    }
+    Ok(name)
+}
+
+/// Условие `/clear`: `*`, предмет или тег. Пробелы перед ним разбор ванили пропускает.
+fn item_filter(r: &mut Reader, context: &Context) -> Parsed<ItemFilter> {
+    whitespace(r);
+    let filter = match r.peek() {
+        Some('*') => {
+            r.skip();
+            ItemFilter::Any
+        }
+        Some('#') => {
+            r.skip();
+            let unknown = "arguments.item.tag.unknown";
+            ItemFilter::Tag(filter_name(r, context, "#item", unknown)?)
+        }
+        _ => {
+            let unknown = "argument.item.id.invalid";
+            ItemFilter::Item(filter_name(r, context, "item", unknown)?)
+        }
+    };
+    no_components(r)?;
+    Ok(filter)
 }
 
 fn block_filter(r: &mut Reader, data: &BlockData) -> Parsed<BlockFilter> {

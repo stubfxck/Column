@@ -27,6 +27,8 @@ fn parse(args: Vec<String>) -> Result<Config, String> {
     let mut config = Config {
         world_dir: Some("world".into()),
         ops_file: Some("ops.json".into()),
+        lists_dir: Some(".".into()),
+        properties_file: Some("server.properties".into()),
         ..Config::default()
     };
     let asked = args.iter().position(|a| a == "--properties");
@@ -39,6 +41,7 @@ fn parse(args: Vec<String>) -> Result<Config, String> {
         None => Some("server.properties").filter(|f| std::path::Path::new(f).is_file()),
     };
     if let Some(file) = file {
+        config.properties_file = Some(file.into());
         let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
         let warnings = config
             .apply_properties(&text)

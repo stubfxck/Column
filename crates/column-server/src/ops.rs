@@ -24,7 +24,11 @@ pub struct Ops {
     ops: Vec<Op>,
 }
 
-fn format_uuid(uuid: u128) -> String {
+pub fn parse_uuid(text: &str) -> Option<u128> {
+    u128::from_str_radix(&text.replace('-', ""), 16).ok()
+}
+
+pub fn format_uuid(uuid: u128) -> String {
     let hex = format!("{uuid:032x}");
     format!(
         "{}-{}-{}-{}-{}",
@@ -59,9 +63,8 @@ impl Ops {
             .into_iter()
             .flatten()
             .filter_map(|entry| {
-                let uuid = entry["uuid"].as_str()?.replace('-', "");
                 Some(Op {
-                    uuid: u128::from_str_radix(&uuid, 16).ok()?,
+                    uuid: parse_uuid(entry["uuid"].as_str()?)?,
                     name: entry["name"].as_str()?.to_string(),
                     level: entry["level"].as_u64()?.min(4) as u8,
                     bypasses_player_limit: entry["bypassesPlayerLimit"] == true,
@@ -76,6 +79,13 @@ impl Ops {
             .iter()
             .find(|o| o.uuid == uuid)
             .map_or(0, |o| o.level)
+    }
+
+    /// Пускать ли на заполненный сервер.
+    pub fn bypasses_limit(&self, uuid: u128) -> bool {
+        self.ops
+            .iter()
+            .any(|o| o.uuid == uuid && o.bypasses_player_limit)
     }
 
     pub fn contains(&self, uuid: u128) -> bool {

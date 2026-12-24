@@ -1,5 +1,6 @@
 //! Исполнение команд. Оно идет в общем цикле: командам видны все измерения сразу.
 
+use std::net::IpAddr;
 use std::sync::atomic::Ordering;
 
 use column_protocol::clientbound::play;
@@ -13,14 +14,17 @@ use super::Game;
 use super::actions::chunk_of_block;
 use super::dimensions::Dimensions;
 use super::health::Cause;
+use crate::access::Ban;
 use crate::command::args::{Context, java_float};
 use crate::command::{
-    self, BlockFilter, BlockInput, Command, Coord, Coords, Facing, FillMode, Message, Selector,
-    SetMode, Sky, Teleport, TimeAction, XpAction,
+    self, BlockFilter, BlockInput, Command, Coord, Coords, Facing, FillMode, ItemFilter, Message,
+    Selector, SetMode, Sky, Teleport, TimeAction, Whitelist, XpAction,
 };
 use crate::connection::offline_uuid;
 use crate::game::health::DIFFICULTIES;
+use crate::items::Stack;
 use crate::placement::{self, Pos};
+use crate::properties;
 use crate::rules::{RULES, Rule};
 
 /// Ошибка команды, ее видит только вызвавший.
@@ -148,6 +152,9 @@ impl Dimensions<'_, '_> {
     fn execute(&mut self, source: &Source, line: &str) {
         let shared = self.shared;
         let resources = |registry: &str, name: &str| {
+            if let Some(registry) = registry.strip_prefix('#') {
+                return shared.registries.tag(registry, name).is_some();
+            }
             let registry = registry.trim_start_matches("minecraft:");
             shared.registries.id(registry, name).is_ok()
         };
@@ -333,6 +340,10 @@ impl Dimensions<'_, '_> {
             Command::GameMode(mode, targets) => self.game_mode(source, mode, targets)?,
             Command::Kill(targets) => self.kill(source, targets)?,
             Command::Experience(targets, action) => self.experience(source, &targets, action)?,
+            Command::Give(targets, item, count) => self.give(source, &targets, &item, count)?,
+            Command::Clear(targets, filter, limit) => {
+                self.clear(source, targets.as_ref(), &filter, limit)?;
+            }
             Command::Kick(targets, reason) => {
                 let reason = match reason {
                     Some(reason) => self.message(source, &reason),
@@ -358,6 +369,18 @@ impl Dimensions<'_, '_> {
                 }
                 self.report(source, error("commands.save.success"));
             }
+            Command::Ban(targets, reason) => {
+                let reason = reason.map(|r| self.message(source, &r));
+                self.ban(source, &targets, reason)?;
+            }
+            Command::BanIp(target, reason) => {
+                let reason = reason.map(|r| self.message(source, &r));
+                self.ban_ip(source, &target, reason)?;
+            }
+            Command::Pardon(targets) => self.pardon(source, &targets)?,
+            Command::PardonIp(target) => self.pardon_ip(source, &target)?,
+            Command::BanList { players, addresses } => self.ban_list(source, players, addresses),
+            Command::Whitelist(action) => self.whitelist(source, action)?,
             Command::Op(targets) => self.op(source, &targets, true)?,
             Command::Deop(targets) => self.op(source, &targets, false)?,
             Command::SetBlock {
@@ -610,6 +633,74 @@ impl Dimensions<'_, '_> {
             self.report(source, translate("commands.gamemode.success.other", args));
         }
         self.settle();
+        Ok(())
+    }
+
+    fn give(&mut self, source: &Source, targets: &Selector, item: &str, count: i32) -> Outcome {
+        let targets = self.players(source, targets)?;
+        let shared = self.shared;
+        let Ok(id) = shared.registries.id("item", item) else {
+            return Ok(());
+        };
+        let label = shared.item_table.label(id);
+        let most = shared
+            .item_table
+            .max_stack(&Stack::new(id, 1))
+            .saturating_mul(100);
+        if count > most {
+            let args = vec![number(most), label];
+            return Err(translate("commands.give.failed.toomanyitems", args));
+        }
+        for target in &targets {
+            self.games[target.game].grant(target.id, id, count);
+        }
+        // ваниль и для нескольких берет эту строку, подставляя их число
+        let who = match targets.as_slice() {
+            [one] => one.name.clone().into(),
+            many => number(many.len()),
+        };
+        let args = vec![number(count), label, who];
+        self.report(source, translate("commands.give.success.single", args));
+        Ok(())
+    }
+
+    fn clear(
+        &mut self,
+        source: &Source,
+        targets: Option<&Selector>,
+        filter: &ItemFilter,
+        limit: Option<i32>,
+    ) -> Outcome {
+        let targets = match targets {
+            Some(selector) => self.players(source, selector)?,
+            None if source.player.is_some() => self.players(source, &Selector::Source)?,
+            None => return Err(error("permissions.requires.player")),
+        };
+        let registries = &self.shared.registries;
+        let matches = |item: i32| match filter {
+            ItemFilter::Any => true,
+            ItemFilter::Item(name) => registries.id("item", name) == Ok(item),
+            ItemFilter::Tag(name) => registries
+                .tag("item", name)
+                .is_some_and(|t| t.contains(&item)),
+        };
+        let mut count = 0;
+        for target in &targets {
+            count += self.games[target.game].clear_items(target.id, &matches, limit);
+        }
+        if count == 0 {
+            return Err(match targets.as_slice() {
+                [one] => translate("clear.failed.single", vec![one.name.clone().into()]),
+                many => translate("clear.failed.multiple", vec![number(many.len())]),
+            });
+        }
+        let verb = if limit == Some(0) { "test" } else { "success" };
+        let (size, who) = match targets.as_slice() {
+            [one] => ("single", one.name.clone().into()),
+            many => ("multiple", number(many.len())),
+        };
+        let key = format!("commands.clear.{verb}.{size}");
+        self.report(source, translate(&key, vec![number(count), who]));
         Ok(())
     }
 
@@ -927,24 +1018,293 @@ impl Dimensions<'_, '_> {
         self.report(source, error(key));
     }
 
+    /// Учетные записи по доводу команды: имя может принадлежать и тому, кто сейчас не в игре.
+    fn profiles(
+        &mut self,
+        source: &Source,
+        targets: &Selector,
+    ) -> Result<Vec<(u128, String)>, Text> {
+        if let Selector::Name(name) = targets {
+            let online = self.roster_found();
+            let player = online.iter().find(|p| p.name.eq_ignore_ascii_case(name));
+            return Ok(vec![player.map_or_else(
+                || (offline_uuid(name), name.clone()),
+                |p| (p.uuid, p.name.clone()),
+            )]);
+        }
+        let found = self.players(source, targets)?;
+        Ok(found.into_iter().map(|p| (p.uuid, p.name)).collect())
+    }
+
+    /// Выгоняет всех, кто подходит.
+    fn kick_all(&mut self, key: &str, matches: impl Fn(&Found, &str) -> bool) {
+        for target in self.roster_found() {
+            let Some(player) = self.games[target.game].players.get(&target.id) else {
+                continue;
+            };
+            if matches(&target, &player.ip) {
+                let service = self.services[target.game];
+                self.games[target.game].kick(target.id, error(key), service);
+            }
+        }
+        self.settle();
+    }
+
+    fn ban(&mut self, source: &Source, targets: &Selector, reason: Option<Text>) -> Outcome {
+        let reason = reason.map(|r| self.shared.language.render(&r));
+        let mut banned = false;
+        for (uuid, name) in self.profiles(source, targets)? {
+            let ban = Ban::new(&source.name, reason.clone());
+            let shown = ban.reason_text();
+            let added = {
+                let mut access = self.shared.access.lock().expect("списки");
+                access.ban(uuid, &name, ban)
+            };
+            if added {
+                banned = true;
+                let args = vec![name.into(), shown];
+                self.report(source, translate("commands.ban.success", args));
+                self.kick_all("multiplayer.disconnect.banned", |p, _| p.uuid == uuid);
+            }
+        }
+        if banned {
+            Ok(())
+        } else {
+            Err(error("commands.ban.failed"))
+        }
+    }
+
+    fn ban_ip(&mut self, source: &Source, target: &str, reason: Option<Text>) -> Outcome {
+        let ip = if target.parse::<IpAddr>().is_ok() {
+            target.to_string()
+        } else {
+            let online = self.roster_found();
+            let named = online.iter().find(|p| p.name.eq_ignore_ascii_case(target));
+            named
+                .and_then(|p| self.games[p.game].players.get(&p.id))
+                .map(|p| p.ip.clone())
+                .ok_or_else(|| error("commands.banip.invalid"))?
+        };
+        let reason = reason.map(|r| self.shared.language.render(&r));
+        let ban = Ban::new(&source.name, reason);
+        let shown = ban.reason_text();
+        let added = {
+            let mut access = self.shared.access.lock().expect("списки");
+            access.ban_ip(&ip, ban)
+        };
+        if !added {
+            return Err(error("commands.banip.failed"));
+        }
+        let args = vec![ip.clone().into(), shown];
+        self.report(source, translate("commands.banip.success", args));
+        let names: Vec<Text> = self
+            .roster_found()
+            .into_iter()
+            .filter(|f| {
+                let player = self.games[f.game].players.get(&f.id);
+                player.is_some_and(|p| p.ip == ip)
+            })
+            .map(|f| f.name.into())
+            .collect();
+        if !names.is_empty() {
+            let args = vec![number(names.len()), list(names)];
+            self.report(source, translate("commands.banip.info", args));
+        }
+        self.kick_all("multiplayer.disconnect.ip_banned", |_, from| from == ip);
+        Ok(())
+    }
+
+    fn pardon(&mut self, source: &Source, targets: &Selector) -> Outcome {
+        let mut pardoned = false;
+        for (uuid, name) in self.profiles(source, targets)? {
+            let removed = self.shared.access.lock().expect("списки").pardon(uuid);
+            if removed {
+                pardoned = true;
+                let args = vec![name.into()];
+                self.report(source, translate("commands.pardon.success", args));
+            }
+        }
+        if pardoned {
+            Ok(())
+        } else {
+            Err(error("commands.pardon.failed"))
+        }
+    }
+
+    fn pardon_ip(&mut self, source: &Source, ip: &str) -> Outcome {
+        if ip.parse::<IpAddr>().is_err() {
+            return Err(error("commands.pardonip.invalid"));
+        }
+        if !self.shared.access.lock().expect("списки").pardon_ip(ip) {
+            return Err(error("commands.pardonip.failed"));
+        }
+        let args = vec![ip.to_string().into()];
+        self.report(source, translate("commands.pardonip.success", args));
+        Ok(())
+    }
+
+    fn ban_list(&mut self, source: &Source, players: bool, addresses: bool) {
+        let entries: Vec<Text> = {
+            let access = self.shared.access.lock().expect("списки");
+            let players = players.then(|| access.player_bans()).into_iter().flatten();
+            let addresses = addresses
+                .then(|| access.address_bans())
+                .into_iter()
+                .flatten();
+            players
+                .chain(addresses)
+                .map(|(who, ban)| {
+                    let args = vec![
+                        who.to_string().into(),
+                        ban.source.clone().into(),
+                        ban.reason_text(),
+                    ];
+                    translate("commands.banlist.entry", args)
+                })
+                .collect()
+        };
+        if entries.is_empty() {
+            self.tell(source, error("commands.banlist.none"));
+            return;
+        }
+        let args = vec![number(entries.len())];
+        self.tell(source, translate("commands.banlist.list", args));
+        for entry in entries {
+            self.tell(source, entry);
+        }
+    }
+
+    fn whitelist(&mut self, source: &Source, action: Whitelist) -> Outcome {
+        match action {
+            Whitelist::On | Whitelist::Off => {
+                let on = action == Whitelist::On;
+                {
+                    let mut access = self.shared.access.lock().expect("списки");
+                    if access.enabled == on {
+                        return Err(error(if on {
+                            "commands.whitelist.alreadyOn"
+                        } else {
+                            "commands.whitelist.alreadyOff"
+                        }));
+                    }
+                    access.enabled = on;
+                }
+                self.keep_property("white-list", if on { "true" } else { "false" });
+                let key = if on {
+                    "commands.whitelist.enabled"
+                } else {
+                    "commands.whitelist.disabled"
+                };
+                self.report(source, error(key));
+                if on {
+                    self.kick_unlisted();
+                }
+            }
+            Whitelist::List => {
+                let text = {
+                    let access = self.shared.access.lock().expect("списки");
+                    let names = access.listed_names();
+                    if names.is_empty() {
+                        error("commands.whitelist.none")
+                    } else {
+                        let args = vec![number(names.len()), names.join(", ").into()];
+                        translate("commands.whitelist.list", args)
+                    }
+                };
+                self.tell(source, text);
+            }
+            Whitelist::Reload => {
+                let read = self
+                    .shared
+                    .access
+                    .lock()
+                    .expect("списки")
+                    .reload_whitelist();
+                if let Err(e) = read {
+                    eprintln!("{e}");
+                }
+                self.report(source, error("commands.whitelist.reloaded"));
+                self.kick_unlisted();
+            }
+            Whitelist::Add(targets) => {
+                let mut added = false;
+                for (uuid, name) in self.profiles(source, &targets)? {
+                    let new = self
+                        .shared
+                        .access
+                        .lock()
+                        .expect("списки")
+                        .allow(uuid, &name);
+                    if new {
+                        added = true;
+                        let args = vec![name.into()];
+                        self.report(source, translate("commands.whitelist.add.success", args));
+                    }
+                }
+                if !added {
+                    return Err(error("commands.whitelist.add.failed"));
+                }
+            }
+            Whitelist::Remove(targets) => {
+                let mut removed = false;
+                for (uuid, name) in self.profiles(source, &targets)? {
+                    let gone = self.shared.access.lock().expect("списки").disallow(uuid);
+                    if gone {
+                        removed = true;
+                        let args = vec![name.into()];
+                        self.report(source, translate("commands.whitelist.remove.success", args));
+                    }
+                }
+                if !removed {
+                    return Err(error("commands.whitelist.remove.failed"));
+                }
+                self.kick_unlisted();
+            }
+        }
+        Ok(())
+    }
+
+    /// `kickUnlistedPlayers`: только при `enforce-whitelist`, операторов не щадит.
+    fn kick_unlisted(&mut self) {
+        let listed: Vec<u128> = {
+            let access = self.shared.access.lock().expect("списки");
+            if !(access.enabled && access.enforce) {
+                return;
+            }
+            let online = self.roster_found();
+            online
+                .iter()
+                .map(|p| p.uuid)
+                .filter(|&uuid| access.listed(uuid))
+                .collect()
+        };
+        self.kick_all("multiplayer.disconnect.not_whitelisted", |p, _| {
+            !listed.contains(&p.uuid)
+        });
+    }
+
+    /// Записывает настройку, измененную командой, чтобы она пережила перезапуск.
+    fn keep_property(&self, key: &str, value: &str) {
+        let Some(path) = &self.shared.config.properties_file else {
+            return;
+        };
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            // нечитаемый файл не переписываем, иначе пропадут остальные настройки
+            Err(e) => {
+                eprintln!("{}: {e}", path.display());
+                return;
+            }
+        };
+        if let Err(e) = std::fs::write(path, properties::set(&text, key, value)) {
+            eprintln!("{}: {e}", path.display());
+        }
+    }
+
     /// `op` и `deop`.
     fn op(&mut self, source: &Source, targets: &Selector, grant: bool) -> Outcome {
-        let online = self.roster_found();
-        let chosen: Vec<(u128, String)> = match targets {
-            // имя может принадлежать и тому, кто сейчас не в игре
-            Selector::Name(name) => {
-                let player = online.iter().find(|p| p.name.eq_ignore_ascii_case(name));
-                vec![player.map_or_else(
-                    || (offline_uuid(name), name.clone()),
-                    |p| (p.uuid, p.name.clone()),
-                )]
-            }
-            other => self
-                .players(source, other)?
-                .into_iter()
-                .map(|p| (p.uuid, p.name))
-                .collect(),
-        };
+        let chosen = self.profiles(source, targets)?;
         let mut changed = false;
         for (uuid, name) in chosen {
             {

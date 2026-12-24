@@ -1,3 +1,4 @@
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.ParseResults;
 import com.mojang.brigadier.context.CommandContext;
@@ -43,8 +44,9 @@ import net.minecraft.world.flag.FeatureFlags;
 final class CommandOracle {
    /** Команды, которые умеет сервер, в порядке регистрации. */
    private static final List<String> COMMANDS = List.of(
-      "difficulty", "me", "experience", "xp", "fill", "gamemode", "gamerule", "help", "kick", "kill", "list", "msg", "tell", "w", "say", "seed", "setblock",
-      "setworldspawn", "teleport", "tp", "time", "weather", "deop", "op", "save-all", "stop");
+      "clear", "difficulty", "me", "experience", "xp", "fill", "gamemode", "gamerule", "give", "help", "kick", "kill", "list", "msg", "tell", "w", "say", "seed", "setblock",
+      "setworldspawn", "teleport", "tp", "time", "weather", "ban-ip", "banlist", "ban", "deop", "op", "pardon",
+      "pardon-ip", "save-all", "stop", "whitelist");
 
    private static final String[] NAMES = {
       "Steve", "Alex", "\"Steve\"", "\"two words\"", "abcdefghijklmnop", "abcdefghijklmnopq", "100",
@@ -76,9 +78,18 @@ final class CommandOracle {
       "oak_log[]", "oak_stairs[facing=east,half=top]", "water[level=3]", "redstone_wire[power=15]",
       "no_such_block", "#logs", "#minecraft:no_such_tag", "stone[]", "stone[a=b]", "Stone", "lever[powered=true"
    };
+   private static final String[] ITEMS = {
+      "stone", "minecraft:stone", "diamond_sword", "oak_sign", "no_such_item", "Diamond", "a:b:c", "minecraft:",
+      // неизвестные теги этот набор реестров не различает: их проверяет свой тест сервера
+      ":stick", "air", "#planks", "#minecraft:logs", "*", "**", "stone*", "dirt,"
+   };
    private static final String[] WORDS = {
       "hello", "world", "@a", "@x", "@", "destroy", "keep", "replace", "strict", "hollow", "outline",
       "facing", "entity", "eyes", "feet", "uuids", "flush", "of", "time", "gametime", "repetition", "1"
+   };
+
+   private static final String[] ADDRESSES = {
+      "127.0.0.1", "10.0.0.1", "Steve", "1.2.3", "256.1.1.1", "::1", "a_b", "x+y", "\"q\"", "@a", "ips"
    };
 
    private static final StringBuilder OUT = new StringBuilder();
@@ -223,9 +234,21 @@ final class CommandOracle {
             case "IdentifierArgument" -> out.append(pick(random, LOCATIONS));
             case "BlockStateArgument", "BlockPredicateArgument" -> out.append(pick(random, BLOCKS));
             case "GameModeArgument" -> out.append(pick(random, MODES));
+            case "ItemArgument", "ItemPredicateArgument" -> out.append(pick(random, ITEMS));
             case "BoolArgumentType" -> out.append(pick(random, FLAGS));
             case "IntegerArgumentType" -> out.append(pick(random, INTEGERS));
             case "EntityAnchorArgument" -> out.append(random.nextInt(4) == 0 ? "knees" : random.nextBoolean() ? "eyes" : "feet");
+            case "StringArgumentType" -> {
+               StringArgumentType string = (StringArgumentType) argument.getType();
+               if (string.getType() == StringArgumentType.StringType.SINGLE_WORD) {
+                  out.append(pick(random, ADDRESSES));
+               } else {
+                  out.append(pick(random, WORDS));
+                  while (random.nextBoolean()) {
+                     out.append(' ').append(pick(random, WORDS));
+                  }
+               }
+            }
             default -> {
                out.append(pick(random, WORDS));
                while (random.nextBoolean()) {
@@ -297,6 +320,9 @@ final class CommandOracle {
       }
       if (value instanceof Float number) {
          return String.format(Locale.ROOT, "%.6f", number);
+      }
+      if (value instanceof net.minecraft.commands.arguments.item.ItemInput input) {
+         return input.item().unwrapKey().orElseThrow().identifier().toString();
       }
       if (value instanceof BlockInput block) {
          return BlockStateParser.serialize(block.getState());

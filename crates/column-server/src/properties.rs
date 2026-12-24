@@ -28,6 +28,24 @@ pub fn parse(text: &str) -> Vec<(String, String)> {
     out
 }
 
+/// Тот же файл с новым значением ключа; остальные строки не меняются.
+pub fn set(text: &str, key: &str, value: &str) -> String {
+    let line = format!("{key}={value}");
+    let mut found = false;
+    let mut out: Vec<&str> = text.lines().collect();
+    for held in &mut out {
+        let start = held.trim_start();
+        if !start.starts_with(['#', '!']) && split(start).0 == key {
+            *held = &line;
+            found = true;
+        }
+    }
+    if !found {
+        out.push(&line);
+    }
+    out.join("\n") + "\n"
+}
+
 /// Строка кончается нечетным числом обратных черт, значит продолжается на следующей.
 fn continued(line: &str) -> bool {
     line.chars().rev().take_while(|&c| c == '\\').count() % 2 == 1
@@ -114,6 +132,10 @@ impl Config {
                     // отрицательный порог отключает сжатие
                     let threshold = number()?;
                     self.compression = usize::try_from(threshold).unwrap_or(usize::MAX);
+                }
+                "white-list" => self.white_list = value.trim().eq_ignore_ascii_case("true"),
+                "enforce-whitelist" => {
+                    self.enforce_whitelist = value.trim().eq_ignore_ascii_case("true");
                 }
                 "level-name" if !value.is_empty() => self.world_dir = Some(value.clone().into()),
                 "level-seed" if !value.is_empty() => self.seed = Some(seed(&value)),

@@ -5,6 +5,7 @@ use column_worldgen::features::level::BlockData;
 use super::args::Context;
 use super::tree::{Step, Tree, Value};
 use super::{Command, Coord, Coords, ParseError, Selector, Teleport, TimeAction, parse};
+use crate::registries::Registries;
 
 fn run(input: &str, level: u8) -> Option<Result<Command, (String, usize)>> {
     let data = BlockData::load(&DataDir::vanilla()?).unwrap();
@@ -114,7 +115,10 @@ fn value(data: &BlockData, step: &Step) -> Option<String> {
         Value::Anchor(eyes) => if *eyes { "eyes" } else { "feet" }.to_string(),
         Value::GameMode(mode) => crate::game::survival::MODES[usize::from(*mode)].to_string(),
         Value::Block(block) => data.reg.format_state(block.state),
-        Value::Selector(_) | Value::Message(_) | Value::Filter(_) => "*".to_string(),
+        Value::Item(name) => name.clone(),
+        Value::Selector(_) | Value::Message(_) | Value::Filter(_) | Value::ItemFilter(_) => {
+            "*".to_string()
+        }
     })
 }
 
@@ -170,8 +174,18 @@ fn matches_the_vanilla_dispatcher() {
     let (Some(data), Ok(golden)) = (DataDir::vanilla(), std::fs::read_to_string(golden)) else {
         return;
     };
+    let registries = Registries::load(&data).unwrap();
     let data = BlockData::load(&data).unwrap();
     let tree = Tree::new();
+    let resources = |registry: &str, name: &str| {
+        if let Some(registry) = registry.strip_prefix('#') {
+            return registries.tag(registry, name).is_some();
+        }
+        match registry {
+            "item" => registries.id("item", name).is_ok(),
+            _ => resources(registry, name),
+        }
+    };
     let context = |level: u8| Context {
         data: &data,
         selectors: level >= 2,

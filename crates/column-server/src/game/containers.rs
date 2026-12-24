@@ -27,6 +27,8 @@ const MAIN: usize = 9;
 pub(super) const BLOCKS_SOURCE: i32 = 4;
 /// Звуки хранилищ слышны за 16 блоков, событие крышки видно за 64.
 const HEARD: f64 = 16.0;
+/// Категория звуков игроков.
+const PLAYERS_SOURCE: i32 = 7;
 const SEEN: f64 = 64.0;
 /// Событие мира при работе кузнечного стола.
 const SMITHING_USED: i32 = 1044;
@@ -1036,6 +1038,110 @@ impl Game<'_> {
         };
         let slots = player.inventory.to_vec();
         send_all(&mut player.own, &player.out, &player.carried, slots);
+    }
+
+    /// Досылает инвентарь и открытое окно после правки мимо щелчков.
+    fn sync_inventory(&mut self, id: u64) {
+        self.send_inventory(id);
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        let Some(window) = &player.window else {
+            return;
+        };
+        let Some(slots) = self.shown(player, &window.screen) else {
+            return;
+        };
+        if let Some(player) = self.players.get_mut(&id)
+            && let Some(window) = &mut player.window
+        {
+            send_changes(window, &player.out, &player.carried, &slots);
+        }
+    }
+
+    /// `/give`: стопки кладутся в инвентарь, не влезшее падает перед получателем.
+    pub(crate) fn grant(&mut self, id: u64, item: i32, mut count: i32) {
+        let most = self.shared.item_table.max_stack(&Stack::new(item, 1));
+        while count > 0 {
+            let size = most.min(count).max(1);
+            count -= size;
+            let Some(player) = self.players.get_mut(&id) else {
+                return;
+            };
+            let stack = Stack::new(item, size);
+            let left = add_to_inventory(&self.shared.item_table, player, &stack);
+            // в творческом лишнее пропадает, как у `Inventory.add`
+            if left == 0 || player.creative() {
+                self.pickup_sound(id);
+            } else {
+                self.throw_after(id, Stack::new(item, left), 0);
+            }
+        }
+        self.sync_inventory(id);
+    }
+
+    fn pickup_sound(&mut self, id: u64) {
+        let Ok(sound) = self
+            .shared
+            .registries
+            .id("sound_event", "minecraft:entity.item.pickup")
+        else {
+            return;
+        };
+        let Some(position) = self.players.get(&id).map(|p| p.position) else {
+            return;
+        };
+        let pitch = ((self.random.next_float() - self.random.next_float()) * 0.7 + 1.0) * 2.0;
+        let seed = self.random.next_long();
+        let packet = play::sound(sound, PLAYERS_SOURCE, position, 0.2, pitch, seed);
+        self.send_near_except(position, HEARD, None, &packet);
+    }
+
+    /// `/clear` (`clearOrCountMatchingItems`): убирает или при нулевом пределе только считает.
+    /// Возвращает, сколько предметов подошло.
+    pub(crate) fn clear_items(
+        &mut self,
+        id: u64,
+        matches: &dyn Fn(i32) -> bool,
+        limit: Option<i32>,
+    ) -> i32 {
+        let Some(player) = self.players.get_mut(&id) else {
+            return 0;
+        };
+        let counting = limit == Some(0);
+        let mut found = 0;
+        let mut take = |slot: &mut Option<Stack>| {
+            let Some(stack) = slot.as_mut().filter(|s| matches(s.item)) else {
+                return;
+            };
+            let amount = match limit {
+                Some(limit) if !counting => stack.count.min(limit - found),
+                _ => stack.count,
+            };
+            found += amount;
+            if !counting {
+                stack.count -= amount;
+                if stack.count <= 0 {
+                    *slot = None;
+                }
+            }
+        };
+        // порядок ванили: пояс, карман, броня снизу вверх, вторая рука, сетка крафта, курсор
+        let order = (HOTBAR..HOTBAR + 9)
+            .chain(MAIN..HOTBAR)
+            .chain([8, 7, 6, 5, OFFHAND, 1, 2, 3, 4]);
+        for slot in order {
+            take(&mut player.inventory[slot]);
+        }
+        take(&mut player.carried);
+        player.inventory[0] = self.shared.recipes.craft(
+            &player.inventory[1..5],
+            2,
+            &self.shared.item_table,
+            &self.shared.loot,
+        );
+        self.sync_inventory(id);
+        found
     }
 
     /// Клиент закрыл окно с этим номером.

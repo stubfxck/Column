@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use crate::registries::Registries;
 use column_protocol::item::{ItemStack, Patch};
+use column_protocol::text::Text;
 use column_worldgen::data::DataDir;
 use column_worldgen::fxhash::FxHashMap;
 use column_worldgen::nbt::Tag;
@@ -21,6 +22,8 @@ pub struct Items {
     names: Vec<String>,
     ids: FxHashMap<String, i32>,
     max_stack: Vec<i32>,
+    /// Ключ перевода имени и цвет по редкости.
+    labels: Vec<(String, &'static str)>,
     /// Прочность вещей, которые изнашиваются.
     max_damage: Vec<Option<i32>>,
     /// Что можно съесть или выпить и что защищает как броня.
@@ -125,6 +128,7 @@ impl Items {
         let names = by_id(registries, "item");
         let components = by_id(registries, "data_component_type");
         let mut max_stack = Vec::with_capacity(names.len());
+        let mut labels = Vec::with_capacity(names.len());
         let mut max_damage = Vec::with_capacity(names.len());
         let mut meals = Vec::with_capacity(names.len());
         let mut guards = Vec::with_capacity(names.len());
@@ -143,6 +147,14 @@ impl Items {
                     .map(|n| n as i32),
             );
             meals.push(meal(components, &ids));
+            let key = components["minecraft:item_name"]["translate"].as_str();
+            let color = match components["minecraft:rarity"].as_str() {
+                Some("uncommon") => "yellow",
+                Some("rare") => "aqua",
+                Some("epic") => "light_purple",
+                _ => "white",
+            };
+            labels.push((key.unwrap_or_default().to_string(), color));
             guards.push(guard(components));
             equips.push(equip(components));
             if let Some(song) = components["minecraft:jukebox_playable"].as_str() {
@@ -158,6 +170,7 @@ impl Items {
             names,
             ids,
             max_stack,
+            labels,
             max_damage,
             meals,
             guards,
@@ -260,6 +273,18 @@ impl Items {
     /// Имена предметов по порядку номеров.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.names.iter().map(String::as_str)
+    }
+
+    /// Имя предмета в квадратных скобках, как пишет ваниль в ответах команд.
+    pub fn label(&self, item: i32) -> Text {
+        let (key, color) = usize::try_from(item)
+            .ok()
+            .and_then(|i| self.labels.get(i))
+            .map_or(("", "white"), |(key, color)| (key.as_str(), *color));
+        let name = Text::translate(key, Vec::new());
+        Text::translate("chat.square_brackets", vec![name])
+            .colored(color)
+            .shows(self.name(item), 1)
     }
 
     pub fn name(&self, item: i32) -> &str {

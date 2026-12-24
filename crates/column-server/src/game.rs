@@ -153,6 +153,8 @@ fn unhold(slots: &mut FxHashMap<ChunkPos, Slot>, dirty: &mut Vec<ChunkPos>, pos:
 struct Player {
     name: String,
     uuid: u128,
+    /// Адрес, с которого пришел, без порта.
+    ip: String,
     entity_id: i32,
     out: Outbox,
     position: [f64; 3],
@@ -894,6 +896,7 @@ impl<'a> Game<'a> {
         let mut player = Player {
             name: joined.name,
             uuid: joined.uuid,
+            ip: joined.ip,
             entity_id,
             out: joined.out,
             position: self.spawn,

@@ -230,7 +230,7 @@ impl Game<'_> {
                 player.combat.raised = None;
             }
         }
-        // так же с натянутым луком
+        // так же с натянутым луком и арбалетом
         if let Some(drawing) = &mut player.combat.drawing {
             drawing.ticks += 1;
             let same = player.inventory[drawing.slot]

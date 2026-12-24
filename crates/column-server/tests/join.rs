@@ -934,6 +934,18 @@ fn read_worn(r: &mut Reader) -> (Option<(i32, i32)>, i32) {
                 assert_eq!(r.varint().unwrap(), 0);
                 assert!(!r.bool().unwrap());
             }
+            // заряд арбалета: предметы без своих компонентов или с пометкой даровой
+            49 => {
+                for _ in 0..r.varint().unwrap() {
+                    let stack: [i32; 4] = std::array::from_fn(|_| r.varint().unwrap());
+                    assert_eq!(stack[3], 0);
+                    for _ in 0..stack[2] {
+                        assert_eq!(r.varint().unwrap(), 22, "у заряда только пометка даровой");
+                        // пустой объект NBT
+                        assert_eq!([r.u8().unwrap(), r.u8().unwrap()], [10, 0]);
+                    }
+                }
+            }
             // износ
             3 => damage = r.varint().unwrap(),
             // надбавка за прежние починки
@@ -6370,6 +6382,109 @@ fn arrows_hurt_stick_and_are_picked_up() {
     play_until(bot, world, |w| {
         holds(w, 37, "arrow", 3) && !w.entities.contains_key(&arrow)
     });
+    duel.finish();
+}
+
+/// Арбалет заряжается удержанием и стреляет по щелчку; пробивание прошивает насквозь, тройной
+/// выстрел выпускает три стрелы.
+#[test]
+fn crossbows_load_pierce_and_fan_out() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    // номера чар идут по порядку имен, как в присланном реестре
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    let mut enchantments: Vec<_> =
+        std::fs::read_dir(format!("{folder}/data/minecraft/enchantment"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+    enchantments.sort();
+    let kind = report_id("minecraft:data_component_type", "minecraft:enchantments");
+    let crossbow = report_id("minecraft:item", "minecraft:crossbow");
+
+    assert!(console.run("give Striker crossbow"));
+    assert!(console.run("give Striker arrow 4"));
+    play_until(bot, world, |w| holds(w, 37, "arrow", 4));
+    let golem = report_id("minecraft:entity_type", "minecraft:iron_golem");
+    let golems = |w: &World| {
+        let seen = w.kinds.iter().filter(|(_, k)| **k == golem);
+        seen.map(|(&id, _)| id).collect::<Vec<i32>>()
+    };
+    for far in [4.0, 7.0] {
+        let line = format!(
+            "summon iron_golem {} {} {} {{NoAI:1b}}",
+            at[0] + far,
+            at[1],
+            at[2]
+        );
+        assert!(console.run(&line));
+    }
+    play_until(bot, world, |w| golems(w).len() == 2);
+    let mut pair = golems(world);
+    play_until(bot, world, |w| {
+        pair.iter().all(|id| w.entities.contains_key(id))
+    });
+    pair.sort_by(|a, b| world.entities[a][0].total_cmp(&world.entities[b][0]));
+    let (near, far) = (pair[0], pair[1]);
+    let health = |w: &World, id: i32| w.data.get(&(id, 9)).copied().unwrap_or(100);
+
+    let eye = [at[0], at[1] + 1.62, at[2]];
+    let body = [at[0] + 7.0, at[1] + 1.3, at[2]];
+    let load = |bot: &mut Bot, sequence: i32| {
+        use_at(bot, eye, body, sequence);
+        // натяжение длится 25 тиков
+        std::thread::sleep(Duration::from_millis(1600));
+        mine(bot, 5, (0, 0, 0), sequence + 1);
+    };
+    load(bot, 1);
+    play_until(bot, world, |w| holds(w, 37, "arrow", 3));
+    let arrow = report_id("minecraft:entity_type", "minecraft:arrow");
+    let arrows = |w: &World| w.kinds.values().filter(|&&k| k == arrow).count();
+    assert_eq!(arrows(world), 0, "заряжание не стреляет");
+    use_at(bot, eye, body, 3);
+    play_until(bot, world, |w| health(w, near) <= 93);
+    assert_eq!(
+        health(world, far),
+        100,
+        "обычная стрела застревает в первом"
+    );
+
+    let mut made = |bot: &mut Bot, world: &mut World, name: &str, sequence: i32| {
+        world.game_events.clear();
+        assert!(console.run("gamemode creative Striker"));
+        play_until(bot, world, |w| w.game_events.contains(&(3, 1.0)));
+        let file = format!("{name}.json");
+        let number = enchantments.iter().position(|e| *e == file).unwrap();
+        creative_made(bot, 36, crossbow, 1, &[(kind, &[1, number as u8, 1])]);
+        // пакет бота не должен обогнать команду консоли
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(console.run("gamemode survival Striker"));
+        play_until(bot, world, |w| w.game_events.contains(&(3, 0.0)));
+        stand_at(bot, at);
+        load(bot, sequence);
+    };
+    made(bot, world, "piercing", 4);
+    play_until(bot, world, |w| holds(w, 37, "arrow", 2));
+    let before = health(world, near);
+    use_at(bot, eye, body, 6);
+    play_until(bot, world, |w| {
+        health(w, near) < before && health(w, far) <= 93
+    });
+
+    made(bot, world, "multishot", 7);
+    play_until(bot, world, |w| holds(w, 37, "arrow", 1));
+    world.kinds.retain(|_, k| *k != arrow);
+    // в землю в стороне от големов
+    use_at(bot, eye, [at[0], at[1], at[2] + 6.0], 9);
+    play_until(bot, world, |w| arrows(w) == 3);
     duel.finish();
 }
 

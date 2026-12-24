@@ -13,7 +13,7 @@ const DEPTH: u8 = 4;
 /// или байты оборваны.
 pub fn skip(items: &Items, name: &str, r: &mut Reader, depth: u8) -> Option<()> {
     match name {
-        "unbreakable" | "creative_slot_lock" | "intangible_projectile" | "glider" => {}
+        "unbreakable" | "creative_slot_lock" | "glider" => {}
         "max_stack_size"
         | "max_damage"
         | "damage"
@@ -31,8 +31,16 @@ pub fn skip(items: &Items, name: &str, r: &mut Reader, depth: u8) -> Option<()> 
         }
         "enchantment_glint_override" => take(r, 1)?,
         "item_model" | "tooltip_style" | "note_block_sound" => string(r)?,
-        "custom_data" | "custom_name" | "item_name" | "bucket_entity_data" | "lock"
-        | "container_loot" | "debug_stick_state" | "map_decorations" | "recipes" => tag(r)?,
+        "custom_data"
+        | "custom_name"
+        | "item_name"
+        | "bucket_entity_data"
+        | "lock"
+        | "container_loot"
+        | "debug_stick_state"
+        | "map_decorations"
+        | "recipes"
+        | "intangible_projectile" => tag(r)?,
         "lore" => list(r, tag)?,
         "enchantments" | "stored_enchantments" | "suspicious_stew_effects" => list(r, |r| {
             varint(r)?;

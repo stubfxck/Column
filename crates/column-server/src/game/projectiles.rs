@@ -23,6 +23,7 @@ use crate::items::{Items, Stack};
 use crate::placement::{Pos, ray};
 use crate::rules::Rule;
 
+const CROSSBOW_HIT: &str = "minecraft:item.crossbow.hit";
 /// Во что стрела бьет без зачарований.
 const ARROW_DAMAGE: f64 = 2.0;
 /// Дальше этой высоты под дном мира снаряд пропадает.
@@ -145,6 +146,11 @@ pub(super) struct Shot {
     /// Уровень отдачи лука.
     pub punch: i32,
     pub burning: bool,
+    /// Сколько существ стрела прошивает насквозь и кого уже прошила.
+    pub pierce: i32,
+    pierced: Vec<i32>,
+    /// Из арбалета: другой звук попадания.
+    pub crossbow: bool,
     pub pickup: i8,
     stuck: bool,
     /// Эффект стрелы особого скелета.
@@ -156,10 +162,21 @@ pub(super) struct Shot {
     left_owner: bool,
     /// Что клиенты знают о том, воткнулась ли стрела.
     shown_stuck: bool,
+    shown_pierce: i32,
     watchers: BTreeSet<u64>,
 }
 
 pub(super) type Shots = BTreeMap<i32, Shot>;
+
+/// Чем кончилось попадание стрелы в существо.
+enum Struck {
+    /// Стрелы больше нет.
+    Ended,
+    /// Отскочила.
+    Bounced,
+    /// Прошла насквозь и летит дальше.
+    Through,
+}
 
 /// Во что попал снаряд.
 #[derive(Clone, Copy)]
@@ -244,6 +261,10 @@ impl Shot {
             critical: false,
             punch: 0,
             burning: false,
+            pierce: 0,
+            pierced: Vec::new(),
+            crossbow: false,
+            shown_pierce: 0,
             pickup: NOBODY,
             stuck: false,
             curse: None,
@@ -253,6 +274,14 @@ impl Shot {
             left_owner: false,
             shown_stuck: false,
             watchers: BTreeSet::new(),
+        }
+    }
+
+    fn hit_sound(&self) -> &'static str {
+        if self.crossbow {
+            CROSSBOW_HIT
+        } else {
+            "minecraft:entity.arrow.hit"
         }
     }
 
@@ -302,6 +331,8 @@ impl Shot {
                 ("pickup", Tag::Byte(self.pickup)),
                 ("damage", Tag::Double(self.damage)),
                 ("crit", Tag::Byte(i8::from(self.critical))),
+                ("PierceLevel", Tag::Byte(self.pierce as i8)),
+                ("SoundEvent", Tag::String(self.hit_sound().into())),
             ]);
         }
         if let Some(item) = &self.item {
@@ -335,13 +366,17 @@ impl Shot {
         shot.pickup = number("pickup").unwrap_or(0) as i8;
         shot.damage = double(record, "damage").unwrap_or(ARROW_DAMAGE);
         shot.critical = number("crit") == Some(1);
+        shot.pierce = number("PierceLevel").unwrap_or(0).max(0);
+        shot.shown_pierce = shot.pierce;
+        let sound = record.get("SoundEvent").and_then(Tag::as_str);
+        shot.crossbow = sound == Some(CROSSBOW_HIT);
         Some(shot)
     }
 }
 
 impl Game<'_> {
     /// Где лежат стрелы: сначала в левой руке и в правой, потом по всему инвентарю.
-    fn ammo_slot(&self, id: u64) -> Option<usize> {
+    pub(super) fn ammo_slot(&self, id: u64) -> Option<usize> {
         let player = self.players.get(&id)?;
         let table = &self.shared.item_table;
         [OFFHAND, HOTBAR + player.held]
@@ -388,6 +423,9 @@ impl Game<'_> {
         let Some(drawn) = player.combat.drawing.take() else {
             return;
         };
+        if shared.item_table.name(drawn.item) != "minecraft:bow" {
+            return;
+        }
         let Some(bow) = &player.inventory[drawn.slot] else {
             return;
         };
@@ -682,6 +720,9 @@ impl Game<'_> {
             if p.won || !p.vitals.alive() || p.game_mode == SPECTATOR || spare(p.uuid) {
                 continue;
             }
+            if shot.pierced.contains(&p.entity_id) {
+                continue;
+            }
             let (width, height) = p.size();
             let [x, y, z] = p.position;
             let half = width / 2.0;
@@ -696,6 +737,7 @@ impl Game<'_> {
         for id in self.mobs_around(low, high) {
             if let Some((min, max)) = self.mob_box(id)
                 && !self.mob_uuid(id).is_some_and(spare)
+                && !shot.pierced.contains(&id)
             {
                 offer(Target::Mob(id), min, max);
             }
@@ -742,22 +784,34 @@ impl Game<'_> {
         let end = wall.map_or(to, |(at, _)| {
             std::array::from_fn(|a| from[a] + movement[a] * at)
         });
-        if let Some((target, at)) = self.first_hit(shot, from, end) {
-            shot.position = std::array::from_fn(|a| from[a] + (end[a] - from[a]) * at);
-            if self.arrow_strikes(id, shot, target, service) {
-                return false;
+        let mut start = from;
+        loop {
+            let Some((target, at)) = self.first_hit(shot, start, end) else {
+                if wall.is_some() {
+                    // не доходит до грани на волосок, чтобы не оказаться внутри
+                    shot.position =
+                        std::array::from_fn(|a| end[a] - shot.velocity[a].signum() * 0.05);
+                    shot.velocity = [0.0; 3];
+                    shot.stuck = true;
+                    shot.shake = 7;
+                    shot.critical = false;
+                    shot.punch = 0;
+                    self.arrow_thud(shot.position, shot.hit_sound());
+                    // воткнувшаяся стрела забывает про арбалет и про прошитых
+                    shot.crossbow = false;
+                    shot.pierce = 0;
+                    shot.pierced.clear();
+                } else {
+                    shot.position = to;
+                }
+                break;
+            };
+            shot.position = std::array::from_fn(|a| start[a] + (end[a] - start[a]) * at);
+            match self.arrow_strikes(id, shot, target, service) {
+                Struck::Ended => return false,
+                Struck::Bounced => break,
+                Struck::Through => start = shot.position,
             }
-        } else if wall.is_some() {
-            // не доходит до грани на волосок, чтобы не оказаться внутри
-            shot.position = std::array::from_fn(|a| end[a] - shot.velocity[a].signum() * 0.05);
-            shot.velocity = [0.0; 3];
-            shot.stuck = true;
-            shot.shake = 7;
-            shot.critical = false;
-            shot.punch = 0;
-            self.arrow_thud(shot.position);
-        } else {
-            shot.position = to;
         }
         if !wet {
             shot.velocity = shot.velocity.map(|v| v * 0.99);
@@ -768,19 +822,29 @@ impl Game<'_> {
         shot.position[1] > f64::from(self.dimension.vert.min_y - VOID)
     }
 
-    fn arrow_thud(&mut self, at: [f64; 3]) {
+    fn arrow_thud(&mut self, at: [f64; 3], sound: &str) {
         let pitch = 1.2 / (self.random.next_float() * 0.2 + 0.9);
-        self.sound_at(at, "minecraft:entity.arrow.hit", 1.0, pitch, None);
+        self.sound_at(at, sound, 1.0, pitch, None);
     }
 
-    /// `onHitEntity` стрелы: `true`, если она на этом кончилась.
+    /// `onHitEntity` стрелы.
     fn arrow_strikes(
         &mut self,
         id: i32,
         shot: &mut Shot,
         target: Target,
         service: &ChunkService,
-    ) -> bool {
+    ) -> Struck {
+        if shot.pierce > 0 {
+            if shot.pierced.len() > shot.pierce as usize {
+                return Struck::Ended;
+            }
+            let number = match target {
+                Target::Player(victim) => self.players.get(&victim).map(|p| p.entity_id),
+                Target::Mob(victim) => Some(victim),
+            };
+            shot.pierced.extend(number);
+        }
         let speed = length(shot.velocity);
         let mut damage = (speed * shot.damage)
             .clamp(0.0, f64::from(i32::MAX / 4))
@@ -795,7 +859,7 @@ impl Game<'_> {
         let hurt = match target {
             Target::Player(victim) => {
                 let Some(at) = self.players.get(&victim).map(|p| p.position) else {
-                    return false;
+                    return Struck::Bounced;
                 };
                 let attacker = Attacker {
                     id: shooter,
@@ -824,9 +888,9 @@ impl Game<'_> {
                 {
                     self.drop_contents(cell(shot.position), item);
                 }
-                return true;
+                return Struck::Ended;
             }
-            return false;
+            return Struck::Bounced;
         }
         self.after_arrow(shot, target);
         for effect in self.tip_effects(shot) {
@@ -840,14 +904,18 @@ impl Game<'_> {
                 Target::Mob(id) => self.splash_mob(id, &effect, 1.0, shooter, service),
             }
         }
-        self.arrow_thud(shot.position);
+        self.arrow_thud(shot.position, shot.hit_sound());
         if let (Target::Player(victim), Some(owner)) = (target, shooter)
             && victim != owner
             && let Some(player) = self.players.get(&owner)
         {
             player.out.packet(play::game_event(HIT_PLAYER, 0.0));
         }
-        true
+        if shot.pierce > 0 {
+            Struck::Through
+        } else {
+            Struck::Ended
+        }
     }
 
     /// Огонь и отдача зачарованного лука.
@@ -1203,7 +1271,17 @@ impl Game<'_> {
         if turned && shot.flies.arrow() {
             updates.push(play::set_entity_data(
                 id,
-                &[EntityData::ArrowInGround(shot.stuck)],
+                &[
+                    EntityData::ArrowFlags(u8::from(shot.critical)),
+                    EntityData::ArrowInGround(shot.stuck),
+                ],
+            ));
+        }
+        if shot.pierce != shot.shown_pierce {
+            shot.shown_pierce = shot.pierce;
+            updates.push(play::set_entity_data(
+                id,
+                &[EntityData::ArrowPierce(shot.pierce as u8)],
             ));
         }
         for viewer in shot.watchers.difference(&now) {
@@ -1237,6 +1315,9 @@ impl Game<'_> {
             if shot.flies.arrow() {
                 if shot.critical {
                     data.push(EntityData::ArrowFlags(1));
+                }
+                if shot.pierce > 0 {
+                    data.push(EntityData::ArrowPierce(shot.pierce as u8));
                 }
                 if shot.stuck {
                     data.push(EntityData::ArrowInGround(true));

@@ -353,6 +353,93 @@ impl Items {
         })
     }
 
+    /// Чем заряжен арбалет (`charged_projectiles`): из NBT мира или из сетевого компонента.
+    pub fn charged(&self, stack: &Stack) -> Vec<Stack> {
+        let Some(kind) = self.component_kind("minecraft:charged_projectiles") else {
+            return Vec::new();
+        };
+        match self.component(stack, kind) {
+            (_, Some(Tag::List(list))) => {
+                list.iter().filter_map(|t| Some(self.read(t)?.1)).collect()
+            }
+            (Some(wire), _) => self.read_templates(wire).unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Список предметов внутри компонента (`ItemStackTemplate.STREAM_CODEC`).
+    fn read_templates(&self, wire: &[u8]) -> Option<Vec<Stack>> {
+        let mut r = column_protocol::wire::Reader::new(wire);
+        let count = r.varint().ok()?;
+        (0..count)
+            .map(|_| {
+                let item = r.varint().ok()?;
+                usize::try_from(item)
+                    .ok()
+                    .filter(|&i| i < self.names.len())?;
+                let mut stack = Stack::new(item, r.varint().ok()?);
+                let (added, removed) = (r.varint().ok()?, r.varint().ok()?);
+                for _ in 0..added {
+                    let kind = r.varint().ok()?;
+                    let value = crate::component_wire::value(self, kind, &mut r)?;
+                    stack.components.added.push((kind, value.to_vec()));
+                }
+                for _ in 0..removed {
+                    stack.components.removed.push(r.varint().ok()?);
+                }
+                Some(stack)
+            })
+            .collect()
+    }
+
+    /// Заряжает арбалет; пустой список разряжает.
+    pub fn set_charged(&self, stack: &mut Stack, projectiles: &[Stack]) {
+        let Some(kind) = self.component_kind("minecraft:charged_projectiles") else {
+            return;
+        };
+        let value = (!projectiles.is_empty()).then(|| {
+            let mut w = column_protocol::wire::Writer::new();
+            w.varint(projectiles.len() as i32);
+            for one in projectiles {
+                w.varint(one.item);
+                w.varint(one.count);
+                w.varint(one.components.added.len() as i32);
+                w.varint(one.components.removed.len() as i32);
+                for (kind, value) in &one.components.added {
+                    w.varint(*kind);
+                    w.bytes(value);
+                }
+                for kind in &one.components.removed {
+                    w.varint(*kind);
+                }
+            }
+            let list = projectiles.iter().map(|p| self.write_item(p)).collect();
+            (w.into_vec(), Tag::List(list))
+        });
+        self.set_component(stack, kind, value);
+    }
+
+    /// Помечает стрелу даровой: ее не подобрать вне творческого.
+    pub fn set_intangible(&self, stack: &mut Stack) {
+        if let Some(kind) = self.component_kind("minecraft:intangible_projectile") {
+            // у компонента нет своего сетевого вида: на проводе тоже пустой объект NBT
+            let empty = vec![10, 0];
+            self.set_component(stack, kind, Some((empty, Tag::Compound(Vec::new()))));
+        }
+    }
+
+    /// Снимает пометку даровой и говорит, была ли она.
+    pub fn take_intangible(&self, stack: &mut Stack) -> bool {
+        let Some(kind) = self.component_kind("minecraft:intangible_projectile") else {
+            return false;
+        };
+        let had = !matches!(self.component(stack, kind), (None, None));
+        if had {
+            self.set_component(stack, kind, None);
+        }
+        had
+    }
+
     /// Наложены ли чары (`ItemStack.isEnchanted`).
     pub fn enchanted(&self, stack: &Stack) -> bool {
         let added = stack.components.added.iter();

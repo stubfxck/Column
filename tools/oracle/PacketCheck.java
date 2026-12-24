@@ -398,6 +398,7 @@ final class PacketCheck {
       if (type == EntityTypes.ARROW || type == EntityTypes.SPECTRAL_ARROW) {
          var arrow = net.minecraft.world.entity.projectile.arrow.AbstractArrow.class;
          known.add(accessor(arrow, "ID_FLAGS"));
+         known.add(accessor(arrow, "PIERCE_LEVEL"));
          known.add(accessor(arrow, "IN_GROUND"));
          if (type == EntityTypes.ARROW) known.add(accessor(net.minecraft.world.entity.projectile.arrow.Arrow.class, "ID_EFFECT_COLOR"));
       } else {

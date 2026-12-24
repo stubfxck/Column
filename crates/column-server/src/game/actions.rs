@@ -366,6 +366,7 @@ impl Game<'_> {
         if !slot.is_some_and(|slot| {
             self.start_eating(id, slot)
                 || self.raise_shield(id, slot)
+                || self.use_crossbow(id, slot)
                 || self.draw_bow(id, slot)
                 || self.throw_item(id, slot)
                 || self.launch_boat(id, slot)

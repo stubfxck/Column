@@ -10,6 +10,7 @@ mod clock;
 mod combat;
 mod commands;
 mod containers;
+mod crossbow;
 pub(crate) mod decor;
 mod dimensions;
 mod drops;

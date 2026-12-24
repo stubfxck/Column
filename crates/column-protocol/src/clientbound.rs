@@ -1088,6 +1088,8 @@ pub mod play {
         ArrowFlags(u8),
         /// Стрела воткнулась в блок.
         ArrowInGround(bool),
+        /// Сколько существ стрела прошивает насквозь.
+        ArrowPierce(u8),
         /// Детеныш.
         Baby(bool),
         /// Куда смотрит рамка или картина.
@@ -1144,6 +1146,11 @@ pub mod play {
                     w.u8(8);
                     w.varint(BYTE);
                     w.u8(flags);
+                }
+                EntityData::ArrowPierce(level) => {
+                    w.u8(9);
+                    w.varint(BYTE);
+                    w.u8(level);
                 }
                 EntityData::ArrowInGround(stuck) => {
                     w.u8(10);

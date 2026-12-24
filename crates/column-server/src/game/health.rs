@@ -873,6 +873,7 @@ impl Game<'_> {
             }
             self.fall_out(id, service);
             self.combat_tick(id);
+            self.crossbow_tick(id);
             self.watch_gear(id);
             self.report_vitals(id);
         }

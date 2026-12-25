@@ -63,7 +63,7 @@ const MELEE: f64 = 0.828;
 /// Пауза между ударами.
 const COOLDOWN: i32 = 20;
 /// Опыт остается, если игрок бил не раньше стольких тиков назад.
-const CREDIT: i64 = 100;
+pub(super) const CREDIT: i64 = 100;
 /// Сколько клеток просматривает поиск пути.
 const EXPLORED: usize = 256;
 /// `SoundSource.HOSTILE` и `NEUTRAL`.
@@ -823,6 +823,7 @@ impl Game<'_> {
                 self.mobs.insert(id, mob);
             } else {
                 self.send_to_all(&mob.watchers, &play::remove_entities(&[id]));
+                self.forget_scores(mob.uuid);
             }
         }
         self.recoils.clear();
@@ -949,9 +950,10 @@ impl Game<'_> {
         // бросить цель, которая больше не годится или ушла слишком далеко
         if let Some(target) = mob.brain.target {
             let limit = (kind.follow.max(16.0) * 1.5).powi(2);
-            let kept = self
-                .prey(target)
-                .is_some_and(|at| squared(at, mob.position) <= limit);
+            let kept = !self.sides_with(mob.uuid, target)
+                && self
+                    .prey(target)
+                    .is_some_and(|at| squared(at, mob.position) <= limit);
             if !kept {
                 mob.brain.target = None;
                 mob.brain.path.clear();
@@ -1029,7 +1031,7 @@ impl Game<'_> {
             .players
             .keys()
             .filter_map(|&id| Some((squared(self.prey(id)?, mob.position), id)))
-            .filter(|&(distance, _)| distance <= range)
+            .filter(|&(distance, id)| distance <= range && !self.sides_with(mob.uuid, id))
             .collect();
         found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         found.into_iter().map(|(_, id)| id).find(|id| {
@@ -2011,6 +2013,9 @@ impl Game<'_> {
             .filter(|&(_, at)| self.game_time - at <= CREDIT)
             .map(|(player, _)| player);
         self.mourn(mob, kind, blow.player);
+        if let Some(player) = credited {
+            self.score_kill(player, mob.uuid);
+        }
         if shared.rules.on(Rule::MobDrops) {
             self.drop_carried(mob);
         }

@@ -342,6 +342,12 @@ struct World {
     shown: Vec<String>,
     /// Полосы боссов по uuid и их заполнение.
     bosses: BTreeMap<u128, f32>,
+    /// Счета табло по паре владельца и цели.
+    scores: BTreeMap<(String, String), i32>,
+    /// Кто в какой команде, по пакетам о командах.
+    teams: BTreeMap<String, String>,
+    /// Показанные цели по номеру места.
+    displayed: BTreeMap<i32, String>,
     /// Предметы на земле: номер сущности и стопка.
     items: BTreeMap<i32, (i32, i32)>,
     /// Присланные данные блок-сущностей: тип и содержимое.
@@ -811,10 +817,11 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                     0 => {
                         let rest = r.take(r.remaining()).unwrap();
                         let (name, tail) = rest.split_at(rest.len() - 7);
-                        assert_eq!(component(name), "entity.minecraft.ender_dragon");
                         let progress = f32::from_be_bytes(tail[..4].try_into().unwrap());
-                        // розовая, без делений, с музыкой и туманом
-                        assert_eq!(&tail[4..], &[0, 0, 6]);
+                        // у дракона полоса розовая, без делений, с музыкой и туманом
+                        if component(name) == "entity.minecraft.ender_dragon" {
+                            assert_eq!(&tail[4..], &[0, 0, 6]);
+                        }
                         world.bosses.insert(uuid, progress);
                     }
                     1 => {
@@ -824,6 +831,8 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                         let progress = r.f32().unwrap();
                         *world.bosses.get_mut(&uuid).expect("полоса не показана") = progress;
                     }
+                    // имя, цвет с делениями и флаги тесту не нужны
+                    3..=5 => {}
                     other => panic!("неизвестное действие полосы {other}"),
                 }
             }
@@ -928,6 +937,40 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
             cb::ROTATE_HEAD => {
                 let id = r.varint().unwrap();
                 world.heads.insert(id, r.u8().unwrap());
+            }
+            cb::SET_SCORE => {
+                let owner = r.string(256).unwrap().to_string();
+                let objective = r.string(256).unwrap().to_string();
+                world.scores.insert((owner, objective), r.varint().unwrap());
+            }
+            cb::RESET_SCORE => {
+                let owner = r.string(256).unwrap().to_string();
+                let objective = (r.u8().unwrap() != 0).then(|| r.string(256).unwrap().to_string());
+                world.scores.retain(|(who, what), _| {
+                    *who != owner || objective.as_ref().is_some_and(|o| o != what)
+                });
+            }
+            cb::SET_DISPLAY_OBJECTIVE => {
+                let slot = r.varint().unwrap();
+                world.displayed.insert(slot, r.string(256).unwrap().to_string());
+            }
+            cb::SET_PLAYER_TEAM => {
+                let team = r.string(256).unwrap().to_string();
+                // у появления команды список участников пуст, у изменения его нет
+                let method = r.u8().unwrap();
+                if method == 1 {
+                    world.teams.retain(|_, own| *own != team);
+                }
+                if method == 3 || method == 4 {
+                    for _ in 0..r.varint().unwrap() {
+                        let member = r.string(256).unwrap().to_string();
+                        if method == 3 {
+                            world.teams.insert(member, team.clone());
+                        } else {
+                            world.teams.remove(&member);
+                        }
+                    }
+                }
             }
             cb::REMOVE_ENTITIES => {
                 for _ in 0..r.varint().unwrap() {
@@ -1061,6 +1104,9 @@ fn new_world() -> World {
         sounds: Vec::new(),
         shown: Vec::new(),
         bosses: BTreeMap::new(),
+        scores: BTreeMap::new(),
+        teams: BTreeMap::new(),
+        displayed: BTreeMap::new(),
         items: BTreeMap::new(),
         block_entities: BTreeMap::new(),
         taken: Vec::new(),
@@ -9247,5 +9293,160 @@ fn lingering_potions_leave_clouds_and_bottles_fill() {
         w.inventory.iter().flatten().any(|s| s.0 == potion)
     });
 
+    duel.finish();
+}
+
+/// `scoreboard`, `team`, `teammsg`, `trigger` и `bossbar`: ответы, пакеты и правила команды.
+#[test]
+fn scoreboard_team_and_bossbar_commands() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        foe,
+        seen,
+        foe_id,
+        console,
+        ..
+    } = &mut duel;
+    let victim = *foe_id;
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
+    let score = |w: &World, owner: &str, objective: &str| {
+        w.scores.get(&(owner.to_string(), objective.to_string())).copied()
+    };
+
+    done(
+        bot,
+        world,
+        "scoreboard objectives add deaths deathCount",
+        "commands.scoreboard.objectives.add.success(",
+    );
+    done(
+        bot,
+        world,
+        "scoreboard objectives setdisplay sidebar deaths",
+        "commands.scoreboard.objectives.display.set(sidebar, deaths)",
+    );
+    play_until(foe, seen, |w| w.displayed.get(&1).is_some_and(|n| n == "deaths"));
+    for (line, reply) in [
+        ("scoreboard players set @s deaths 5", "commands.scoreboard.players.set.success.single("),
+        ("scoreboard players add @s deaths 2", "commands.scoreboard.players.add.success.single(2, "),
+        (
+            "scoreboard players operation @s deaths *= @s deaths",
+            "commands.scoreboard.players.operation.success.single(",
+        ),
+    ] {
+        done(bot, world, line, reply);
+    }
+    play_until(foe, seen, |w| score(w, "Striker", "deaths") == Some(49));
+    done(
+        bot,
+        world,
+        "tag @a[scores={deaths=49}] add winner",
+        "commands.tag.add.success.single(winner, Striker)",
+    );
+    done(
+        bot,
+        world,
+        "scoreboard players get Victim deaths",
+        "commands.scoreboard.players.get.null(deaths, ",
+    );
+
+    done(bot, world, "team add red", "commands.team.add.success(");
+    done(bot, world, "team modify red color red", "commands.team.option.color.success(");
+    done(bot, world, "team join red @a", "commands.team.join.success.multiple(2, ");
+    play_until(foe, seen, |w| w.teams.len() == 2);
+    done(
+        bot,
+        world,
+        "team modify red friendlyFire false",
+        "commands.team.option.friendlyfire.disabled(",
+    );
+    done(
+        bot,
+        world,
+        "team modify red friendlyFire false",
+        "commands.team.option.friendlyfire.alreadyDisabled",
+    );
+    done(bot, world, "tag @a[team=red] add red", "commands.tag.add.success.multiple(red, 2)");
+    command(foe, "teammsg hello");
+    answer(bot, world, "chat.type.team.text(");
+    answer(foe, seen, "chat.type.team.sent(");
+    // товарища по команде не ранить
+    hit(bot, victim);
+    let until = Instant::now() + Duration::from_secs(1);
+    play_until(foe, seen, |_| Instant::now() > until);
+    assert_eq!(seen.health, 20.0);
+
+    done(
+        bot,
+        world,
+        "scoreboard objectives add hp health",
+        "commands.scoreboard.objectives.add.success(",
+    );
+    done(
+        bot,
+        world,
+        "scoreboard objectives setdisplay list hp",
+        "commands.scoreboard.objectives.display.set(list, hp)",
+    );
+    done(bot, world, "kill Victim", "commands.kill.success.single(Victim)");
+    // здоровье записывается на тике игрока, а не в самой смерти
+    play_until(bot, world, |w| {
+        score(w, "Victim", "deaths") == Some(1) && score(w, "Victim", "hp") == Some(0)
+    });
+    done(
+        bot,
+        world,
+        "scoreboard players get Victim deaths",
+        "commands.scoreboard.players.get.success(Victim, 1, ",
+    );
+    done(
+        bot,
+        world,
+        "scoreboard players get Victim hp",
+        "commands.scoreboard.players.get.success(Victim, 0, ",
+    );
+
+    done(bot, world, "scoreboard objectives add go trigger", "commands.scoreboard.objectives.add");
+    command(foe, "trigger go");
+    answer(foe, seen, "commands.trigger.failed.unprimed");
+    done(
+        bot,
+        world,
+        "scoreboard players enable Victim go",
+        "commands.scoreboard.players.enable.success.single(",
+    );
+    command(foe, "trigger go add 5");
+    answer(foe, seen, "commands.trigger.add.success(");
+    command(foe, "trigger go");
+    answer(foe, seen, "commands.trigger.failed.unprimed");
+
+    done(bot, world, "bossbar add test:bar \"Hello\"", "commands.bossbar.create.success(");
+    done(bot, world, "bossbar set test:bar players @s", "commands.bossbar.set.players.success.some(");
+    done(bot, world, "bossbar set test:bar value 50", "commands.bossbar.set.value.success(");
+    play_until(bot, world, |w| {
+        w.bosses.values().any(|&p| (p - 0.5).abs() < 0.001)
+    });
+    done(bot, world, "bossbar remove test:bar", "commands.bossbar.remove.success(");
+    play_until(bot, world, |w| w.bosses.is_empty());
+
+    done(bot, world, "team leave @a", "commands.team.leave.success.multiple(2)");
+    done(bot, world, "team remove red", "commands.team.remove.success(");
+    done(
+        bot,
+        world,
+        "scoreboard objectives remove deaths",
+        "commands.scoreboard.objectives.remove.success(",
+    );
+    done(
+        bot,
+        world,
+        "scoreboard players set @s deaths 1",
+        "arguments.objective.notFound(deaths)",
+    );
     duel.finish();
 }

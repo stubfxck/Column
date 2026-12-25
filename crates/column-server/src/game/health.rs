@@ -8,6 +8,7 @@ use column_worldgen::fluid::Fluid;
 use column_worldgen::random::Random;
 use column_worldgen::service::ChunkService;
 
+use super::mobs::CREDIT;
 use super::Game;
 use super::actions::HOTBAR;
 use super::combat::Foe;
@@ -331,6 +332,10 @@ pub(super) struct Vitals {
     hit_at: i64,
     /// Кто из игроков бил последним.
     pub foe: Option<Foe>,
+    /// Ник ударившего игрока и тик удара: кому засчитать убийство (`lastHurtByPlayer`).
+    pub credit: Option<(String, i64)>,
+    /// Что уже записано в табло о здоровье, еде, воздухе, броне и опыте.
+    pub scored: Option<[i32; 6]>,
     pub eating: Option<Eating>,
     /// Тиков до конца загрузки мира клиентом.
     pub loading: i32,
@@ -394,6 +399,8 @@ impl Default for Vitals {
             log: Vec::new(),
             hit_at: 0,
             foe: None,
+            credit: None,
+            scored: None,
             eating: None,
             loading: LOADING,
             dead: None,
@@ -657,6 +664,11 @@ impl Game<'_> {
         if !self.vulnerable(id, cause) {
             return None;
         }
+        if let Some(by) = attacker.and_then(|a| a.id)
+            && !self.may_harm(by, id)
+        {
+            return None;
+        }
         // волки заступаются за хозяина перед тем, кто его бьет
         if let Some(foe) = attacker.filter(|a| a.id.is_none()) {
             self.call_wolves(id, foe.entity);
@@ -668,6 +680,12 @@ impl Game<'_> {
         }
         // урон будит
         self.wake(id, true, service);
+        let by = attacker.and_then(|a| a.id).and_then(|by| self.players.get(&by));
+        if let Some(by) = by.map(|p| p.name.clone())
+            && let Some(player) = self.players.get_mut(&id)
+        {
+            player.vitals.credit = Some((by, self.game_time));
+        }
         let amount = amount.max(0.0);
         let parried = self.parry(id, cause, amount, attacker);
         let amount = amount - parried;
@@ -833,7 +851,12 @@ impl Game<'_> {
         player.vitals.eating = None;
         player.digging = Default::default();
         let (mut key, extra) = player.vitals.epitaph(cause, now);
-        let mut parts: Vec<Text> = vec![player.name.clone().into()];
+        let (name, uuid) = (player.name.clone(), player.uuid);
+        let shown_name = self.team_name(&name, Text::literal(name.clone()));
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        let mut parts: Vec<Text> = vec![shown_name];
         // у этой смерти особое сообщение с припиской в скобках
         if cause == Cause::BadRespawn {
             let link = Text::translate(format!("{key}.link"), Vec::new());
@@ -884,8 +907,13 @@ impl Game<'_> {
         let fallen = play::entity_event(entity, DEATH_EVENT);
         self.send_to_watchers(id, &fallen);
         if shown {
-            self.announce(&message);
+            self.announce_death(&name, uuid, &message);
         }
+        let killer = self.players.get(&id).and_then(|p| p.vitals.credit.as_ref());
+        let killer = killer
+            .filter(|(_, at)| now - at <= CREDIT)
+            .map(|(by, _)| by.clone());
+        self.score_death(&name, killer.as_deref());
         self.report_vitals(id);
     }
 
@@ -964,6 +992,7 @@ impl Game<'_> {
                 *since += 1;
                 // вошедший мертвым должен увидеть экран смерти
                 self.report_vitals(id);
+                self.score_vitals(id);
                 continue;
             }
             if player.won || player.teleport.is_some() {
@@ -987,6 +1016,7 @@ impl Game<'_> {
             self.charge_tick(id, service);
             self.watch_gear(id);
             self.report_vitals(id);
+            self.score_vitals(id);
         }
     }
 

@@ -309,6 +309,20 @@ impl WorldDir {
         self.write(&Self::data_file(dimension, name), &root)
     }
 
+    /// Сохраняемые данные всего мира (`SavedData` сервера): то, что лежит под `data`.
+    pub fn world_data(&self, name: &str) -> Result<Option<Tag>> {
+        let root = self.read(&format!("data/minecraft/{name}.dat"))?;
+        Ok(root.and_then(|root| root.get("data").cloned()))
+    }
+
+    pub fn save_world_data(&self, name: &str, data: Tag) -> Result<()> {
+        let root = compound(vec![
+            ("data", data),
+            ("DataVersion", Tag::Int(DATA_VERSION)),
+        ]);
+        self.write(&format!("data/minecraft/{name}.dat"), &root)
+    }
+
     fn data_file(dimension: &Dimension, name: &str) -> String {
         let id = dimension.id.trim_start_matches("minecraft:");
         format!("dimensions/minecraft/{id}/data/minecraft/{name}.dat")

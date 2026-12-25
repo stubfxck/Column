@@ -3,6 +3,7 @@
 
 mod access;
 mod block_data;
+mod bossbar;
 mod brewing;
 mod campfire;
 mod chunk;
@@ -30,6 +31,7 @@ mod properties;
 mod recipes;
 mod registries;
 mod rules;
+mod scoreboard;
 mod sequences;
 mod stations;
 mod tracking;
@@ -194,6 +196,9 @@ struct Shared {
     idle_minutes: AtomicI32,
     /// Запущенные секундомеры (`stopwatch`).
     stopwatches: Mutex<BTreeMap<String, Instant>>,
+    /// Табло и команды игроков, общие для всех измерений.
+    scoreboard: Mutex<scoreboard::Scoreboard>,
+    bossbars: Mutex<bossbar::Bossbars>,
     goods: hopper::Goods,
     /// Виды существ.
     kinds: mobs::Kinds,
@@ -313,6 +318,22 @@ impl Server {
         }
         let world = World::load(data, level.seed)?;
         let registries = Registries::load(&world.data)?;
+        let scoreboard = match &dir {
+            Some(dir) => dir.world_data("scoreboard")?,
+            None => None,
+        };
+        let scoreboard = scoreboard.map(|data| scoreboard::Scoreboard::load(&data));
+        let bossbars = match &dir {
+            Some(dir) => dir.world_data("custom_boss_events")?,
+            None => None,
+        };
+        let bossbars = bossbars.map(|data| {
+            let mut next = level.seed as u128;
+            bossbar::Bossbars::load(&data, move || {
+                next = next.wrapping_mul(0x9E37_79B9_7F4A_7C15_F39C_C060_5CED_C835) + 1;
+                next
+            })
+        });
         let saved = match dir {
             Some(dir) => {
                 // Зерно нового мира записывается сразу, чтобы пережить и аварийную остановку.
@@ -416,6 +437,8 @@ impl Server {
                 damage_types,
                 idle_minutes,
                 stopwatches: Mutex::default(),
+                scoreboard: Mutex::new(scoreboard.unwrap_or_default()),
+                bossbars: Mutex::new(bossbars.unwrap_or_default()),
                 goods,
                 kinds,
                 paintings,

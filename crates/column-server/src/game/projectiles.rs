@@ -826,8 +826,15 @@ impl Game<'_> {
                 best = Some((target, at));
             }
         };
+        // стрелы и трезубец пролетают сквозь товарищей, которых ранить нельзя
+        let arrow = matches!(shot.flies, Flies::Arrow | Flies::SpectralArrow | Flies::Trident);
+        let shooter = shot.owner.filter(|_| arrow);
+        let shooter = shooter.and_then(|uuid| self.player_by_uuid(uuid));
         for (&id, p) in &self.players {
             if p.won || !p.vitals.alive() || p.game_mode == SPECTATOR || spare(p.uuid) {
+                continue;
+            }
+            if shooter.is_some_and(|by| !self.may_harm(by, id)) {
                 continue;
             }
             if shot.pierced.contains(&p.entity_id) {

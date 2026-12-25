@@ -29,6 +29,11 @@ pub(super) struct Experience {
 }
 
 impl Experience {
+    /// Весь накопленный опыт.
+    pub fn total(&self) -> i32 {
+        self.total
+    }
+
     /// `getXpNeededForNextLevel`.
     pub fn needed(&self) -> i32 {
         match self.level {

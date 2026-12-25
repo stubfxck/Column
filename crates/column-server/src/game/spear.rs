@@ -281,6 +281,7 @@ impl Game<'_> {
         for (&other, target) in self.players.iter() {
             if other == id
                 || !pvp
+                || !self.may_harm(id, other)
                 || target.won
                 || !target.vitals.alive()
                 || target.game_mode == SPECTATOR

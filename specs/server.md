@@ -427,11 +427,11 @@
 
 Игрок набирает команду пакетом `chat_command`, консоль принимает строки с чертой и без. Дерево, доводы и тексты ошибок повторяют Brigadier и классы доводов ванили (`command/`), ответы приходят переводимыми компонентами, так что клиент видит их на своем языке. Консоль переводит их сама, если `tools/fetch-reference.sh` достал `en_us.json`.
 
-Есть `help`, `list`, `me`, `say`, `msg`/`tell`/`w`, `seed`, `teleport`/`tp`, `time`, `weather`, `setblock`, `fill`, `setworldspawn`, `gamemode`, `gamerule`, `difficulty`, `experience`/`xp`, `effect`, `give`, `clear`, `summon`, `ban`, `ban-ip`, `banlist`, `pardon`, `pardon-ip`, `whitelist`, `kill`, `kick`, `op`, `deop`, `save-all`, `save-off`, `save-on`, `stop`, `defaultgamemode`, `spawnpoint`, `tag`, `tellraw`, `title`, `playsound`, `stopsound`, `damage`, `enchant`, `swing`, `rotate`, `spectate`, `random`, `stopwatch`, `version`, `setidletimeout`, `transfer`, `worldborder`, `tick`, `forceload`, `clone`, `fillbiome`, `spreadplayers`.
+Есть `help`, `list`, `me`, `say`, `msg`/`tell`/`w`, `seed`, `teleport`/`tp`, `time`, `weather`, `setblock`, `fill`, `setworldspawn`, `gamemode`, `gamerule`, `difficulty`, `experience`/`xp`, `effect`, `give`, `clear`, `summon`, `ban`, `ban-ip`, `banlist`, `pardon`, `pardon-ip`, `whitelist`, `kill`, `kick`, `op`, `deop`, `save-all`, `save-off`, `save-on`, `stop`, `defaultgamemode`, `spawnpoint`, `tag`, `tellraw`, `title`, `playsound`, `stopsound`, `damage`, `enchant`, `swing`, `rotate`, `spectate`, `random`, `stopwatch`, `version`, `setidletimeout`, `transfer`, `worldborder`, `tick`, `forceload`, `clone`, `fillbiome`, `spreadplayers`, `scoreboard`, `team`, `teammsg`/`tm`, `trigger`, `bossbar`.
 
 - Права как у ванили: уровни 0-4, операторы в `ops.json` формата ванили, консоль имеет полные права. Игрок получает только доступную ему часть дерева.
 - Селекторы `@a`, `@p`, `@r`, `@s`, `@e`, `@n`, имена и UUID. `@e`, `@n` и UUID находят игроков, мобов и дракона, прочие сущности пока нет.
-- В квадратных скобках работают `name`, `distance`, `level`, `x`, `y`, `z`, `dx`, `dy`, `dz`, `x_rotation`, `y_rotation`, `limit`, `sort`, `gamemode`, `type`, `tag`, `team` с отрицаниями и ограничениями ванили. Метки ставит `/tag`, они сохраняются у игроков, мобов и дракона; команд пока нет, `nbt`, `scores` и `advancements` не разбираются.
+- В квадратных скобках работают `name`, `distance`, `level`, `x`, `y`, `z`, `dx`, `dy`, `dz`, `x_rotation`, `y_rotation`, `limit`, `sort`, `gamemode`, `type`, `tag`, `team` с отрицаниями и ограничениями ванили. Метки ставит `/tag`, они сохраняются у игроков, мобов и дракона. `scores` читает табло, `team` команды игроков; `nbt`, `advancements` и `predicate` не разбираются.
 - `time` правит часы измерений (`game/clock.rs`): у Верхнего мира и Края свои, метки вроде `noon` берутся из `data/minecraft/timeline`. В Нижнем мире часов по умолчанию нет.
 - `setblock` и `fill` ставят блоки по правилам `BlockInput.place`, за раз не больше 32768 блоков. Данные блок-сущностей в фигурных скобках пока не принимаются, а при `destroy` предметы не выпадают.
 - `setworldspawn` работает только в Верхнем мире.
@@ -443,6 +443,13 @@
 - `spectate` и удар наблюдателя по сущности переключают камеру; наблюдатель следует за целью, пока не присядет или цель не пропадет.
 - `random` с именем последовательности берет из тех же последовательностей мира, что и добыча, `random reset` начинает их заново. Состояние последовательностей и секундомеры на диск не пишутся.
 - `setidletimeout` и `player-idle-timeout` выгоняют за простой; взгляд по сторонам простоя не прерывает.
+
+## Табло, команды и полосы боссов
+
+- Цели, счета, места показа и команды (`scoreboard.rs`) лежат в `data/minecraft/scoreboard.dat`, полосы боссов (`bossbar.rs`) в `custom_boss_events.dat`, в формате ванили. Клиенты узнают только о показанных целях.
+- Счет критериев: `deathCount`, `playerKillCount`, `totalKillCount`, `teamkill.` и `killedByTeam.` по цветам, `health`, `food`, `air`, `armor`, `xp`, `level`, `trigger` и `dummy`. Критерии по статистике принимаются, но не считаются: статистики пока нет.
+- Команда дает приставку, приписку и цвет именам в чате, сообщениях о смерти, входе и выходе и в ответах команд. Без `friendlyFire` товарищей не ранят удар, шипы, стрелы и копье, стрелы и трезубец пролетают насквозь. Рассекающий удар своих не задевает, существо не выбирает целью игрока из своей команды. `collisionRule` действует на расталкивание и давку, `deathMessageVisibility` решает, кому видна смерть.
+- Погибшее или пропавшее насовсем существо теряет счета и выходит из команды.
 
 ## Граница мира, темп и постоянные чанки
 

@@ -17,6 +17,7 @@ use super::actions::chunk_of_block;
 use super::dimensions::Dimensions;
 use super::dragon::{DRAGON, SIZE};
 use super::health::Cause;
+use crate::ops::format_uuid;
 use crate::Shared;
 use crate::access::Ban;
 use crate::command::args::{Context, java_float};
@@ -41,6 +42,7 @@ const EYE_HEIGHT: f64 = 1.62;
 
 mod announce;
 mod area;
+mod board;
 mod entity;
 mod server;
 mod world;
@@ -166,6 +168,14 @@ fn containing(position: [f64; 3]) -> Pos {
     (x, y, z)
 }
 
+/// Под каким именем сущность числится в табло: у игрока ник, у существа UUID.
+fn board_key(found: &Found) -> String {
+    match found.mob {
+        Some(_) => format_uuid(found.uuid),
+        None => found.name.clone(),
+    }
+}
+
 impl Dimensions<'_, '_> {
     /// Исполняет то, что набрали игроки с прошлого раза.
     pub(super) fn run_commands(&mut self) {
@@ -275,7 +285,7 @@ impl Dimensions<'_, '_> {
     fn report(&self, source: &Source, text: Text) {
         let admin = translate(
             "chat.type.admin",
-            vec![source.name.clone().into(), text.clone()],
+            vec![self.source_name(source), text.clone()],
         )
         .colored("gray")
         .italic();
@@ -391,12 +401,27 @@ impl Dimensions<'_, '_> {
     }
 
     fn display(&self, found: &Found) -> Text {
+        let own = self.own_name(found);
+        let board = self.shared.scoreboard.lock().expect("табло");
+        board.shown_name(&board_key(found), own)
+    }
+
+    /// Имя без команды: своя бирка, название вида или ник.
+    fn own_name(&self, found: &Found) -> Text {
         if let Some(name) = &found.custom {
             return Text::raw(name.clone());
         }
         match found.mob {
             Some((_, other)) => self.other_title(other),
             None => Text::literal(found.name.clone()),
+        }
+    }
+
+    /// Имя вызвавшего так, как его показывают (`getDisplayName`): у игрока с его командой.
+    fn source_name(&self, source: &Source) -> Text {
+        match source.player {
+            Some(_) => self.player_name(&source.name),
+            None => source.name.clone().into(),
         }
     }
 
@@ -476,7 +501,8 @@ impl Dimensions<'_, '_> {
                 id.is_some_and(|id| list.is_some_and(|l| l.contains(&id)))
             }
         };
-        // команд у игроков пока нет, поэтому сравнивается пустая строка
+        let board = (!query.teams.is_empty() || query.scores.is_some())
+            .then(|| shared.scoreboard.lock().expect("табло"));
         all.retain(|p| {
             let (half, height) = match p.mob {
                 None => (0.3, 1.8),
@@ -529,10 +555,17 @@ impl Dimensions<'_, '_> {
                     .types
                     .iter()
                     .all(|(kind, not)| of_type(kind, p) != *not)
-                && query
-                    .teams
-                    .iter()
-                    .all(|(team, not)| team.is_empty() != *not)
+                && board.as_ref().is_none_or(|board| {
+                    let key = board_key(p);
+                    let own = board.team_of(&key).map_or("", |t| t.name.as_str());
+                    let in_teams = query.teams.iter().all(|(team, not)| (own == team) != *not);
+                    let has_scores = query.scores.iter().flatten().all(|(objective, wanted)| {
+                        board
+                            .score(&key, objective)
+                            .is_some_and(|s| wanted.holds(s.value))
+                    });
+                    in_teams && has_scores
+                })
                 && query.tags.iter().all(|(tag, not)| {
                     // пустое имя спрашивает про отсутствие меток вообще
                     let has = if tag.is_empty() {
@@ -543,6 +576,7 @@ impl Dimensions<'_, '_> {
                     has != *not
                 })
         });
+        drop(board);
         match query.sort.unwrap_or(query.default_sort()) {
             Sort::Arbitrary => {}
             Sort::Nearest => all.sort_by(|a, b| {
@@ -634,12 +668,12 @@ impl Dimensions<'_, '_> {
             }
             Command::Me(action) => {
                 let action = self.message(source, &action);
-                let args = vec![source.name.clone().into(), action];
+                let args = vec![self.source_name(source), action];
                 self.say(&translate("chat.type.emote", args));
             }
             Command::Say(message) => {
                 let message = self.message(source, &message);
-                let args = vec![source.name.clone().into(), message];
+                let args = vec![self.source_name(source), message];
                 self.say(&translate("chat.type.announcement", args));
             }
             Command::Msg(targets, message) => self.whisper(source, &targets, &message)?,
@@ -740,6 +774,7 @@ impl Dimensions<'_, '_> {
             Command::Entity(command) => self.entity_command(source, command)?,
             Command::Server(command) => self.server_command(source, command)?,
             Command::World(command) => self.world_command(source, command)?,
+            Command::Board(command) => self.board_command(source, command)?,
             Command::SetWorldSpawn(pos, rotation) => {
                 self.set_world_spawn(source, pos, rotation)?;
             }
@@ -887,15 +922,7 @@ impl Dimensions<'_, '_> {
         let count = players.len();
         let names = list(players.into_iter().map(|p| {
             if uuids {
-                let hex = format!("{:032x}", p.uuid);
-                let uuid = format!(
-                    "{}-{}-{}-{}-{}",
-                    &hex[..8],
-                    &hex[8..12],
-                    &hex[12..16],
-                    &hex[16..20],
-                    &hex[20..]
-                );
+                let uuid = format_uuid(p.uuid);
                 translate("commands.list.nameAndId", vec![p.name.into(), uuid.into()])
             } else {
                 p.name.into()
@@ -909,10 +936,10 @@ impl Dimensions<'_, '_> {
         let targets = self.players(source, targets)?;
         let text = self.message(source, message);
         for target in targets {
-            let args = vec![target.name.clone().into(), text.clone()];
+            let args = vec![self.display(&target), text.clone()];
             let sent = translate("commands.message.display.outgoing", args);
             self.tell(source, sent.colored("gray").italic());
-            let args = vec![source.name.clone().into(), text.clone()];
+            let args = vec![self.source_name(source), text.clone()];
             let got = translate("commands.message.display.incoming", args);
             let packet = play::system_chat(&got.colored("gray").italic(), false);
             if let Some(player) = self.games[target.game].players.get(&target.id) {

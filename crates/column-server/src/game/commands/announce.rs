@@ -207,7 +207,7 @@ impl Dimensions<'_, '_> {
     }
 
     /// Компонент, где селекторы заменены именами найденных.
-    fn resolved(&mut self, source: &Source, tag: &Tag) -> Tag {
+    pub(super) fn resolved(&mut self, source: &Source, tag: &Tag) -> Tag {
         match tag {
             Tag::List(items) => {
                 let items = items.iter().map(|i| self.resolved(source, unwrap(i)));

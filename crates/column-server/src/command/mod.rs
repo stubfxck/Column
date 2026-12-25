@@ -2,6 +2,7 @@
 //! Разбор ничего не делает с миром, исполнение в `game/commands.rs`.
 
 pub mod args;
+pub mod board;
 pub mod component;
 pub mod entity;
 mod reader;
@@ -76,6 +77,13 @@ pub enum Value {
     Item(String),
     ItemFilter(ItemFilter),
     Nbt(Tag),
+    Holder(board::Holder),
+    Criteria(String),
+    Operation(String),
+    /// Номер места показа.
+    Slot(usize),
+    /// Номер цвета команды.
+    Color(usize),
 }
 
 /// Действие `/whitelist`.
@@ -203,6 +211,7 @@ pub enum Command {
     Entity(entity::EntityCommand),
     Server(server::ServerCommand),
     World(world::WorldCommand),
+    Board(board::BoardCommand),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -371,6 +380,9 @@ pub enum FillMode {
     Outline,
 }
 
+/// Место ошибки, у которой его нет.
+pub const NOWHERE: usize = usize::MAX;
+
 /// Ошибка разбора: что сказать и где в строке споткнулись.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParseError {
@@ -404,7 +416,7 @@ impl ParseError {
     pub fn report(&self, input: &str) -> Vec<Text> {
         let message = self.message.clone().colored("red");
         // слишком длинное сообщение называется без места
-        if self.too_long() {
+        if self.too_long() || self.cursor == NOWHERE {
             return vec![message];
         }
         let cursor = self.cursor.min(input.len());
@@ -755,6 +767,9 @@ fn build(name: &str, path: &[Step]) -> Command {
         "damage" | "enchant" | "swing" | "rotate" | "spectate" => entity::build(name, path),
         "clone" | "fillbiome" | "forceload" | "spreadplayers" | "tick" | "worldborder" => {
             world::build(name, path)
+        }
+        "scoreboard" | "team" | "teammsg" | "tm" | "trigger" | "bossbar" => {
+            Command::Board(board::build(name, path))
         }
         "version" | "setidletimeout" | "transfer" | "random" | "stopwatch" => {
             server::build(name, path)

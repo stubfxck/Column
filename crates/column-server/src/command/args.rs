@@ -4,12 +4,15 @@
 use column_protocol::text::Text;
 use column_worldgen::features::level::BlockData;
 
+use super::board::Holder;
 use super::reader::Reader;
 use super::selector;
 use super::{
-    BlockFilter, BlockInput, Coord, Coords, ItemFilter, Message, ParseError, Selector, Value,
+    BlockFilter, BlockInput, Coord, Coords, ItemFilter, Message, NOWHERE, ParseError, Selector,
+    Value,
 };
 use crate::game::survival::MODES;
+use crate::scoreboard;
 
 type Parsed<T> = Result<T, ParseError>;
 
@@ -52,6 +55,22 @@ pub enum Kind {
     },
     /// `DimensionArgument`: имя измерения, есть ли такое, решает команда.
     Dimension,
+    /// `ScoreHolderArgument`: участники табло.
+    ScoreHolder {
+        multiple: bool,
+    },
+    /// Имя цели табло: есть ли такая, решает команда.
+    Objective,
+    Criteria,
+    /// Действие `scoreboard players operation`.
+    Operation,
+    /// Место показа табло.
+    Slot,
+    /// Имя команды игроков.
+    Team,
+    TeamColor,
+    /// Стиль компонента в записи SNBT.
+    Style,
     Location,
     Vec3,
     BlockPos,
@@ -131,6 +150,46 @@ pub fn parse(kind: &Kind, r: &mut Reader, context: &Context) -> Parsed<Value> {
             Value::Text(if tag { format!("#{name}") } else { name })
         }
         Kind::Dimension | Kind::Location => Value::Text(r.identifier()?),
+        &Kind::ScoreHolder { multiple } => Value::Holder(score_holder(r, context, multiple)?),
+        Kind::Objective | Kind::Team => Value::Text(r.unquoted().to_string()),
+        Kind::Criteria => {
+            let start = r.cursor();
+            let name = r.word();
+            let found = scoreboard::criteria_name(name, context.resources);
+            let Some(found) = found else {
+                let args = vec![name.to_string().into()];
+                return Err(ParseError::with("argument.criteria.invalid", args, start));
+            };
+            Value::Criteria(found)
+        }
+        Kind::Operation => {
+            if !r.can_read() {
+                return Err(r.error("arguments.operation.invalid"));
+            }
+            let name = r.word();
+            if !OPERATIONS.contains(&name) {
+                // ошибка без места, как у ванили
+                return Err(ParseError::new("arguments.operation.invalid", NOWHERE));
+            }
+            Value::Operation(name.to_string())
+        }
+        Kind::Slot => {
+            let key = "argument.scoreboardDisplaySlot.invalid";
+            Value::Slot(listed(r, &scoreboard::SLOTS, key)?)
+        }
+        Kind::TeamColor => {
+            Value::Color(listed(r, &scoreboard::COLORS, "argument.color.invalid")?)
+        }
+        Kind::Style => {
+            let start = r.cursor();
+            let tag = super::snbt::any(r)?;
+            if !super::component::style(&tag) {
+                let shown = Text::literal(&r.text()[start..r.cursor()]);
+                let key = "argument.style.invalid";
+                return Err(ParseError::with(key, vec![shown], start));
+            }
+            Value::Nbt(tag)
+        }
         Kind::Bool => Value::Bool(boolean(r)?),
         &Kind::Int { min, max } => Value::Int(integer(r, min, max)?),
         Kind::Vec3 => Value::Coords(position(r)?),
@@ -186,8 +245,36 @@ pub fn parse(kind: &Kind, r: &mut Reader, context: &Context) -> Parsed<Value> {
     })
 }
 
+/// Действия `OperationArgument`.
+pub const OPERATIONS: [&str; 9] = ["=", "+=", "-=", "*=", "/=", "%=", "<", ">", "><"];
+
+/// Одно из перечисленных слов, в ответе его номер.
+fn listed(r: &mut Reader, names: &[&str], key: &str) -> Parsed<usize> {
+    let name = r.unquoted();
+    let found = names.iter().position(|&n| n == name);
+    found.ok_or_else(|| {
+        let args = vec![name.to_string().into()];
+        ParseError::with(key, args, r.cursor())
+    })
+}
+
+/// Селектор, `*` или имя до пробела.
+fn score_holder(r: &mut Reader, context: &Context, multiple: bool) -> Parsed<Holder> {
+    if r.peek() == Some('@') {
+        let found = named(r, context)?;
+        if !multiple && found.many {
+            return Err(r.error("argument.entity.toomany"));
+        }
+        return Ok(Holder::Selected(found.selector));
+    }
+    Ok(match r.word() {
+        "*" => Holder::All,
+        name => Holder::Name(name.to_string()),
+    })
+}
+
 /// `UUID.fromString`: пять шестнадцатеричных частей, лишние старшие цифры отбрасываются.
-fn java_uuid(text: &str) -> Option<u128> {
+pub fn java_uuid(text: &str) -> Option<u128> {
     let parts: Vec<&str> = text.split('-').collect();
     if text.len() > 36 || parts.len() != 5 {
         return None;

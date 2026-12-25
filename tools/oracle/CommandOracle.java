@@ -44,10 +44,10 @@ import net.minecraft.world.flag.FeatureFlags;
 final class CommandOracle {
    /** Команды, которые умеет сервер, в порядке регистрации. */
    private static final List<String> COMMANDS = List.of(
-      "clear", "clone", "damage", "defaultgamemode", "difficulty", "effect", "me", "enchant", "experience", "xp", "fill", "fillbiome", "forceload", "gamemode",
+      "bossbar", "clear", "clone", "damage", "defaultgamemode", "difficulty", "effect", "me", "enchant", "experience", "xp", "fill", "fillbiome", "forceload", "gamemode",
       "gamerule", "give", "help", "kick", "kill", "list", "msg", "tell", "w", "swing", "playsound", "random", "rotate", "say",
-      "seed", "version", "setblock", "spawnpoint", "setworldspawn", "spectate", "spreadplayers", "stopsound", "stopwatch", "summon", "tag",
-      "teleport", "tp", "tellraw", "tick", "time", "title", "weather", "worldborder", "ban-ip", "banlist", "ban", "deop", "op", "pardon", "pardon-ip",
+      "scoreboard", "seed", "version", "setblock", "spawnpoint", "setworldspawn", "spectate", "spreadplayers", "stopsound", "stopwatch", "summon", "tag", "team", "teammsg", "tm",
+      "teleport", "tp", "tellraw", "tick", "time", "title", "trigger", "weather", "worldborder", "ban-ip", "banlist", "ban", "deop", "op", "pardon", "pardon-ip",
       "save-all", "save-off", "save-on", "setidletimeout", "stop", "transfer", "whitelist");
 
    private static final String[] COMPONENTS = {
@@ -128,6 +128,25 @@ final class CommandOracle {
 
    private static final String[] ADDRESSES = {
       "127.0.0.1", "10.0.0.1", "Steve", "1.2.3", "256.1.1.1", "::1", "a_b", "x+y", "\"q\"", "@a", "ips"
+   };
+
+   private static final String[] HOLDERS = {
+      "Steve", "Alex", "*", "#fake", "@a", "@s", "@e", "@p", "@x", "a.b", "1-2-3-4-5", "\"q\"", "@e[limit=1]", "@e[limit=2]"
+   };
+   private static final String[] OBJECTIVES = {"kills", "a.b", "a_b+c-d", "\"q\"", "*", "x:y", "1"};
+   private static final String[] CRITERIA = {
+      "dummy", "trigger", "health", "deathCount", "teamkill.red", "killedByTeam.white", "teamkill.pink",
+      "minecraft.mined:minecraft.stone", "used:stone", "minecraft:used:stone", "killed:cow", "custom:jump",
+      "minecraft.custom:minecraft.jump", "used:no_such_item", "nothing:stone", "air", "Dummy", "used:", ":", "xp", "mined:diamond_sword"
+   };
+   private static final String[] OPERATIONS = {"=", "+=", "-=", "*=", "/=", "%=", "<", ">", "><", "==", "+", "<>"};
+   private static final String[] SLOTS = {
+      "sidebar", "list", "below_name", "sidebar.team.red", "sidebar.team.pink", "Sidebar", "sidebar.team.", "1"
+   };
+   private static final String[] TEAM_COLORS = {"red", "dark_blue", "white", "Red", "reset", "orange"};
+   private static final String[] STYLES = {
+      "{}", "{bold:1b}", "{color:\"red\"}", "{color:\"nope\"}", "{italic:\"yes\"}", "{bold:true,color:\"#123456\"}", "1",
+      "[]", "{text:\"a\"}", "{font:5}", "{insertion:\"x\",underlined:0b}"
    };
 
    /** Битые записи SNBT: случайный подбор их почти не дает. */
@@ -294,6 +313,13 @@ final class CommandOracle {
             case "IdentifierArgument" -> out.append(pick(random, LOCATIONS));
             case "BlockStateArgument", "BlockPredicateArgument" -> out.append(pick(random, BLOCKS));
             case "GameModeArgument" -> out.append(pick(random, MODES));
+            case "ScoreHolderArgument" -> out.append(pick(random, HOLDERS));
+            case "ObjectiveArgument", "TeamArgument" -> out.append(pick(random, OBJECTIVES));
+            case "ObjectiveCriteriaArgument" -> out.append(pick(random, CRITERIA));
+            case "OperationArgument" -> out.append(pick(random, OPERATIONS));
+            case "ScoreboardSlotArgument" -> out.append(pick(random, SLOTS));
+            case "TeamColorArgument" -> out.append(pick(random, TEAM_COLORS));
+            case "StyleArgument" -> out.append(pick(random, STYLES));
             case "ItemArgument", "ItemPredicateArgument" -> out.append(pick(random, ITEMS));
             case "BoolArgumentType" -> out.append(pick(random, FLAGS));
             case "IntegerArgumentType" -> out.append(pick(random, INTEGERS));
@@ -346,7 +372,7 @@ final class CommandOracle {
             args.add(arg instanceof Component component ? component.getString() : String.valueOf(arg));
          }
          // текст внутри этой ошибки собран кодеком, сервер его не повторяет
-         if (contents.getKey().equals("argument.component.invalid")) {
+         if (contents.getKey().equals("argument.component.invalid") || contents.getKey().equals("argument.style.invalid")) {
             args.clear();
          }
          line("parse", String.valueOf(level), input, "error", contents.getKey(), String.valueOf(error.getCursor()), String.join("|", args));

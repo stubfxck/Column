@@ -70,6 +70,11 @@ fn color(value: &Tag) -> bool {
     }
 }
 
+/// Годится ли тег как стиль: поля оформления без самого текста.
+pub fn style(tag: &Tag) -> bool {
+    matches!(tag, Tag::Compound(_)) && look(tag)
+}
+
 fn styled(tag: &Tag) -> bool {
     let content = if tag.get("text").is_some() {
         text(tag, "text")
@@ -93,11 +98,15 @@ fn styled(tag: &Tag) -> bool {
         text(tag, "keybind")
     };
     content
-        && optional(tag, "color", color)
         && optional(tag, "extra", |v| {
             v.as_list()
                 .is_some_and(|l| !l.is_empty() && l.iter().all(|i| valid(unwrap(i))))
         })
+        && look(tag)
+}
+
+fn look(tag: &Tag) -> bool {
+    optional(tag, "color", color)
         && [
             "bold",
             "italic",

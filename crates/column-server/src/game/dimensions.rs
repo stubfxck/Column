@@ -196,6 +196,7 @@ impl Dimensions<'_, '_> {
             .and_then(|name| Dimension::ALL.iter().position(|d| d.id == name))
             .unwrap_or(0);
         self.games[at].join(joined, &others, saved);
+        self.games[at].send_boards(id);
         let Some((uuid, name, mode)) = self.games[at].identity(id) else {
             return;
         };
@@ -203,7 +204,8 @@ impl Dimensions<'_, '_> {
         for game in &self.games {
             game.broadcast_except(id, &entry);
         }
-        let joined = Text::translate("multiplayer.player.joined", vec![name.into()]);
+        let shown = self.games[at].team_name(&name, Text::literal(name.clone()));
+        let joined = Text::translate("multiplayer.player.joined", vec![shown]);
         self.games[at].announce(&joined.colored("yellow"));
         self.count();
     }
@@ -227,6 +229,27 @@ impl Dimensions<'_, '_> {
         for packet in &said {
             for game in &self.games {
                 game.broadcast(packet);
+            }
+        }
+        let mut notices = Vec::new();
+        for game in &mut self.games {
+            notices.append(&mut game.notices);
+        }
+        for (audience, packet) in &notices {
+            for game in &self.games {
+                game.notify(audience, packet);
+            }
+        }
+        let board = self.shared.scoreboard.lock().expect("табло").take_packets();
+        for packet in &board {
+            for game in &self.games {
+                game.broadcast(packet);
+            }
+        }
+        let bars = self.shared.bossbars.lock().expect("боссбары").take_packets();
+        for (uuid, packet) in &bars {
+            for game in &self.games {
+                game.send_to_player(*uuid, packet);
             }
         }
         for at in 0..self.games.len() {
@@ -361,6 +384,7 @@ impl Dimensions<'_, '_> {
             {
                 eprintln!("сведения о мире не сохранены: {e}");
             }
+            self.save_boards();
         }
         for game in &mut self.games {
             if world {
@@ -374,8 +398,25 @@ impl Dimensions<'_, '_> {
         }
     }
 
+    /// Табло и боссбары пишутся, когда менялись.
+    fn save_boards(&self) {
+        let Some(saved) = self.saved else {
+            return;
+        };
+        let scores = self.shared.scoreboard.lock().expect("табло").save_if_changed();
+        let bars = self.shared.bossbars.lock().expect("боссбары").save_if_changed();
+        for (name, data) in [("scoreboard", scores), ("custom_boss_events", bars)] {
+            if let Some(data) = data
+                && let Err(e) = saved.dir.save_world_data(name, data)
+            {
+                eprintln!("{name} не сохранен: {e}");
+            }
+        }
+    }
+
     /// Дописывает то, что держится только в памяти тика; возвращает сведения о мире.
     fn close(&mut self) -> LevelInfo {
+        self.save_boards();
         for (game, service) in self.games.iter_mut().zip(self.services) {
             game.settle_falling(service);
             game.flush_furnaces(None, service);

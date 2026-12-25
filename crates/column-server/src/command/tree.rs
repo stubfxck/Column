@@ -1,6 +1,7 @@
 //! Дерево команд в порядке регистрации ванили (`Commands`). По нему идут разбор строки по
 //! правилам Brigadier, пакет для подсказок клиента и строки `/help`.
 
+mod board;
 mod entity;
 mod server;
 mod world;
@@ -409,6 +410,7 @@ fn commands() -> Vec<Spec> {
             .then(argument("pos", Kind::BlockPos).then(block))
     };
     vec![
+        board::bossbar(),
         clear(),
         world::clone_blocks(),
         entity::damage(),
@@ -452,6 +454,7 @@ fn commands() -> Vec<Spec> {
         literal("say")
             .requires(GAMEMASTERS)
             .then(message("message")),
+        board::scoreboard(),
         literal("seed").requires(GAMEMASTERS).runs(),
         server::version(),
         set_block,
@@ -467,6 +470,9 @@ fn commands() -> Vec<Spec> {
         server::stopwatch(),
         summon(),
         tag(),
+        board::team(),
+        board::teammsg(),
+        literal("tm").redirect("teammsg"),
         teleport(),
         literal("tp").requires(GAMEMASTERS).redirect("teleport"),
         literal("tellraw")
@@ -475,6 +481,7 @@ fn commands() -> Vec<Spec> {
         world::tick(),
         time(),
         title(),
+        board::trigger(),
         weather(),
         world::worldborder(),
         ban_ip(),
@@ -912,6 +919,17 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
             "minecraft:resource_or_tag"
         }
         Kind::Dimension => "minecraft:dimension",
+        &Kind::ScoreHolder { multiple } => {
+            w.u8(u8::from(multiple));
+            "minecraft:score_holder"
+        }
+        Kind::Objective => "minecraft:objective",
+        Kind::Criteria => "minecraft:objective_criteria",
+        Kind::Operation => "minecraft:operation",
+        Kind::Slot => "minecraft:scoreboard_slot",
+        Kind::Team => "minecraft:team",
+        Kind::TeamColor => "minecraft:team_color",
+        Kind::Style => "minecraft:style",
         Kind::Location => "minecraft:resource_location",
         Kind::Vec3 => "minecraft:vec3",
         Kind::Vec2 => "minecraft:vec2",
@@ -941,7 +959,15 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
 }
 
 /// Все имена разборщиков, которые встречаются в дереве.
-pub const PARSERS: [&str; 27] = [
+pub const PARSERS: [&str; 35] = [
+    "minecraft:score_holder",
+    "minecraft:objective",
+    "minecraft:objective_criteria",
+    "minecraft:operation",
+    "minecraft:scoreboard_slot",
+    "minecraft:team",
+    "minecraft:team_color",
+    "minecraft:style",
     "minecraft:dimension",
     "minecraft:resource_or_tag",
     "minecraft:vec2",

@@ -47,6 +47,7 @@ const SYNCED: &[&str] = &[
 const BUILTIN_PLAIN: &[&str] = &[
     "attribute",
     "command_argument_type",
+    "custom_stat",
     "data_component_type",
     "menu",
     "mob_effect",

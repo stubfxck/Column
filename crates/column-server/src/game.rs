@@ -47,6 +47,7 @@ mod spear;
 mod stands;
 mod stored;
 pub(crate) mod survival;
+mod teams;
 mod tickrate;
 mod tnt;
 mod travel;
@@ -57,6 +58,7 @@ mod weather;
 
 pub use clock::Timelines;
 pub use dimensions::run;
+pub(crate) use fight::{uuid_of, uuid_tag};
 pub(crate) use tnt::Blast;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -404,6 +406,8 @@ pub struct Game<'a> {
     cell_seed: i32,
     /// Пакеты для всех игроков сервера, их разошлет общий цикл.
     outgoing: Vec<Vec<u8>>,
+    /// Сообщения не всем: их разносят по измерениям вместе с `outgoing`.
+    notices: Vec<(teams::Audience, Vec<u8>)>,
     /// Команды игроков, исполняет их общий цикл: они касаются всех измерений.
     commands: Vec<(u64, String)>,
     /// Запросы окна правил игры: кто и что просит изменить; пустой список это просьба прислать.
@@ -512,6 +516,7 @@ impl<'a> Game<'a> {
             random: LegacyRandom::new(seed_now()),
             cell_seed: seed_now() as i32,
             outgoing: Vec::new(),
+            notices: Vec::new(),
             commands: Vec::new(),
             rule_requests: Vec::new(),
             applied_rules: BlockRules::default(),
@@ -1232,7 +1237,7 @@ impl<'a> Game<'a> {
         self.focus_changed = true;
         self.forget_player(id, &player);
         self.outgoing.push(play::player_info_remove(&[player.uuid]));
-        let name = Text::literal(player.name);
+        let name = self.team_name(&player.name, Text::literal(player.name.clone()));
         let left = Text::translate("multiplayer.player.left", vec![name]);
         self.announce(&left.colored("yellow"));
     }
@@ -1378,7 +1383,9 @@ impl<'a> Game<'a> {
                 }
             }
             Play::Chat(text) => {
-                let args = vec![player.name.clone().into(), text.into()];
+                let name = player.name.clone();
+                let shown = self.team_name(&name, Text::literal(name.clone()));
+                let args = vec![shown, text.into()];
                 self.announce(&Text::translate("chat.type.text", args));
             }
             Play::Command(command) => self.commands.push((id, command)),

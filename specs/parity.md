@@ -6,7 +6,7 @@
 
 ## Команды
 
-Из 90 корневых команд выделенного сервера ванили есть 61.
+Из 90 корневых команд выделенного сервера ванили есть 67.
 
 - [x] `enchant`, `damage`, `swing`, `rotate`, `spectate`
 - [ ] `ride`
@@ -15,20 +15,23 @@
 - [ ] `clone`: поршни в движении и данные условия `filtered` (NBT блока)
 - [ ] `loot`, `item`, `data`, `attribute`
 - [ ] `execute` и условия в нем
-- [ ] `scoreboard`, `team`, `teammsg`, `tm`, `trigger`, `bossbar`
+- [x] `scoreboard`, `team`, `teammsg`, `tm`, `trigger`, `bossbar`
 - [ ] `function`, `schedule`, `return`, `datapack`, `reload`
 - [ ] `advancement`, `recipe`
 - [x] `random`, `stopwatch`, `version`, `setidletimeout`, `transfer`
 - [ ] `particle`, `waypoint`, `dialog`
 - [ ] `fetchprofile`, `test`, `debug`, `perf`, `jfr`
 - [ ] Состояние последовательностей случайных чисел и секундомеров на диске
-- [ ] Селекторы: `nbt`, `scores`, `advancements`, `predicate`, `team`
+- [x] Селекторы: `scores`, `team`
+- [ ] Селекторы: `nbt`, `advancements`, `predicate`
 - [ ] Компоненты предметов в `give` и `clear`, данные блоков в `setblock` и `fill`
 - [ ] Подсказки по Tab (`command_suggestion`)
 
 ## Системы
 
-- [ ] Счет, команды игроков и полосы боссов
+- [x] Счет, команды игроков и полосы боссов
+- [ ] Счет статистики в табло (`minecraft.mined:...` и прочие критерии по статистике)
+- [ ] Компоненты `score` и `nbt` в тексте
 - [ ] Достижения и статистика
 - [ ] Книга рецептов
 - [x] Граница мира

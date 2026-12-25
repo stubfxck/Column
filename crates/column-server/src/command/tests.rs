@@ -137,9 +137,15 @@ fn value(data: &BlockData, step: &Step) -> Option<String> {
         Value::Block(block) => data.reg.format_state(block.state),
         Value::Item(name) => name.clone(),
         Value::Nbt(_) => "*".into(),
-        Value::Selector(_) | Value::Message(_) | Value::Filter(_) | Value::ItemFilter(_) => {
-            "*".to_string()
-        }
+        Value::Selector(_)
+        | Value::Message(_)
+        | Value::Filter(_)
+        | Value::ItemFilter(_)
+        | Value::Holder(_)
+        | Value::Criteria(_)
+        | Value::Operation(_)
+        | Value::Slot(_)
+        | Value::Color(_) => "*".to_string(),
     })
 }
 
@@ -156,13 +162,16 @@ fn failure(level: u8, input: &str, error: &ParseError) -> String {
         })
         .collect();
     // текст внутри этой ошибки у ванили собран кодеком Java, сверяются только ключ и место
-    let args = if key == "argument.component.invalid" {
+    let args = if key == "argument.component.invalid" || key == "argument.style.invalid" {
         Vec::new()
     } else {
         args
     };
     // ваниль у слишком длинного сообщения не называет место
-    let cursor = error.cursor;
+    let cursor = match error.cursor {
+        super::NOWHERE => -1,
+        at => at as i64,
+    };
     format!(
         "parse\t{level}\t{input}\terror\t{key}\t{cursor}\t{}",
         args.join("|")
@@ -215,6 +224,10 @@ fn matches_the_vanilla_dispatcher() {
         }
         match registry {
             "item" => registries.id("item", name).is_ok(),
+            "minecraft:block" | "minecraft:item" | "minecraft:custom_stat" => {
+                let registry = registry.trim_start_matches("minecraft:");
+                registries.id(registry, name).is_ok()
+            }
             _ => resources(registry, name),
         }
     };

@@ -129,7 +129,7 @@ impl Dimensions<'_, '_> {
                 let value = drawn + min;
                 if announce {
                     let args = vec![
-                        Text::literal(source.name.clone()),
+                        self.source_name(source),
                         number(value),
                         number(min),
                         number(max),

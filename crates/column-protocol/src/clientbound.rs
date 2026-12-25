@@ -808,14 +808,43 @@ pub mod play {
         const WHOLE: i32 = 0;
         const MUSIC: u8 = 2;
         const FOG: u8 = 4;
+        boss_bar(uuid, &name.tag(), progress, PINK, WHOLE, MUSIC | FOG)
+    }
+
+    /// Показывает полосу босса.
+    pub fn boss_bar(
+        uuid: u128,
+        name: &Tag,
+        progress: f32,
+        color: i32,
+        overlay: i32,
+        flags: u8,
+    ) -> Vec<u8> {
         let mut w = Writer::packet(id::BOSS_EVENT);
         w.uuid(uuid);
         w.varint(0);
-        w.nbt(&name.tag());
+        w.nbt(name);
         w.f32(progress);
-        w.varint(PINK);
-        w.varint(WHOLE);
-        w.u8(MUSIC | FOG);
+        w.varint(color);
+        w.varint(overlay);
+        w.u8(flags);
+        w.into_vec()
+    }
+
+    pub fn boss_name(uuid: u128, name: &Tag) -> Vec<u8> {
+        let mut w = Writer::packet(id::BOSS_EVENT);
+        w.uuid(uuid);
+        w.varint(3);
+        w.nbt(name);
+        w.into_vec()
+    }
+
+    pub fn boss_style(uuid: u128, color: i32, overlay: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::BOSS_EVENT);
+        w.uuid(uuid);
+        w.varint(4);
+        w.varint(color);
+        w.varint(overlay);
         w.into_vec()
     }
 
@@ -1001,6 +1030,129 @@ pub mod play {
             let packed = u64::from(*x as u32) | u64::from(*z as u32) << 32;
             w.i64(packed as i64);
             w.byte_array(biomes);
+        }
+        w.into_vec()
+    }
+
+    /// Как клиент показывает число табло (`NumberFormat`), в порядке номеров реестра.
+    #[derive(Debug, Clone, Copy)]
+    pub enum NumberFormat<'a> {
+        Blank,
+        Styled(&'a Tag),
+        Fixed(&'a Tag),
+    }
+
+    fn number_format(w: &mut Writer, format: Option<NumberFormat<'_>>) {
+        w.bool(format.is_some());
+        match format {
+            Some(NumberFormat::Blank) => w.varint(0),
+            Some(NumberFormat::Styled(style)) => {
+                w.varint(1);
+                w.nbt(style);
+            }
+            Some(NumberFormat::Fixed(text)) => {
+                w.varint(2);
+                w.nbt(text);
+            }
+            None => {}
+        }
+    }
+
+    /// Цель табло: 0 завести, 1 убрать, 2 изменить.
+    pub fn set_objective(
+        name: &str,
+        method: u8,
+        display: &Tag,
+        hearts: bool,
+        format: Option<NumberFormat<'_>>,
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_OBJECTIVE);
+        w.string(name);
+        w.u8(method);
+        if method != 1 {
+            w.nbt(display);
+            w.varint(i32::from(hearts));
+            number_format(&mut w, format);
+        }
+        w.into_vec()
+    }
+
+    /// Что показывать на месте `slot`; пустое имя убирает.
+    pub fn set_display_objective(slot: i32, name: &str) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_DISPLAY_OBJECTIVE);
+        w.varint(slot);
+        w.string(name);
+        w.into_vec()
+    }
+
+    pub fn set_score(
+        owner: &str,
+        objective: &str,
+        value: i32,
+        display: Option<&Tag>,
+        format: Option<NumberFormat<'_>>,
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_SCORE);
+        w.string(owner);
+        w.string(objective);
+        w.varint(value);
+        w.bool(display.is_some());
+        if let Some(display) = display {
+            w.nbt(display);
+        }
+        number_format(&mut w, format);
+        w.into_vec()
+    }
+
+    /// Без цели стирает все счета владельца.
+    pub fn reset_score(owner: &str, objective: Option<&str>) -> Vec<u8> {
+        let mut w = Writer::packet(id::RESET_SCORE);
+        w.string(owner);
+        w.bool(objective.is_some());
+        if let Some(objective) = objective {
+            w.string(objective);
+        }
+        w.into_vec()
+    }
+
+    /// Свойства команды игроков.
+    pub struct TeamParameters<'a> {
+        pub display: &'a Tag,
+        pub prefix: &'a Tag,
+        pub suffix: &'a Tag,
+        pub name_tag: i32,
+        pub collision: i32,
+        pub color: Option<i32>,
+        pub options: u8,
+    }
+
+    /// Команда игроков: 0 завести, 1 убрать, 2 изменить, 3 принять участников, 4 отпустить.
+    pub fn set_player_team(
+        name: &str,
+        method: u8,
+        parameters: Option<TeamParameters<'_>>,
+        players: &[&str],
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_PLAYER_TEAM);
+        w.string(name);
+        w.u8(method);
+        if let Some(team) = parameters {
+            w.nbt(team.display);
+            w.nbt(team.prefix);
+            w.nbt(team.suffix);
+            w.varint(team.name_tag);
+            w.varint(team.collision);
+            w.bool(team.color.is_some());
+            if let Some(color) = team.color {
+                w.varint(color);
+            }
+            w.u8(team.options);
+        }
+        if matches!(method, 0 | 3 | 4) {
+            w.varint(players.len() as i32);
+            for player in players {
+                w.string(player);
+            }
         }
         w.into_vec()
     }

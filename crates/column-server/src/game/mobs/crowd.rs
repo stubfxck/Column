@@ -8,6 +8,7 @@ use crate::game::Game;
 use crate::game::health::Cause;
 use crate::game::survival::SPECTATOR;
 use crate::mobs::Kind;
+use crate::ops::format_uuid;
 use crate::rules::Rule;
 
 /// `Entity.push`: сила расталкивания и смещение, меньше которого ее нет.
@@ -37,10 +38,17 @@ fn touching(a: Box3, b: Box3) -> bool {
 impl Game<'_> {
     /// Раздвигает пересекшихся существ и отодвигает от игроков; в давке задыхается.
     pub(super) fn crowd(&mut self, id: i32, mob: &mut Mob, kind: &Kind, service: &ChunkService) {
-        let own = mob.bounds(kind);
-        let low = [own.0[0] - 3.0, own.0[1] - 4.0, own.0[2] - 3.0];
-        let high = [own.1[0] + 3.0, own.1[1], own.1[2] + 3.0];
+        let body = mob.bounds(kind);
+        let low = [body.0[0] - 3.0, body.0[1] - 4.0, body.0[2] - 3.0];
+        let high = [body.1[0] + 3.0, body.1[1], body.1[2] + 3.0];
         let mut pushed = 0;
+        let shared = self.shared;
+        let board = shared.scoreboard.lock().expect("табло");
+        // правила команд спрашиваются, только когда в них кто-то есть
+        let own = board.has_members().then(|| format_uuid(mob.uuid));
+        let pushes = |other: &dyn Fn() -> String| {
+            own.as_ref().is_none_or(|own| board.pushes(own, &other()))
+        };
         for other in self.mobs.around(low, high) {
             let Some(near) = self.mobs.get_mut(&other) else {
                 continue;
@@ -48,7 +56,9 @@ impl Game<'_> {
             if !near.alive() || near.riding.is_some() {
                 continue;
             }
-            if !touching(own, near.bounds(self.shared.kinds.get(near.kind))) {
+            if !touching(body, near.bounds(shared.kinds.get(near.kind)))
+                || !pushes(&|| format_uuid(near.uuid))
+            {
                 continue;
             }
             pushed += 1;
@@ -63,7 +73,9 @@ impl Game<'_> {
             if player.game_mode == SPECTATOR || !player.vitals.alive() || player.won {
                 continue;
             }
-            if !touching(own, player_box(player.position, player.size())) {
+            if !touching(body, player_box(player.position, player.size()))
+                || !pushes(&|| player.name.clone())
+            {
                 continue;
             }
             pushed += 1;
@@ -73,6 +85,8 @@ impl Game<'_> {
                 mob.velocity[2] += 2.0 * z;
             }
         }
+        // убитое давкой идет в счет, а для него табло нужно свободным
+        drop(board);
         let limit = self.shared.rules.get(Rule::MaxEntityCramming);
         if limit > 0 && pushed > limit - 1 && self.random.next_int_bounded(4) == 0 {
             let around = Blow {
@@ -92,6 +106,8 @@ impl Game<'_> {
             return;
         }
         let mut crushed = Vec::new();
+        let board = self.shared.scoreboard.lock().expect("табло");
+        let teams = board.has_members();
         for (&id, player) in &self.players {
             if player.game_mode == SPECTATOR || !player.vitals.alive() || player.won {
                 continue;
@@ -102,7 +118,9 @@ impl Game<'_> {
             let mobs = self.mobs.around(low, high).into_iter();
             let mobs = mobs.filter(|other| {
                 self.mobs.get(other).is_some_and(|m| {
-                    m.alive() && touching(own, m.bounds(self.shared.kinds.get(m.kind)))
+                    m.alive()
+                        && touching(own, m.bounds(self.shared.kinds.get(m.kind)))
+                        && (!teams || board.pushes(&player.name, &format_uuid(m.uuid)))
                 })
             });
             let others = self.players.iter().filter(|(other, p)| {
@@ -110,11 +128,13 @@ impl Game<'_> {
                     && p.game_mode != SPECTATOR
                     && p.vitals.alive()
                     && touching(own, player_box(p.position, p.size()))
+                    && (!teams || board.pushes(&player.name, &p.name))
             });
             if mobs.count() + others.count() > limit as usize - 1 {
                 crushed.push(id);
             }
         }
+        drop(board);
         for id in crushed {
             if self.random.next_int_bounded(4) == 0 {
                 self.hurt(id, Cause::Cramming, CRUSH, service);

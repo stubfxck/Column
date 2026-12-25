@@ -497,7 +497,7 @@ impl Game<'_> {
             position: at,
         };
         let foe = Foe {
-            name: player.name.clone().into(),
+            name: self.team_name(&player.name, player.name.clone().into()),
             weapon: self.signature(stack.as_ref()),
             at: self.game_time,
         };
@@ -687,6 +687,7 @@ impl Game<'_> {
                 other != id
                     && Some(other) != main.0
                     && !p.won
+                    && !self.allied_players(id, other)
                     && p.vitals.alive()
                     && apart < 9.0
                     && beside(centre, size, p.position, p.size())
@@ -864,7 +865,9 @@ impl Game<'_> {
         let near = self.mobs.around(at.map(|v| v - 3.0), at.map(|v| v + 3.0));
         let (sin, cos) = swing.facing;
         for entity in near {
-            if Some(entity) == spare {
+            // своих по команде размах не задевает
+            let own = self.mob_uuid(entity);
+            if Some(entity) == spare || own.is_some_and(|mob| self.sides_with(mob, id)) {
                 continue;
             }
             let Some(mut mob) = self.mobs.remove(&entity) else {

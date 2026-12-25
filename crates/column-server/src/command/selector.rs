@@ -1,6 +1,4 @@
-//! Настройки селекторов в квадратных скобках (`EntitySelectorOptions`). Из сущностей пока есть
-//! только игроки, а из их свойств нет меток, команд, счета и достижений: такие настройки
-//! разбираются там, где ответ и без них однозначен.
+//! Настройки селекторов в квадратных скобках (`EntitySelectorOptions`).
 
 use super::args::Context;
 use super::reader::Reader;
@@ -61,6 +59,8 @@ pub struct Query {
     pub types: Choices<TypeFilter>,
     pub tags: Choices<String>,
     pub teams: Choices<String>,
+    /// `scores={цель=границы}`; `None`, пока настройку не назвали.
+    pub scores: Option<Vec<(String, Range<i32>)>>,
 }
 
 // числа приходят из разбора строки, NaN среди них не бывает
@@ -83,6 +83,7 @@ impl Query {
             types: Vec::new(),
             tags: Vec::new(),
             teams: Vec::new(),
+            scores: None,
         }
     }
 
@@ -142,6 +143,7 @@ impl Query {
             "sort" => !source && self.sort.is_none(),
             "gamemode" => open(&self.modes),
             "team" => open(&self.teams),
+            "scores" => self.scores.is_none(),
             // `@a`, `@p` и `@r` уже выбрали вид сущности
             "type" => {
                 !matches!(self.base, Selector::Players | Selector::Random) && open(&self.types)
@@ -151,7 +153,7 @@ impl Query {
     }
 }
 
-const KEYS: [&str; 17] = [
+const KEYS: [&str; 18] = [
     "name",
     "distance",
     "level",
@@ -167,6 +169,7 @@ const KEYS: [&str; 17] = [
     "sort",
     "gamemode",
     "team",
+    "scores",
     "type",
     "tag",
 ];
@@ -260,6 +263,7 @@ fn value(r: &mut Reader, context: &Context, key: &str, query: &mut Query) -> Par
             let (not, _) = choice(r, &query.teams)?;
             query.teams.push((r.unquoted().to_string(), not));
         }
+        "scores" => query.scores = Some(scores(r)?),
         "tag" => {
             let not = inverted(r);
             query.tags.push((r.unquoted().to_string(), not));
@@ -350,6 +354,39 @@ fn value(r: &mut Reader, context: &Context, key: &str, query: &mut Query) -> Par
         _ => unreachable!("имя настройки проверено"),
     }
     Ok(())
+}
+
+/// `{цель=границы,...}`.
+fn scores(r: &mut Reader) -> Parsed<Vec<(String, Range<i32>)>> {
+    let expect = |r: &mut Reader, symbol: char| -> Parsed<()> {
+        if r.peek() != Some(symbol) {
+            let args = vec![symbol.to_string().into()];
+            return Err(ParseError::with("parsing.expected", args, r.cursor()));
+        }
+        r.skip();
+        Ok(())
+    };
+    let mut wanted: Vec<(String, Range<i32>)> = Vec::new();
+    expect(r, '{')?;
+    r.skip_spaces();
+    while r.can_read() && r.peek() != Some('}') {
+        r.skip_spaces();
+        let name = r.unquoted().to_string();
+        r.skip_spaces();
+        expect(r, '=')?;
+        r.skip_spaces();
+        let start = r.cursor();
+        let value = ordered(range::<i32>(r, "int")?, start)?;
+        // повтор цели заменяет прежние границы
+        wanted.retain(|(known, _)| *known != name);
+        wanted.push((name, value));
+        r.skip_spaces();
+        if r.peek() == Some(',') {
+            r.skip();
+        }
+    }
+    expect(r, '}')?;
+    Ok(wanted)
 }
 
 /// Разбирает `[...]` после `@a` и прочих; указатель стоит на `[`.

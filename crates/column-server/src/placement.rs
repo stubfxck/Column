@@ -43,7 +43,7 @@ use column_worldgen::random::Random;
 
 use crate::Result;
 pub use bucket::{Bucket, Eyes, Poured, use_bucket};
-pub use command::{command_place, command_placed};
+pub use command::{clone_barrier, clone_clear, clone_place, command_place, command_placed};
 pub use end::{
     PLATFORM, clear_box, end_island, end_platform, end_spike, gateway, insert_eye, is_end_gateway,
     is_end_portal, podium,

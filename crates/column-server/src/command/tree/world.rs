@@ -1,6 +1,84 @@
-//! Ветки дерева для команд над миром: `forceload`, `tick`, `worldborder`.
+//! Ветки дерева для команд над миром: `clone`, `fillbiome`, `forceload`, `spreadplayers`,
+//! `tick`, `worldborder`.
 
-use super::{ADMINS, GAMEMASTERS, Kind, Spec, argument, literal};
+use super::{ADMINS, ENTITIES, GAMEMASTERS, Kind, Spec, argument, literal, resource};
+
+/// Как переносить копию: `force`, `move`, `normal`.
+fn clone_modes(node: Spec) -> Spec {
+    node.runs()
+        .then(literal("force").runs())
+        .then(literal("move").runs())
+        .then(literal("normal").runs())
+}
+
+/// Что копировать: все, кроме воздуха или по условию.
+fn clone_filters(node: Spec) -> Spec {
+    let filter = argument("filter", Kind::BlockPredicate);
+    node.runs()
+        .then(clone_modes(literal("replace")))
+        .then(clone_modes(literal("masked")))
+        .then(literal("filtered").then(clone_modes(filter)))
+}
+
+fn clone_area() -> Spec {
+    let to = || {
+        clone_filters(argument("destination", Kind::BlockPos))
+            .then(clone_filters(literal("strict")))
+    };
+    let dimension = argument("targetDimension", Kind::Dimension).then(to());
+    let end = argument("end", Kind::BlockPos)
+        .then(to())
+        .then(literal("to").then(dimension));
+    argument("begin", Kind::BlockPos).then(end)
+}
+
+pub(super) fn clone_blocks() -> Spec {
+    let dimension = argument("sourceDimension", Kind::Dimension).then(clone_area());
+    literal("clone")
+        .requires(GAMEMASTERS)
+        .then(clone_area())
+        .then(literal("from").then(dimension))
+}
+
+pub(super) fn fillbiome() -> Spec {
+    let filter = Kind::ResourceOrTag {
+        registry: "minecraft:worldgen/biome".into(),
+    };
+    let biome = argument("biome", resource("minecraft:worldgen/biome"))
+        .runs()
+        .then(literal("replace").then(argument("filter", filter).runs()));
+    literal("fillbiome")
+        .requires(GAMEMASTERS)
+        .then(argument("from", Kind::BlockPos).then(argument("to", Kind::BlockPos).then(biome)))
+}
+
+pub(super) fn spreadplayers() -> Spec {
+    let float = |name, min| {
+        argument(
+            name,
+            Kind::Float {
+                min,
+                max: f32::MAX,
+            },
+        )
+    };
+    let targets = || {
+        argument("respectTeams", Kind::Bool).then(argument("targets", ENTITIES).runs())
+    };
+    let height = argument(
+        "maxHeight",
+        Kind::Int {
+            min: i32::MIN,
+            max: i32::MAX,
+        },
+    );
+    let range = float("maxRange", 1.0)
+        .then(targets())
+        .then(literal("under").then(height.then(targets())));
+    literal("spreadplayers")
+        .requires(GAMEMASTERS)
+        .then(argument("center", Kind::Vec2).then(float("spreadDistance", 0.0).then(range)))
+}
 
 pub(super) fn forceload() -> Spec {
     let area = |name| {

@@ -46,6 +46,12 @@ pub enum Kind {
     Resource {
         registry: String,
     },
+    /// Запись реестра или `#тег`.
+    ResourceOrTag {
+        registry: String,
+    },
+    /// `DimensionArgument`: имя измерения, есть ли такое, решает команда.
+    Dimension,
     Location,
     Vec3,
     BlockPos,
@@ -105,7 +111,26 @@ pub fn parse(kind: &Kind, r: &mut Reader, context: &Context) -> Parsed<Value> {
             }
             Value::Text(name)
         }
-        Kind::Location => Value::Text(r.identifier()?),
+        Kind::ResourceOrTag { registry } => {
+            let tag = r.peek() == Some('#');
+            if tag {
+                r.skip();
+            }
+            let name = r.identifier()?;
+            let (known, key) = if tag {
+                let known = (context.resources)(&format!("#{registry}"), &name);
+                (known, "argument.resource_tag.not_found")
+            } else {
+                let known = (context.resources)(registry, &name);
+                (known, "argument.resource.not_found")
+            };
+            if !known {
+                let args = vec![name.into(), registry.clone().into()];
+                return Err(ParseError::with(key, args, r.cursor()));
+            }
+            Value::Text(if tag { format!("#{name}") } else { name })
+        }
+        Kind::Dimension | Kind::Location => Value::Text(r.identifier()?),
         Kind::Bool => Value::Bool(boolean(r)?),
         &Kind::Int { min, max } => Value::Int(integer(r, min, max)?),
         Kind::Vec3 => Value::Coords(position(r)?),

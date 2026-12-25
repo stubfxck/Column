@@ -906,6 +906,60 @@ impl EditView<'_> {
         Arc::make_mut(&mut self.chunks[i]).loot.remove(&pos)
     }
 
+    /// Еще не выданное содержимое контейнера: таблица добычи и зерно.
+    pub fn loot(&self, pos: (i32, i32, i32)) -> Option<(String, i64)> {
+        self.chunks[self.slot(pos.0, pos.2)?].loot.get(&pos).cloned()
+    }
+
+    pub fn set_loot(&mut self, pos: (i32, i32, i32), loot: (String, i64)) {
+        if let Some(i) = self.slot(pos.0, pos.2) {
+            Arc::make_mut(&mut self.chunks[i]).loot.insert(pos, loot);
+        }
+    }
+
+    /// Заменяет биомы клеток 4x4x4 центрального чанка: `f` получает блок угла клетки и прежний
+    /// биом и отвечает новым или ничем. Возвращает число замененных клеток.
+    pub fn fill_biomes(
+        &mut self,
+        mut f: impl FnMut((i32, i32, i32), &str) -> Option<&'static str>,
+    ) -> u32 {
+        let (x0, z0) = (self.center.0 * 16, self.center.1 * 16);
+        let changes: Vec<(usize, &'static str)> = self.chunks[4]
+            .biomes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &old)| {
+                let at = (
+                    x0 + (i as i32 & 3) * 4,
+                    self.min_y + (i as i32 >> 4) * 4,
+                    z0 + (i as i32 >> 2 & 3) * 4,
+                );
+                f(at, old).map(|new| (i, new))
+            })
+            .collect();
+        let count = changes.len() as u32;
+        if count > 0 {
+            let biomes = Arc::make_mut(&mut Arc::make_mut(&mut self.chunks[4]).biomes);
+            for (i, new) in changes {
+                biomes[i] = new;
+            }
+        }
+        count
+    }
+
+    /// Поставленные тики блоков в кубе, по всему измерению.
+    pub fn block_ticks_within(&self, low: TickPos, high: TickPos) -> Vec<ticks::SavedTick> {
+        self.ticks.within(low, high)
+    }
+
+    /// Переносит поставленный тик: с тем же сроком и очередностью.
+    pub fn copy_block_tick(&mut self, tick: ticks::SavedTick) {
+        if self.slot(tick.pos.0, tick.pos.2).is_some() {
+            self.ticks
+                .schedule(tick.pos, tick.block, tick.delay, tick.priority);
+        }
+    }
+
     /// Меняет данные блока-сущности. Вне окна 3x3 не делает ничего.
     pub fn set_block_entity(&mut self, pos: (i32, i32, i32), nbt: Arc<Tag>) {
         if let Some(i) = self.slot(pos.0, pos.2) {

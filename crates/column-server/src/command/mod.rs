@@ -753,7 +753,9 @@ fn build(name: &str, path: &[Step]) -> Command {
             }
         }
         "damage" | "enchant" | "swing" | "rotate" | "spectate" => entity::build(name, path),
-        "forceload" | "tick" | "worldborder" => world::build(name, path),
+        "clone" | "fillbiome" | "forceload" | "spreadplayers" | "tick" | "worldborder" => {
+            world::build(name, path)
+        }
         "version" | "setidletimeout" | "transfer" | "random" | "stopwatch" => {
             server::build(name, path)
         }

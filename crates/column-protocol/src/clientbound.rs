@@ -993,6 +993,18 @@ pub mod play {
         w.into_vec()
     }
 
+    /// Новые биомы готовых чанков: место и контейнеры биомов всех секций подряд.
+    pub fn chunks_biomes(chunks: &[((i32, i32), Vec<u8>)]) -> Vec<u8> {
+        let mut w = Writer::packet(id::CHUNKS_BIOMES);
+        w.varint(chunks.len() as i32);
+        for ((x, z), biomes) in chunks {
+            let packed = u64::from(*x as u32) | u64::from(*z as u32) << 32;
+            w.i64(packed as i64);
+            w.byte_array(biomes);
+        }
+        w.into_vec()
+    }
+
     pub fn level_event(event: i32, position: (i32, i32, i32), data: i32) -> Vec<u8> {
         let mut w = Writer::packet(id::LEVEL_EVENT);
         w.i32(event);

@@ -17,6 +17,8 @@ fn run(input: &str, level: u8) -> Option<Result<Command, (String, usize)>> {
             "minecraft:day",
             "minecraft:player",
             "minecraft:zombie",
+            "minecraft:plains",
+            "minecraft:desert",
         ]
         .contains(&name)
     };
@@ -97,6 +99,7 @@ fn resources(registry: &str, name: &str) -> bool {
         "minecraft:entity_type" => &["cow", "zombie", "tnt", "player"],
         "minecraft:damage_type" => &["fall", "generic", "player_attack", "in_fire"],
         "minecraft:enchantment" => &["sharpness", "flame", "mending"],
+        "minecraft:worldgen/biome" => &["plains", "desert"],
         _ => &[],
     };
     name.strip_prefix("minecraft:")
@@ -203,6 +206,10 @@ fn matches_the_vanilla_dispatcher() {
     let data = BlockData::load(&data).unwrap();
     let tree = Tree::new();
     let resources = |registry: &str, name: &str| {
+        // у оракула теги биомов не привязаны и принимается любой; настоящие проверяет тест сервера
+        if registry == "#minecraft:worldgen/biome" {
+            return true;
+        }
         if let Some(registry) = registry.strip_prefix('#') {
             return registries.tag(registry, name).is_some();
         }

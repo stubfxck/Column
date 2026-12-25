@@ -337,6 +337,22 @@ impl Game<'_> {
         }
     }
 
+    /// Отправляет смотрящим то, что клиент показывает из данных блока, если показывает.
+    pub(super) fn show_block_entity_data(&mut self, pos: Pos) {
+        let state = self.block(pos);
+        let Some(nbt) = self.block_entity_at(pos) else {
+            return;
+        };
+        let blocks = &self.shared.world.blocks;
+        let block = blocks.reg.block_index_of(state);
+        if let Some(shown) = self.shared.encoder.shown(block, nbt.as_deref())
+            && let Some(kind) = self.shared.encoder.block_entity_kind(blocks, state)
+        {
+            let data = play::block_entity_data(pos, kind, &shown);
+            self.send_to_viewers(chunk_of_block(pos), &data, None);
+        }
+    }
+
     /// Отправляет смотрящим данные блока.
     fn show_block_entity(&mut self, pos: Pos) {
         let state = self.block(pos);

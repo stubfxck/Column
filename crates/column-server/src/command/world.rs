@@ -1,15 +1,61 @@
-//! Команды над миром: `forceload`, `tick`, `worldborder`.
+//! Команды над миром: `clone`, `fillbiome`, `forceload`, `spreadplayers`, `tick`, `worldborder`.
 
 use super::tree::Step;
-use super::{Command, Coords};
-use super::{coords, find, has, number};
+use super::{BlockFilter, Command, Coords, Selector};
+use super::{coords, find, has, number, selector, text};
 use crate::command::Value;
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum WorldCommand {
     Border(Border),
     Tick(Tick),
     Force(Force),
+    Clone(Box<CloneArea>),
+    FillBiome {
+        from: Coords,
+        to: Coords,
+        biome: String,
+        /// Биом или `#тег`, который заменять.
+        filter: Option<String>,
+    },
+    Spread(Spread),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CloneArea {
+    /// Измерения источника и приемника; `None` то, где стоит вызвавший.
+    pub source: Option<String>,
+    pub target: Option<String>,
+    pub begin: Coords,
+    pub end: Coords,
+    pub destination: Coords,
+    pub filter: CloneFilter,
+    pub mode: CloneMode,
+    pub strict: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CloneFilter {
+    All,
+    Masked,
+    Blocks(BlockFilter),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloneMode {
+    Normal,
+    Force,
+    Move,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spread {
+    pub center: Coords,
+    pub distance: f32,
+    pub range: f32,
+    /// `under`: выше этой высоты не ставить.
+    pub max_height: Option<i32>,
+    pub teams: bool,
+    pub targets: Selector,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -57,7 +103,42 @@ pub(super) fn build(name: &str, path: &[Step]) -> Command {
         _ => unreachable!("{ARGUMENT}"),
     };
     let ticks = || i64::from(time().unwrap_or(0));
+    let at = |name| coords(path, name).expect(ARGUMENT);
     Command::World(match name {
+        "clone" => WorldCommand::Clone(Box::new(CloneArea {
+            source: text(path, "sourceDimension"),
+            target: text(path, "targetDimension"),
+            begin: at("begin"),
+            end: at("end"),
+            destination: at("destination"),
+            filter: match find(path, "filter") {
+                Some(Value::Filter(filter)) => CloneFilter::Blocks(filter.clone()),
+                _ if has(path, "masked") => CloneFilter::Masked,
+                _ => CloneFilter::All,
+            },
+            mode: if has(path, "force") {
+                CloneMode::Force
+            } else if has(path, "move") {
+                CloneMode::Move
+            } else {
+                CloneMode::Normal
+            },
+            strict: has(path, "strict"),
+        })),
+        "fillbiome" => WorldCommand::FillBiome {
+            from: at("from"),
+            to: at("to"),
+            biome: text(path, "biome").expect(ARGUMENT),
+            filter: text(path, "filter"),
+        },
+        "spreadplayers" => WorldCommand::Spread(Spread {
+            center: at("center"),
+            distance: float("spreadDistance"),
+            range: float("maxRange"),
+            max_height: number(path, "maxHeight"),
+            teams: matches!(find(path, "respectTeams"), Some(Value::Bool(true))),
+            targets: selector(path, "targets").expect(ARGUMENT),
+        }),
         "worldborder" => WorldCommand::Border(if has(path, "add") {
             Border::Add(size(), time().map(i64::from))
         } else if has(path, "set") {

@@ -122,6 +122,37 @@ impl Ticks {
         Some(chunk.pending.iter().copied().chain(queued).collect())
     }
 
+    /// Тики в кубе от `low` до `high` в порядке постановки: прочитанные с чанком идут раньше новых.
+    pub fn within(&self, low: TickPos, high: TickPos) -> Vec<SavedTick> {
+        let inside = |p: TickPos| {
+            (low.0..=high.0).contains(&p.0)
+                && (low.1..=high.1).contains(&p.1)
+                && (low.2..=high.2).contains(&p.2)
+        };
+        let mut found: Vec<(i64, SavedTick)> = Vec::new();
+        for z in low.2 >> 4..=high.2 >> 4 {
+            for x in low.0 >> 4..=high.0 >> 4 {
+                let Some(chunk) = self.chunks.get(&(x, z)) else {
+                    continue;
+                };
+                let pending = chunk.pending.iter().filter(|t| inside(t.pos));
+                found.extend(pending.map(|&t| (i64::MIN, t)));
+                let queued = chunk.queue.iter().map(|r| &r.0);
+                found.extend(queued.filter(|q| inside(q.pos)).map(|q| {
+                    let tick = SavedTick {
+                        pos: q.pos,
+                        block: q.block,
+                        delay: (q.trigger - self.now) as i32,
+                        priority: q.priority,
+                    };
+                    (q.order, tick)
+                }));
+            }
+        }
+        found.sort_by_key(|&(order, _)| order);
+        found.into_iter().map(|(_, tick)| tick).collect()
+    }
+
     pub fn has(&self, pos: TickPos, block: u32) -> bool {
         self.chunks
             .get(&chunk_of(pos))

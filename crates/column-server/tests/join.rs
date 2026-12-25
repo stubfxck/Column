@@ -286,6 +286,8 @@ struct World {
     /// Темп тиков и присланные изменения границы мира.
     pace: Vec<(f32, bool)>,
     border: Vec<String>,
+    /// Чанки, которым прислали новые биомы.
+    rebiomed: BTreeSet<(i32, i32)>,
     /// Кому прислали скорость и наклон камеры от удара.
     pushed: Vec<i32>,
     tilted: Vec<i32>,
@@ -896,6 +898,14 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 world.turns.push((yaw, r.f32().unwrap()));
             }
             cb::SET_CAMERA => world.camera = Some(r.varint().unwrap()),
+            cb::CHUNKS_BIOMES => {
+                for _ in 0..r.varint().unwrap() {
+                    let packed = r.i64().unwrap();
+                    world.rebiomed.insert((packed as i32, (packed >> 32) as i32));
+                    let size = r.varint().unwrap();
+                    r.take(size as usize).unwrap();
+                }
+            }
             cb::TICKING_STATE => {
                 let rate = r.f32().unwrap();
                 world.pace.push((rate, r.bool().unwrap()));
@@ -1019,6 +1029,7 @@ fn new_world() -> World {
         transfers: Vec::new(),
         pace: Vec::new(),
         border: Vec::new(),
+        rebiomed: BTreeSet::new(),
         pushed: Vec::new(),
         tilted: Vec::new(),
         cooldowns: Vec::new(),
@@ -6537,6 +6548,110 @@ fn entity_and_server_commands() {
     play_until(foe, seen, |w| {
         w.transfers == [("example.org".to_string(), 25570)]
     });
+    duel.finish();
+}
+
+/// `clone`, `fillbiome` и `spreadplayers`.
+#[test]
+fn area_commands() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
+    let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    let data = column_worldgen::data::DataDir::new(data);
+    let blocks = column_worldgen::features::level::BlockData::load(&data).unwrap();
+    let state = |name| i32::from(blocks.reg.default_state(name).unwrap());
+    let (gold, torch) = (state("minecraft:gold_block"), state("minecraft:torch"));
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    for (line, reply) in [
+        (format!("setblock {} {y} {z} gold_block", x + 3), "commands.setblock.success"),
+        (format!("setblock {} {} {z} torch", x + 3, y + 1), "commands.setblock.success"),
+    ] {
+        done(bot, world, &line, reply);
+    }
+    let pair = |from: i32| format!("clone {from} {y} {z} {from} {} {z}", y + 1);
+    let line = format!("{} {} {y} {z}", pair(x + 3), x + 5);
+    done(bot, world, &line, "commands.clone.success(2)");
+    play_until(bot, world, |w| {
+        w.blocks.get(&(x + 5, y, z)) == Some(&gold)
+            && w.blocks.get(&(x + 5, y + 1, z)) == Some(&torch)
+    });
+    let line = format!("{} {} {} {z}", pair(x + 3), x + 3, y + 1);
+    done(bot, world, &line, "commands.clone.overlap");
+    let line = format!("{} {} {y} {z} replace move", pair(x + 5), x - 5);
+    done(bot, world, &line, "commands.clone.success(2)");
+    play_until(bot, world, |w| {
+        w.blocks.get(&(x - 5, y, z)) == Some(&gold)
+            && w.blocks.get(&(x - 5, y + 1, z)) == Some(&torch)
+            && w.blocks.get(&(x + 5, y, z)) == Some(&0)
+            && w.blocks.get(&(x + 5, y + 1, z)) == Some(&0)
+    });
+    let line = format!("{} {} {y} {z} filtered gold_block", pair(x - 5), x + 6);
+    done(bot, world, &line, "commands.clone.success(1)");
+    let line = format!(
+        "clone {x} {y} {z} {} {} {} {x} {} {z}",
+        x + 40,
+        y + 40,
+        z + 40,
+        y + 100
+    );
+    done(bot, world, &line, "commands.clone.toobig(32768, 68921)");
+    let line = format!("clone from a:b {x} {y} {z} {x} {y} {z} {x} {y} {z}");
+    done(bot, world, &line, "argument.dimension.invalid(a:b)");
+
+    let area = format!("fillbiome {x} {y} {z} {} {} {}", x + 3, y + 3, z + 3);
+    command(bot, &format!("{area} minecraft:desert"));
+    let filled = answer(bot, world, "commands.fillbiome.success.count(");
+    play_until(bot, world, |w| w.rebiomed.contains(&(x >> 4, z >> 4)));
+    let line = format!("{area} minecraft:plains replace #minecraft:is_nether");
+    done(bot, world, &line, "commands.fillbiome.success.count(0, ");
+    let line = format!("{area} minecraft:plains replace #minecraft:no_such");
+    done(
+        bot,
+        world,
+        &line,
+        "argument.resource_tag.not_found(minecraft:no_such, minecraft:worldgen/biome)",
+    );
+    let line = format!("{area} minecraft:plains replace minecraft:jungle");
+    done(bot, world, &line, "commands.fillbiome.success.count(0, ");
+    command(bot, &format!("{area} minecraft:plains replace minecraft:desert"));
+    assert_eq!(answer(bot, world, "commands.fillbiome.success.count("), filled);
+
+    let line = format!("spreadplayers {x} {z} 0 3 false @s");
+    done(bot, world, &line, "commands.spreadplayers.success.entities(1, ");
+    play_until(bot, world, |w| {
+        let [px, py, pz] = w.spawn;
+        w.spawn != at && py == at[1] && (px - at[0]).abs() <= 3.5 && (pz - at[2]).abs() <= 3.5
+    });
+    done(
+        bot,
+        world,
+        &format!("spreadplayers {x} {z} 100 1 false @a"),
+        "commands.spreadplayers.failed.entities(2, ",
+    );
+    done(
+        bot,
+        world,
+        &format!("spreadplayers {x} {z} 0 3 under -100 false @s"),
+        "commands.spreadplayers.failed.invalid.height(-100, -64)",
+    );
+    // дальние чанки сначала грузятся
+    done(
+        bot,
+        world,
+        "spreadplayers 1000 1000 0 2 false @s",
+        "commands.spreadplayers.success.entities(1, ",
+    );
+    play_until(bot, world, |w| (w.spawn[0] - 1000.0).abs() <= 3.0);
     duel.finish();
 }
 

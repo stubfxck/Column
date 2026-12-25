@@ -1,4 +1,4 @@
-//! Команды над миром: `worldborder`, `tick`, `forceload`.
+//! Команды над миром: `worldborder`, `tick`, `forceload`; остальные в [`super::area`].
 
 use column_protocol::clientbound::play;
 use column_protocol::text::Text;
@@ -37,6 +37,14 @@ impl Dimensions<'_, '_> {
             WorldCommand::Border(action) => self.world_border(source, action),
             WorldCommand::Tick(action) => self.tick_command(source, action),
             WorldCommand::Force(action) => self.force_load(source, action),
+            WorldCommand::Clone(area) => self.clone_area(source, &area),
+            WorldCommand::FillBiome {
+                from,
+                to,
+                biome,
+                filter,
+            } => self.fill_biome(source, [&from, &to], &biome, filter.as_deref()),
+            WorldCommand::Spread(spread) => self.spread_players(source, spread),
         }
     }
 

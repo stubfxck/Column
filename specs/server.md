@@ -427,7 +427,7 @@
 
 Игрок набирает команду пакетом `chat_command`, консоль принимает строки с чертой и без. Дерево, доводы и тексты ошибок повторяют Brigadier и классы доводов ванили (`command/`), ответы приходят переводимыми компонентами, так что клиент видит их на своем языке. Консоль переводит их сама, если `tools/fetch-reference.sh` достал `en_us.json`.
 
-Есть `help`, `list`, `me`, `say`, `msg`/`tell`/`w`, `seed`, `teleport`/`tp`, `time`, `weather`, `setblock`, `fill`, `setworldspawn`, `gamemode`, `gamerule`, `difficulty`, `experience`/`xp`, `effect`, `give`, `clear`, `summon`, `ban`, `ban-ip`, `banlist`, `pardon`, `pardon-ip`, `whitelist`, `kill`, `kick`, `op`, `deop`, `save-all`, `save-off`, `save-on`, `stop`, `defaultgamemode`, `spawnpoint`, `tag`, `tellraw`, `title`, `playsound`, `stopsound`, `damage`, `enchant`, `swing`, `rotate`, `spectate`, `random`, `stopwatch`, `version`, `setidletimeout`, `transfer`, `worldborder`, `tick`, `forceload`.
+Есть `help`, `list`, `me`, `say`, `msg`/`tell`/`w`, `seed`, `teleport`/`tp`, `time`, `weather`, `setblock`, `fill`, `setworldspawn`, `gamemode`, `gamerule`, `difficulty`, `experience`/`xp`, `effect`, `give`, `clear`, `summon`, `ban`, `ban-ip`, `banlist`, `pardon`, `pardon-ip`, `whitelist`, `kill`, `kick`, `op`, `deop`, `save-all`, `save-off`, `save-on`, `stop`, `defaultgamemode`, `spawnpoint`, `tag`, `tellraw`, `title`, `playsound`, `stopsound`, `damage`, `enchant`, `swing`, `rotate`, `spectate`, `random`, `stopwatch`, `version`, `setidletimeout`, `transfer`, `worldborder`, `tick`, `forceload`, `clone`, `fillbiome`, `spreadplayers`.
 
 - Права как у ванили: уровни 0-4, операторы в `ops.json` формата ванили, консоль имеет полные права. Игрок получает только доступную ему часть дерева.
 - Селекторы `@a`, `@p`, `@r`, `@s`, `@e`, `@n`, имена и UUID. `@e`, `@n` и UUID находят игроков, мобов и дракона, прочие сущности пока нет.
@@ -449,6 +449,8 @@
 - Граница своя у каждого измерения (`border.rs`), лежит в `data/minecraft/world_border.dat` измерения. За стеной игрок не ломает и не ставит блоки и не трогает сущности, существа там не появляются, а ушедший дальше запаса получает урон. Поршни, порталы и точка возрождения границу пока не учитывают.
 - `tick freeze` останавливает мир: не идут время, погода, блоки, жидкости, существа, печи и прочие блок-сущности; игроки ходят, копают и открывают окна. `tick step` проходит несколько тиков, `tick sprint` гонит тики подряд и отчитывается о скорости, `tick rate` меняет частоту. Клиенты получают `ticking_state` и `ticking_step`.
 - `forceload` держит чанки загруженными без игроков: в них тикают блоки и существа. Они лежат билетами `minecraft:forced` в `data/minecraft/chunk_tickets.dat` измерения, чужие билеты в файле не трогаются. Соседи такого чанка случайных тиков не получают.
+
+- `clone` переносит блоки с данными и еще не выданной добычей контейнеров и поставленные тики блоков, порядок расстановки как у ванили. `fillbiome` меняет биомы клетками 4x4x4 и шлет клиентам `chunks_biomes`. `spreadplayers` догружает нужные чанки и выполняется, когда они готовы: ваниль на это время останавливает тик, здесь мир продолжает идти.
 
 ## Правила игры и сложность
 

@@ -28,6 +28,8 @@ const HEIGHTMAPS: [(i32, Heightmap); 3] = [
 /// Таблицы для кодирования чанков.
 pub struct ChunkEncoder {
     biomes: FxHashMap<String, u32>,
+    /// Имена биомов в том виде, в каком они лежат в чанках.
+    biome_names: Vec<&'static str>,
     state_count: usize,
     /// Тип блок-сущности по номеру блока.
     block_entities: FxHashMap<u32, i32>,
@@ -103,6 +105,11 @@ impl ChunkEncoder {
             }
         }
         Ok(Self {
+            biome_names: biomes
+                .keys()
+                // чанки держат имя без счетчика ссылок, реестр за жизнь процесса один
+                .map(|name| &*Box::leak(name.clone().into_boxed_str()))
+                .collect(),
             biomes,
             state_count: world.blocks.reg.state_count(),
             block_entities,
@@ -112,6 +119,42 @@ impl ChunkEncoder {
             gateway,
             drawn,
         })
+    }
+
+    /// Что из данных блок-сущности получает клиент.
+    pub fn shown(&self, block: u32, nbt: Option<&Tag>) -> Option<Tag> {
+        if self.campfires.contains(&block) {
+            Some(campfire::shown(nbt))
+        } else if self.signs.contains(&block) {
+            Some(signs::shown(nbt))
+        } else if self.spawners.contains(&block) {
+            Some(spawners::shown(nbt))
+        } else if Some(block) == self.gateway {
+            Some(gateway::shown(nbt))
+        } else {
+            self.drawn(block, nbt)
+        }
+    }
+
+    /// Имя биома, какое хранится в чанках: без пространства.
+    pub fn biome_name(&self, name: &str) -> Option<&'static str> {
+        let name = name.trim_start_matches("minecraft:");
+        self.biome_names.iter().copied().find(|&n| n == name)
+    }
+
+    /// Контейнеры биомов всех секций чанка, как в пакете чанка.
+    pub fn biome_data(&self, biomes: &[&'static str]) -> Vec<u8> {
+        let mut out = Writer::new();
+        for section in biomes.chunks(64) {
+            self.write_biomes(section, &mut out);
+        }
+        out.into_vec()
+    }
+
+    fn write_biomes(&self, section: &[&'static str], out: &mut Writer) {
+        let ids: Vec<u32> = section.iter().map(|&b| self.biomes[b]).collect();
+        let global = self.biomes.len();
+        paletted(&ids, Container::Biomes { global }, out);
     }
 
     /// Что из данных знамени, головы или горшка видит клиент (`getUpdateTag`).
@@ -134,7 +177,6 @@ impl ChunkEncoder {
     /// Пакет чанка без кадра.
     pub fn encode(&self, blocks: &BlockData, dimension: &Dimension, full: &FullChunk) -> Vec<u8> {
         let chunk = &full.chunk;
-        let biome_count = self.biomes.len();
         let mut sections = Writer::new();
         let mut block_entities = Vec::new();
         for cell in chunk.entity_cells() {
@@ -149,18 +191,7 @@ impl ChunkEncoder {
                 y,
                 full.pos.1 * 16 + i32::from(z),
             );
-            let nbt = || chunk.block_entity_nbt.get(&pos).map(|n| &**n);
-            let data = if self.campfires.contains(&block) {
-                Some(campfire::shown(nbt()))
-            } else if self.signs.contains(&block) {
-                Some(signs::shown(nbt()))
-            } else if self.spawners.contains(&block) {
-                Some(spawners::shown(nbt()))
-            } else if Some(block) == self.gateway {
-                Some(gateway::shown(nbt()))
-            } else {
-                self.drawn(block, nbt())
-            };
+            let data = self.shown(block, chunk.block_entity_nbt.get(&pos).map(|n| &**n));
             block_entities.push(BlockEntity {
                 x,
                 z,
@@ -184,12 +215,7 @@ impl ChunkEncoder {
                     paletted(&states, Container::Blocks { global }, &mut sections);
                 }
             }
-            let biomes: Vec<u32> = chunk.biomes[s * 64..(s + 1) * 64]
-                .iter()
-                .map(|&b| self.biomes[b])
-                .collect();
-            let global = biome_count;
-            paletted(&biomes, Container::Biomes { global }, &mut sections);
+            self.write_biomes(&chunk.biomes[s * 64..(s + 1) * 64], &mut sections);
         }
 
         let height_bits = usize::BITS - (dimension.vert.height as usize).leading_zeros();

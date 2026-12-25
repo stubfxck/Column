@@ -29,6 +29,19 @@ fn tickets(data: Option<&Tag>) -> Vec<Tag> {
 }
 
 impl Game<'_> {
+    /// Держит чанки загруженными, пока команда их не дождется и не обработает.
+    pub(super) fn keep_chunks(&mut self, chunks: &[ChunkPos]) {
+        for &pos in chunks {
+            super::hold(&mut self.slots, &mut self.dirty, pos);
+        }
+    }
+
+    pub(super) fn release_chunks(&mut self, chunks: &[ChunkPos]) {
+        for &pos in chunks {
+            super::unhold(&mut self.slots, &mut self.dirty, pos);
+        }
+    }
+
     /// Берет под постоянную загрузку записанное в мире.
     pub(super) fn load_forced(&mut self) {
         for ticket in tickets(self.ticket_data().as_ref()) {

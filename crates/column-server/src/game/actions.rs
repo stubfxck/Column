@@ -1108,6 +1108,18 @@ impl Game<'_> {
         self.drop_loot(edited.destroyed, None);
     }
 
+    /// Шлет смотрящим новые биомы чанков (`ChunkMap.resendBiomesForChunks`).
+    pub(super) fn resend_biomes(&mut self, chunks: &[ChunkPos]) {
+        for &pos in chunks {
+            let Some(chunk) = self.slots.get(&pos).and_then(|s| s.chunk.clone()) else {
+                continue;
+            };
+            let biomes = self.shared.encoder.biome_data(&chunk.full.chunk.biomes);
+            let packet = play::chunks_biomes(&[(pos, biomes)]);
+            self.send_to_viewers(pos, &packet, None);
+        }
+    }
+
     /// Пакеты об изменившихся блоках, как у ванили (`ChunkHolder.broadcastChanges`): одна
     /// клетка секции идет своим пакетом, несколько общим.
     fn block_packets(&self, blocks: &[(Pos, StateId)]) -> Vec<(ChunkPos, Vec<u8>)> {

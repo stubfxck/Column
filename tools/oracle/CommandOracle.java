@@ -44,9 +44,9 @@ import net.minecraft.world.flag.FeatureFlags;
 final class CommandOracle {
    /** Команды, которые умеет сервер, в порядке регистрации. */
    private static final List<String> COMMANDS = List.of(
-      "clear", "damage", "defaultgamemode", "difficulty", "effect", "me", "enchant", "experience", "xp", "fill", "forceload", "gamemode",
+      "clear", "clone", "damage", "defaultgamemode", "difficulty", "effect", "me", "enchant", "experience", "xp", "fill", "fillbiome", "forceload", "gamemode",
       "gamerule", "give", "help", "kick", "kill", "list", "msg", "tell", "w", "swing", "playsound", "random", "rotate", "say",
-      "seed", "version", "setblock", "spawnpoint", "setworldspawn", "spectate", "stopsound", "stopwatch", "summon", "tag",
+      "seed", "version", "setblock", "spawnpoint", "setworldspawn", "spectate", "spreadplayers", "stopsound", "stopwatch", "summon", "tag",
       "teleport", "tp", "tellraw", "tick", "time", "title", "weather", "worldborder", "ban-ip", "banlist", "ban", "deop", "op", "pardon", "pardon-ip",
       "save-all", "save-off", "save-on", "setidletimeout", "stop", "transfer", "whitelist");
 
@@ -99,6 +99,12 @@ final class CommandOracle {
    };
    private static final String[] LOCATIONS = {
       "noon", "day", "night", "midnight", "minecraft:noon", "wake_up_from_sleep", "nothing", "a:b:c", "UP"
+   };
+   private static final String[] DIMENSIONS = {
+      "overworld", "minecraft:the_nether", "the_end", "minecraft:overworld", "nether", "a:b:c", "Nether", "a:b"
+   };
+   private static final String[] BIOMES = {
+      "plains", "minecraft:desert", "no_such_biome", "Plains", "#is_forest", "#minecraft:is_ocean", "#no_such_tag", "#", "a:b:c"
    };
    private static final String[] FLAGS = {"true", "false", "TRUE", "1", "yes", "\"true\"", "'false'", "tru"};
    private static final String[] INTEGERS = {
@@ -278,8 +284,11 @@ final class CommandOracle {
                case "entity" -> ENTITIES;
                case "damageType" -> DAMAGES;
                case "enchantment" -> ENCHANTMENTS;
+               case "biome" -> BIOMES;
                default -> RESOURCES;
             }));
+            case "DimensionArgument" -> out.append(pick(random, DIMENSIONS));
+            case "ResourceOrTagArgument" -> out.append(pick(random, BIOMES));
             case "CompoundTagArgument" -> out.append(pick(random, COMPOUNDS));
             case "ComponentArgument" -> out.append(pick(random, COMPONENTS));
             case "IdentifierArgument" -> out.append(pick(random, LOCATIONS));
@@ -389,6 +398,9 @@ final class CommandOracle {
       }
       if (value instanceof BlockInput block) {
          return BlockStateParser.serialize(block.getState());
+      }
+      if (value instanceof net.minecraft.commands.arguments.ResourceOrTagArgument.Result<?> result) {
+         return result.asPrintable();
       }
       if (value instanceof Holder.Reference<?> holder) {
          return holder.key().identifier().toString();

@@ -410,6 +410,7 @@ fn commands() -> Vec<Spec> {
     };
     vec![
         clear(),
+        world::clone_blocks(),
         entity::damage(),
         literal("defaultgamemode")
             .requires(GAMEMASTERS)
@@ -421,6 +422,7 @@ fn commands() -> Vec<Spec> {
         experience(),
         literal("xp").requires(GAMEMASTERS).redirect("experience"),
         fill(),
+        world::fillbiome(),
         world::forceload(),
         literal("gamemode").requires(GAMEMASTERS).then(
             argument("gamemode", Kind::GameMode)
@@ -460,6 +462,7 @@ fn commands() -> Vec<Spec> {
                 .then(argument("rotation", Kind::Rotation).runs()),
         ),
         entity::spectate(),
+        world::spreadplayers(),
         stopsound(),
         server::stopwatch(),
         summon(),
@@ -904,6 +907,11 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
             w.string(registry);
             "minecraft:resource"
         }
+        Kind::ResourceOrTag { registry } => {
+            w.string(registry);
+            "minecraft:resource_or_tag"
+        }
+        Kind::Dimension => "minecraft:dimension",
         Kind::Location => "minecraft:resource_location",
         Kind::Vec3 => "minecraft:vec3",
         Kind::Vec2 => "minecraft:vec2",
@@ -933,7 +941,9 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
 }
 
 /// Все имена разборщиков, которые встречаются в дереве.
-pub const PARSERS: [&str; 25] = [
+pub const PARSERS: [&str; 27] = [
+    "minecraft:dimension",
+    "minecraft:resource_or_tag",
     "minecraft:vec2",
     "minecraft:column_pos",
     "brigadier:double",

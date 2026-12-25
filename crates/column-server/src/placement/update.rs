@@ -46,6 +46,10 @@ pub(super) const IMMEDIATE: u16 = 8;
 pub(super) const KNOWN_SHAPE: u16 = 16;
 pub(super) const SUPPRESS_DROPS: u16 = 32;
 pub(super) const MOVING: u16 = 64;
+/// `UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS`: содержимое контейнера не высыпается.
+pub(super) const SKIP_SIDE_EFFECTS: u16 = 256;
+/// `UPDATE_SKIP_ON_PLACE`.
+pub(super) const SKIP_ON_PLACE: u16 = 512;
 
 /// `Level.setBlock` с флагом 3: пишет блок, соседи узнают о нем (`neighborChanged`) и
 /// перестраиваются (`updateShape`).
@@ -121,7 +125,9 @@ pub(super) fn write(
                 return false;
             }
         }
-        on_place(data, view, pos, old, state, random);
+        if flags & SKIP_ON_PLACE == 0 {
+            on_place(data, view, pos, old, state, random);
+        }
     }
     true
 }

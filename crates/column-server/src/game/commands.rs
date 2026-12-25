@@ -40,9 +40,12 @@ type Outcome = Result<(), Text>;
 const EYE_HEIGHT: f64 = 1.62;
 
 mod announce;
+mod area;
 mod entity;
 mod server;
 mod world;
+
+pub(super) use area::Spreading;
 
 /// Кто вызвал команду.
 #[derive(Clone)]
@@ -97,6 +100,7 @@ fn squared(a: [f64; 3], b: [f64; 3]) -> f64 {
 /// Есть ли запись реестра; с `#` спрашивают про тег.
 fn known(shared: &Shared, registry: &str, name: &str) -> bool {
     if let Some(registry) = registry.strip_prefix('#') {
+        let registry = registry.trim_start_matches("minecraft:");
         return shared.registries.tag(registry, name).is_some();
     }
     let registry = registry.trim_start_matches("minecraft:");

@@ -15,6 +15,7 @@ use column_worldgen::dimension::Dimension;
 use column_worldgen::nbt::Tag;
 use column_worldgen::service::{ChunkService, ChunkStore, serve_together};
 
+use super::commands::Spreading;
 use super::tickrate::TickRate;
 use super::clock;
 use super::travel::Journey;
@@ -42,6 +43,8 @@ pub(super) struct Dimensions<'a, 's> {
     tuning_file: tuning::Watched,
     /// Темп тиков (`tick`).
     pub(super) rate: TickRate,
+    /// `spreadplayers`, ждущие загрузки чанков.
+    pub(super) spreading: Vec<Spreading>,
 }
 
 impl Dimensions<'_, '_> {
@@ -283,6 +286,7 @@ impl Dimensions<'_, '_> {
         self.tick_games();
         lap.mark("измерения");
         self.follow_cameras();
+        self.continue_spreading();
         self.skip_night();
         self.settle();
         lap.mark("рассылка");
@@ -435,6 +439,7 @@ pub fn run(
             stopping: false,
             tuning_file,
             rate: TickRate::default(),
+            spreading: Vec::new(),
         };
         dimensions.run(events);
         dimensions.close()

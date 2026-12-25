@@ -44,10 +44,11 @@ import net.minecraft.world.flag.FeatureFlags;
 final class CommandOracle {
    /** Команды, которые умеет сервер, в порядке регистрации. */
    private static final List<String> COMMANDS = List.of(
-      "clear", "defaultgamemode", "difficulty", "effect", "me", "experience", "xp", "fill", "gamemode", "gamerule", "give", "help",
-      "kick", "kill", "list", "msg", "tell", "w", "playsound", "say", "seed", "setblock", "spawnpoint", "setworldspawn",
-      "stopsound", "summon", "tag", "teleport", "tp", "tellraw", "time", "title", "weather", "ban-ip", "banlist", "ban", "deop",
-      "op", "pardon", "pardon-ip", "save-all", "save-off", "save-on", "stop", "whitelist");
+      "clear", "damage", "defaultgamemode", "difficulty", "effect", "me", "enchant", "experience", "xp", "fill", "forceload", "gamemode",
+      "gamerule", "give", "help", "kick", "kill", "list", "msg", "tell", "w", "swing", "playsound", "random", "rotate", "say",
+      "seed", "version", "setblock", "spawnpoint", "setworldspawn", "spectate", "stopsound", "stopwatch", "summon", "tag",
+      "teleport", "tp", "tellraw", "tick", "time", "title", "weather", "worldborder", "ban-ip", "banlist", "ban", "deop", "op", "pardon", "pardon-ip",
+      "save-all", "save-off", "save-on", "setidletimeout", "stop", "transfer", "whitelist");
 
    private static final String[] COMPONENTS = {
       "hello", "\"two words\"", "{text:\"a\"}", "{text:5}", "{}", "[]", "[\"a\",{text:\"b\",bold:1b}]",
@@ -80,6 +81,18 @@ final class CommandOracle {
    };
    private static final String[] ENTITIES = {
       "cow", "minecraft:zombie", "tnt", "player", "nothing", "Bad", "a:b:c", ":x"
+   };
+   private static final String[] DAMAGES = {
+      "fall", "minecraft:generic", "player_attack", "in_fire", "nothing", "Bad", "a:b:c"
+   };
+   private static final String[] ENCHANTMENTS = {
+      "sharpness", "minecraft:flame", "mending", "nothing", "Bad", "a:b:c"
+   };
+   private static final String[] RANGES = {
+      "0..5", "0", "-5", "-100..", "..100", "5..1", "1.5", "..", "a", "5...6", "-2147483648..2147483647", "1..1", "1..2..3", "--1"
+   };
+   private static final String[] PHRASES = {
+      "localhost", "\"two words\"", "a.b", "\"open", "'x'", "@a", "a:b", "\"a\\\"b\"", "\"a\\n\""
    };
    private static final String[] COMPOUNDS = {
       "{}", "{NoAI:1b}", "{Health:5.0f,Color:3b}", "{a:[1,2],b:\"c d\"}", "abc", "1", "[1]"
@@ -257,10 +270,14 @@ final class CommandOracle {
             case "Vec3Argument", "BlockPosArgument" -> out.append(coordinates(random, random.nextInt(12) == 0 ? 2 : 3));
             case "RotationArgument" -> out.append(coordinates(random, random.nextInt(8) == 0 ? 1 : 2));
             case "TimeArgument" -> out.append(pick(random, TIMES));
-            case "FloatArgumentType" -> out.append(pick(random, FLOATS));
+            case "Vec2Argument", "ColumnPosArgument" -> out.append(coordinates(random, random.nextInt(8) == 0 ? 1 : 2));
+            case "FloatArgumentType", "DoubleArgumentType" -> out.append(pick(random, FLOATS));
+            case "Ints" -> out.append(pick(random, RANGES));
             case "ResourceArgument" -> out.append(pick(random, switch (argument.getName()) {
                case "effect" -> EFFECTS;
                case "entity" -> ENTITIES;
+               case "damageType" -> DAMAGES;
+               case "enchantment" -> ENCHANTMENTS;
                default -> RESOURCES;
             }));
             case "CompoundTagArgument" -> out.append(pick(random, COMPOUNDS));
@@ -276,6 +293,8 @@ final class CommandOracle {
                StringArgumentType string = (StringArgumentType) argument.getType();
                if (string.getType() == StringArgumentType.StringType.SINGLE_WORD) {
                   out.append(pick(random, ADDRESSES));
+               } else if (string.getType() == StringArgumentType.StringType.QUOTABLE_PHRASE) {
+                  out.append(pick(random, PHRASES));
                } else {
                   out.append(pick(random, WORDS));
                   while (random.nextBoolean()) {
@@ -358,6 +377,12 @@ final class CommandOracle {
       }
       if (value instanceof Float number) {
          return String.format(Locale.ROOT, "%.6f", number);
+      }
+      if (value instanceof Double number) {
+         return String.format(Locale.ROOT, "%.6f", number);
+      }
+      if (value instanceof net.minecraft.advancements.predicates.MinMaxBounds.Ints range) {
+         return range.min().map(String::valueOf).orElse("") + ".." + range.max().map(String::valueOf).orElse("");
       }
       if (value instanceof net.minecraft.commands.arguments.item.ItemInput input) {
          return input.item().unwrapKey().orElseThrow().identifier().toString();

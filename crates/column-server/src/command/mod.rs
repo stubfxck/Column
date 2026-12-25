@@ -3,10 +3,13 @@
 
 pub mod args;
 pub mod component;
+pub mod entity;
 mod reader;
 pub mod selector;
+pub mod server;
 mod snbt;
 pub mod tree;
+pub mod world;
 
 #[cfg(test)]
 mod tests;
@@ -58,6 +61,9 @@ pub enum Value {
     Selector(Selector),
     Int(i32),
     Float(f32),
+    Double(f64),
+    /// Промежуток целых с любым открытым концом.
+    Range(Option<i32>, Option<i32>),
     Coords(Coords),
     /// `yaw pitch`.
     Rotation(Coord, Coord),
@@ -194,6 +200,9 @@ pub enum Command {
     },
     /// Точка и `yaw pitch`.
     SetWorldSpawn(Option<Coords>, Option<(Coord, Coord)>),
+    Entity(entity::EntityCommand),
+    Server(server::ServerCommand),
+    World(world::WorldCommand),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -742,6 +751,11 @@ fn build(name: &str, path: &[Step]) -> Command {
                 filter,
                 strict: has(path, "strict"),
             }
+        }
+        "damage" | "enchant" | "swing" | "rotate" | "spectate" => entity::build(name, path),
+        "forceload" | "tick" | "worldborder" => world::build(name, path),
+        "version" | "setidletimeout" | "transfer" | "random" | "stopwatch" => {
+            server::build(name, path)
         }
         _ => unreachable!("команда {name} есть в дереве"),
     }

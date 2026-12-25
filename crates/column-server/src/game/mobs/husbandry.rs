@@ -59,6 +59,9 @@ impl Game<'_> {
 
     /// Правый щелчок по существу.
     pub(in crate::game) fn interact(&mut self, id: u64, entity: i32, hand: i32, at: [f64; 3]) {
+        if !self.entity_inside_border(entity) {
+            return;
+        }
         if self.board(id, entity)
             || self.use_cart(id, entity, hand)
             || self.use_knot(id, entity, hand)

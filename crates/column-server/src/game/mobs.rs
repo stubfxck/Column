@@ -298,6 +298,15 @@ fn facing(from: [f64; 3], to: [f64; 3]) -> (f32, f32) {
 }
 
 impl Mob {
+    /// Поворот тела и наклон головы.
+    pub(super) fn rotation(&self) -> (f32, f32) {
+        (self.yaw, self.pitch)
+    }
+
+    pub(super) fn set_rotation(&mut self, (yaw, pitch): (f32, f32)) {
+        (self.yaw, self.head, self.pitch) = (yaw, yaw, pitch);
+    }
+
     /// Имя для сообщений и селекторов: с бирки, иначе вида.
     fn title(&self, kind: &Kind) -> Text {
         self.name.clone().map_or_else(|| kind.title(), Text::raw)
@@ -799,7 +808,9 @@ impl Game<'_> {
                 continue;
             };
             let chunk = chunk_of(mob.position);
-            let stays = !ticking(&self.slots, chunk) || self.advance_mob(id, &mut mob, service);
+            let stays = !self.running
+                || !ticking(&self.slots, chunk)
+                || self.advance_mob(id, &mut mob, service);
             if !stays && !mob.alive() && mob.size > 1 {
                 self.split(&mob);
             }

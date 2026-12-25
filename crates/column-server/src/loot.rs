@@ -10,6 +10,7 @@ mod trades;
 
 pub use trades::{Deal, Price};
 
+use crate::sequences::Sequences;
 use crate::items::{Items, Stack};
 use crate::registries::Registries;
 use column_protocol::item::Patch;
@@ -19,10 +20,10 @@ use column_worldgen::data::{DataDir, full_id};
 use column_worldgen::features::level::BlockData;
 use column_worldgen::fxhash::FxHashMap;
 use column_worldgen::nbt::Tag;
-use column_worldgen::random::{LegacyRandom, Random, Seed128, XoroshiroRandom};
+use column_worldgen::random::{LegacyRandom, Random};
 use serde_json::Value;
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -273,7 +274,7 @@ pub struct Loot {
     /// Таблица блока по его имени.
     block_tables: FxHashMap<String, String>,
     /// Последовательности случайных чисел мира по именам.
-    sequences: Mutex<FxHashMap<String, XoroshiroRandom>>,
+    sequences: Sequences,
 }
 
 /// Предмет, пока над ним работают функции.
@@ -533,13 +534,12 @@ fn expand<'t, R: Random>(
     true
 }
 
-/// Последовательность случайных чисел мира (`RandomSequence`).
-fn sequence(world_seed: i64, name: &str) -> XoroshiroRandom {
-    let key = Seed128::from_hash_of(name);
-    XoroshiroRandom::from_seed128(Seed128::unmixed(world_seed).xor(key.lo, key.hi).mixed())
-}
-
 impl Loot {
+    /// Последовательности мира: ими же пользуется команда `random`.
+    pub fn sequences(&self) -> &Sequences {
+        &self.sequences
+    }
+
     pub fn has(&self, table: &str) -> bool {
         self.tables.contains_key(&full_id(table))
     }
@@ -636,17 +636,9 @@ impl Loot {
             return Vec::new();
         };
         let name = table.sequence.as_deref().unwrap_or(name);
-        let mut sequences = self
-            .sequences
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if !sequences.contains_key(name) {
-            sequences.insert(name.to_string(), sequence(world_seed, name));
-        }
-        match sequences.get_mut(name) {
-            Some(random) => self.block_drops(items, table, broken, random),
-            None => Vec::new(),
-        }
+        self.sequences.draw(name, world_seed, |random| {
+            self.block_drops(items, table, broken, random)
+        })
     }
 
     fn block_table(&self, broken: &Broken) -> Option<(&str, &Table)> {
@@ -667,16 +659,7 @@ impl Loot {
             return Vec::new();
         };
         let name = table.sequence.as_deref().unwrap_or(&name);
-        let mut sequences = self
-            .sequences
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if !sequences.contains_key(name) {
-            sequences.insert(name.to_string(), sequence(world_seed, name));
-        }
-        let Some(random) = sequences.get_mut(name) else {
-            return Vec::new();
-        };
+        self.sequences.draw(name, world_seed, |random| {
         let mut context = Context {
             random,
             luck: 0.0,
@@ -694,6 +677,7 @@ impl Loot {
                 (self.stack(draft), smelt)
             })
             .collect()
+        })
     }
 
     /// Улов (`BuiltInLootTables.FISHING`): `hook` это удача и открытая ли вода у поплавка.
@@ -710,16 +694,7 @@ impl Loot {
             return Vec::new();
         };
         let name = table.sequence.as_deref().unwrap_or(&name);
-        let mut sequences = self
-            .sequences
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if !sequences.contains_key(name) {
-            sequences.insert(name.to_string(), sequence(world_seed, name));
-        }
-        let Some(random) = sequences.get_mut(name) else {
-            return Vec::new();
-        };
+        self.sequences.draw(name, world_seed, |random| {
         let mut context = Context {
             random,
             luck: hook.0,
@@ -732,6 +707,7 @@ impl Loot {
         self.run(table, &mut context, &mut Vec::new(), &mut produced);
         let drafts = split(items, produced).into_iter().filter(|d| d.count > 0);
         drafts.map(|draft| self.stack(draft)).collect()
+        })
     }
 
     /// `BlockBehaviour.getDrops`.
@@ -1896,7 +1872,7 @@ impl Loot {
                 dyed_color: component("minecraft:dyed_color")?,
             },
             block_tables,
-            sequences: Mutex::default(),
+            sequences: Sequences::default(),
             potions: ids("potion"),
             effects: ids("mob_effect"),
             instruments: ids("instrument"),
@@ -1910,6 +1886,7 @@ impl Loot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use column_worldgen::random::XoroshiroRandom;
     use column_protocol::wire::Reader;
     use column_worldgen::nbt;
 
@@ -2270,7 +2247,8 @@ mod tests {
             let first = parts.next().unwrap();
             if first == "sequence" {
                 let seed: i64 = parts.next().unwrap().parse().unwrap();
-                let mut random = sequence(seed, parts.next().unwrap());
+                let name = parts.next().unwrap();
+                let mut random = crate::sequences::create(seed, name, Default::default());
                 for expected in parts {
                     assert_eq!(
                         random.next_int(),

@@ -25,6 +25,7 @@ mod experience;
 mod falling;
 mod fight;
 mod fishing;
+mod forced;
 mod furnaces;
 pub(crate) mod gateway;
 mod grid;
@@ -46,10 +47,12 @@ mod spear;
 mod stands;
 mod stored;
 pub(crate) mod survival;
+mod tickrate;
 mod tnt;
 mod travel;
 mod trident;
 mod vehicles;
+mod walls;
 mod weather;
 
 pub use clock::Timelines;
@@ -77,6 +80,7 @@ use crate::connection::{Joined, Outbox};
 use crate::items::Stack;
 use crate::placement::{self, Pos};
 use crate::profile::{self, Lap, Meter};
+use crate::border::{self, WorldBorder};
 use crate::rules::Rule;
 use crate::tracking::Tracker;
 use crate::{Saved, Shared};
@@ -231,6 +235,10 @@ struct Player {
     /// Клиент показывает титры после Края: игрока в мире нет, пока он не вернется.
     won: bool,
     seen_credits: bool,
+    /// Номер сущности, чьими глазами смотрит наблюдатель.
+    camera: Option<i32>,
+    /// Когда игрок в последний раз что-то делал: по этому считается простой.
+    active: Instant,
     /// Сон в кровати и своя точка возрождения.
     sleep: sleeping::Sleep,
     respawn: Option<sleeping::Respawn>,
@@ -338,6 +346,16 @@ pub struct Game<'a> {
     spawn: [f64; 3],
     spawn_angle: (f32, f32),
     game_time: i64,
+    /// Тики сервера: идут и когда мир остановлен командой `tick`.
+    ticks: i64,
+    /// Идет ли мир в этом тике.
+    running: bool,
+    /// Темп для вошедших: частота, остановлен ли, сколько шагов осталось.
+    pace: (f32, bool, i32),
+    border: WorldBorder,
+    /// Чанки `forceload` в порядке их записи.
+    forced: BTreeSet<(i64, ChunkPos)>,
+    forced_changed: bool,
     /// Копия общих часов, их ведет координатор измерений.
     clocks: [ClockData; 2],
     weather: weather::Weather,
@@ -416,7 +434,7 @@ impl<'a> Game<'a> {
         level: &LevelInfo,
         (x, y, z): (i32, i32, i32),
     ) -> Self {
-        Self {
+        let mut game = Self {
             shared,
             dimension,
             players: BTreeMap::new(),
@@ -435,6 +453,19 @@ impl<'a> Game<'a> {
             spawn: [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
             spawn_angle: level.spawn_angle,
             game_time: level.game_time,
+            ticks: level.game_time,
+            forced: BTreeSet::new(),
+            forced_changed: false,
+            running: true,
+            pace: (20.0, false, 0),
+            border: saved.map_or_else(WorldBorder::default, |saved| {
+                let found = saved.dir.dimension_data(dimension, border::RECORD);
+                let found = found.unwrap_or_else(|e| {
+                    eprintln!("граница мира не прочитана: {e}");
+                    None
+                });
+                WorldBorder::load(found.as_ref())
+            }),
             clocks: level.clocks,
             weather: weather::Weather::new(level.weather),
             falling: Vec::new(),
@@ -496,7 +527,9 @@ impl<'a> Game<'a> {
                 })
             }),
             changed_portals: BTreeSet::new(),
-        }
+        };
+        game.load_forced();
+        game
     }
 
     /// Часы служб чанков перед первым тиком.
@@ -527,9 +560,6 @@ impl<'a> Game<'a> {
         self.clocks[self.clock_index()].total_ticks
     }
 
-    fn game_time(&self) -> i64 {
-        self.game_time
-    }
 
     /// Ни игроков, ни чанков: тику почти нечего делать.
     fn idle(&self) -> bool {
@@ -590,10 +620,10 @@ impl<'a> Game<'a> {
             self.autosaving = false;
             return;
         }
-        if self.game_time % UNLOAD_EVERY == 0 {
+        if self.ticks % UNLOAD_EVERY == 0 {
             service.unload(UNLOAD_GRACE, UNLOAD_AT_ONCE);
         }
-        if self.game_time % AUTOSAVE_EVERY == 0 {
+        if self.ticks % AUTOSAVE_EVERY == 0 {
             self.flush_furnaces(None, service);
             self.flush_stands(None, service);
             self.flush_campfires(None, service);
@@ -608,7 +638,12 @@ impl<'a> Game<'a> {
     fn tick(&mut self, service: &ChunkService) {
         let shared = self.shared;
         let mut lap = Lap::start(shared.pulse.as_deref());
-        if self.dimension.weather {
+        let running = self.running;
+        self.ticks += 1;
+        if running {
+            self.border.tick();
+        }
+        if self.dimension.weather && running {
             let running = shared.rules.on(Rule::AdvanceWeather);
             for packet in self.weather.advance(&mut self.random, running) {
                 self.broadcast(&packet);
@@ -622,21 +657,25 @@ impl<'a> Game<'a> {
             service.set_block_rules(rules);
             self.applied_rules = rules;
         }
-        self.game_time += 1;
-        service.set_time(self.game_time);
-        service.set_day_time(self.day_time());
+        if running {
+            self.game_time += 1;
+            service.set_time(self.game_time);
+            service.set_day_time(self.day_time());
+        }
         self.tick_digging(service);
         lap.mark("копание");
         self.tick_vitals(service);
         lap.mark("здоровье");
-        self.run_block_ticks(service);
-        lap.mark("тики блоков");
-        self.run_fluid_ticks(service);
-        lap.mark("тики жидкостей");
-        self.run_random_ticks(service);
-        lap.mark("случайные тики");
-        self.run_block_events(service);
-        lap.mark("события блоков");
+        if running {
+            self.run_block_ticks(service);
+            lap.mark("тики блоков");
+            self.run_fluid_ticks(service);
+            lap.mark("тики жидкостей");
+            self.run_random_ticks(service);
+            lap.mark("случайные тики");
+            self.run_block_events(service);
+            lap.mark("события блоков");
+        }
         self.run_falling(service);
         lap.mark("падающие блоки");
         self.run_tnt(service);
@@ -645,9 +684,11 @@ impl<'a> Game<'a> {
         lap.mark("предметы");
         self.tick_orbs();
         lap.mark("опыт");
-        self.tick_fight(service);
-        self.spawn_naturally();
-        self.tick_spawners(service);
+        if running {
+            self.tick_fight(service);
+            self.spawn_naturally();
+            self.tick_spawners(service);
+        }
         self.tick_mobs(service);
         self.tick_shots(service);
         self.tick_hooks();
@@ -660,17 +701,19 @@ impl<'a> Game<'a> {
         self.tick_fireballs(service);
         self.tick_clouds(service);
         lap.mark("существа");
-        self.run_moving_blocks(service);
-        lap.mark("поршни");
-        self.tick_songs(service);
-        self.tick_hoppers(service);
-        lap.mark("воронки");
-        self.tick_furnaces(service);
-        lap.mark("печи");
-        self.tick_stands(service);
-        lap.mark("варка");
-        self.tick_campfires(service);
-        lap.mark("костры");
+        if running {
+            self.run_moving_blocks(service);
+            lap.mark("поршни");
+            self.tick_songs(service);
+            self.tick_hoppers(service);
+            lap.mark("воронки");
+            self.tick_furnaces(service);
+            lap.mark("печи");
+            self.tick_stands(service);
+            lap.mark("варка");
+            self.tick_campfires(service);
+            lap.mark("костры");
+        }
         self.tick_sleep(service);
         lap.mark("сон");
         self.send_furnace_data();
@@ -697,7 +740,7 @@ impl<'a> Game<'a> {
         let now = Instant::now();
         let mut silent = Vec::new();
         // часы клиент ведет сам, раз в секунду сверяется только время игры
-        let time = (self.game_time % 20 == 0).then(|| play::set_time(self.game_time, &[]));
+        let time = (self.ticks % 20 == 0).then(|| play::set_time(self.game_time, &[]));
         for (&id, player) in &mut self.players {
             if now.duration_since(player.keep_alive_at) >= KEEP_ALIVE {
                 if player.keep_alive_pending.is_some() {
@@ -718,6 +761,7 @@ impl<'a> Game<'a> {
         for id in silent {
             self.kick(id, "Истекло время ожидания ответа", service);
         }
+        self.kick_idle(now, service);
         lap.mark("рассылка");
         self.sync_players();
         lap.mark("видимость игроков");
@@ -1005,7 +1049,7 @@ impl<'a> Game<'a> {
     /// Граница, часы, точка появления и погода измерения (`PlayerList.sendLevelInfo`).
     fn send_level_info(&self, player: &Player) {
         let out = &player.out;
-        out.packet(play::initialize_border(59_999_968.0, 29_999_984, 5, 300));
+        out.packet(self.border_packet());
         out.packet(self.time_packet());
         out.packet(play::set_default_spawn_position(
             Dimension::OVERWORLD.id,
@@ -1017,6 +1061,9 @@ impl<'a> Game<'a> {
             out.packet(packet);
         }
         out.packet(play::game_event(play::LEVEL_CHUNKS_LOAD_START, 0.0));
+        let (rate, frozen, steps) = self.pace;
+        out.packet(play::ticking_state(rate, frozen));
+        out.packet(play::ticking_step(steps));
     }
 
     /// Новый игрок; `others` это игроки всех измерений для его списка, `saved` его данные из мира.
@@ -1069,6 +1116,8 @@ impl<'a> Game<'a> {
             travelling: false,
             won: false,
             seen_credits: false,
+            camera: None,
+            active: Instant::now(),
             sleep: Default::default(),
             respawn: None,
             tags: BTreeSet::new(),
@@ -1196,6 +1245,25 @@ impl<'a> Game<'a> {
         }
     }
 
+    /// Выгоняет простоявших дольше, чем разрешает `setidletimeout`.
+    fn kick_idle(&mut self, now: Instant, service: &ChunkService) {
+        let minutes = self.shared.idle_minutes.load(Ordering::Relaxed);
+        if minutes <= 0 {
+            return;
+        }
+        let limit = Duration::from_secs(u64::from(minutes.unsigned_abs()) * 60);
+        let idle: Vec<u64> = self
+            .players
+            .iter()
+            .filter(|(_, p)| !p.won && now.duration_since(p.active) > limit)
+            .map(|(&id, _)| id)
+            .collect();
+        for id in idle {
+            let reason = Text::translate("multiplayer.disconnect.idling", Vec::new());
+            self.kick(id, reason, service);
+        }
+    }
+
     /// Переносит игрока в пределах измерения.
     fn teleport(&mut self, id: u64, position: [f64; 3], rotation: (f32, f32)) {
         self.unseat(id);
@@ -1219,6 +1287,24 @@ impl<'a> Game<'a> {
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
+        // взгляд и связь сами по себе простоя не прерывают (`resetLastActionTime`)
+        if matches!(
+            packet,
+            Play::Chat(_)
+                | Play::Command(_)
+                | Play::Action(_)
+                | Play::UseItemOn(_)
+                | Play::UseItem(_)
+                | Play::ContainerClick(_)
+                | Play::Swing(_)
+                | Play::Attack(_)
+                | Play::Interact { .. }
+                | Play::PlayerCommand(_)
+                | Play::SetCarriedItem(_)
+        ) || matches!(packet, Play::PlayerInput(keys) if keys != 0)
+        {
+            player.active = Instant::now();
+        }
         match packet {
             Play::AcceptTeleportation(n) => {
                 if player.teleport == Some(n) {

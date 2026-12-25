@@ -466,7 +466,7 @@ impl Game<'_> {
                 boat.seen.changed = true;
             }
             // в неготовом чанке лодка стоит: вокруг нее ничего не видно
-            if ticking(&self.slots, chunk_of(boat.position)) {
+            if self.running && ticking(&self.slots, chunk_of(boat.position)) {
                 let old = boat.status;
                 boat.status = self.afloat(&mut boat);
                 if matches!(boat.status, Status::UnderWater | Status::UnderFlowing) {

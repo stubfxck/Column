@@ -19,6 +19,17 @@ pub enum Kind {
     Greedy,
     /// `StringArgumentType.word`.
     Word,
+    /// `StringArgumentType.string`: слово или строка в кавычках.
+    Phrase,
+    IntRange,
+    /// `Vec2Argument`: точка по горизонтали.
+    Vec2,
+    /// `ColumnPosArgument`: столбец клеток.
+    ColumnPos,
+    Double {
+        min: f64,
+        max: f64,
+    },
     Message,
     Entity {
         single: bool,
@@ -70,6 +81,13 @@ pub fn parse(kind: &Kind, r: &mut Reader, context: &Context) -> Parsed<Value> {
     Ok(match kind {
         Kind::Greedy => Value::Text(r.rest().to_string()),
         Kind::Word => Value::Text(r.unquoted().to_string()),
+        Kind::Phrase => Value::Text(r.string()?),
+        Kind::IntRange => {
+            let start = r.cursor();
+            let range = selector::ordered(selector::range::<i32>(r, "int")?, start)?;
+            Value::Range(range.min, range.max)
+        }
+        &Kind::Double { min, max } => Value::Double(double(r, min, max)?),
         Kind::Message => Value::Message(message(r, context)?),
         &Kind::Entity { single, players } => Value::Selector(entity(r, context, single, players)?),
         Kind::GameProfile => Value::Selector(game_profile(r, context)?),
@@ -91,6 +109,8 @@ pub fn parse(kind: &Kind, r: &mut Reader, context: &Context) -> Parsed<Value> {
         Kind::Bool => Value::Bool(boolean(r)?),
         &Kind::Int { min, max } => Value::Int(integer(r, min, max)?),
         Kind::Vec3 => Value::Coords(position(r)?),
+        Kind::Vec2 => Value::Coords(flat(r, |r| coordinate(r, true))?),
+        Kind::ColumnPos => Value::Coords(flat(r, integer_coordinate)?),
         Kind::BlockPos => Value::Coords(block_pos(r)?),
         Kind::Rotation => {
             let (yaw, pitch) = rotation(r)?;
@@ -341,6 +361,23 @@ fn integer(r: &mut Reader, min: i32, max: i32) -> Parsed<i32> {
     Ok(value)
 }
 
+/// `DoubleArgumentType` с границами.
+fn double(r: &mut Reader, min: f64, max: f64) -> Parsed<f64> {
+    let start = r.cursor();
+    let value = r.double()?;
+    let out = |key: &str, limit: f64| {
+        let args: Vec<Text> = vec![limit.to_string().into(), value.to_string().into()];
+        Err(ParseError::with(key, args, start))
+    };
+    if value < min {
+        return out("argument.double.low", min);
+    }
+    if value > max {
+        return out("argument.double.big", max);
+    }
+    Ok(value)
+}
+
 /// `FloatArgumentType` с границами.
 fn float(r: &mut Reader, min: f32, max: f32) -> Parsed<f32> {
     let start = r.cursor();
@@ -455,6 +492,25 @@ fn local(r: &mut Reader) -> Parsed<Coords> {
         if separated(r) { Ok(0.0) } else { r.double() }
     })?;
     Ok(Coords::Local(values))
+}
+
+/// Две координаты по горизонтали; высота берется от того, кто набрал.
+fn flat(r: &mut Reader, one: impl Fn(&mut Reader) -> Parsed<Coord>) -> Parsed<Coords> {
+    let start = r.cursor();
+    if !r.can_read() {
+        return Err(ParseError::new("argument.pos2d.incomplete", start));
+    }
+    let x = one(r)?;
+    if r.peek() != Some(' ') {
+        return Err(ParseError::new("argument.pos2d.incomplete", start));
+    }
+    r.skip();
+    let z = one(r)?;
+    let here = Coord {
+        value: 0.0,
+        relative: true,
+    };
+    Ok(Coords::World([x, here, z]))
 }
 
 /// `Vec3Argument`: точка с дробными координатами.

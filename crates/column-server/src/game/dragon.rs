@@ -463,7 +463,7 @@ impl Game<'_> {
             let Some(mut dragon) = self.dragons.remove(&id) else {
                 continue;
             };
-            let live = ticking(&self.slots, chunk_of(dragon.position));
+            let live = self.running && ticking(&self.slots, chunk_of(dragon.position));
             if live && !self.tick_dragon(id, &mut dragon, service) {
                 self.send_to_all(&dragon.watchers, &play::remove_entities(&[id]));
                 continue;

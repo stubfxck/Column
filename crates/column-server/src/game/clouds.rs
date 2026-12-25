@@ -344,7 +344,7 @@ impl Game<'_> {
             let Some(mut cloud) = self.clouds.remove(&id) else {
                 continue;
             };
-            let live = ticking(&self.slots, chunk_of(cloud.position));
+            let live = self.running && ticking(&self.slots, chunk_of(cloud.position));
             if live && !self.tick_cloud(&mut cloud, service) {
                 self.send_to_all(&cloud.watchers, &play::remove_entities(&[id]));
                 continue;
@@ -536,7 +536,7 @@ impl Game<'_> {
             let Some(mut ball) = self.fireballs.remove(&id) else {
                 continue;
             };
-            let live = ticking(&self.slots, chunk_of(ball.position));
+            let live = self.running && ticking(&self.slots, chunk_of(ball.position));
             if live && !self.fly_fireball(&mut ball, service) {
                 self.send_to_all(&ball.watchers, &play::remove_entities(&[id]));
                 continue;

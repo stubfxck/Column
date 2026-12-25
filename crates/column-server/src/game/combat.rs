@@ -400,6 +400,14 @@ impl Game<'_> {
 
     /// `handleAttack` и `Player.attack` по другому игроку.
     pub(super) fn attack(&mut self, id: u64, entity: i32, service: &ChunkService) {
+        // наблюдатель ударом не бьет, а смотрит глазами цели (`ServerPlayer.attack`)
+        if self.players.get(&id).is_some_and(|p| p.game_mode == SPECTATOR) {
+            self.look_through(id, entity);
+            return;
+        }
+        if !self.entity_inside_border(entity) {
+            return;
+        }
         // рамки, картины, стойки, лодки и вагонетки бьются по своим правилам
         if self.deflect_charge(id, entity)
             || self.hit_knot(id, entity)
@@ -412,8 +420,7 @@ impl Game<'_> {
         let Some(player) = self.players.get(&id) else {
             return;
         };
-        if player.game_mode == SPECTATOR
-            || player.won
+        if player.won
             || !player.vitals.alive()
             || player.vitals.loading > 0
         {

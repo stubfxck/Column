@@ -96,7 +96,11 @@ impl<'a> Reader<'a> {
                         out.push(next);
                         self.skip();
                     }
-                    _ => return Err(self.error("parsing.quote.escape")),
+                    other => {
+                        let bad = other.map(String::from).unwrap_or_default();
+                        let args = vec![bad.into()];
+                        return Err(ParseError::with("parsing.quote.escape", args, self.at));
+                    }
                 }
             } else {
                 out.push(c);

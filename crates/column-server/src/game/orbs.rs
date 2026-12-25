@@ -184,7 +184,7 @@ impl Game<'_> {
             };
             let chunk = chunk_of(orb.position);
             let ready = self.slots.get(&chunk).is_some_and(|s| s.chunk.is_some());
-            if !ready || self.advance_orb(id, &mut orb) {
+            if !ready || !self.running || self.advance_orb(id, &mut orb) {
                 self.orbs.insert(id, orb);
             } else {
                 self.forget_orb(id, &orb);

@@ -97,6 +97,26 @@ impl Stations<'_> {
         self.items.set_component(stack, kind, value);
     }
 
+    /// `ItemStack.enchant` для команды: `false`, если чары к предмету не подходят или спорят с
+    /// уже наложенными.
+    pub fn enchant(&self, stack: &mut Stack, number: usize, level: i32) -> bool {
+        let Some(known) = self.loot.enchantment(number) else {
+            return false;
+        };
+        let mut levels = self.enchantments(stack);
+        let fits = levels
+            .iter()
+            .all(|&(other, _)| self.loot.together(other, number));
+        if !known.supports(stack.item) || !fits {
+            return false;
+        }
+        if level > 0 {
+            levels.push((number, level));
+            self.set_enchantments(stack, &levels);
+        }
+        true
+    }
+
     fn any_enchantments(&self, stack: &Stack) -> bool {
         !self.levels(stack, "minecraft:enchantments").is_empty()
             || !self.levels(stack, self.stored_name()).is_empty()

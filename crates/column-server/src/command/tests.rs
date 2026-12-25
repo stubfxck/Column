@@ -95,6 +95,8 @@ fn resources(registry: &str, name: &str) -> bool {
         "minecraft:timeline" => &["day", "early_game", "moon", "villager_schedule"],
         "minecraft:mob_effect" => &["speed", "poison", "instant_health", "instant_damage"],
         "minecraft:entity_type" => &["cow", "zombie", "tnt", "player"],
+        "minecraft:damage_type" => &["fall", "generic", "player_attack", "in_fire"],
+        "minecraft:enchantment" => &["sharpness", "flame", "mending"],
         _ => &[],
     };
     name.strip_prefix("minecraft:")
@@ -121,6 +123,11 @@ fn value(data: &BlockData, step: &Step) -> Option<String> {
         Value::Int(v) => v.to_string(),
         Value::Bool(on) => on.to_string(),
         Value::Float(v) => format!("{v:.6}"),
+        Value::Double(v) => format!("{v:.6}"),
+        Value::Range(min, max) => {
+            let end = |v: &Option<i32>| v.map_or_else(String::new, |v| v.to_string());
+            format!("{}..{}", end(min), end(max))
+        }
         Value::Text(t) => t.clone(),
         Value::Anchor(eyes) => if *eyes { "eyes" } else { "feet" }.to_string(),
         Value::GameMode(mode) => crate::game::survival::MODES[usize::from(*mode)].to_string(),

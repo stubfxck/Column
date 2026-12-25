@@ -125,7 +125,7 @@ impl Game<'_> {
             for thrown in group.iter_mut() {
                 self.track(thrown);
             }
-            if !only_ticking || ticking(&self.slots, chunk) {
+            if !only_ticking || self.running && ticking(&self.slots, chunk) {
                 self.step(service, chunk, group);
             }
         }

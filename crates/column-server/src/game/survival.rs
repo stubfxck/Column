@@ -94,7 +94,7 @@ impl Game<'_> {
         if player.game_mode != SURVIVAL {
             return self.resend(id, pos);
         }
-        let now = self.game_time;
+        let now = self.ticks;
         match action {
             0 => {
                 let air = self.shared.world.blocks.is_air_state(self.block(pos));
@@ -154,7 +154,7 @@ impl Game<'_> {
 
     /// Трещины растут с каждым тиком, а отложенный блок доламывается.
     pub(super) fn tick_digging(&mut self, service: &ChunkService) {
-        let now = self.game_time;
+        let now = self.ticks;
         let working: Vec<(u64, Pos, i64, bool)> = self
             .players
             .iter()

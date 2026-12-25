@@ -1,6 +1,10 @@
 //! Дерево команд в порядке регистрации ванили (`Commands`). По нему идут разбор строки по
 //! правилам Brigadier, пакет для подсказок клиента и строки `/help`.
 
+mod entity;
+mod server;
+mod world;
+
 use column_protocol::clientbound::play::{self, CommandNode};
 use column_protocol::wire::Writer;
 
@@ -406,15 +410,18 @@ fn commands() -> Vec<Spec> {
     };
     vec![
         clear(),
+        entity::damage(),
         literal("defaultgamemode")
             .requires(GAMEMASTERS)
             .then(argument("gamemode", Kind::GameMode).runs()),
         difficulty(),
         effect(),
         literal("me").then(message("action")),
+        entity::enchant(),
         experience(),
         literal("xp").requires(GAMEMASTERS).redirect("experience"),
         fill(),
+        world::forceload(),
         literal("gamemode").requires(GAMEMASTERS).then(
             argument("gamemode", Kind::GameMode)
                 .runs()
@@ -436,11 +443,15 @@ fn commands() -> Vec<Spec> {
         literal("msg").then(player("targets").then(message("message"))),
         literal("tell").redirect("msg"),
         literal("w").redirect("msg"),
+        entity::swing(),
         playsound(),
+        server::random(),
+        entity::rotate(),
         literal("say")
             .requires(GAMEMASTERS)
             .then(message("message")),
         literal("seed").requires(GAMEMASTERS).runs(),
+        server::version(),
         set_block,
         spawnpoint(),
         literal("setworldspawn").requires(GAMEMASTERS).runs().then(
@@ -448,7 +459,9 @@ fn commands() -> Vec<Spec> {
                 .runs()
                 .then(argument("rotation", Kind::Rotation).runs()),
         ),
+        entity::spectate(),
         stopsound(),
+        server::stopwatch(),
         summon(),
         tag(),
         teleport(),
@@ -456,9 +469,11 @@ fn commands() -> Vec<Spec> {
         literal("tellraw")
             .requires(GAMEMASTERS)
             .then(argument("targets", PLAYERS).then(argument("message", Kind::Component).runs())),
+        world::tick(),
         time(),
         title(),
         weather(),
+        world::worldborder(),
         ban_ip(),
         banlist(),
         ban(),
@@ -474,7 +489,9 @@ fn commands() -> Vec<Spec> {
             .then(literal("flush").runs()),
         literal("save-off").requires(OWNERS).runs(),
         literal("save-on").requires(OWNERS).runs(),
+        server::set_idle_timeout(),
         literal("stop").requires(OWNERS).runs(),
+        server::transfer(),
         whitelist(),
     ]
 }
@@ -838,6 +855,23 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
             w.varint(2);
             "brigadier:string"
         }
+        Kind::Phrase => {
+            // `StringType.QUOTABLE_PHRASE`
+            w.varint(1);
+            "brigadier:string"
+        }
+        Kind::IntRange => "minecraft:int_range",
+        &Kind::Double { min, max } => {
+            let (low, high) = (min != -f64::MAX, max != f64::MAX);
+            w.u8(u8::from(low) | u8::from(high) << 1);
+            if low {
+                w.f64(min);
+            }
+            if high {
+                w.f64(max);
+            }
+            "brigadier:double"
+        }
         Kind::Word => {
             // `StringType.SINGLE_WORD`
             w.varint(0);
@@ -872,6 +906,8 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
         }
         Kind::Location => "minecraft:resource_location",
         Kind::Vec3 => "minecraft:vec3",
+        Kind::Vec2 => "minecraft:vec2",
+        Kind::ColumnPos => "minecraft:column_pos",
         Kind::BlockPos => "minecraft:block_pos",
         Kind::Rotation => "minecraft:rotation",
         Kind::Anchor => "minecraft:entity_anchor",
@@ -897,7 +933,11 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
 }
 
 /// Все имена разборщиков, которые встречаются в дереве.
-pub const PARSERS: [&str; 21] = [
+pub const PARSERS: [&str; 25] = [
+    "minecraft:vec2",
+    "minecraft:column_pos",
+    "brigadier:double",
+    "minecraft:int_range",
     "minecraft:component",
     "brigadier:string",
     "brigadier:float",

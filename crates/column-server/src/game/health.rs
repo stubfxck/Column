@@ -12,6 +12,7 @@ use super::Game;
 use super::actions::HOTBAR;
 use super::combat::Foe;
 use super::survival::{CREATIVE, SPECTATOR};
+use crate::damage::DamageType;
 use crate::effects::Instance;
 use crate::items::Stack;
 use crate::placement::Pos;
@@ -83,6 +84,8 @@ pub(crate) enum Cause {
     Lightning,
     /// Давка в толпе.
     Cramming,
+    /// Тип из данных, названный командой; `true`, если у удара есть обидчик.
+    Typed(&'static DamageType, bool),
 }
 
 /// Кто ударил: номер его сущности и где он стоит.
@@ -126,7 +129,16 @@ impl Cause {
             Self::Thorns => "minecraft:thorns",
             Self::Lightning => "minecraft:lightning_bolt",
             Self::Cramming => "minecraft:cramming",
+            Self::Typed(kind, _) => &kind.name,
         }
+    }
+
+    /// Причина для названного типа: знакомые серверу сохраняют свои особенности.
+    pub(super) fn named(kind: &'static DamageType, attacked: bool) -> Self {
+        let known = OWN
+            .into_iter()
+            .find(|c| c.kind() == kind.name && c.has_killer() == attacked);
+        known.unwrap_or(Self::Typed(kind, attacked))
     }
 
     /// `message_id` типа урона.
@@ -158,6 +170,7 @@ impl Cause {
             Self::Thorns => "thorns",
             Self::Lightning => "lightningBolt",
             Self::Cramming => "cramming",
+            Self::Typed(kind, _) => &kind.message,
         }
     }
 
@@ -179,11 +192,15 @@ impl Cause {
             | Self::Spear
             | Self::Thorns
             | Self::Lightning => 0.1,
+            Self::Typed(kind, _) => kind.exhaustion,
             _ => 0.0,
         }
     }
 
     fn bypasses_armor(self) -> bool {
+        if let Self::Typed(kind, _) = self {
+            return kind.bypasses_armor;
+        }
         matches!(
             self,
             Self::OnFire
@@ -202,19 +219,52 @@ impl Cause {
     }
 
     fn bypasses_invulnerability(self) -> bool {
-        matches!(self, Self::OutOfWorld | Self::Kill)
+        match self {
+            Self::Typed(kind, _) => kind.bypasses_invulnerability,
+            _ => matches!(self, Self::OutOfWorld | Self::Kill),
+        }
+    }
+
+    fn bypasses_resistance(self) -> bool {
+        match self {
+            Self::Typed(kind, _) => kind.bypasses_resistance || kind.bypasses_invulnerability,
+            _ => self == Self::Starve || self.bypasses_invulnerability(),
+        }
+    }
+
+    fn bypasses_enchantments(self) -> bool {
+        match self {
+            Self::Typed(kind, _) => kind.bypasses_enchantments,
+            _ => self == Self::Starve,
+        }
     }
 
     fn is_explosion(self) -> bool {
-        matches!(self, Self::Explosion | Self::BadRespawn)
+        match self {
+            Self::Typed(kind, _) => kind.explosion,
+            _ => matches!(self, Self::Explosion | Self::BadRespawn),
+        }
+    }
+
+    fn is_drowning(self) -> bool {
+        match self {
+            Self::Typed(kind, _) => kind.drowning,
+            _ => self == Self::Drown,
+        }
     }
 
     fn is_fall(self) -> bool {
-        matches!(self, Self::Fall | Self::Stalagmite | Self::EnderPearl)
+        match self {
+            Self::Typed(kind, _) => kind.fall,
+            _ => matches!(self, Self::Fall | Self::Stalagmite | Self::EnderPearl),
+        }
     }
 
     /// Сообщение о смерти называет того, кто это сделал.
     fn has_killer(self) -> bool {
+        if let Self::Typed(_, attacked) = self {
+            return attacked;
+        }
         matches!(
             self,
             Self::Attack
@@ -228,6 +278,9 @@ impl Cause {
     }
 
     fn is_fire(self) -> bool {
+        if let Self::Typed(kind, _) = self {
+            return kind.fire;
+        }
         matches!(
             self,
             Self::Lava
@@ -239,6 +292,16 @@ impl Cause {
         )
     }
 }
+
+/// Причины, которые сервер наносит сам.
+const OWN: [Cause; 27] = {
+    use Cause::*;
+    [
+        Fall, Stalagmite, Drown, Lava, InFire, Campfire, OnFire, HotFloor, Cactus, BerryBush,
+        InWall, OutOfWorld, Starve, Kill, Explosion, BadRespawn, Magic, Wither, Attack, Mob, Arrow,
+        Fireball, Trident, Spear, EnderPearl, Thorns, Lightning,
+    ]
+};
 
 /// Еда во рту: из какой ячейки, что именно и сколько тиков осталось.
 #[derive(Clone, Copy)]
@@ -547,7 +610,7 @@ impl Game<'_> {
     fn vulnerable(&self, id: u64, cause: Cause) -> bool {
         let rules = &self.shared.rules;
         let allowed = match cause {
-            Cause::Drown => rules.on(Rule::DrowningDamage),
+            _ if cause.is_drowning() => rules.on(Rule::DrowningDamage),
             _ if cause.is_fall() => rules.on(Rule::FallDamage),
             _ if cause.is_fire() => rules.on(Rule::FireDamage),
             _ => true,
@@ -672,7 +735,11 @@ impl Game<'_> {
                     worn.push(slot);
                 }
             }
-            for (name, level) in shared.loot.enchantments(stack) {
+            let enchantments = shared.loot.enchantments(stack);
+            for (name, level) in enchantments
+                .into_iter()
+                .filter(|_| !cause.bypasses_enchantments())
+            {
                 protection += match name.as_str() {
                     "minecraft:protection" if !cause.bypasses_invulnerability() => level,
                     "minecraft:fire_protection" if cause.is_fire() => level * 2,
@@ -695,7 +762,7 @@ impl Game<'_> {
                 .players
                 .get(&id)
                 .and_then(|p| self.amplifier(p, "minecraft:resistance"));
-            if let Some(level) = resistance.filter(|_| !cause.bypasses_invulnerability()) {
+            if let Some(level) = resistance.filter(|_| !cause.bypasses_resistance()) {
                 let left = 25 - 5 * (level + 1);
                 amount = (amount * left as f32 / 25.0).max(0.0);
             }
@@ -913,6 +980,7 @@ impl Game<'_> {
                 self.chew(id, service);
             }
             self.fall_out(id, service);
+            self.border_damage(id, service);
             self.combat_tick(id);
             self.crossbow_tick(id);
             self.spin_tick(id, service);

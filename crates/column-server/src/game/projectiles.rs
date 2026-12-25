@@ -738,7 +738,7 @@ impl Game<'_> {
                 continue;
             };
             let from = shot.position;
-            let stays = !ticking(&self.slots, chunk_of(shot.position)) || {
+            let stays = !self.running || !ticking(&self.slots, chunk_of(shot.position)) || {
                 shot.age += 1;
                 if shot.flies.arrow() {
                     self.fly_arrow(id, &mut shot, service)

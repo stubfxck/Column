@@ -720,19 +720,19 @@ pub mod play {
         w.into_vec()
     }
 
-    /// Граница мира без движения.
+    /// Вся граница мира: центр, сторона сейчас и цель, тики до цели, предел и предупреждения.
     pub fn initialize_border(
-        size: f64,
+        [x, z]: [f64; 2],
+        (size, target, ticks): (f64, f64, i64),
         max_size: i32,
-        warning_blocks: i32,
-        warning_time: i32,
+        (warning_blocks, warning_time): (i32, i32),
     ) -> Vec<u8> {
         let mut w = Writer::packet(id::INITIALIZE_BORDER);
-        w.f64(0.0);
-        w.f64(0.0);
+        w.f64(x);
+        w.f64(z);
         w.f64(size);
-        w.f64(size);
-        w.varlong(0);
+        w.f64(target);
+        w.varlong(ticks);
         w.varint(max_size);
         w.varint(warning_blocks);
         w.varint(warning_time);
@@ -1134,6 +1134,77 @@ pub mod play {
         let mut w = Writer::packet(id::ANIMATE);
         w.varint(entity_id);
         w.u8(action);
+        w.into_vec()
+    }
+
+    /// Поворачивает самого игрока.
+    pub fn player_rotation(yaw: f32, pitch: f32) -> Vec<u8> {
+        let mut w = Writer::packet(id::PLAYER_ROTATION);
+        w.f32(yaw);
+        w.bool(false);
+        w.f32(pitch);
+        w.bool(false);
+        w.into_vec()
+    }
+
+    pub fn set_border_center(x: f64, z: f64) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_BORDER_CENTER);
+        w.f64(x);
+        w.f64(z);
+        w.into_vec()
+    }
+
+    pub fn set_border_size(size: f64) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_BORDER_SIZE);
+        w.f64(size);
+        w.into_vec()
+    }
+
+    pub fn set_border_lerp_size(from: f64, to: f64, ticks: i64) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_BORDER_LERP_SIZE);
+        w.f64(from);
+        w.f64(to);
+        w.varlong(ticks);
+        w.into_vec()
+    }
+
+    pub fn set_border_warning_delay(time: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_BORDER_WARNING_DELAY);
+        w.varint(time);
+        w.into_vec()
+    }
+
+    pub fn set_border_warning_distance(blocks: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_BORDER_WARNING_DISTANCE);
+        w.varint(blocks);
+        w.into_vec()
+    }
+
+    pub fn ticking_state(rate: f32, frozen: bool) -> Vec<u8> {
+        let mut w = Writer::packet(id::TICKING_STATE);
+        w.f32(rate);
+        w.bool(frozen);
+        w.into_vec()
+    }
+
+    pub fn ticking_step(steps: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::TICKING_STEP);
+        w.varint(steps);
+        w.into_vec()
+    }
+
+    /// Чьими глазами смотрит клиент.
+    pub fn set_camera(entity_id: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::SET_CAMERA);
+        w.varint(entity_id);
+        w.into_vec()
+    }
+
+    /// Переход на другой сервер.
+    pub fn transfer(host: &str, port: u16) -> Vec<u8> {
+        let mut w = Writer::packet(id::TRANSFER);
+        w.string(host);
+        w.varint(i32::from(port));
         w.into_vec()
     }
 

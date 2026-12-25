@@ -9,6 +9,8 @@ mod chunk;
 mod command;
 mod component_wire;
 mod connection;
+mod border;
+mod damage;
 mod effects;
 mod equipment;
 mod furnace;
@@ -28,6 +30,7 @@ mod properties;
 mod recipes;
 mod registries;
 mod rules;
+mod sequences;
 mod stations;
 mod tracking;
 mod tuning;
@@ -35,11 +38,12 @@ mod variants;
 mod world;
 
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use column_storage::{ClockData, LevelInfo, WorldDir, WorldStore};
 use column_worldgen::data::DataDir;
@@ -98,6 +102,8 @@ pub struct Config {
     pub game_mode: u8,
     /// Сложность по номеру ванили: мирная 0, легкая 1, обычная 2, сложная 3.
     pub difficulty: u8,
+    /// Минуты простоя, после которых игрока выгоняют; ноль не выгоняет.
+    pub idle_timeout: i32,
     /// Потоки генерации.
     pub threads: usize,
     /// Пакеты не короче этого сжимаются.
@@ -130,6 +136,7 @@ impl Default for Config {
             max_players: 20,
             game_mode: game::survival::CREATIVE,
             difficulty: 1,
+            idle_timeout: 0,
             motd: "Column".into(),
             profile: false,
             threads: std::thread::available_parallelism().map_or(1, usize::from),
@@ -181,6 +188,12 @@ struct Shared {
     recipes: Recipes,
     effects: effects::Effects,
     enchants: equipment::Enchants,
+    /// Типы урона по полным именам.
+    damage_types: damage::DamageTypes,
+    /// Минуты простоя, после которых игрока выгоняют; ноль не выгоняет.
+    idle_minutes: AtomicI32,
+    /// Запущенные секундомеры (`stopwatch`).
+    stopwatches: Mutex<BTreeMap<String, Instant>>,
     goods: hopper::Goods,
     /// Виды существ.
     kinds: mobs::Kinds,
@@ -351,6 +364,7 @@ impl Server {
         let recipes = Recipes::load(&world.data, &item_table, &registries)?;
         let effects = effects::Effects::load(&world.data, &registries)?;
         let enchants = equipment::Enchants::load(&world.data, &registries)?;
+        let damage_types = damage::load(&world.data, &registries)?;
         let goods = hopper::Goods::load(&world.data, &registries, &item_table)?;
         world
             .blocks
@@ -364,6 +378,7 @@ impl Server {
         let address = listener.local_addr().map_err(fail)?;
         let (events, queue) = mpsc::sync_channel(EVENT_QUEUE);
         let (prepare, to_prepare) = mpsc::channel();
+        let idle_minutes = AtomicI32::new(config.idle_timeout);
         Ok(Self {
             saved,
             level,
@@ -398,6 +413,9 @@ impl Server {
                 recipes,
                 effects,
                 enchants,
+                damage_types,
+                idle_minutes,
+                stopwatches: Mutex::default(),
                 goods,
                 kinds,
                 paintings,

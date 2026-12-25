@@ -868,13 +868,15 @@ impl Game<'_> {
             };
             let chunk = chunk_of(item.position);
             let ready = self.slots.get(&chunk).is_some_and(|s| s.chunk.is_some());
-            if !ready || self.advance(id, &mut item) {
+            if !ready || !self.running || self.advance(id, &mut item) {
                 self.drops.insert(id, item);
             } else {
                 self.forget_drop(id, &item);
             }
         }
-        self.merge_drops(&ids);
+        if self.running {
+            self.merge_drops(&ids);
+        }
         self.pick_up();
         self.sync_drops();
     }

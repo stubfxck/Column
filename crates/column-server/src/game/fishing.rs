@@ -201,7 +201,9 @@ impl Game<'_> {
                 continue;
             };
             let stays = self.line_holds(&hook)
-                && (!ticking(&self.slots, chunk_of(hook.position)) || self.drift_hook(&mut hook));
+                && (!self.running
+                    || !ticking(&self.slots, chunk_of(hook.position))
+                    || self.drift_hook(&mut hook));
             if stays {
                 self.sync_hook(id, &mut hook);
                 self.hooks.insert(id, hook);

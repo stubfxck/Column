@@ -183,7 +183,7 @@ fn inverted(r: &mut Reader) -> bool {
 }
 
 /// `MinMaxBounds.Bounds.fromReader`: число, две точки, число; хоть одно из них есть.
-fn range<T: std::str::FromStr + PartialOrd + Copy>(r: &mut Reader, kind: &str) -> Parsed<Range<T>> {
+pub(super) fn range<T: std::str::FromStr + PartialOrd + Copy>(r: &mut Reader, kind: &str) -> Parsed<Range<T>> {
     let start = r.cursor();
     if !r.can_read() {
         return Err(r.error("argument.range.empty"));
@@ -221,7 +221,7 @@ fn range<T: std::str::FromStr + PartialOrd + Copy>(r: &mut Reader, kind: &str) -
     Ok(Range { min, max })
 }
 
-fn ordered<T: PartialOrd + Copy>(range: Range<T>, at: usize) -> Parsed<Range<T>> {
+pub(super) fn ordered<T: PartialOrd + Copy>(range: Range<T>, at: usize) -> Parsed<Range<T>> {
     if let (Some(min), Some(max)) = (range.min, range.max)
         && min > max
     {

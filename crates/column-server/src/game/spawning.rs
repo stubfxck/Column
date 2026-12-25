@@ -135,6 +135,7 @@ impl Game<'_> {
                         && (chunk.1 - cz).abs() <= range
                         && flat_square(position, chunk) < 128.0 * 128.0
                 }) && ticking(&self.slots, chunk)
+                    && self.chunk_inside_border(chunk)
             })
             .collect();
         for i in (1..chunks.len()).rev() {
@@ -212,6 +213,9 @@ impl Game<'_> {
                 }
                 let here = chunk_of(at);
                 if here != chunk && !ticking(&self.slots, here) {
+                    continue;
+                }
+                if !self.border.contains(at[0], at[2]) {
                     continue;
                 }
                 if chosen.is_none() {

@@ -194,7 +194,7 @@ impl Game<'_> {
                 continue;
             };
             self.track_tnt(id, &mut lit);
-            if !ticking(&self.slots, chunk_of(lit.position)) {
+            if !self.running || !ticking(&self.slots, chunk_of(lit.position)) {
                 self.tnt.insert(id, lit);
                 continue;
             }

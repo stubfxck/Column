@@ -712,6 +712,25 @@ impl Items {
         }
     }
 
+    /// `ItemStack.getHoverName` без оформления: свое имя или название предмета.
+    pub fn hover_name(&self, stack: &Stack) -> Text {
+        let own = self.custom_name(stack).and_then(|tag| match tag {
+            Tag::String(text) => Some(text),
+            compound => match compound.get("text")? {
+                Tag::String(text) => Some(text.clone()),
+                _ => None,
+            },
+        });
+        match own {
+            Some(text) => Text::literal(text),
+            None => {
+                let known = usize::try_from(stack.item).ok();
+                let key = known.and_then(|i| self.labels.get(i));
+                Text::translate(key.map_or("", |(key, _)| key.as_str()), Vec::new())
+            }
+        }
+    }
+
     pub fn set_custom_name(&self, stack: &mut Stack, name: Option<&str>) {
         let value = name.map(|name| {
             let tag = Tag::String(name.to_string());

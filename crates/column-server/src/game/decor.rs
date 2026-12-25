@@ -1295,12 +1295,12 @@ impl Game<'_> {
         }
         let ids: Vec<i32> = self.decor.keys().copied().collect();
         for id in ids {
-            let turn = self.game_time + i64::from(id);
+            let turn = self.ticks + i64::from(id);
             let Some(decor) = self.decor.get(&id) else {
                 continue;
             };
             // без соседних чанков опору не видно: проверять нечем
-            let live = ticking(&self.slots, chunk_of(decor.position));
+            let live = self.running && ticking(&self.slots, chunk_of(decor.position));
             if live && decor.hanging() {
                 if turn % CHECK == 0 && !self.hangs(decor, Some(id)) {
                     self.shatter(id, true);

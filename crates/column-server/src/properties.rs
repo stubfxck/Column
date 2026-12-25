@@ -139,6 +139,9 @@ impl Config {
                 }
                 "level-name" if !value.is_empty() => self.world_dir = Some(value.clone().into()),
                 "level-seed" if !value.is_empty() => self.seed = Some(seed(&value)),
+                "player-idle-timeout" => {
+                    self.idle_timeout = number()?.clamp(0, i64::from(i32::MAX)) as i32;
+                }
                 _ => {}
             }
         }

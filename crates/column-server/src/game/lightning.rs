@@ -169,7 +169,7 @@ impl Game<'_> {
             let Some(mut bolt) = self.bolts.remove(&id) else {
                 continue;
             };
-            if self.tick_bolt(&mut bolt, service) {
+            if !self.running || self.tick_bolt(&mut bolt, service) {
                 self.bolts.insert(id, bolt);
             } else {
                 self.send_to_all(&bolt.watchers, &play::remove_entities(&[id]));

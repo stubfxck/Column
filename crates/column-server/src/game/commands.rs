@@ -40,6 +40,9 @@ type Outcome = Result<(), Text>;
 const EYE_HEIGHT: f64 = 1.62;
 
 mod announce;
+mod entity;
+mod server;
+mod world;
 
 /// Кто вызвал команду.
 #[derive(Clone)]
@@ -192,15 +195,19 @@ impl Dimensions<'_, '_> {
 
     /// Команда из консоли: права полные, стоит в точке появления.
     pub(super) fn console_command(&mut self, line: &str) {
-        let source = Source {
+        let source = self.console_source();
+        self.execute(&source, line);
+    }
+
+    fn console_source(&self) -> Source {
+        Source {
             player: None,
             level: 4,
             name: "Server".into(),
             game: 0,
             position: self.games[0].spawn,
             rotation: (0.0, 0.0),
-        };
-        self.execute(&source, line);
+        }
     }
 
     /// Селектор из компонента текста.
@@ -726,6 +733,9 @@ impl Dimensions<'_, '_> {
                 let args = vec![number(count)];
                 self.report(source, translate("commands.fill.success", args));
             }
+            Command::Entity(command) => self.entity_command(source, command)?,
+            Command::Server(command) => self.server_command(source, command)?,
+            Command::World(command) => self.world_command(source, command)?,
             Command::SetWorldSpawn(pos, rotation) => {
                 self.set_world_spawn(source, pos, rotation)?;
             }

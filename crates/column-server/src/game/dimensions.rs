@@ -15,6 +15,7 @@ use column_worldgen::dimension::Dimension;
 use column_worldgen::nbt::Tag;
 use column_worldgen::service::{ChunkService, ChunkStore, serve_together};
 
+use super::tickrate::TickRate;
 use super::clock;
 use super::travel::Journey;
 use super::{AUTOSAVE_EVERY, Game, playerdata, spawn};
@@ -39,6 +40,8 @@ pub(super) struct Dimensions<'a, 's> {
     pub(super) stopping: bool,
     /// Файл настроек ядра.
     tuning_file: tuning::Watched,
+    /// Темп тиков (`tick`).
+    pub(super) rate: TickRate,
 }
 
 impl Dimensions<'_, '_> {
@@ -51,16 +54,24 @@ impl Dimensions<'_, '_> {
         if let Some(pulse) = &self.shared.pulse {
             pulse.beat("старт");
         }
-        let mut next = Instant::now() + TICK;
+        let mut next = Instant::now() + self.rate.period();
         let mut summary = Instant::now() + profile::SUMMARY;
         let mut late = Duration::ZERO;
         while !self.stopping {
+            let (hurry, report) = self.rate.hurry();
+            if let Some(report) = report {
+                self.sprint_over(report);
+            }
+            // в рывке тики идут подряд, между ними разбирается только уже пришедшее
+            if hurry {
+                next = Instant::now();
+            }
             loop {
                 let now = Instant::now();
-                if now >= next || self.stopping {
+                if (now >= next && !hurry) || self.stopping {
                     break;
                 }
-                match events.recv_timeout(next - now) {
+                match events.recv_timeout(next.saturating_duration_since(now)) {
                     Ok(Event::Shutdown) | Err(RecvTimeoutError::Disconnected) => return,
                     Ok(event) => {
                         let what = match &event {
@@ -82,8 +93,10 @@ impl Dimensions<'_, '_> {
                 }
             }
             late = late.max(Instant::now().saturating_duration_since(next));
+            let started = Instant::now();
             self.tick();
-            next += TICK;
+            self.rate.end(started);
+            next += self.rate.period();
             if profiling && Instant::now() >= summary {
                 self.print_summary(std::mem::take(&mut late));
                 summary = Instant::now() + profile::SUMMARY;
@@ -248,16 +261,20 @@ impl Dimensions<'_, '_> {
     fn tick(&mut self) {
         let shared = self.shared;
         let mut lap = Lap::start(shared.pulse.as_deref());
-        if shared.rules.on(Rule::AdvanceTime) {
+        let running = self.rate.begin();
+        if running && shared.rules.on(Rule::AdvanceTime) {
             for clock in &mut self.clocks {
                 clock::advance(clock);
             }
         }
+        let pace = (self.rate.rate(), self.rate.frozen(), self.rate.steps());
         for game in &mut self.games {
             game.clocks = self.clocks;
+            game.running = running;
+            game.pace = pace;
         }
         // раз в секунду: не поменялись ли настройки
-        if self.games[0].game_time() % 20 == 0
+        if self.games[0].ticks % 20 == 0
             && let Some(tuning) = self.tuning_file.changed()
         {
             apply_tuning(&mut self.games, tuning);
@@ -265,12 +282,13 @@ impl Dimensions<'_, '_> {
         }
         self.tick_games();
         lap.mark("измерения");
+        self.follow_cameras();
         self.skip_night();
         self.settle();
         lap.mark("рассылка");
         self.travel();
         lap.mark("порталы");
-        if self.games[0].game_time() % AUTOSAVE_EVERY == 0 {
+        if self.games[0].ticks % AUTOSAVE_EVERY == 0 {
             self.save(self.shared.autosave.load(Ordering::Relaxed));
             lap.mark("сохранение");
         }
@@ -345,6 +363,8 @@ impl Dimensions<'_, '_> {
                 game.save_points();
                 game.save_entities();
                 game.save_fight();
+                game.save_border();
+                game.save_forced();
             }
             game.write_players();
         }
@@ -361,6 +381,8 @@ impl Dimensions<'_, '_> {
             game.save_points();
             game.save_entities();
             game.save_fight();
+            game.save_border();
+            game.save_forced();
             game.write_players();
             service.close();
         }
@@ -412,6 +434,7 @@ pub fn run(
             journeys: Vec::new(),
             stopping: false,
             tuning_file,
+            rate: TickRate::default(),
         };
         dimensions.run(events);
         dimensions.close()

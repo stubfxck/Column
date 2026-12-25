@@ -2,14 +2,13 @@
 //! что у таблиц добычи, и последовательность случайных чисел набора.
 
 use std::path::Path;
-use std::sync::PoisonError;
 
 use column_worldgen::data::full_id;
 use column_worldgen::fxhash::FxHashMap;
 use column_worldgen::random::Random;
 use serde_json::Value;
 
-use super::{Context, Draft, Function, Loot, Number, Parser, Result, names, read_json, sequence};
+use super::{Context, Draft, Function, Loot, Number, Parser, Result, names, read_json};
 use crate::items::Stack;
 
 /// Что житель просит за товар: предмет и число.
@@ -145,17 +144,9 @@ impl Loot {
         let Some(set) = self.trade_sets.get(set) else {
             return Vec::new();
         };
-        let mut sequences = self
-            .sequences
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if !sequences.contains_key(&set.sequence) {
-            sequences.insert(set.sequence.clone(), sequence(world_seed, &set.sequence));
-        }
-        let Some(random) = sequences.get_mut(&set.sequence) else {
-            return Vec::new();
-        };
-        self.draw(set, villager, random)
+        self.sequences.draw(&set.sequence, world_seed, |random| {
+            self.draw(set, villager, random)
+        })
     }
 
     /// Те же сделки из своего генератора: так их сверяют с ванилью.

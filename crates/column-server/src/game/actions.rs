@@ -234,8 +234,10 @@ impl Game<'_> {
         let Some(player) = self.players.get(&id) else {
             return;
         };
+        let inside = self.border.contains_block(pos.0, pos.2);
         if !player.creative() {
             if action.action <= 2
+                && inside
                 && player.teleport.is_none()
                 && in_height(self.dimension, pos)
                 && in_reach(player, pos)
@@ -250,6 +252,7 @@ impl Game<'_> {
         // 0: начал копать (в творческом блок ломается сразу), 2: закончил.
         let breaking = action.action == 0 || action.action == 2;
         if breaking
+            && inside
             && player.teleport.is_none()
             && in_height(self.dimension, pos)
             && in_reach(player, pos)
@@ -305,7 +308,8 @@ impl Game<'_> {
                 .all(|&c| (f64::from(c) - 0.5).abs() < 1.000_000_1)
             && player.teleport.is_none()
             && in_height(self.dimension, pos)
-            && in_reach(player, pos);
+            && in_reach(player, pos)
+            && self.border.contains_block(pos.0, pos.2);
         if let Some(face) = face {
             // верстак и хранилище открываются щелчком главной руки, ничего не ставя
             let opened = valid
@@ -954,6 +958,7 @@ impl Game<'_> {
                     .flat_map(move |dz| (-range..=range).map(move |dx| (cx + dx, cz + dz)))
             })
             .collect();
+        chunks.extend(self.forced_list());
         chunks.sort_unstable();
         chunks.dedup();
         chunks.retain(|&pos| ticking(&self.slots, pos));

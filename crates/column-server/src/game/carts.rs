@@ -679,7 +679,9 @@ impl Game<'_> {
                 self.tick_cart(id, service);
             }
         }
-        self.check_detectors(service);
+        if self.running {
+            self.check_detectors(service);
+        }
     }
 
     fn tick_cart(&mut self, id: i32, service: &ChunkService) {
@@ -705,7 +707,7 @@ impl Game<'_> {
             cart.seen.changed = true;
         }
         // в неготовом чанке вагонетка стоит: вокруг нее ничего не видно
-        if !ticking(&self.slots, chunk_of(cart.motion.position)) {
+        if !self.running || !ticking(&self.slots, chunk_of(cart.motion.position)) {
             self.carts.insert(id, cart);
             self.sync_cart(id);
             return;

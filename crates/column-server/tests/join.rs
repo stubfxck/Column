@@ -279,6 +279,13 @@ struct World {
     /// Вещи в руках: (номер сущности, ячейка) и предмет.
     gear: BTreeMap<(i32, u8), Option<i32>>,
     swings: Vec<(i32, u8)>,
+    /// Присланные повороты своего игрока, номер камеры и адреса переходов.
+    turns: Vec<(f32, f32)>,
+    camera: Option<i32>,
+    transfers: Vec<(String, i32)>,
+    /// Темп тиков и присланные изменения границы мира.
+    pace: Vec<(f32, bool)>,
+    border: Vec<String>,
     /// Кому прислали скорость и наклон камеры от удара.
     pushed: Vec<i32>,
     tilted: Vec<i32>,
@@ -883,6 +890,31 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 let id = r.varint().unwrap();
                 world.swings.push((id, r.u8().unwrap()));
             }
+            cb::PLAYER_ROTATION => {
+                let yaw = r.f32().unwrap();
+                r.bool().unwrap();
+                world.turns.push((yaw, r.f32().unwrap()));
+            }
+            cb::SET_CAMERA => world.camera = Some(r.varint().unwrap()),
+            cb::TICKING_STATE => {
+                let rate = r.f32().unwrap();
+                world.pace.push((rate, r.bool().unwrap()));
+            }
+            cb::SET_BORDER_SIZE => {
+                world.border.push(format!("size {}", r.f64().unwrap()));
+            }
+            cb::SET_BORDER_CENTER => {
+                let (x, z) = (r.f64().unwrap(), r.f64().unwrap());
+                world.border.push(format!("center {x} {z}"));
+            }
+            cb::SET_BORDER_LERP_SIZE => {
+                let (from, to) = (r.f64().unwrap(), r.f64().unwrap());
+                world.border.push(format!("lerp {from} {to}"));
+            }
+            cb::TRANSFER => {
+                let host = r.string(255).unwrap().to_string();
+                world.transfers.push((host, r.varint().unwrap()));
+            }
             cb::ROTATE_HEAD => {
                 let id = r.varint().unwrap();
                 world.heads.insert(id, r.u8().unwrap());
@@ -982,6 +1014,11 @@ fn new_world() -> World {
         data: BTreeMap::new(),
         gear: BTreeMap::new(),
         swings: Vec::new(),
+        turns: Vec::new(),
+        camera: None,
+        transfers: Vec::new(),
+        pace: Vec::new(),
+        border: Vec::new(),
         pushed: Vec::new(),
         tilted: Vec::new(),
         cooldowns: Vec::new(),
@@ -6283,6 +6320,326 @@ impl Duel {
     }
 }
 
+/// `damage`, `enchant`, `swing`, `rotate`, `spectate`, `random`, `stopwatch`, `version`,
+/// `setidletimeout` и `transfer`.
+#[test]
+fn entity_and_server_commands() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        foe,
+        seen,
+        foe_id,
+        console,
+        ..
+    } = &mut duel;
+    let victim = *foe_id;
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
+
+    done(
+        bot,
+        world,
+        "damage Victim 4 minecraft:player_attack by Striker",
+        "commands.damage.success(4.0, Victim)",
+    );
+    play_until(foe, seen, |w| (w.health - 16.0).abs() < 0.01);
+    // пока не прошли мгновения неуязвимости, такой же удар не проходит
+    done(
+        bot,
+        world,
+        "damage Victim 1",
+        "commands.damage.invulnerable",
+    );
+
+    done(
+        bot,
+        world,
+        "enchant Striker sharpness",
+        "commands.enchant.failed.itemless(Striker)",
+    );
+    command(bot, "give Striker diamond_sword");
+    answer(bot, world, "commands.give.success.single");
+    done(
+        bot,
+        world,
+        "enchant Striker sharpness 6",
+        "commands.enchant.failed.level(6, 5)",
+    );
+    done(
+        bot,
+        world,
+        "enchant Striker sharpness 3",
+        "commands.enchant.success.single(enchantment.minecraft.sharpness enchantment.level.3, \
+         Striker)",
+    );
+    done(
+        bot,
+        world,
+        "enchant Striker smite",
+        "commands.enchant.failed.incompatible(item.minecraft.diamond_sword)",
+    );
+
+    done(
+        bot,
+        world,
+        "swing Victim offhand",
+        "commands.swing.success.single(Victim)",
+    );
+    play_until(foe, seen, |w| w.swings.iter().any(|&(_, hand)| hand == 3));
+
+    done(
+        bot,
+        world,
+        "rotate Victim 90 -30",
+        "commands.rotate.success(Victim)",
+    );
+    play_until(foe, seen, |w| w.turns.last() == Some(&(90.0, -30.0)));
+
+    done(
+        bot,
+        world,
+        "spectate Victim",
+        "commands.spectate.not_spectator(Striker)",
+    );
+    command(bot, "gamemode spectator");
+    answer(bot, world, "commands.gamemode.success.self");
+    done(bot, world, "spectate Striker", "commands.spectate.self");
+    done(
+        bot,
+        world,
+        "spectate Victim",
+        "commands.spectate.success.started(Victim)",
+    );
+    play_until(bot, world, |w| w.camera == Some(victim));
+    done(bot, world, "spectate", "commands.spectate.success.stopped");
+    play_until(bot, world, |w| w.camera.is_some_and(|c| c != victim));
+
+    done(
+        bot,
+        world,
+        "random value 5..5",
+        "commands.random.error.range_too_small",
+    );
+    done(
+        bot,
+        world,
+        "random value -2147483648..0",
+        "commands.random.error.range_too_large",
+    );
+    let draw = |bot: &mut Bot, world: &mut World| {
+        command(bot, "random value 1..1000000 minecraft:probe");
+        answer(bot, world, "commands.random.sample.success")
+    };
+    let first = draw(bot, world);
+    let second = draw(bot, world);
+    assert_ne!(first, second);
+    done(
+        bot,
+        world,
+        "random reset minecraft:probe",
+        "commands.random.reset.success(minecraft:probe)",
+    );
+    assert_eq!(draw(bot, world), first);
+    done(
+        bot,
+        world,
+        "random reset * 7",
+        "commands.random.reset.all.success(",
+    );
+    assert_ne!(draw(bot, world), first);
+    done(
+        bot,
+        world,
+        "random roll 3..4",
+        "commands.random.roll(Striker, ",
+    );
+
+    command(bot, "summon cow ~ ~ ~");
+    answer(bot, world, "commands.summon.success");
+    let cow = "@e[type=cow,limit=1,sort=nearest]";
+    for (line, reply) in [
+        (format!("rotate {cow} facing 0 64 0"), "commands.rotate.success"),
+        (format!("swing {cow}"), "commands.swing.success.single"),
+        (format!("enchant {cow} mending"), "commands.enchant.failed.itemless"),
+        (format!("damage {cow} 100"), "commands.damage.success(100.0, "),
+    ] {
+        done(bot, world, &line, reply);
+    }
+
+    let id = "minecraft:run";
+    done(
+        bot,
+        world,
+        "stopwatch query run",
+        "commands.stopwatch.does_not_exist(minecraft:run)",
+    );
+    done(
+        bot,
+        world,
+        "stopwatch create run",
+        &format!("commands.stopwatch.create.success({id})"),
+    );
+    done(
+        bot,
+        world,
+        "stopwatch create run",
+        "commands.stopwatch.already_exists",
+    );
+    done(
+        bot,
+        world,
+        "stopwatch query run",
+        &format!("commands.stopwatch.query({id}, 0."),
+    );
+    done(
+        bot,
+        world,
+        "stopwatch remove run",
+        &format!("commands.stopwatch.remove.success({id})"),
+    );
+
+    command(bot, "version");
+    play_until(bot, world, |w| {
+        w.chat.iter().any(|l| l == "commands.version.stable.yes")
+    });
+    assert!(
+        world
+            .chat
+            .iter()
+            .any(|l| l == "commands.version.protocol(776, 0x308)"),
+        "{:?}",
+        world.chat
+    );
+    world.chat.clear();
+
+    done(
+        bot,
+        world,
+        "setidletimeout 30",
+        "commands.setidletimeout.success(30)",
+    );
+    done(
+        bot,
+        world,
+        "setidletimeout 0",
+        "commands.setidletimeout.success.disabled",
+    );
+    done(
+        bot,
+        world,
+        "transfer example.org 25570 Victim",
+        "commands.transfer.success.single(Victim, example.org, 25570)",
+    );
+    play_until(foe, seen, |w| {
+        w.transfers == [("example.org".to_string(), 25570)]
+    });
+    duel.finish();
+}
+
+/// `worldborder`, `tick` и `forceload`.
+#[test]
+fn world_commands() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        foe,
+        seen,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
+
+    let say = |bot: &mut Bot, world: &mut World, line: &str, reply: &str| {
+        done(bot, world, line, reply);
+    };
+    for (line, reply) in [
+        ("worldborder get", "commands.worldborder.get(59999968)"),
+        ("worldborder set 100", "commands.worldborder.set.immediate(100.0)"),
+        ("worldborder set 100", "commands.worldborder.set.failed.nochange"),
+        ("worldborder set 0.5", "commands.worldborder.set.failed.small"),
+        ("worldborder add -200", "commands.worldborder.set.failed.small"),
+        ("worldborder center 0 0", "commands.worldborder.center.success(0.50, 0.50)"),
+        ("worldborder add 100 1s", "commands.worldborder.set.grow(200.0, 1.00)"),
+        ("worldborder damage amount 1", "commands.worldborder.damage.amount.success(1.00)"),
+        ("worldborder damage buffer 0", "commands.worldborder.damage.buffer.success(0.00)"),
+        ("worldborder damage buffer 0", "commands.worldborder.damage.buffer.failed"),
+        ("worldborder warning time 2s", "commands.worldborder.warning.time.success(2.00)"),
+    ] {
+        say(bot, world, line, reply);
+    }
+    play_until(foe, seen, |w| {
+        w.border == ["size 100", "center 0.5 0.5", "lerp 100 200"] && (w.health - 20.0).abs() < 0.01
+    });
+    // стена уезжает от игроков: за ней больно
+    say(
+        bot,
+        world,
+        "worldborder center 3000 3000",
+        "commands.worldborder.center.success",
+    );
+    play_until(foe, seen, |w| w.health < 20.0);
+    say(
+        bot,
+        world,
+        "worldborder center 0 0",
+        "commands.worldborder.center.success",
+    );
+
+    for (line, reply) in [
+        ("tick step", "commands.tick.step.fail"),
+        ("tick freeze", "commands.tick.status.frozen"),
+        ("tick step 2", "commands.tick.step.success(2)"),
+        ("tick rate 40", "commands.tick.rate.success(40.0)"),
+        ("tick query", "commands.tick.query.percentiles("),
+        ("tick sprint stop", "commands.tick.sprint.stop.fail"),
+        ("tick unfreeze", "commands.tick.status.running"),
+        // отчет идет от имени сервера, операторам он виден серым
+        (
+            "tick sprint 30",
+            "chat.type.admin(Server, commands.tick.sprint.report(",
+        ),
+    ] {
+        say(bot, world, line, reply);
+    }
+    play_until(foe, seen, |w| {
+        w.pace.contains(&(20.0, true)) && w.pace.contains(&(40.0, false))
+    });
+
+    for (line, reply) in [
+        ("forceload query", "commands.forceload.added.none(minecraft:overworld)"),
+        (
+            "forceload add 1000 1000",
+            "commands.forceload.added.single([62, 62], minecraft:overworld)",
+        ),
+        ("forceload add 1000 1000", "commands.forceload.added.failure"),
+        (
+            "forceload query 1000 1000",
+            "commands.forceload.query.success([62, 62], minecraft:overworld)",
+        ),
+        (
+            "forceload add -1 -1 16 0",
+            "commands.forceload.added.multiple(6, minecraft:overworld, [-1, -1], [1, 0])",
+        ),
+        ("forceload add 0 0 4000 4000", "commands.forceload.toobig(256, 63001)"),
+        (
+            "forceload remove 1000 1000",
+            "commands.forceload.removed.single([62, 62], minecraft:overworld)",
+        ),
+        ("forceload remove all", "commands.forceload.removed.all(minecraft:overworld)"),
+    ] {
+        say(bot, world, line, reply);
+    }
+    duel.finish();
+}
+
 /// Бой двух игроков: урон мечом, толчок, крит в падении, износ и сообщение о смерти.
 #[test]
 fn players_fight_with_cooldown_crits_and_death_messages() {
@@ -7672,6 +8029,8 @@ fn skeletons_shoot_their_bows() {
         console,
         ..
     } = &mut duel;
+    // второй бот стоит там же и принимал бы стрелы на себя
+    assert!(console.run("gamemode spectator Victim"));
     let line = format!("summon skeleton {} {} {}", at[0] + 7.0, at[1], at[2]);
     assert!(console.run(&line));
     let skeleton = spot(bot, world, "minecraft:skeleton");

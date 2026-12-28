@@ -243,6 +243,7 @@ pub(super) fn restore(player: &mut Player, data: &Tag, table: &Items, effects: &
     player.icon = waypoints::Icon::load(data);
     player.respawn = respawn(data);
     player.death = last_death(data);
+    player.advances.entered_nether = numbers::<3>(data, "entered_nether_pos");
     player.sleep.counter = number(data, "SleepTimer").map_or(0, |t| t.clamp(0.0, 100.0) as u32);
     player.portal_cooldown = data
         .get("PortalCooldown")
@@ -431,6 +432,11 @@ pub(super) fn snapshot(
         let at = [player.position[0], height, player.position[2]];
         let at = at.into_iter().map(Tag::Double).collect();
         fields.push(("current_explosion_impact_pos".to_string(), Tag::List(at)));
+    }
+    fields.retain(|(name, _)| name != "entered_nether_pos");
+    if let Some(at) = player.advances.entered_nether {
+        let at = at.into_iter().map(Tag::Double).collect();
+        fields.push(("entered_nether_pos".to_string(), Tag::List(at)));
     }
     fields.retain(|(name, _)| name != "LastDeathLocation");
     if let Some((dimension, (x, y, z))) = player.death {

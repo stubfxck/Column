@@ -4,16 +4,26 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use column_worldgen::blocks::StateId;
 use column_protocol::clientbound::play;
 use column_protocol::text::Text;
 use serde_json::{Map, Value, json};
 
+use super::actions::HOTBAR;
 use super::containers::add_to_inventory;
 use super::travel::block_of;
 use super::*;
 use crate::access::{format_date, parse_date};
-use crate::advancements::{Advancement, Advancements, Event, Spot, Trigger};
+use crate::advancements::{
+    Advancement, Advancements, Damage, Event, Motion, Scene, Spot, Trigger, Trip,
+};
 use crate::items::Stack;
+
+const PLAYER: &str = "minecraft:player";
+const OVERWORLD: &str = "minecraft:overworld";
+const NETHER: &str = "minecraft:the_nether";
+const BOOTS: usize = 8;
+const HONEY: &str = "minecraft:honey_block";
 
 /// Что игрок набрал и что об этом знает клиент.
 #[derive(Default)]
@@ -34,6 +44,16 @@ pub(super) struct Progress {
     tab: Option<usize>,
     /// Измерение при прошлой проверке, пока игрок жив.
     dimension: Option<&'static str>,
+    /// Откуда начал падать и где под левитацией оторвался.
+    falling: Option<[f64; 3]>,
+    levitating: Option<[f64; 3]>,
+    /// Где подбросил заряд ветра.
+    pub(super) blasted: Option<[f64; 3]>,
+    /// Последнее место в Верхнем мире и то, откуда ушел в Незер.
+    overworld: Option<[f64; 3]>,
+    pub(super) entered_nether: Option<[f64; 3]>,
+    /// Высота на прошлом тике.
+    height: f64,
 }
 
 /// Что решает достижение о видимости себя и ближних потомков.
@@ -299,11 +319,95 @@ impl Game<'_> {
         let listeners = &self.shared.advancements.listeners;
         let spots = match event {
             Event::Biome(_) => &listeners.biomes,
+            Event::InStructure(_) | Event::SteppingOn { .. } => &listeners.places,
             _ => &listeners.events,
         };
         for spot in self.matching(id, spots, event) {
             self.award_criterion(id, spot);
         }
+    }
+
+    /// Урон глазами достижений: тип, прямой виновник и что у него в руке. Без имени типа это
+    /// удар рукой, а с разлета булавой это `mace_smash`.
+    pub(super) fn damage_of(
+        &self,
+        by: Option<u64>,
+        kind: Option<&'static str>,
+        dealt: f32,
+        blocked: bool,
+    ) -> Damage<'static> {
+        let direct = match kind {
+            None | Some("minecraft:player_attack" | "minecraft:spear") if by.is_some() => PLAYER,
+            Some("minecraft:thrown") => "minecraft:snowball",
+            Some(
+                name @ ("minecraft:arrow"
+                | "minecraft:trident"
+                | "minecraft:fireball"
+                | "minecraft:wind_charge"
+                | "minecraft:wither_skull"),
+            ) => name,
+            _ => "",
+        };
+        let player = by.filter(|_| direct == PLAYER);
+        let held = player.and_then(|id| {
+            let player = self.players.get(&id)?;
+            player.inventory[HOTBAR + player.held].as_ref()
+        });
+        let smashed = player.is_some_and(|id| self.smash_fall(id, held).is_some());
+        Damage {
+            kind: match kind {
+                None | Some("minecraft:player_attack") if smashed => "minecraft:mace_smash",
+                None => "minecraft:player_attack",
+                Some(kind) => kind,
+            },
+            direct,
+            weapon: held.map(|s| s.item),
+            dealt,
+            blocked,
+        }
+    }
+
+    /// Достижения за действие над блоком: поставил (`placed`) или применил предмет. Условиям
+    /// нужны соседи и блоки под клеткой (дым костра), они берутся заранее.
+    pub(super) fn achieve_at(
+        &mut self,
+        id: u64,
+        pos: Pos,
+        tool: Option<i32>,
+        placed: bool,
+        before: Option<StateId>,
+    ) {
+        let shared = self.shared;
+        let place = |[dx, dy, dz]: [i32; 3]| {
+            let inside = dx.abs() <= 1 && dz.abs() <= 1 && (-6..=2).contains(&dy);
+            inside.then(|| (dx + 1 + 3 * (dz + 1) + 9 * (dy + 6)) as usize)
+        };
+        let mut cells = [0; 81];
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                for dy in -6..=2 {
+                    if let Some(index) = place([dx, dy, dz]) {
+                        cells[index] = self.block((pos.0 + dx, pos.1 + dy, pos.2 + dz));
+                    }
+                }
+            }
+        }
+        if let (Some(old), Some(here)) = (before, place([0; 3])) {
+            cells[here] = old;
+        }
+        let at = |offset: [i32; 3]| place(offset).map_or(0, |index| cells[index]);
+        let scene = Scene {
+            data: &shared.world.blocks,
+            at: &at,
+            tool,
+            biome: self.biome_at(pos),
+        };
+        let event = if placed {
+            Event::Placed(&scene)
+        } else {
+            Event::UsedOnBlock(&scene)
+        };
+        self.achieve(id, event);
     }
 
     /// Рецепт открылся в книге.
@@ -438,6 +542,7 @@ impl Game<'_> {
         }
         let feet = block_of(player.position);
         let alive = player.vitals.alive();
+        let places = pending(&listeners.places);
         for spot in hit {
             self.award_criterion(id, spot);
         }
@@ -454,10 +559,158 @@ impl Game<'_> {
                     to: dimension,
                 },
             );
+            self.cross_nether(id, from, dimension);
         }
+        self.follow_moves(id);
+        self.slide(id);
         if biome_turn {
             let biome = self.biome_at(feet);
             self.achieve(id, Event::Biome(biome));
+            self.check_places(id, &places);
+        }
+    }
+
+    /// `enteredNetherPosition`: вернувшийся из Незера меряется от места, где туда ушел.
+    fn cross_nether(&mut self, id: u64, from: &str, to: &str) {
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        let at = player.position;
+        let advances = &mut player.advances;
+        advances.falling = None;
+        if from == OVERWORLD && to == NETHER {
+            advances.entered_nether = advances.overworld;
+        }
+        let entered = advances.entered_nether;
+        if to != NETHER {
+            advances.entered_nether = None;
+        }
+        if from == NETHER
+            && to == OVERWORLD
+            && let Some(entered) = entered
+        {
+            let trip = Trip {
+                motion: Motion::NetherTravel,
+                from: entered,
+                to: at,
+                cause: None,
+            };
+            self.achieve(id, Event::Moved(trip));
+        }
+    }
+
+    /// Падение, подброс взрывом и левитация: сравнивается с местом, где это началось.
+    fn follow_moves(&mut self, id: u64) {
+        let dimension = self.dimension.id;
+        let floats = self
+            .players
+            .get(&id)
+            .is_some_and(|p| self.amplifier(p, "minecraft:levitation").is_some());
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        let at = player.position;
+        let alive = player.vitals.alive();
+        let falling = player.vitals.fall > 0.0;
+        let advances = &mut player.advances;
+        if dimension == OVERWORLD {
+            advances.overworld = Some(at);
+        }
+        if !alive {
+            advances.falling = None;
+            advances.levitating = None;
+            advances.blasted = None;
+            return;
+        }
+        let trip = |motion, from, cause| Trip {
+            motion,
+            from,
+            to: at,
+            cause,
+        };
+        let mut trips = Vec::new();
+        match (falling, advances.falling) {
+            (true, None) => {
+                advances.falling = Some(at);
+                if let Some(impact) = advances.blasted.take().filter(|i| i[1] <= at[1]) {
+                    trips.push(trip(Motion::Blast, impact, Some("minecraft:wind_charge")));
+                }
+            }
+            (false, Some(from)) => {
+                advances.falling = None;
+                trips.push(trip(Motion::Fall, from, None));
+            }
+            _ => {}
+        }
+        advances.levitating = floats.then(|| advances.levitating.unwrap_or(at));
+        if let Some(from) = advances.levitating {
+            trips.push(trip(Motion::Levitation, from, None));
+        }
+        for trip in trips {
+            self.achieve(id, Event::Moved(trip));
+        }
+    }
+
+    /// Съезжает по боку блока меда (`HoneyBlock.isSlidingDown`); засчитывается раз в секунду.
+    fn slide(&mut self, id: u64) {
+        let turn = self.game_time % 20 == 0;
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        let [x, y, z] = player.position;
+        let sank = y < player.advances.height - 0.01;
+        player.advances.height = y;
+        if !turn || !sank || player.on_ground || !player.vitals.alive() {
+            return;
+        }
+        let span = |from: f64, to: f64| from.floor() as i32..=to.floor() as i32;
+        let reg = &self.shared.world.blocks.reg;
+        let honey = span(x - 0.3, x + 0.3).any(|bx| {
+            span(z - 0.3, z + 0.3).any(|bz| {
+                let aside = [(bx, x), (bz, z)]
+                    .iter()
+                    .any(|&(cell, at)| (f64::from(cell) + 0.5 - at).abs() + 1.0e-7 > 0.7375);
+                aside
+                    && span(y, y + 1.8).any(|by| {
+                        y <= f64::from(by) + 0.9375 - 1.0e-7
+                            && reg.name(self.block((bx, by, bz))) == HONEY
+                    })
+            })
+        });
+        if honey {
+            self.achieve(id, Event::Slid(HONEY));
+        }
+    }
+
+    /// Сооружения вокруг и блок под ногами, пока такие достижения не получены.
+    fn check_places(&mut self, id: u64, places: &[Spot]) {
+        let shared = self.shared;
+        let all = &shared.advancements;
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        let at = player.position;
+        let wanted: Vec<&str> = places
+            .iter()
+            .filter_map(|&(a, c)| match &all.list[a].criteria[c].trigger {
+                Trigger::InStructure(name) => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        let stands = places.len() > wanted.len();
+        if stands {
+            let below = self.footing(at);
+            let block = shared.world.blocks.reg.name(self.block(below));
+            let feet = self.players.get(&id).and_then(|p| p.inventory[BOOTS].as_ref());
+            let feet = feet.map(|s| s.item);
+            self.achieve(id, Event::SteppingOn { block, feet });
+        }
+        if !wanted.is_empty() {
+            let cell = block_of(at);
+            let cell = [cell.0, cell.1, cell.2];
+            for name in shared.world.standing_in(self.dimension, cell, &wanted) {
+                self.achieve(id, Event::InStructure(&name));
+            }
         }
     }
 

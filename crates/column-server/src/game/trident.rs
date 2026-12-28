@@ -262,7 +262,7 @@ impl Game<'_> {
                 at[2].floor() as i32,
             ))
         {
-            self.strike_lightning(at, false);
+            self.channel_lightning(at, shooter);
             self.sound_at(at, "minecraft:item.trident.thunder", 5.0, 1.0, None);
         }
         // отскок назад и почти полная остановка
@@ -293,7 +293,8 @@ impl Game<'_> {
                 f64::from(hit.1) + 1.0,
                 f64::from(hit.2) + 0.5,
             ];
-            self.strike_lightning(at, false);
+            let by = shot.owner.and_then(|uuid| self.player_by_uuid(uuid));
+            self.channel_lightning(at, by);
             self.sound_at(at, "minecraft:item.trident.thunder", 5.0, 1.0, None);
         }
     }

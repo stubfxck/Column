@@ -587,6 +587,7 @@ impl Game<'_> {
                 // подброшенный зарядом разбивается только с того, что ниже места порыва; прочий
                 // порыв отсрочку, наоборот, снимает
                 if gust.charge {
+                    player.advances.blasted = Some(player.position);
                     player.vitals.shield_fall(at);
                 } else if let Some((_, grace)) = &mut player.vitals.impulse {
                     *grace = 0;

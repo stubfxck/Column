@@ -267,6 +267,11 @@ fn run(
             }
         }
         "dirt_path" => replace(data, view, pos, dirt(data), random),
+        "target" => {
+            if get(data, state, "power") != Some("0") {
+                replace(data, view, pos, set(data, state, "power", "0"), random);
+            }
+        }
         // `ObserverBlock.tick`: импульс длиной в два тика.
         "observer" => {
             let powered = get(data, state, "powered") == Some("true");

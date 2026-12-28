@@ -87,6 +87,7 @@ impl Game<'_> {
             "cave_vines" | "cave_vines_plant" => self.pick_vines(hit, state, service),
             "pumpkin" => self.carve(id, hit, state, &grip, service),
             "beehive" | "bee_nest" => self.use_hive(id, hit, state, &grip, service),
+            "vault" => self.use_vault(id, hit.pos, grip.slot, service),
             "dragon_egg" => hit.main && self.teleport_egg(hit.pos, service),
             "redstone_ore" | "deepslate_redstone_ore" => {
                 self.light_ore(hit.pos, state, service);

@@ -607,6 +607,30 @@ impl Loot {
         }))
     }
 
+    /// Награда хранилища и спавнера испытаний: удача игрока, броски из последовательности таблицы.
+    pub fn reward(&self, items: &Items, table: &str, luck: f32, world_seed: i64) -> Vec<Stack> {
+        let name = full_id(table);
+        let Some(table) = self.tables.get(&name) else {
+            return Vec::new();
+        };
+        let name = table.sequence.as_deref().unwrap_or(&name);
+        self.sequences.draw(name, world_seed, |random| {
+            let mut context = Context {
+                random,
+                luck,
+                open_water: None,
+                biome: None,
+                broken: None,
+                slain: None,
+                explore: None,
+            };
+            let mut produced = Vec::new();
+            self.run(table, &mut context, &mut Vec::new(), &mut produced);
+            let drafts = split(items, produced).into_iter().filter(|d| d.count > 0);
+            drafts.map(|draft| self.stack(draft)).collect()
+        })
+    }
+
     /// Раскладывает добычу таблицы по пустым слотам. `false`, если такой таблицы нет.
     pub fn fill(
         &self,

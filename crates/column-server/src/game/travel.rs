@@ -680,6 +680,7 @@ impl Game<'_> {
         match kind {
             "beacon" => drop(self.beacons.entry(pos).or_default()),
             "conduit" => drop(self.conduits.entry(pos).or_default()),
+            "vault" => self.watch_vault(pos),
             _ => {}
         }
         let moved = if rod {

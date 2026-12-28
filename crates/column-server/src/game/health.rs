@@ -733,6 +733,13 @@ impl Game<'_> {
         let amount = amount.max(0.0);
         let parried = self.parry(id, cause, amount, attacker);
         self.damage_stat(id, "damage_blocked_by_shield", parried);
+        let by = attacker.and_then(|a| a.id);
+        let damage = self.damage_of(by, Some(cause.kind()), amount, parried > 0.0);
+        self.achieve(id, Event::Harmed(damage));
+        if let Some(by) = by.filter(|&by| by != id) {
+            let damage = self.damage_of(Some(by), Some(cause.kind()), amount, parried > 0.0);
+            self.achieve(by, Event::Hurt(damage));
+        }
         let amount = amount - parried;
         // принятый щитом целиком удар не считается ударом: ни боли, ни толчка клиенту
         let landed = parried <= 0.0 || amount > 0.0;
@@ -1122,6 +1129,7 @@ impl Game<'_> {
             self.combat_tick(id);
             self.crossbow_tick(id);
             self.brush_tick(id, service);
+            self.spy_tick(id);
             self.spin_tick(id, service);
             self.charge_tick(id, service);
             self.watch_gear(id);
@@ -1388,7 +1396,7 @@ impl Game<'_> {
     }
 
     /// Клетка, на которой стоят ноги.
-    fn footing(&self, [x, y, z]: [f64; 3]) -> Pos {
+    pub(super) fn footing(&self, [x, y, z]: [f64; 3]) -> Pos {
         let y = (y - 0.2).floor() as i32;
         let centre = (x.floor() as i32, y, z.floor() as i32);
         let corners = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].map(|(sx, sz)| {

@@ -8,9 +8,11 @@ use column_worldgen::random::Random;
 use column_worldgen::service::ChunkService;
 
 use super::super::Game;
+use super::super::dragon::DRAGON;
 use super::super::health::Cause;
 use super::super::tnt::Boom;
 use super::Fight;
+use crate::advancements::{Event, Subject};
 use crate::placement::{self, Pos};
 use crate::rules::Rule;
 
@@ -254,6 +256,9 @@ impl Game<'_> {
         fight.progress = 1.0;
         self.find_or_make_dragon(fight);
         fight.unseen = 0;
+        for &id in &fight.viewers {
+            self.achieve(id, Event::Summoned(Subject::of(DRAGON)));
+        }
         self.release_spike_crystals(fight.seed);
         for &crystal in crystals {
             let Some(position) = self.decor_position(crystal) else {

@@ -12,6 +12,7 @@ use super::health::Cause;
 use super::mobs::Blow;
 use super::survival::SPECTATOR;
 use super::{Game, chunk_of};
+use crate::advancements::{Event, Subject};
 use crate::placement::{self, Pos};
 
 const DAMAGE: f32 = 5.0;
@@ -25,6 +26,11 @@ pub(super) struct Bolt {
     /// Только вид и гром: никого не задевает и не поджигает.
     visual: bool,
     watchers: BTreeSet<u64>,
+    /// Игрок, чей трезубец ее вызвал.
+    pub(super) cause: Option<u64>,
+    /// Кого задела и сколько огней оставила: по этому судят достижения.
+    struck: BTreeSet<i32>,
+    fires: u32,
 }
 
 impl Game<'_> {
@@ -123,13 +129,13 @@ impl Game<'_> {
     }
 
     /// Ставит молнию; `visual` значит без огня и урона.
-    pub(super) fn strike_lightning(&mut self, position: [f64; 3], visual: bool) {
+    pub(super) fn strike_lightning(&mut self, position: [f64; 3], visual: bool) -> Option<i32> {
         let shared = self.shared;
         let Ok(kind) = shared
             .registries
             .id("entity_type", "minecraft:lightning_bolt")
         else {
-            return;
+            return None;
         };
         let id = shared.entity_id();
         let flashes = self.random.next_int_bounded(3) + 1;
@@ -159,8 +165,20 @@ impl Game<'_> {
             flashes,
             visual,
             watchers,
+            cause: None,
+            struck: BTreeSet::new(),
+            fires: 0,
         };
         self.bolts.insert(id, bolt);
+        Some(id)
+    }
+
+    /// Молния от "громовержца": кого она заденет, идет в достижения бросившего.
+    pub(super) fn channel_lightning(&mut self, position: [f64; 3], by: Option<u64>) {
+        let bolt = self.strike_lightning(position, false);
+        if let Some(bolt) = bolt.and_then(|id| self.bolts.get_mut(&id)) {
+            bolt.cause = by;
+        }
     }
 
     pub(super) fn tick_bolts(&mut self, service: &ChunkService) {
@@ -188,7 +206,7 @@ impl Game<'_> {
                     None
                 };
                 if let Some(extra) = extra {
-                    self.strike_fire(bolt.position, extra, service);
+                    bolt.fires += self.strike_fire(bolt.position, extra, service);
                 }
             }
             self.strike_ground(bolt.position, service);
@@ -196,34 +214,70 @@ impl Game<'_> {
         bolt.life -= 1;
         if bolt.life < 0 {
             if bolt.flashes == 0 {
+                self.witness_lightning(bolt);
                 return false;
             }
             if bolt.life < -self.random.next_int_bounded(10) {
                 bolt.flashes -= 1;
                 bolt.life = 1;
                 if !bolt.visual {
-                    self.strike_fire(bolt.position, 0, service);
+                    bolt.fires += self.strike_fire(bolt.position, 0, service);
                 }
             }
         }
         if bolt.life >= 0 && !bolt.visual {
-            self.electrocute(bolt.position, service);
+            self.electrocute(bolt, service);
         }
         true
     }
 
-    fn strike_fire(&mut self, position: [f64; 3], extra: i32, service: &ChunkService) {
+    /// Достижения тех, кто видел удар: что стояло рядом и осталось целым.
+    fn witness_lightning(&mut self, bolt: &Bolt) {
+        let at = bolt.position;
+        let low = [at[0] - 15.0, at[1] - 15.0, at[2] - 15.0];
+        let high = [at[0] + 15.0, at[1] + 21.0, at[2] + 15.0];
+        let spared: Vec<i32> = self
+            .mobs_around(low, high)
+            .into_iter()
+            .filter(|id| !bolt.struck.contains(id) && self.mob_box(*id).is_some())
+            .collect();
+        let near: Vec<(u64, f64)> = self
+            .players
+            .iter()
+            .map(|(&id, p)| {
+                let apart: f64 = (0..3).map(|a| (p.position[a] - at[a]).powi(2)).sum();
+                (id, apart.sqrt())
+            })
+            .filter(|&(_, distance)| distance < 256.0)
+            .collect();
+        let names: Vec<String> = spared
+            .iter()
+            .filter_map(|&id| self.mob_kind_name(id).map(str::to_string))
+            .collect();
+        let bystanders: Vec<Subject> = names.iter().map(|name| Subject::of(name)).collect();
+        for (id, distance) in near {
+            let event = Event::Lightning {
+                fires: bolt.fires,
+                distance,
+                bystanders: &bystanders,
+            };
+            self.achieve(id, event);
+        }
+    }
+
+    fn strike_fire(&mut self, position: [f64; 3], extra: i32, service: &ChunkService) -> u32 {
         let [x, y, z] = position.map(|v| v.floor() as i32);
         let data = &self.shared.world.blocks;
         let players = self.player_positions();
         let random = &mut self.random;
         let edited = service.edit((x >> 4, z >> 4), |view| {
             view.set_players(players);
-            placement::strike_fire(data, view, (x, y, z), extra, random);
+            placement::strike_fire(data, view, (x, y, z), extra, random)
         });
-        if let Some(((), edited)) = edited {
+        edited.map_or(0, |(lit, edited)| {
             self.publish(edited);
-        }
+            lit
+        })
     }
 
     /// Громоотвод и медь под молнией.
@@ -241,7 +295,8 @@ impl Game<'_> {
 
     /// `thunderHit` всех, кто в коробке удара. Само попадание никого не поджигает (в 26.2
     /// поджигает только огонь, оставленный молнией), рамки, картины и стойки не страдают.
-    fn electrocute(&mut self, at: [f64; 3], service: &ChunkService) {
+    fn electrocute(&mut self, bolt: &mut Bolt, service: &ChunkService) {
+        let at = bolt.position;
         let low = [at[0] - 3.0, at[1] - 3.0, at[2] - 3.0];
         let high = [at[0] + 3.0, at[1] + 9.0, at[2] + 3.0];
         let hit: Vec<u64> = self
@@ -264,14 +319,30 @@ impl Game<'_> {
         for id in hit {
             self.hurt(id, Cause::Lightning, DAMAGE, service);
         }
-        for target in self.blast_mobs(low, high) {
-            let inside = (0..3).all(|a| target.min[a] < high[a] && target.max[a] > low[a]);
-            let super::tnt::Body::Mob(id) = target.body else {
-                continue;
-            };
-            if inside {
-                self.shock_mob(id, service);
-            }
+        let inside = |target: &super::tnt::Target| {
+            (0..3).all(|a| target.min[a] < high[a] && target.max[a] > low[a])
+        };
+        let shocked: Vec<i32> = self
+            .blast_mobs(low, high)
+            .iter()
+            .filter(|target| inside(target))
+            .filter_map(|target| match target.body {
+                super::tnt::Body::Mob(id) => Some(id),
+                _ => None,
+            })
+            .collect();
+        bolt.struck.extend(&shocked);
+        // виды берутся до удара: житель успел бы стать ведьмой
+        if let Some(by) = bolt.cause {
+            let names: Vec<String> = shocked
+                .iter()
+                .filter_map(|&id| self.mob_kind_name(id).map(str::to_string))
+                .collect();
+            let struck: Vec<Subject> = names.iter().map(|name| Subject::of(name)).collect();
+            self.achieve(by, Event::Channeled(&struck));
+        }
+        for id in shocked {
+            self.shock_mob(id, service);
         }
         self.shock_things(low, high, service);
     }

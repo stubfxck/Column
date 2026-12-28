@@ -15,15 +15,16 @@ pub fn strike_fire(
     pos: Pos,
     extra: i32,
     random: &mut impl Random,
-) {
+) -> u32 {
     if !view.fire_spreads(pos) {
-        return;
+        return 0;
     }
-    kindle(data, view, pos, random);
+    let mut lit = u32::from(kindle(data, view, pos, random));
     for _ in 0..extra {
         let near = scattered(pos, random);
-        kindle(data, view, near, random);
+        lit += u32::from(kindle(data, view, near, random));
     }
+    lit
 }
 
 fn scattered((x, y, z): Pos, random: &mut impl Random) -> Pos {
@@ -31,14 +32,36 @@ fn scattered((x, y, z): Pos, random: &mut impl Random) -> Pos {
     (step(x), step(y), step(z))
 }
 
-fn kindle(data: &BlockData, view: &mut impl BlockView, pos: Pos, random: &mut impl Random) {
-    if !data.is_air_state(at(view, pos)) {
+/// `TargetBlock.updateRedstoneOutput`: сигнал держится `delay` тиков; горящая мишень на новые
+/// попадания не отвечает.
+pub fn hit_target(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    strength: u8,
+    delay: i32,
+    random: &mut impl Random,
+) {
+    let state = at(view, pos);
+    if super::get(data, state, "power") != Some("0") {
         return;
     }
+    let lit = set(data, state, "power", &strength.to_string());
+    replace(data, view, pos, lit, random);
+    schedule(data, view, lit, pos, delay);
+}
+
+/// `true`, если огонь встал.
+fn kindle(data: &BlockData, view: &mut impl BlockView, pos: Pos, random: &mut impl Random) -> bool {
+    if !data.is_air_state(at(view, pos)) {
+        return false;
+    }
     let state = fire::state_for(data, view, pos);
-    if survives(data, view, state, pos) {
+    let lit = survives(data, view, state, pos);
+    if lit {
         replace(data, view, pos, state, random);
     }
+    lit
 }
 
 /// `powerLightningRod` и `clearCopperOnLightningStrike` для блока под молнией.

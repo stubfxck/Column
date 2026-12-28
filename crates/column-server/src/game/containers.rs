@@ -2388,7 +2388,8 @@ impl Game<'_> {
             self.count_stat(id, Kind::Crafted, stack.item, stack.count);
         }
         if bought {
-            self.achieve(id, Event::Traded);
+            let height = self.players.get(&id).map_or(0.0, |p| p.position[1]);
+            self.achieve(id, Event::Traded(height));
             self.award_custom(id, "traded_with_villager", 1);
         }
         if let Some((pos, items, taken)) = changed_furnace {

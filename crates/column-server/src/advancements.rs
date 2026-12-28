@@ -1,7 +1,12 @@
 //! Достижения из данных (`data/minecraft/advancement`): дерево, критерии, награды и расстановка
 //! значков на экране (`TreeNodePosition`).
 
+mod conditions;
 mod layout;
+mod place;
+
+pub use conditions::{Damage, DamageMatch, Motion, MoveMatch, Trip};
+pub use place::{PlaceMatch, Scene};
 
 use column_protocol::wire::Writer;
 use column_worldgen::data::{DataDir, full_id};
@@ -24,13 +29,17 @@ impl ItemMatch {
     }
 }
 
-/// Условие на существо: вид, окрас и возраст; чего нет, то не проверяется.
+/// Условие на существо: вид, окрас, возраст и даль; чего нет, то не проверяется.
 #[derive(Debug, Default, PartialEq)]
 pub struct EntityMatch {
     pub kind: Option<String>,
     /// Значение компонента вида `cat/variant`.
     pub variant: Option<String>,
     pub baby: Option<bool>,
+    /// Не ближе стольких блоков от игрока по горизонтали.
+    pub far: Option<f64>,
+    /// В каком измерении.
+    pub dimension: Option<String>,
 }
 
 /// Существо, о котором сообщает событие.
@@ -39,6 +48,9 @@ pub struct Subject<'a> {
     pub kind: &'a str,
     pub variant: Option<&'a str>,
     pub baby: bool,
+    /// Расстояние от игрока по горизонтали.
+    pub distance: f64,
+    pub dimension: &'a str,
 }
 
 impl<'a> Subject<'a> {
@@ -47,6 +59,8 @@ impl<'a> Subject<'a> {
             kind,
             variant: None,
             baby: false,
+            distance: 0.0,
+            dimension: "",
         }
     }
 }
@@ -56,6 +70,8 @@ impl EntityMatch {
         self.kind.as_deref().is_none_or(|k| k == subject.kind)
             && (self.variant.is_none() || self.variant.as_deref() == subject.variant)
             && self.baby.is_none_or(|b| b == subject.baby)
+            && self.far.is_none_or(|least| subject.distance >= least)
+            && self.dimension.as_deref().is_none_or(|d| d == subject.dimension)
     }
 }
 
@@ -91,21 +107,54 @@ pub enum Trigger {
         from: Option<String>,
     },
     SleptInBed,
-    PlayerKilledEntity(EntityMatch),
+    /// Убитый и, бывает, чем добит.
+    PlayerKilledEntity(EntityMatch, Option<DamageMatch>),
+    PlayerHurtEntity(DamageMatch),
+    EntityHurtPlayer(DamageMatch),
+    /// Убитые одной стрелой из такого оружия.
+    KilledByArrow {
+        weapon: ItemMatch,
+        victims: Vec<EntityMatch>,
+        unique: usize,
+    },
+    SummonedEntity(EntityMatch),
+    Moved(MoveMatch),
+    /// Попадание в мишень: сила сигнала и даль броска.
+    TargetHit {
+        signal: u8,
+        distance: f64,
+    },
+    /// Пользуется предметом и смотрит на существо.
+    UsingItem(ItemMatch, EntityMatch),
+    SlideDownBlock(Vec<String>),
+    InStructure(String),
+    /// Стоит на блоке в такой обуви.
+    SteppingOn {
+        block: String,
+        feet: ItemMatch,
+    },
+    ChanneledLightning(Vec<EntityMatch>),
+    /// Молния без пожара рядом, а около нее такое существо.
+    LightningStrike {
+        reach: f64,
+        bystander: EntityMatch,
+    },
+    SpearMobs(usize),
     EntityKilledPlayer(EntityMatch),
     BredAnimals(EntityMatch),
     TameAnimal(EntityMatch),
     InteractedWithEntity(ItemMatch, EntityMatch),
     /// Применил предмет на блоке.
-    ItemUsedOnBlock(ItemMatch, Vec<String>),
+    ItemUsedOnBlock(PlaceMatch),
     RecipeCrafted {
         recipe: String,
         ingredients: Vec<ItemMatch>,
     },
-    PlacedBlock(Vec<String>),
+    PlacedBlock(PlaceMatch),
     /// Добыча из таблицы досталась игроку: сундук, раскопки.
     GeneratedLoot(String),
-    VillagerTrade,
+    /// Торговля не ниже этой высоты.
+    VillagerTrade(f64),
     /// Событие, которое сервер пока не отслеживает.
     Other,
 }
@@ -124,23 +173,59 @@ pub enum Event<'a> {
     Beacon(i32),
     Dimension { from: &'a str, to: &'a str },
     Slept,
-    Killed(Subject<'a>),
+    Killed {
+        victim: Subject<'a>,
+        blow: Damage<'a>,
+    },
+    Hurt(Damage<'a>),
+    Harmed(Damage<'a>),
+    ArrowKills {
+        weapon: Option<i32>,
+        victims: &'a [Subject<'a>],
+    },
+    Summoned(Subject<'a>),
+    Moved(Trip<'a>),
+    Target {
+        signal: u8,
+        distance: f64,
+    },
+    Using {
+        item: i32,
+        looking_at: Subject<'a>,
+    },
+    Slid(&'a str),
+    InStructure(&'a str),
+    SteppingOn {
+        block: &'a str,
+        feet: Option<i32>,
+    },
+    Channeled(&'a [Subject<'a>]),
+    Lightning {
+        fires: u32,
+        distance: f64,
+        bystanders: &'a [Subject<'a>],
+    },
+    SpearStab(usize),
     KilledBy(Subject<'a>),
     Bred(Subject<'a>),
     Tamed(Subject<'a>),
     Interacted { item: i32, subject: Subject<'a> },
-    UsedOnBlock { item: i32, block: &'a str },
+    UsedOnBlock(&'a Scene<'a>),
     Crafted { recipe: &'a str, grid: &'a [i32] },
-    Placed(&'a str),
+    Placed(&'a Scene<'a>),
     Loot(&'a str),
-    Traded,
+    /// Высота, на которой стоит игрок.
+    Traded(f64),
 }
 
 impl Trigger {
     /// Подходит ли событие условию критерия.
     pub fn matches(&self, event: Event) -> bool {
         match (self, event) {
-            (Self::InBiome(wanted), Event::Biome(biome)) => wanted == biome,
+            // биомы чанка записаны без пространства имен
+            (Self::InBiome(wanted), Event::Biome(biome)) => {
+                wanted.trim_start_matches("minecraft:") == biome.trim_start_matches("minecraft:")
+            }
             (Self::ConsumeItem(m), Event::Consumed(item))
             | (Self::FilledBucket(m), Event::FilledBucket(item))
             | (Self::FishingRodHooked(m), Event::Fished(item))
@@ -148,22 +233,75 @@ impl Trigger {
             | (Self::ShotCrossbow(m), Event::ShotCrossbow(item)) => m.test(item),
             (Self::EnchantedItem, Event::Enchanted)
             | (Self::BrewedPotion, Event::Brewed)
-            | (Self::SleptInBed, Event::Slept)
-            | (Self::VillagerTrade, Event::Traded) => true,
+            | (Self::SleptInBed, Event::Slept) => true,
+            (Self::VillagerTrade(least), Event::Traded(y)) => y >= *least,
             (Self::ConstructBeacon(level), Event::Beacon(built)) => built >= *level,
             (Self::ChangedDimension { to, from }, Event::Dimension { from: f, to: t }) => {
                 to.as_deref().is_none_or(|to| to == t) && from.as_deref().is_none_or(|x| x == f)
             }
-            (Self::PlayerKilledEntity(m), Event::Killed(s))
-            | (Self::EntityKilledPlayer(m), Event::KilledBy(s))
+            (Self::PlayerKilledEntity(m, how), Event::Killed { victim, blow }) => {
+                m.test(victim) && how.as_ref().is_none_or(|h| h.test(&blow))
+            }
+            (Self::PlayerHurtEntity(how), Event::Hurt(blow))
+            | (Self::EntityHurtPlayer(how), Event::Harmed(blow)) => how.test(&blow),
+            (
+                Self::KilledByArrow {
+                    weapon,
+                    victims,
+                    unique,
+                },
+                Event::ArrowKills {
+                    weapon: used,
+                    victims: killed,
+                },
+            ) => {
+                used.is_some_and(|w| weapon.test(w))
+                    && matched_each(victims, killed)
+                    && kinds_of(killed) >= *unique
+            }
+            (Self::SummonedEntity(m), Event::Summoned(s)) => m.test(s),
+            (Self::Moved(m), Event::Moved(trip)) => m.test(&trip),
+            (
+                Self::TargetHit { signal, distance },
+                Event::Target {
+                    signal: hit,
+                    distance: from,
+                },
+            ) => hit == *signal && from >= *distance,
+            (Self::UsingItem(m, entity), Event::Using { item, looking_at }) => {
+                m.test(item) && entity.test(looking_at)
+            }
+            (Self::SlideDownBlock(blocks), Event::Slid(block)) => blocks.iter().any(|b| b == block),
+            (Self::InStructure(wanted), Event::InStructure(name)) => wanted == name,
+            (
+                Self::SteppingOn { block, feet },
+                Event::SteppingOn {
+                    block: under,
+                    feet: worn,
+                },
+            ) => block == under && worn.is_some_and(|w| feet.test(w)),
+            (Self::ChanneledLightning(wanted), Event::Channeled(struck)) => {
+                matched_each(wanted, struck)
+            }
+            (
+                Self::LightningStrike { reach, bystander },
+                Event::Lightning {
+                    fires,
+                    distance,
+                    bystanders,
+                },
+            ) => {
+                fires == 0 && distance <= *reach && bystanders.iter().any(|&s| bystander.test(s))
+            }
+            (Self::SpearMobs(least), Event::SpearStab(count)) => count >= *least,
+            (Self::EntityKilledPlayer(m), Event::KilledBy(s))
             | (Self::BredAnimals(m), Event::Bred(s))
             | (Self::TameAnimal(m), Event::Tamed(s)) => m.test(s),
             (Self::InteractedWithEntity(items, entity), Event::Interacted { item, subject }) => {
                 items.test(item) && entity.test(subject)
             }
-            (Self::ItemUsedOnBlock(items, blocks), Event::UsedOnBlock { item, block }) => {
-                items.test(item) && blocks.iter().any(|b| b == block)
-            }
+            (Self::ItemUsedOnBlock(place), Event::UsedOnBlock(scene))
+            | (Self::PlacedBlock(place), Event::Placed(scene)) => place.test(scene),
             (
                 Self::RecipeCrafted {
                     recipe,
@@ -171,11 +309,26 @@ impl Trigger {
                 },
                 Event::Crafted { recipe: made, grid },
             ) => recipe == made && covered(ingredients, grid),
-            (Self::PlacedBlock(blocks), Event::Placed(block)) => blocks.iter().any(|b| b == block),
             (Self::GeneratedLoot(table), Event::Loot(made)) => table == made,
             _ => false,
         }
     }
+}
+
+/// Каждому условию достается свое существо.
+fn matched_each(wanted: &[EntityMatch], found: &[Subject]) -> bool {
+    let mut free = found.to_vec();
+    wanted.iter().all(|m| {
+        let at = free.iter().position(|&s| m.test(s));
+        at.map(|at| free.swap_remove(at)).is_some()
+    })
+}
+
+fn kinds_of(found: &[Subject]) -> usize {
+    let mut kinds: Vec<&str> = found.iter().map(|s| s.kind).collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    kinds.len()
 }
 
 /// Каждому условию достается свой предмет сетки.
@@ -305,6 +458,8 @@ pub struct Listeners {
     pub blocks: Vec<Spot>,
     pub effects: Vec<Spot>,
     pub biomes: Vec<Spot>,
+    /// Сооружения и блок под ногами: проверяются раз в секунду.
+    pub places: Vec<Spot>,
     /// Все прочие события.
     pub events: Vec<Spot>,
 }
@@ -331,6 +486,7 @@ impl Listeners {
                     Trigger::EnterBlock(_) => all.blocks.push(spot),
                     Trigger::Effects(_) => all.effects.push(spot),
                     Trigger::InBiome(_) => all.biomes.push(spot),
+                    Trigger::InStructure(_) | Trigger::SteppingOn { .. } => all.places.push(spot),
                     Trigger::Impossible | Trigger::Other => {}
                     _ => all.events.push(spot),
                 }
@@ -437,6 +593,13 @@ impl Loader<'_> {
         let subject = |key: &str, make: fn(EntityMatch) -> Trigger| {
             entity_match(&conditions[key]).map_or(Trigger::Other, make)
         };
+        let moved = |motion| {
+            MoveMatch::read(motion, conditions).map_or(Trigger::Other, Trigger::Moved)
+        };
+        let victims = |key: &str| -> Option<Vec<EntityMatch>> {
+            let list = conditions[key].as_array().into_iter().flatten();
+            list.map(entity_match).collect()
+        };
         Ok(match kind.trim_start_matches("minecraft:") {
             "impossible" => Trigger::Impossible,
             "tick" => Trigger::Tick,
@@ -448,7 +611,7 @@ impl Loader<'_> {
                 Trigger::RecipeUnlocked(text("recipe").ok_or("нет имени рецепта")?)
             }
             "enter_block" => Trigger::EnterBlock(text("block").into_iter().collect()),
-            "location" => located(&conditions["player"]).map_or(Trigger::Other, Trigger::InBiome),
+            "location" => self.location(&conditions["player"])?,
             "effects_changed" => match conditions["effects"].as_object() {
                 Some(effects)
                     if effects
@@ -479,8 +642,68 @@ impl Loader<'_> {
                 from: text("from"),
             },
             "slept_in_bed" => Trigger::SleptInBed,
-            "player_killed_entity" if !player && conditions.get("killing_blow").is_none() => {
-                subject("entity", Trigger::PlayerKilledEntity)
+            "player_killed_entity" if !player => {
+                let entity = entity_match(&conditions["entity"]);
+                let how = match conditions.get("killing_blow") {
+                    Some(blow) => self.damage(blow)?.map(Some),
+                    None => Some(None),
+                };
+                match entity.zip(how) {
+                    Some((entity, how)) => Trigger::PlayerKilledEntity(entity, how),
+                    None => Trigger::Other,
+                }
+            }
+            "player_hurt_entity" if !player && conditions.get("entity").is_none() => self
+                .damage(&conditions["damage"])?
+                .map_or(Trigger::Other, Trigger::PlayerHurtEntity),
+            "entity_hurt_player" if !player => self
+                .damage(&conditions["damage"])?
+                .map_or(Trigger::Other, Trigger::EntityHurtPlayer),
+            "killed_by_arrow" if !player => match victims("victims") {
+                Some(victims) => Trigger::KilledByArrow {
+                    weapon: self.matched(&conditions["fired_from_weapon"])?,
+                    victims,
+                    unique: conditions["unique_entity_types"].as_u64().unwrap_or(0) as usize,
+                },
+                None => Trigger::Other,
+            },
+            "summoned_entity" if !player => subject("entity", Trigger::SummonedEntity),
+            "fall_from_height" => moved(Motion::Fall),
+            "fall_after_explosion" => moved(Motion::Blast),
+            "levitation" => moved(Motion::Levitation),
+            "nether_travel" => moved(Motion::NetherTravel),
+            "target_hit" if !player => {
+                let from = conditions["projectile"].as_array();
+                let from = from.and_then(|_| conditions::entity(&conditions["projectile"]));
+                let least = from.and_then(|p| p["minecraft:distance"]["horizontal"]["min"].as_f64());
+                match (conditions["signal_strength"].as_u64(), least) {
+                    (Some(signal), Some(distance)) => Trigger::TargetHit {
+                        signal: signal as u8,
+                        distance,
+                    },
+                    _ => Trigger::Other,
+                }
+            }
+            "using_item" => match looking_at(&conditions["player"]) {
+                Some(entity) => Trigger::UsingItem(item()?, entity),
+                None => Trigger::Other,
+            },
+            "slide_down_block" if !player => {
+                Trigger::SlideDownBlock(text("block").into_iter().collect())
+            }
+            "channeled_lightning" if !player => {
+                victims("victims").map_or(Trigger::Other, Trigger::ChanneledLightning)
+            }
+            "lightning_strike" if !player => {
+                let bolt = conditions::entity(&conditions["lightning"]);
+                let reach = bolt.and_then(|b| b["minecraft:distance"]["absolute"]["max"].as_f64());
+                match reach.zip(entity_match(&conditions["bystander"])) {
+                    Some((reach, bystander)) => Trigger::LightningStrike { reach, bystander },
+                    None => Trigger::Other,
+                }
+            }
+            "spear_mobs" if !player => {
+                Trigger::SpearMobs(conditions["count"].as_u64().unwrap_or(0) as usize)
             }
             "entity_killed_player" if !player && conditions.get("killing_blow").is_none() => {
                 subject("entity", Trigger::EntityKilledPlayer)
@@ -499,25 +722,51 @@ impl Loader<'_> {
                     None => Trigger::Other,
                 }
             }
-            "item_used_on_block" if !player => match used_on(&conditions["location"]) {
-                Some((blocks, tool)) => {
-                    let blocks = self.blocks(&blocks)?;
-                    Trigger::ItemUsedOnBlock(self.matched(&tool)?, blocks)
-                }
-                None => Trigger::Other,
-            },
+            "item_used_on_block" if !player => self
+                .places(&conditions["location"])?
+                .map_or(Trigger::Other, Trigger::ItemUsedOnBlock),
             "recipe_crafted" if !player => Trigger::RecipeCrafted {
                 recipe: text("recipe_id").ok_or("нет имени рецепта")?,
                 ingredients: self.all_matched(&conditions["ingredients"])?,
             },
-            "placed_block" if !player => match placed_block(&conditions["location"]) {
-                Some(blocks) => Trigger::PlacedBlock(blocks),
-                None => Trigger::Other,
-            },
+            "placed_block" if !player => self
+                .places(&conditions["location"])?
+                .map_or(Trigger::Other, Trigger::PlacedBlock),
             "player_generates_container_loot" => {
                 Trigger::GeneratedLoot(text("loot_table").ok_or("нет таблицы добычи")?)
             }
-            "villager_trade" if !player => Trigger::VillagerTrade,
+            "villager_trade" => match conditions.get("player") {
+                Some(player) => trade_height(player).map_or(Trigger::Other, Trigger::VillagerTrade),
+                None => Trigger::VillagerTrade(f64::NEG_INFINITY),
+            },
+            _ => Trigger::Other,
+        })
+    }
+
+    /// Условие `location` на игрока: биом, сооружение или то, на чем он стоит.
+    fn location(&self, player: &Value) -> Result<Trigger, String> {
+        let Some(predicate) = conditions::entity(player) else {
+            return Ok(Trigger::Other);
+        };
+        if let Some(location) = conditions::only(predicate, "minecraft:location") {
+            let named = |key: &str| {
+                let name = conditions::only(location, key)?.as_str()?;
+                (!name.starts_with('#')).then(|| full_id(name))
+            };
+            return Ok(match (named("biomes"), named("structures")) {
+                (Some(biome), _) => Trigger::InBiome(biome),
+                (_, Some(structure)) => Trigger::InStructure(structure),
+                _ => Trigger::Other,
+            });
+        }
+        let feet = &predicate["minecraft:equipment"]["feet"];
+        let block = predicate["minecraft:stepping_on"]["block"]["blocks"].as_str();
+        let known = predicate.as_object().is_some_and(|p| p.len() == 2);
+        Ok(match block {
+            Some(block) if known && feet.is_object() => Trigger::SteppingOn {
+                block: full_id(block),
+                feet: self.matched(feet)?,
+            },
             _ => Trigger::Other,
         })
     }
@@ -686,34 +935,9 @@ impl Loader<'_> {
     }
 }
 
-/// Условие `placed_block`, заданное одними блоками: их имена.
-fn placed_block(location: &Value) -> Option<Vec<String>> {
-    let list = location.as_array()?;
-    list.iter()
-        .map(|c| {
-            let plain =
-                c["condition"] == "minecraft:block_state_property" && c.get("properties").is_none();
-            plain.then(|| c["block"].as_str().map(full_id))?
-        })
-        .collect()
-}
-
-/// `item_used_on_block` из блока без свойств и предмета: блоки и условие на предмет.
-fn used_on(location: &Value) -> Option<(Value, Value)> {
-    let [place, tool] = location.as_array()?.as_slice() else {
-        return None;
-    };
-    let block = place["predicate"]["block"].as_object()?;
-    let simple = place["condition"] == "minecraft:location_check"
-        && place["predicate"].as_object()?.len() == 1
-        && block.len() == 1
-        && tool["condition"] == "minecraft:match_tool"
-        && tool["predicate"].as_object()?.len() == 1;
-    let items = tool["predicate"].get("items")?;
-    simple.then(|| {
-        let tool = serde_json::json!({ "items": items });
-        (block.get("blocks").cloned().unwrap_or(Value::Null), tool)
-    })
+/// Объект из одного поля.
+fn only_key(value: &Value) -> bool {
+    value.as_object().is_some_and(|o| o.len() == 1)
 }
 
 /// Условие на существо из вида, окраса и возраста; `None`, когда в нем есть другое.
@@ -751,21 +975,38 @@ fn entity_match(entity: &Value) -> Option<EntityMatch> {
                 }
                 found.baby = Some(baby);
             }
+            "minecraft:location" => {
+                let dimension = conditions::only(value, "dimension")?;
+                found.dimension = Some(full_id(dimension.as_str()?));
+            }
+            "minecraft:distance" => {
+                let flat = conditions::only(value, "horizontal")?;
+                found.far = Some(conditions::only(flat, "min")?.as_f64()?);
+            }
             _ => return None,
         }
     }
     Some(found)
 }
 
-/// Биом из условия "игрок в биоме".
-fn located(player: &Value) -> Option<String> {
-    let [only] = player.as_array()?.as_slice() else {
-        return None;
-    };
-    let predicate = only["predicate"].as_object()?;
-    let location = predicate.get("minecraft:location")?.as_object()?;
-    let biome = location.get("biomes")?.as_str()?;
-    (predicate.len() == 1 && location.len() == 1 && !biome.starts_with('#')).then(|| full_id(biome))
+/// На кого смотрит игрок из условия `type_specific/player.looking_at`.
+fn looking_at(player: &Value) -> Option<EntityMatch> {
+    let predicate = conditions::entity(player)?;
+    let specific = conditions::only(predicate, "minecraft:type_specific/player")?;
+    let looked = conditions::only(specific, "looking_at")?;
+    let kind = conditions::only(looked, "minecraft:entity_type")?.as_str()?;
+    (!kind.starts_with('#')).then(|| EntityMatch {
+        kind: Some(full_id(kind)),
+        ..EntityMatch::default()
+    })
+}
+
+/// Наименьшая высота игрока в условии на торговлю.
+fn trade_height(player: &Value) -> Option<f64> {
+    let predicate = conditions::entity(player)?;
+    let location = conditions::only(predicate, "minecraft:location")?;
+    let height = conditions::only(conditions::only(location, "position")?, "y")?;
+    conditions::only(height, "min")?.as_f64()
 }
 
 impl Advancements {
@@ -813,5 +1054,61 @@ impl Advancements {
             index = parent;
         }
         index
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Все, что сервер пока не отслеживает, перечислено здесь: новое условие в данных или
+    /// сломанный разбор сразу видны.
+    #[test]
+    fn untracked_criteria_are_known() {
+        let Some(data) = DataDir::vanilla() else {
+            eprintln!("reference/vanilla-data не найден, тест пропущен");
+            return;
+        };
+        let registries = Registries::load(&data).unwrap();
+        let items = Items::load(&data, &registries).unwrap();
+        let all = Advancements::load(&data, &items, &registries).unwrap();
+        let mut untracked: Vec<String> = all
+            .list
+            .iter()
+            .filter(|a| !a.name.starts_with("minecraft:recipes/"))
+            .flat_map(|a| {
+                let other = a.criteria.iter().filter(|c| matches!(c.trigger, Trigger::Other));
+                other.map(|c| {
+                    let name = a.name.trim_start_matches("minecraft:");
+                    format!("{name} {}", c.name.trim_start_matches("minecraft:"))
+                })
+            })
+            .collect();
+        untracked.sort();
+        // механик под эти условия на сервере пока нет
+        let missing = [
+            "adventure/avoid_vibration avoid_vibration",
+            "adventure/crafters_crafting_crafters crafter_crafted_crafter",
+            "adventure/hero_of_the_village hero_of_the_village",
+            "adventure/kill_mob_near_sculk_catalyst kill_mob_near_sculk_catalyst",
+            "adventure/voluntary_exile voluntary_exile",
+            "husbandry/allay_deliver_cake_to_note_block allay_deliver_cake_to_note_block",
+            "husbandry/allay_deliver_item_to_player allay_deliver_item_to_player",
+            "husbandry/bred_all_animals frog",
+            "husbandry/bred_all_animals sniffer",
+            "husbandry/bred_all_animals turtle",
+            "husbandry/kill_axolotl_target kill_axolotl_target",
+            "husbandry/remove_wolf_armor remove_wolf_armor",
+            "husbandry/repair_wolf_armor repair_wolf_armor",
+            "husbandry/ride_a_boat_with_a_goat ride_a_boat_with_a_goat",
+            "husbandry/silk_touch_nest silk_touch_nest",
+            "husbandry/uh_oh pick_up_dropped_tnt",
+            "nether/distract_piglin distract_piglin",
+            "nether/distract_piglin distract_piglin_directly",
+            "nether/ride_strider used_warped_fungus_on_a_stick",
+            "nether/ride_strider_in_overworld_lava ride_entity_distance",
+            "story/cure_zombie_villager cured_zombie",
+        ];
+        assert_eq!(untracked, missing);
     }
 }

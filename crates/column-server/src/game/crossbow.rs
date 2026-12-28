@@ -265,6 +265,7 @@ impl Game<'_> {
                 shot.critical = true;
                 shot.pierce = pierce;
                 shot.crossbow = true;
+                shot.weapon = Some(weapon.item);
                 self.add_shot(shot);
                 self.wear(id, slot, 1);
             }

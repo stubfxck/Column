@@ -21,9 +21,10 @@ use super::stored::Common;
 use super::tnt::{Boom, Gust};
 use super::survival::{CREATIVE, SPECTATOR};
 use super::{Game, chunk_of, ticking};
+use crate::advancements::{Event, Subject};
 use crate::effects::{Instance, Work};
 use crate::items::{Items, Stack};
-use crate::placement::{Pos, ray};
+use crate::placement::{self, Pos, ray};
 use crate::rules::Rule;
 
 const CROSSBOW_HIT: &str = "minecraft:item.crossbow.hit";
@@ -204,6 +205,9 @@ pub(super) struct Shot {
     /// Сколько существ стрела прошивает насквозь и кого уже прошила.
     pub pierce: i32,
     pierced: Vec<i32>,
+    /// Виды убитых этой стрелой и арбалет, из которого она вылетела.
+    slain: Vec<String>,
+    pub weapon: Option<i32>,
     /// Из арбалета: другой звук попадания.
     pub crossbow: bool,
     /// Трезубец: сила "верности", блеск чар, уже ударил и уже возвращается.
@@ -332,6 +336,8 @@ impl Shot {
             burning: false,
             pierce: 0,
             pierced: Vec::new(),
+            slain: Vec::new(),
+            weapon: None,
             crossbow: false,
             shown_pierce: 0,
             loyalty: 0,
@@ -533,6 +539,11 @@ impl Game<'_> {
         };
         match shared.item_table.name(drawn.item) {
             "minecraft:trident" => return self.throw_trident(id, drawn),
+            "minecraft:spyglass" => {
+                let at = player.position;
+                let sound = "minecraft:item.spyglass.stop_using";
+                return self.sound_at(at, sound, 1.0, 1.0, Some(id));
+            }
             "minecraft:bow" => {}
             _ => return,
         }
@@ -992,10 +1003,11 @@ impl Game<'_> {
                     shot.critical = false;
                     shot.punch = 0;
                     self.arrow_thud(shot.position, shot.hit_sound());
-                    if let Some((_, block)) = wall
-                        && shot.flies == Flies::Trident
-                    {
-                        self.trident_on_block(shot, block);
+                    if let Some(wall) = wall {
+                        if shot.flies == Flies::Trident {
+                            self.trident_on_block(shot, wall.1);
+                        }
+                        self.hit_target(shot, from, to, wall, service);
                     }
                     // воткнувшаяся стрела забывает про арбалет и про прошитых
                     shot.crossbow = false;
@@ -1097,7 +1109,13 @@ impl Game<'_> {
                     from,
                     kind: Some("minecraft:arrow"),
                 };
-                self.shot_mob(victim, damage as f32, blow, service)
+                let name = self.mob_kind_name(victim).map(str::to_string);
+                let hurt = self.shot_mob(victim, damage as f32, blow, service);
+                if hurt {
+                    let dead = self.mob_box(victim).is_none();
+                    self.arrow_score(shot, shooter, name.filter(|_| dead));
+                }
+                hurt
             }
             Target::Dragon(part) => {
                 let from = behind(shot.position);
@@ -1152,6 +1170,79 @@ impl Game<'_> {
         } else {
             Struck::Ended
         }
+    }
+
+    /// Попадание в мишень (`TargetBlock.onProjectileHit`): чем ближе к середине грани, тем
+    /// сильнее сигнал.
+    fn hit_target(
+        &mut self,
+        shot: &Shot,
+        from: [f64; 3],
+        to: [f64; 3],
+        (share, pos): (f64, Pos),
+        service: &ChunkService,
+    ) {
+        let data = &self.shared.world.blocks;
+        if data.reg.name(self.block(pos)) != "minecraft:target" {
+            return;
+        }
+        let Some(face) = ray::struck(data, |p| self.block(p), from, to) else {
+            return;
+        };
+        let point: [f64; 3] = std::array::from_fn(|a| from[a] + (to[a] - from[a]) * share);
+        let off = point.map(|v| (v - v.floor() - 0.5).abs());
+        let through = match face {
+            (_, y, _) if y != 0 => 1,
+            (_, _, z) if z != 0 => 2,
+            _ => 0,
+        };
+        let across = (0..3).filter(|&a| a != through).map(|a| off[a]);
+        let miss = across.fold(0.0, f64::max);
+        let near = ((0.5 - miss) / 0.5).clamp(0.0, 1.0);
+        let strength = (15.0 * near).ceil().max(1.0) as u8;
+        let delay = match shot.flies {
+            Flies::Arrow | Flies::SpectralArrow | Flies::Trident => 20,
+            _ => 8,
+        };
+        let random = &mut self.random;
+        let edited = service.edit((pos.0 >> 4, pos.2 >> 4), |view| {
+            placement::hit_target(data, view, pos, strength, delay, random);
+        });
+        if let Some(((), edited)) = edited {
+            self.publish(edited);
+        }
+        let Some(owner) = shot.owner.and_then(|uuid| self.player_by_uuid(uuid)) else {
+            return;
+        };
+        self.award_custom(owner, "target_hit", 1);
+        let distance = self.players.get(&owner).map_or(0.0, |p| {
+            (point[0] - p.position[0]).hypot(point[2] - p.position[2])
+        });
+        let event = Event::Target {
+            signal: strength,
+            distance,
+        };
+        self.achieve(owner, event);
+    }
+
+    /// Достижения за убитых стрелой: прошивающая считает всех с начала полета.
+    fn arrow_score(&mut self, shot: &mut Shot, shooter: Option<u64>, killed: Option<String>) {
+        let Some(shooter) = shooter else {
+            return;
+        };
+        if shot.pierce == 0 {
+            shot.slain.clear();
+        }
+        if killed.is_none() && shot.pierce == 0 {
+            return;
+        }
+        shot.slain.extend(killed);
+        let victims: Vec<Subject> = shot.slain.iter().map(|name| Subject::of(name)).collect();
+        let event = Event::ArrowKills {
+            weapon: shot.weapon,
+            victims: &victims,
+        };
+        self.achieve(shooter, event);
     }
 
     /// Огонь и отдача зачарованного лука.
@@ -1278,6 +1369,9 @@ impl Game<'_> {
             None => end,
         };
         if target.is_some() || wall.is_some() {
+            if let (None, Some(wall)) = (target, wall) {
+                self.hit_target(shot, from, to, wall, service);
+            }
             if windy {
                 // о стену порыв идет чуть в стороне от нее
                 let face = match (target, wall) {

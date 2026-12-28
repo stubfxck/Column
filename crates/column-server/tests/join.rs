@@ -12243,3 +12243,92 @@ fn golems_and_the_wither_are_built_from_blocks() {
     });
     duel.finish();
 }
+
+/// Достижения за дела: заряд якоря, топор по горящей лампе, голем и взгляд в трубу.
+#[test]
+fn deeds_grant_advancements() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("gamemode creative Striker"));
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    let granted = |bot: &mut Bot, world: &mut World, title: &str| {
+        let line = answer(bot, world, "chat.type.advancement.");
+        assert!(line.contains(title), "{title}: {line}");
+    };
+    let item = |name: &str| report_id("minecraft:item", &format!("minecraft:{name}"));
+    let anchor = format!("setblock {} {y} {z} respawn_anchor[charges=3]", x + 2);
+    assert!(console.run(&anchor));
+    hold(bot, item("glowstone"));
+    click_top(bot, (x + 2, y, z), 1);
+    granted(bot, world, "advancements.nether.charge_respawn_anchor.title");
+
+    // топор засчитывает лампу, какой она была до удара
+    let bulb = "exposed_copper_bulb[lit=true]";
+    assert!(console.run(&format!("setblock {} {y} {z} {bulb}", x - 2)));
+    hold(bot, item("iron_axe"));
+    click_top(bot, (x - 2, y, z), 2);
+    granted(bot, world, "advancements.adventure.lighten_up.title");
+
+    for (dx, dy) in [(0, 0), (0, 1), (-1, 1), (1, 1)] {
+        let line = format!("setblock {} {} {} iron_block", x + dx, y + dy, z + 4);
+        assert!(console.run(&line));
+    }
+    assert!(console.run(&format!("setblock {x} {} {} carved_pumpkin", y + 2, z + 4)));
+    granted(bot, world, "advancements.adventure.summon_iron_golem.title");
+    assert!(console.run("kill @e[type=iron_golem]"));
+
+    // взгляд на восток, гаст там же
+    let ghast = format!("summon ghast {} {} {}", at[0] + 12.0, at[1], at[2]);
+    assert!(console.run(&ghast));
+    spot(bot, world, "minecraft:ghast");
+    hold(bot, item("spyglass"));
+    let eye = [at[0], at[1] + 1.62, at[2]];
+    use_at(bot, eye, [at[0] + 12.0, at[1] + 2.0, at[2]], 3);
+    granted(bot, world, "advancements.adventure.spyglass_at_ghast.title");
+    duel.finish();
+}
+
+/// Хранилище загорается при игроке, берет ключ и выдает награду один раз.
+#[test]
+fn vaults_reward_each_player_once() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    let vault = (x + 2, y, z);
+    assert!(console.run(&format!("setblock {} {y} {z} vault", vault.0)));
+    play_until(bot, world, |w| w.blocks.contains_key(&vault));
+    let dormant = world.blocks[&vault];
+    play_until(bot, world, |w| w.blocks[&vault] != dormant);
+    let open = world.blocks[&vault];
+    // в выживании предмет дает только сервер
+    assert!(console.run("give Striker trial_key"));
+    let key = report_id("minecraft:item", "minecraft:trial_key");
+    play_until(bot, world, |w| w.inventory.get(36) == Some(&Some((key, 1))));
+    click_top(bot, vault, 1);
+    let line = answer(bot, world, "chat.type.advancement.");
+    assert!(
+        line.contains("advancements.adventure.under_lock_and_key.title"),
+        "{line}"
+    );
+    appeared(bot, world, "item");
+    // получивший награду не в счет, и без других игроков хранилище гаснет
+    play_until(bot, world, |w| w.blocks[&vault] == dormant);
+    assert_ne!(open, dormant);
+    duel.finish();
+}

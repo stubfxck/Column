@@ -299,6 +299,8 @@ impl Seen {
             kind: &self.kind,
             variant: self.variant.as_deref(),
             baby: self.baby,
+            distance: 0.0,
+            dimension: "",
         }
     }
 }
@@ -685,7 +687,7 @@ impl Game<'_> {
     /// Новое существо вида `kind`. `persistent` значит, что вдали оно не пропадет.
     /// Сложенный игроком голем (железный на своих не нападает) или иссушитель: тот встает с
     /// третью здоровья и копит силы.
-    pub(super) fn spawn_built(&mut self, kind: usize, position: [f64; 3], yaw: f32) {
+    pub(super) fn spawn_built(&mut self, kind: usize, position: [f64; 3], yaw: f32) -> i32 {
         let id = self.spawn_mob(kind, position, true);
         let health = self.shared.kinds.get(kind).health;
         if let Some(mut mob) = self.mobs.remove(&id) {
@@ -697,6 +699,7 @@ impl Game<'_> {
             }
             self.mobs.insert(id, mob);
         }
+        id
     }
 
     pub(super) fn spawn_mob(&mut self, kind: usize, position: [f64; 3], persistent: bool) -> i32 {
@@ -1821,6 +1824,7 @@ impl Game<'_> {
         if !mob.alive() || amount < 0.0 || amount == 0.0 && blow.kind.is_none() {
             return false;
         }
+        let dealt = amount;
         if wither::shrugs(mob, kind, &blow, amount) {
             return false;
         }
@@ -1863,6 +1867,10 @@ impl Game<'_> {
         };
         mob.last_hurt = amount;
         mob.health -= taken;
+        if let Some(player) = blow.player {
+            let damage = self.damage_of(blow.player, blow.kind, dealt, false);
+            self.achieve(player, Event::Hurt(damage));
+        }
         if let Some(wither) = &mut mob.wither {
             wither.bruised();
         }
@@ -2216,12 +2224,18 @@ impl Game<'_> {
         if let Some(player) = credited {
             self.award_custom(player, "mob_kills", 1);
             self.score_kill(player, mob.uuid);
-            let subject = Subject {
+            let distance = self.players.get(&player).map_or(0.0, |p| {
+                (p.position[0] - mob.position[0]).hypot(p.position[2] - mob.position[2])
+            });
+            let victim = Subject {
                 kind: &kind.name,
                 variant: mob.variant.as_deref(),
                 baby: mob.growth < 0,
+                distance,
+                dimension: self.dimension.id,
             };
-            self.achieve(player, Event::Killed(subject));
+            let blow = self.damage_of(blow.player, blow.kind, 0.0, false);
+            self.achieve(player, Event::Killed { victim, blow });
         }
         if shared.rules.on(Rule::MobDrops) {
             self.drop_carried(mob);

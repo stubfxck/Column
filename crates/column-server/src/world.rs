@@ -104,6 +104,23 @@ impl World {
         &self.dimensions[dimension.index()]
     }
 
+    /// Какие из названных сооружений накрывают точку своими частями
+    /// (`StructureManager.getStructureWithPieceAt`).
+    pub fn standing_in(&self, dimension: &Dimension, at: [i32; 3], wanted: &[&str]) -> Vec<String> {
+        let Some(generator) = self.pipeline(dimension).generator() else {
+            return Vec::new();
+        };
+        let [x, y, z] = at;
+        let structures = &self.generation(dimension).structures;
+        let starts = structures.all_references(&generator, x >> 4, z >> 4);
+        starts
+            .iter()
+            .filter(|e| wanted.contains(&e.start.structure.as_str()))
+            .filter(|e| e.start.pieces.iter().any(|p| p.bbox.is_inside(x, y, z)))
+            .map(|e| e.start.structure.clone())
+            .collect()
+    }
+
     /// Блоковые `x` и `z`, вокруг которых ваниль ищет точку появления.
     pub fn spawn_search(&self) -> (i32, i32) {
         let noise = &self.generation(&Dimension::OVERWORLD).noise;

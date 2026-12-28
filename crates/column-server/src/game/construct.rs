@@ -5,6 +5,7 @@ use column_worldgen::service::ChunkService;
 
 use super::Game;
 use super::actions::chunk_of_block;
+use crate::advancements::{Event, Subject};
 use crate::placement::{self, Pos};
 
 /// Ряды фигуры сверху вниз: `^` голова, `#` тело, `~` пусто, пробел что угодно.
@@ -130,8 +131,32 @@ impl Game<'_> {
             _ => (0.05, 0.0),
         };
         let at = [f64::from(x) + 0.5, f64::from(y) + lift, f64::from(z) + 0.5];
-        self.spawn_built(kind, at, yaw);
+        let made = self.spawn_built(kind, at, yaw);
+        self.hail(made, if figure.body == WITHER.body { 50.0 } else { 5.0 });
         true
+    }
+
+    /// Все, кто рядом со сложенным существом, его "призвали".
+    fn hail(&mut self, made: i32, reach: f64) {
+        let (Some((low, high)), Some(name)) = (self.mob_box(made), self.mob_kind_name(made)) else {
+            return;
+        };
+        let name = name.to_string();
+        let near: Vec<u64> = self
+            .players
+            .iter()
+            .filter(|(_, p)| {
+                let (width, height) = p.size();
+                let [x, y, z] = p.position;
+                let low_side = [x - width / 2.0, y, z - width / 2.0];
+                let high_side = [x + width / 2.0, y + height, z + width / 2.0];
+                (0..3).all(|a| low_side[a] < high[a] + reach && high_side[a] > low[a] - reach)
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        for id in near {
+            self.achieve(id, Event::Summoned(Subject::of(&name)));
+        }
     }
 
     /// `BlockPattern.find`: все углы в кубе перед поставленным блоком и все повороты.

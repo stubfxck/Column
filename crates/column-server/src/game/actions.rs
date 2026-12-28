@@ -469,6 +469,7 @@ impl Game<'_> {
                 || self.draw_bow(id, slot)
                 || self.use_trident(id, slot)
                 || self.use_spear(id, slot)
+                || self.use_spyglass(id, slot)
                 || self.throw_item(id, slot)
                 || self.use_ender_eye(id, slot)
                 || self.use_empty_map(id, slot)
@@ -837,8 +838,7 @@ impl Game<'_> {
                 }
             }
             if let Some(pos) = put {
-                let reg = &self.shared.world.blocks.reg;
-                self.achieve(id, Event::Placed(reg.name(self.block(pos))));
+                self.achieve_at(id, pos, None, true, None);
             }
             if let Some((pos, stack)) = put.zip(carried) {
                 self.apply_item_data(pos, &stack, service);
@@ -860,6 +860,10 @@ impl Game<'_> {
                 self.grow(service, click.position);
             }
             if let Some((done, old)) = tooled {
+                // топор и соты засчитываются и по блоку, каким он был до них
+                if let Some(item) = held {
+                    self.achieve_at(id, click.position, Some(item), false, Some(old));
+                }
                 self.after_tool(id, click.position, face, old, done);
             }
             match spent {
@@ -874,9 +878,7 @@ impl Game<'_> {
 
     /// Предмет пригодился на блоке (`ITEM_USED_ON_BLOCK`).
     fn used_on_block(&mut self, id: u64, item: i32, pos: Pos) {
-        let reg = &self.shared.world.blocks.reg;
-        let block = reg.name(self.block(pos));
-        self.achieve(id, Event::UsedOnBlock { item, block });
+        self.achieve_at(id, pos, Some(item), false, None);
     }
 
     /// Что за инструмент по блокам этот предмет.

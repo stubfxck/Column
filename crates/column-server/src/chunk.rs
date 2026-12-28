@@ -14,7 +14,7 @@ use column_worldgen::service::FullChunk;
 
 use crate::Result;
 use crate::campfire;
-use crate::game::{gateway, signs, spawners};
+use crate::game::{gateway, signs, spawners, vaults};
 use crate::registries::Registries;
 use crate::world::World;
 
@@ -38,6 +38,8 @@ pub struct ChunkEncoder {
     /// Номера блоков-табличек: клиенту нужен их текст.
     signs: Vec<u32>,
     spawners: Vec<u32>,
+    /// Хранилище испытаний: клиенту видна только часть его данных.
+    vault: Option<u32>,
     /// Номер блока врат Края: без их данных клиент рисует луч появления заново.
     gateway: Option<u32>,
     /// Прочие блоки, часть данных которых рисует клиент: номер и эти поля.
@@ -63,6 +65,7 @@ impl ChunkEncoder {
         let mut signs = Vec::new();
         let mut spawners = Vec::new();
         let mut gateway = None;
+        let mut vault = None;
         let mut drawn = Vec::new();
         for line in world.data.derived("block_entities")?.lines() {
             let (name, kind) = line
@@ -88,6 +91,9 @@ impl ChunkEncoder {
             }
             if name == "minecraft:end_gateway" {
                 gateway = Some(block);
+            }
+            if name == "minecraft:vault" {
+                vault = Some(block);
             }
             let fields: &[&str] = if name.ends_with("_banner") {
                 &["patterns", "CustomName"]
@@ -116,6 +122,7 @@ impl ChunkEncoder {
             campfires,
             signs,
             spawners,
+            vault,
             gateway,
             drawn,
         })
@@ -129,6 +136,8 @@ impl ChunkEncoder {
             Some(signs::shown(nbt))
         } else if self.spawners.contains(&block) {
             Some(spawners::shown(nbt))
+        } else if Some(block) == self.vault {
+            Some(vaults::shown(nbt))
         } else if Some(block) == self.gateway {
             Some(gateway::shown(nbt))
         } else {

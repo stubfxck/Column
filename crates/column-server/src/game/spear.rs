@@ -12,6 +12,7 @@ use super::health::{Attacker, Cause};
 use super::mobs::Blow;
 use super::projectiles::enters;
 use super::survival::SPECTATOR;
+use crate::advancements::Event;
 use crate::items::Spear;
 use crate::rules::Rule;
 
@@ -156,11 +157,13 @@ impl Game<'_> {
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
+        let stabbed = charging.stabbed.len();
         player.combat.charging = Some(charging);
         if hit {
             let packet = play::entity_event(player.entity_id, KINETIC_HIT);
             player.out.packet(packet.clone());
             self.send_to_watchers(id, &packet);
+            self.achieve(id, Event::SpearStab(stabbed));
         }
     }
 

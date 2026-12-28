@@ -580,13 +580,18 @@ impl Game<'_> {
         if self.stuck(low, high) {
             return true;
         }
+        self.launch_boat_at(name, point, yaw);
+        self.consume(id, slot);
+        true
+    }
+
+    /// Ставит лодку этим предметом в точку.
+    pub(super) fn launch_boat_at(&mut self, name: String, point: [f64; 3], yaw: f32) {
         let uuid = self.new_uuid();
         let entity = self.shared.entity_id();
         let boat = Boat::new(uuid, name, point, yaw, &self.shared.item_table);
         self.boats.insert(entity, boat);
         self.sync_boat(entity);
-        self.consume(id, slot);
-        true
     }
 
     /// Правый щелчок: садится, если есть место. `false`, если это не лодка.

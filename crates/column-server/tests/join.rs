@@ -6529,6 +6529,160 @@ fn totems_save_and_chorus_fruit_teleports() {
     duel.finish();
 }
 
+/// Ждет, пока раздатчик в `at` щелкнет еще раз: подает ему сигнал и снимает.
+fn pulse(bot: &mut Bot, world: &mut World, at: (i32, i32, i32), power: &dyn Fn(&str)) {
+    let clicks = |w: &World| {
+        let heard = w.events.iter().filter(|e| e.1 == at);
+        heard.filter(|e| matches!(e.0, 1000..=1002 | 1018)).count()
+    };
+    let before = clicks(world);
+    power("redstone_block");
+    play_until(bot, world, |w| clicks(w) > before);
+    power("air");
+}
+
+/// Выбрасыватель кладет в сундук, раздатчик льет, черпает, стреляет, поджигает, надевает,
+/// стрижет, ставит и призывает.
+#[test]
+fn dispensers_and_droppers_hand_out_their_items() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        foe,
+        seen,
+        console,
+        ..
+    } = &mut duel;
+    command(foe, "me ready");
+    answer(foe, seen, "chat.type.emote");
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
+    assert!(console.run("gamerule spawn_mobs false"));
+    // щелчки клиент записывает только рядом со своей стройкой
+    let y = world.spawn[1].floor() as i32;
+    let (hx, hz) = chunk_of(world.spawn);
+    let (x, z) = (hx * 16 + 8, hz * 16 + 8);
+    assert!(console.run(&format!("tp Striker {x}.5 {y} {}", z + 4)));
+    command(bot, "me ready");
+    answer(bot, world, "chat.type.emote");
+    let floor = format!(
+        "fill {} {} {} {} {} {} stone",
+        x - 6,
+        y - 1,
+        z - 6,
+        x + 8,
+        y - 1,
+        z + 6
+    );
+    assert!(console.run(&floor));
+    let air = format!(
+        "fill {} {y} {} {} {} {} air",
+        x - 6,
+        z - 6,
+        x + 8,
+        y + 4,
+        z + 6
+    );
+    assert!(console.run(&air));
+    let box_at = (x + 2, y, z);
+    // середина клетки перед раздатчиком; "-24.5" в тексте увело бы в соседнюю
+    let middle = |v: i32| f64::from(v) + 0.5;
+    let spot = format!("{} {y} {}", middle(x + 3), middle(z));
+    let here = format!("{} {y} {z}", x + 2);
+    let front = format!("{} {y} {z}", x + 3);
+    let power = |block: &str| {
+        assert!(console.run(&format!("setblock {} {y} {} {block}", x + 2, z - 1)));
+    };
+    let load = |item: &str| {
+        let items = format!("{{Items:[{{Slot:0b,id:\"minecraft:{item}\",count:1}}]}}");
+        assert!(console.run(&format!("data merge block {here} {items}")));
+    };
+    let ask = |bot: &mut Bot, world: &mut World, line: &str, start: &str| {
+        command(bot, line);
+        answer(bot, world, start)
+    };
+    let held = format!("data get block {here}");
+    let passed = "commands.execute.conditional.pass";
+
+    // выбрасыватель отдает в сундук перед собой
+    assert!(console.run(&format!("setblock {here} dropper[facing=east]")));
+    assert!(console.run(&format!("setblock {front} chest")));
+    load("stick");
+    power("redstone_block");
+    let inside = format!("data get block {front}");
+    let started = Instant::now();
+    loop {
+        let found = ask(bot, world, &inside, "commands.data.block.query");
+        if found.contains("minecraft:stick") {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "{found}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    power("air");
+
+    assert!(console.run(&format!("setblock {front} air")));
+    assert!(console.run(&format!("setblock {here} dispenser[facing=east]")));
+    load("water_bucket");
+    pulse(bot, world, box_at, &power);
+    ask(bot, world, &format!("execute if block {front} water"), passed);
+    let left = ask(bot, world, &held, "commands.data.block.query");
+    assert!(left.contains("minecraft:bucket"), "{left}");
+    pulse(bot, world, box_at, &power);
+    ask(bot, world, &format!("execute if block {front} air"), passed);
+    let left = ask(bot, world, &held, "commands.data.block.query");
+    assert!(left.contains("minecraft:water_bucket"), "{left}");
+
+    load("flint_and_steel");
+    pulse(bot, world, box_at, &power);
+    ask(bot, world, &format!("execute if block {front} fire"), passed);
+    assert!(console.run(&format!("setblock {front} air")));
+
+    load("shulker_box");
+    pulse(bot, world, box_at, &power);
+    let placed = format!("execute if block {front} shulker_box[facing=up]");
+    ask(bot, world, &placed, passed);
+    assert!(console.run(&format!("setblock {front} air")));
+
+    let count = |world: &World, name: &str| {
+        let id = report_id("minecraft:entity_type", name);
+        world.kinds.values().filter(|&&k| k == id).count()
+    };
+    let brings = |bot: &mut Bot, world: &mut World, item: &str, entity: &str| {
+        let before = count(world, entity);
+        load(item);
+        pulse(bot, world, box_at, &power);
+        play_until(bot, world, |w| count(w, entity) > before);
+    };
+    brings(bot, world, "arrow", "minecraft:arrow");
+    brings(bot, world, "stick", "minecraft:item");
+    brings(bot, world, "pig_spawn_egg", "minecraft:pig");
+    assert!(console.run(&format!("setblock {front} rail")));
+    brings(bot, world, "minecart", "minecraft:minecart");
+    assert!(console.run(&format!("setblock {front} air")));
+
+    assert!(console.run(&format!("tp Victim {spot}")));
+    // пока клиент не подтвердил перенос, сервер его не числит на месте
+    command(foe, "me here");
+    answer(foe, seen, "chat.type.emote");
+    load("diamond_helmet");
+    pulse(bot, world, box_at, &power);
+    let worn = "execute if items entity Victim armor.head diamond_helmet";
+    ask(bot, world, worn, passed);
+    assert!(console.run(&format!("tp Victim {x} {y} {}", z + 4)));
+
+    assert!(console.run(&format!("summon sheep {spot}")));
+    load("shears");
+    pulse(bot, world, box_at, &power);
+    let left = ask(bot, world, &held, "commands.data.block.query");
+    assert!(left.contains("minecraft:damage"), "{left}");
+
+    duel.finish();
+}
+
 /// `damage`, `enchant`, `swing`, `rotate`, `spectate`, `random`, `stopwatch`, `version`,
 /// `setidletimeout` и `transfer`.
 #[test]

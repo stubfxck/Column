@@ -8,6 +8,7 @@
 
 mod bucket;
 mod command;
+mod dispense;
 mod end;
 mod explosion;
 mod falling;
@@ -43,12 +44,18 @@ use column_worldgen::random::Random;
 
 use crate::Result;
 pub use bucket::{Bucket, Eyes, Poured, use_bucket};
+pub use dispense::{
+    charge_anchor, drain_hive, facing_step, heap_snow, light_ahead, muddy, pour_ahead,
+    scoop_ahead, set_box, wax_ahead,
+};
 pub use command::{clone_barrier, clone_clear, clone_place, command_place, command_placed};
 pub use end::{
     PLATFORM, clear_box, end_island, end_platform, end_spike, gateway, insert_eye, is_end_gateway,
     is_end_portal, podium,
 };
-pub use explosion::{FUSE, blow_up, disturb_tnt, exploded, light_tnt, seen_percent, set_fire};
+pub use explosion::{
+    FUSE, blow_up, disturb_tnt, exploded, light_tnt, primed, seen_percent, set_fire,
+};
 pub use falling::Falling;
 
 /// Блок из тех, что осыпаются без опоры.

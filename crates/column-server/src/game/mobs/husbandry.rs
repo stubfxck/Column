@@ -151,6 +151,31 @@ impl Game<'_> {
 
     /// Одна-три шерсти цвета овцы.
     fn shear(&mut self, id: u64, slot: usize, entity: i32) {
+        self.shear_wool(entity);
+        self.wear(id, slot, 1);
+    }
+
+    /// Ножницы раздатчика: стрижет взрослую овцу, если она задевает коробку.
+    pub(in crate::game) fn shear_mob(
+        &mut self,
+        entity: i32,
+        (low, high): ([f64; 3], [f64; 3]),
+    ) -> bool {
+        let fits = self.mobs.get(&entity).is_some_and(|mob| {
+            let kind = self.shared.kinds.get(mob.kind);
+            let (min, max) = mob.bounds(kind);
+            kind.name == "minecraft:sheep"
+                && mob.growth >= 0
+                && !mob.sheared
+                && (0..3).all(|a| min[a] < high[a] && max[a] > low[a])
+        });
+        if fits {
+            self.shear_wool(entity);
+        }
+        fits
+    }
+
+    fn shear_wool(&mut self, entity: i32) {
         let Some(mob) = self.mobs.get_mut(&entity) else {
             return;
         };
@@ -166,7 +191,6 @@ impl Game<'_> {
             }
         }
         self.sound_at(position, "minecraft:entity.sheep.shear", 1.0, 1.0, None);
-        self.wear(id, slot, 1);
     }
 
     /// Ведро становится ведром молока.

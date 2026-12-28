@@ -783,6 +783,46 @@ impl Game<'_> {
             })
     }
 
+    /// Стойка для брони, выставленная раздатчиком.
+    pub(super) fn stand_up(&mut self, at: [f64; 3], yaw: f32) {
+        let uuid = self.new_uuid();
+        let mut decor = Decor::new(uuid, Form::Stand(Box::default()));
+        decor.position = at;
+        decor.yaw = yaw;
+        self.add_decor(decor);
+    }
+
+    /// Надевает вещь на стойку в коробке, если ее ячейка свободна. `worn` это место в `GEAR`.
+    pub(super) fn dress_stand(
+        &mut self,
+        (low, high): ([f64; 3], [f64; 3]),
+        worn: usize,
+        stack: &Stack,
+    ) -> bool {
+        let wide = (low.map(|v| v - 4.0), high.map(|v| v + 4.0));
+        let found = self.decor.around(wide.0, wide.1).into_iter().find(|id| {
+            self.decor.get(id).is_some_and(|d| {
+                let empty = match &d.form {
+                    Form::Stand(stand) => {
+                        stand.gear[worn].is_none() && stand.disabled & (1 << LOCK[worn]) == 0
+                    }
+                    _ => false,
+                };
+                empty && overlap(d.bounds(), (low, high))
+            })
+        });
+        let Some(entity) = found else {
+            return false;
+        };
+        if let Some(decor) = self.decor.get_mut(&entity)
+            && let Form::Stand(stand) = &mut decor.form
+        {
+            stand.gear[worn] = Some(stack.clone());
+        }
+        self.sync_decor(entity);
+        true
+    }
+
     /// `Painting.create`: из помещающихся берется случайная самая большая.
     fn pick_painting(&mut self, uuid: u128, block: Pos, face: u8) -> Option<Form> {
         let shared = self.shared;

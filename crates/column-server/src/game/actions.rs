@@ -844,6 +844,7 @@ impl Game<'_> {
         let edited = session.finish();
         self.broke(&broken);
         self.publish(edited);
+        self.run_dispensers(service);
         for (pos, state) in fallen {
             self.drop_block(pos, state);
         }
@@ -1056,7 +1057,7 @@ impl Game<'_> {
     }
 
     /// Растит дерево из созревшего саженца. Мир меняется, только если готовы все чанки под деревом.
-    fn grow(&mut self, service: &ChunkService, pos: Pos) {
+    pub(super) fn grow(&mut self, service: &ChunkService, pos: Pos) {
         let (data, trees) = (&self.shared.world.blocks, &self.shared.world.trees);
         // фичам нужен свой вид генератора, его зерно берется из потока мира
         let mut random = FRandom::new(XoroshiroRandom::new(self.random.next_long()));
@@ -1101,6 +1102,7 @@ impl Game<'_> {
         for sound in edited.sounds {
             self.world_sound(&sound, actor);
         }
+        self.dispensing.extend(edited.dispensed);
         for primed in edited.tnt {
             self.spawn_tnt(primed);
         }

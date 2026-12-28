@@ -84,6 +84,11 @@ impl Mixes {
         }
     }
 
+    /// Пузырек воды.
+    pub fn is_water(&self, table: &Items, stack: &Stack) -> bool {
+        stack.item == self.water.0 && self.potion(table, stack) == Some(self.water.1)
+    }
+
     pub fn water_bottle(&self, table: &Items) -> Stack {
         self.filled(table, self.water.0, self.water.1)
     }

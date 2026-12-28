@@ -113,7 +113,7 @@ fn replaceable(data: &BlockData, state: StateId) -> bool {
 }
 
 /// `BucketItem.emptyContents` в клетке `pos`; `None`, если жидкости здесь не место.
-fn pour(
+pub(super) fn pour(
     data: &BlockData,
     view: &mut impl BlockView,
     bucket: Bucket,
@@ -172,7 +172,7 @@ fn poured(view: &mut impl BlockView, pos: Pos, lava: bool) {
 }
 
 /// `pickupBlock`: забирает жидкость из блока и называет получившееся ведро.
-fn pick_up(
+pub(super) fn pick_up(
     data: &BlockData,
     view: &mut impl BlockView,
     pos: Pos,

@@ -215,6 +215,28 @@ impl World<'_, '_, '_, '_> {
 }
 
 impl Game<'_> {
+    /// Кладет стопку в ящик клетки `pos` со стороны `side` (`HopperBlockEntity.addItem`).
+    /// `None`, если ящика там нет, иначе влезла ли вещь.
+    pub(super) fn push_into(
+        &mut self,
+        pos: Pos,
+        stack: Stack,
+        side: Pos,
+        service: &ChunkService,
+    ) -> Option<bool> {
+        let mut world = World {
+            game: self,
+            service,
+            picked: None,
+        };
+        let mut bin = world.bin(pos)?;
+        let fits = hopper::insert(&world, &mut bin, stack, Some(side), None).is_none();
+        if fits {
+            world.store(pos, bin);
+        }
+        Some(fits)
+    }
+
     /// `suckInItems` вагонетки с воронкой: из ящика в клетке `above`, а без него с пола.
     pub(super) fn fill_cargo(
         &mut self,

@@ -1017,6 +1017,8 @@ pub(super) fn tick(
         "redstone_torch" | "redstone_wall_torch" => torch_tick(data, view, pos, state, random),
         "repeater" => repeater_tick(data, view, pos, state, random),
         "comparator" => refresh_comparator(data, view, pos, state, random),
+        // выдает сервер: вещи лежат в данных блока
+        "dispenser" | "dropper" => view.dispense(pos),
         // вещей в крафтере пока не бывает, выдавать нечего
         "crafter" => {}
         "big_dripleaf" => {

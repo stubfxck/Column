@@ -848,6 +848,7 @@ pub struct EditView<'d> {
     events: Vec<LevelEvent>,
     sounds: Vec<Sound>,
     tnt: Vec<Primed>,
+    dispensed: Vec<(i32, i32, i32)>,
     spilled: Vec<Spilled>,
     destroyed: Vec<Destroyed>,
     /// Где стоят игроки, если огню разрешено расходиться только рядом с ними.
@@ -1237,6 +1238,10 @@ impl BlockView for EditView<'_> {
         self.tnt.push(primed);
     }
 
+    fn dispense(&mut self, pos: (i32, i32, i32)) {
+        self.dispensed.push(pos);
+    }
+
     fn sound(&mut self, sound: Sound) {
         self.sounds.push(sound);
     }
@@ -1318,6 +1323,8 @@ pub struct Edited {
     pub sounds: Vec<Sound>,
     /// Взведенный за правку динамит: из него мир делает сущности.
     pub tnt: Vec<Primed>,
+    /// Сработавшие за правку раздатчики и выбрасыватели.
+    pub dispensed: Vec<(i32, i32, i32)>,
     /// Убранные блоки-сущности по порядку.
     pub spilled: Vec<Spilled>,
     /// Блоки, оставляющие добычу, по порядку.
@@ -1491,6 +1498,7 @@ impl Session<'_, '_> {
             events: Vec::new(),
             sounds: Vec::new(),
             tnt: Vec::new(),
+            dispensed: Vec::new(),
             spilled: Vec::new(),
             destroyed: Vec::new(),
             updates: Updates::default(),
@@ -1511,6 +1519,7 @@ impl Session<'_, '_> {
         self.edited.events.append(&mut view.events);
         self.edited.sounds.append(&mut view.sounds);
         self.edited.tnt.append(&mut view.tnt);
+        self.edited.dispensed.append(&mut view.dispensed);
         self.edited.spilled.append(&mut view.spilled);
         self.edited.destroyed.append(&mut view.destroyed);
         // свет ближних изменений считается в окне правки, дальних в окне их чанка

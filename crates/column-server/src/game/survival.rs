@@ -9,6 +9,7 @@ use column_worldgen::service::{ChunkService, Destroyed};
 use super::actions::{HOTBAR, OFFHAND, chunk_of_block};
 use super::experience::block_reward;
 use super::{Game, Player};
+use crate::items::Stack;
 use crate::loot::Held;
 use crate::mining::Digger;
 use crate::placement::{self, Pos};
@@ -339,20 +340,12 @@ impl Game<'_> {
         self.pop_experience(pos, reward);
     }
 
-    /// `hurtAndBreak`: изнашивает вещь в ячейке, прочность зачарованием бережется.
-    pub(super) fn wear(&mut self, id: u64, slot: usize, amount: i32) {
+    /// Износ самой стопки; `true`, если одна вещь из нее сломалась. Сломанная последняя
+    /// оставляет стопку пустой.
+    pub(super) fn damage_stack(&mut self, stack: &mut Stack, amount: i32) -> bool {
         let shared = self.shared;
-        let Some(player) = self.players.get_mut(&id) else {
-            return;
-        };
-        if player.creative() {
-            return;
-        }
-        let Some(stack) = player.inventory[slot].as_mut() else {
-            return;
-        };
         let Some(durability) = shared.item_table.durability(stack) else {
-            return;
+            return false;
         };
         let unbreaking = shared.loot.enchantments(stack);
         let unbreaking = unbreaking
@@ -367,19 +360,40 @@ impl Game<'_> {
             })
             .count() as i32;
         if lost == 0 {
-            return;
+            return false;
         }
         let damage = shared.item_table.damage(stack) + lost;
         let broke = damage >= durability;
         if broke {
             stack.count -= 1;
-            if stack.count <= 0 {
-                player.inventory[slot] = None;
-            } else {
+            if stack.count > 0 {
                 shared.item_table.set_damage(stack, 0);
             }
         } else {
             shared.item_table.set_damage(stack, damage);
+        }
+        broke
+    }
+
+    /// `hurtAndBreak`: изнашивает вещь в ячейке, прочность зачарованием бережется.
+    pub(super) fn wear(&mut self, id: u64, slot: usize, amount: i32) {
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        if player.creative() {
+            return;
+        }
+        let Some(mut stack) = player.inventory[slot].take() else {
+            return;
+        };
+        let before = (stack.count, self.shared.item_table.damage(&stack));
+        let broke = self.damage_stack(&mut stack, amount);
+        let after = (stack.count, self.shared.item_table.damage(&stack));
+        if let Some(player) = self.players.get_mut(&id) {
+            player.inventory[slot] = (stack.count > 0).then_some(stack);
+        }
+        if before == after && !broke {
+            return;
         }
         self.send_inventory(id);
         if broke {

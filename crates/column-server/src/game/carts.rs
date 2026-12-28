@@ -352,12 +352,25 @@ impl Game<'_> {
             f64::from(pos.1) + 0.0625 + rise,
             f64::from(pos.2) + 0.5,
         ];
+        self.set_cart(name, sort, at);
+        self.consume(id, slot);
+        true
+    }
+
+    fn set_cart(&mut self, name: String, sort: Sort, at: [f64; 3]) {
         let uuid = self.new_uuid();
         let cart = Cart::new(uuid, name, sort, at, &self.shared.item_table);
         let entity = self.shared.entity_id();
         self.carts.insert(entity, cart);
         self.sync_cart(entity);
-        self.consume(id, slot);
+    }
+
+    /// Ставит вагонетку этим предметом в точку; `false`, если это не она.
+    pub(super) fn set_cart_of(&mut self, name: String, at: [f64; 3]) -> bool {
+        let Some(sort) = Sort::of(&name) else {
+            return false;
+        };
+        self.set_cart(name, sort, at);
         true
     }
 

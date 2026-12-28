@@ -15,6 +15,7 @@ mod containers;
 mod crossbow;
 pub(crate) mod decor;
 mod dimensions;
+mod dispensing;
 mod dragon;
 mod dragon_path;
 mod dragon_phases;
@@ -402,6 +403,8 @@ pub struct Game<'a> {
     /// Кто сейчас правит табличку на этом месте.
     sign_editors: FxHashMap<placement::Pos, u64>,
     hoppers: hoppers::Hoppers,
+    /// Раздатчики и выбрасыватели, сработавшие и еще не выдавшие.
+    dispensing: Vec<Pos>,
     songs: holders::Songs,
     /// Файлы сущностей; без сохраняемого мира их нет.
     stored: Option<stored::Stored>,
@@ -520,6 +523,7 @@ impl<'a> Game<'a> {
             recoils: Vec::new(),
             sign_editors: Default::default(),
             hoppers: Default::default(),
+            dispensing: Vec::new(),
             songs: Default::default(),
             stored: saved.map(|saved| stored::Stored::new(saved.dir.entity_dir(dimension))),
             meter: Meter::default(),

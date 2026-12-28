@@ -287,7 +287,7 @@ pub(super) fn lava_tick(
 }
 
 /// Свеча, торт со свечой или костер, которые еще не горят и не залиты.
-fn can_light(data: &BlockData, state: StateId) -> bool {
+pub(super) fn can_light(data: &BlockData, state: StateId) -> bool {
     let lamp = [
         "minecraft:campfires",
         "minecraft:candles",

@@ -12,6 +12,7 @@ pub use trades::{Deal, Price};
 
 use crate::sequences::Sequences;
 use crate::items::{Items, Stack};
+use crate::maps::{Exploration, Explore, KINDS, kind_of};
 use crate::registries::Registries;
 use column_protocol::item::Patch;
 use column_protocol::wire::Writer;
@@ -133,6 +134,7 @@ enum Change {
     /// Функции сделок: отбросить товар, потребовать итог, покрасить кожу, дать зелье.
     Discard,
     Require(trades::Need),
+    Explore(Exploration),
     SetRandomDyes(Number),
     SetRandomPotion(Vec<String>),
     SetEnchantments(Vec<(usize, Number)>, bool),
@@ -256,6 +258,9 @@ struct Types {
     amplifier: i32,
     block_state: i32,
     dyed_color: i32,
+    map_id: i32,
+    map_decorations: i32,
+    map_color: i32,
 }
 
 pub struct Loot {
@@ -270,6 +275,9 @@ pub struct Loot {
     book: i32,
     enchanted_book: i32,
     stew: i32,
+    /// Пустая и заполненная карты.
+    empty_map: i32,
+    filled_map: i32,
     trade_sets: FxHashMap<String, trades::TradeSet>,
     /// Таблица блока по его имени.
     block_tables: FxHashMap<String, String>,
@@ -301,6 +309,7 @@ struct Draft {
     /// Идет составление сделки и надбавка к ее цене за чары.
     priced: bool,
     surcharge: i32,
+    chart: Option<Chart>,
 }
 
 impl Draft {
@@ -321,6 +330,7 @@ impl Draft {
             dyed: None,
             priced: false,
             surcharge: 0,
+            chart: None,
         }
     }
 }
@@ -363,6 +373,16 @@ struct Context<'a, R> {
     biome: Option<&'a str>,
     broken: Option<&'a Broken<'a>>,
     slain: Option<&'a Slain>,
+    explore: Option<&'a Explore<'a>>,
+}
+
+/// Карта клада у добычи: номер и метка.
+#[derive(Clone, Copy)]
+struct Chart {
+    map: i32,
+    x: i32,
+    z: i32,
+    decoration: usize,
 }
 
 /// `Mth.nextInt`.
@@ -551,6 +571,7 @@ impl Loot {
         table: &str,
         seed: i64,
         biome: Option<&str>,
+        explore: Option<&Explore>,
         slots: &mut [Option<Stack>],
     ) -> bool {
         let Some(table) = self.tables.get(&full_id(table)) else {
@@ -564,6 +585,7 @@ impl Loot {
             biome,
             broken: None,
             slain: None,
+            explore,
         };
         let mut produced = Vec::new();
         self.run(table, &mut context, &mut Vec::new(), &mut produced);
@@ -667,6 +689,7 @@ impl Loot {
             biome: None,
             broken: None,
             slain: Some(slain),
+            explore: None,
         };
         let mut produced = Vec::new();
         self.run(table, &mut context, &mut Vec::new(), &mut produced);
@@ -702,6 +725,7 @@ impl Loot {
             biome: Some(biome),
             broken: None,
             slain: None,
+            explore: None,
         };
         let mut produced = Vec::new();
         self.run(table, &mut context, &mut Vec::new(), &mut produced);
@@ -725,6 +749,7 @@ impl Loot {
             biome: None,
             broken: Some(broken),
             slain: None,
+            explore: None,
         };
         let mut produced = Vec::new();
         self.run(table, &mut context, &mut Vec::new(), &mut produced);
@@ -891,11 +916,25 @@ impl Loot {
             }
             Change::SetPotion(potion) => draft.potion = Some(potion.clone()),
             Change::Discard => draft.count = 0,
+            Change::Explore(goal) => {
+                if draft.item == self.empty_map
+                    && let Some(explore) = context.explore
+                    && let Some(found) = explore(goal)
+                {
+                    draft.item = self.filled_map;
+                    draft.chart = Some(Chart {
+                        map: found.map,
+                        x: found.x,
+                        z: found.z,
+                        decoration: goal.decoration,
+                    });
+                }
+            }
             Change::Require(need) => {
                 let met = match need {
                     trades::Need::Enchanted => !draft.enchantments.is_empty(),
                     trades::Need::Dyed => draft.dyed.is_some(),
-                    trades::Need::Map => false,
+                    trades::Need::Map => draft.chart.is_some(),
                 };
                 if !met {
                     draft.count = 0;
@@ -1112,6 +1151,28 @@ impl Loot {
             let mut w = Writer::new();
             w.i32(color);
             add(types.dyed_color, "dyed_color", w, Tag::Int(color));
+        }
+        if let Some(chart) = draft.chart {
+            let mut w = Writer::new();
+            w.varint(chart.map);
+            add(types.map_id, "map_id", w, Tag::Int(chart.map));
+            let mark = &KINDS[chart.decoration];
+            let field = |n: &str, v: Tag| (n.to_string(), v);
+            let entry = Tag::Compound(vec![
+                field("type", Tag::String(format!("minecraft:{}", mark.name))),
+                field("x", Tag::Double(f64::from(chart.x))),
+                field("z", Tag::Double(f64::from(chart.z))),
+                field("rotation", Tag::Float(180.0)),
+            ]);
+            let tag = Tag::Compound(vec![field("+", entry)]);
+            let mut w = Writer::new();
+            w.nbt(&tag);
+            add(types.map_decorations, "map_decorations", w, tag);
+            if let Some(color) = mark.color {
+                let mut w = Writer::new();
+                w.i32(color);
+                add(types.map_color, "map_color", w, Tag::Int(color));
+            }
         }
         if draft.damage != 0 {
             let mut w = Writer::new();
@@ -1602,7 +1663,19 @@ impl Parser<'_> {
                         Change::SetOminousAmplifier(self.number(&f["amplifier"])?)
                     }
                     "minecraft:explosion_decay" => Change::ExplosionDecay,
-                    "minecraft:exploration_map" => Change::Nothing,
+                    "minecraft:exploration_map" => {
+                        let tag = f["destination"].as_str();
+                        let tag = tag.unwrap_or("minecraft:on_treasure_maps");
+                        let decoration = f["decoration"].as_str().unwrap_or("mansion");
+                        Change::Explore(Exploration {
+                            destination: tag.trim_start_matches('#').to_string(),
+                            decoration: kind_of(decoration)
+                                .ok_or_else(|| format!("неизвестный значок {decoration}"))?,
+                            zoom: f["zoom"].as_u64().unwrap_or(2).min(4) as u8,
+                            radius: f["search_radius"].as_i64().unwrap_or(50) as i32,
+                            skip_known: f["skip_existing_chunks"].as_bool().unwrap_or(true),
+                        })
+                    }
                     "minecraft:copy_components" if f["source"].as_str() == Some("block_entity") => {
                         let list = f["include"].as_array().into_iter().flatten();
                         Change::CopyComponents(
@@ -1870,6 +1943,9 @@ impl Loot {
                 amplifier: component("minecraft:ominous_bottle_amplifier")?,
                 block_state: component("minecraft:block_state")?,
                 dyed_color: component("minecraft:dyed_color")?,
+                map_id: component("minecraft:map_id")?,
+                map_decorations: component("minecraft:map_decorations")?,
+                map_color: component("minecraft:map_color")?,
             },
             block_tables,
             sequences: Sequences::default(),
@@ -1879,6 +1955,8 @@ impl Loot {
             book: item("minecraft:book")?,
             enchanted_book: item("minecraft:enchanted_book")?,
             stew: item("minecraft:suspicious_stew")?,
+            empty_map: item("minecraft:map")?,
+            filled_map: item("minecraft:filled_map")?,
         })
     }
 }
@@ -2156,7 +2234,7 @@ mod tests {
             for &slot in &taken {
                 slots[slot] = Some(Stack::new(stone, 1));
             }
-            assert!(loot.fill(&items, table, seed, None, &mut slots), "{table}");
+            assert!(loot.fill(&items, table, seed, None, None, &mut slots), "{table}");
             cases += 1;
 
             let expected: Vec<_> = parts

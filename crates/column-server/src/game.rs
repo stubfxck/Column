@@ -34,6 +34,7 @@ pub(crate) mod health;
 mod holders;
 mod hoppers;
 mod lightning;
+mod maps;
 mod mobs;
 mod orbs;
 mod playerdata;
@@ -248,6 +249,8 @@ struct Player {
     respawn: Option<sleeping::Respawn>,
     /// Метки `/tag`.
     tags: BTreeSet<String>,
+    /// Номера карт в инвентаре на прошлом тике.
+    maps: BTreeSet<i32>,
     /// Прочитанное из файла игрока при входе: поля, которых сервер не знает, уйдут обратно.
     saved: Option<Arc<Tag>>,
 }
@@ -384,6 +387,10 @@ pub struct Game<'a> {
     dragons: BTreeMap<i32, Box<dragon::Dragon>>,
     clouds: clouds::Clouds,
     ender_eyes: BTreeMap<i32, ender_eyes::Eye>,
+    /// Жители, чьи сделки надо составить в потоке поисков: номер, набор, край и место.
+    wanted_deals: Vec<(i32, String, String, [f64; 3])>,
+    /// Заказанные сделки: номер поиска и жителя.
+    awaited_deals: Vec<(u64, i32)>,
     gateways: gateway::Gateways,
     fireballs: clouds::Fireballs,
     /// Бой с драконом: только в Краю.
@@ -488,6 +495,8 @@ impl<'a> Game<'a> {
             dragons: BTreeMap::new(),
             clouds: Default::default(),
             ender_eyes: BTreeMap::new(),
+            wanted_deals: Vec::new(),
+            awaited_deals: Vec::new(),
             gateways: Default::default(),
             fireballs: Default::default(),
             fight: (dimension.id == Dimension::END.id).then(|| {
@@ -725,6 +734,8 @@ impl<'a> Game<'a> {
         }
         self.tick_sleep(service);
         lap.mark("сон");
+        self.tick_maps();
+        lap.mark("карты");
         self.send_furnace_data();
         self.send_stand_data();
         self.check_windows(service);
@@ -1130,6 +1141,7 @@ impl<'a> Game<'a> {
             sleep: Default::default(),
             respawn: None,
             tags: BTreeSet::new(),
+            maps: BTreeSet::new(),
             saved,
         };
         if let Some(data) = player.saved.clone() {
@@ -1239,6 +1251,7 @@ impl<'a> Game<'a> {
             unhold(&mut self.slots, &mut self.dirty, pos);
         }
         self.focus_changed = true;
+        self.release_maps(id, &player);
         self.forget_player(id, &player);
         self.outgoing.push(play::player_info_remove(&[player.uuid]));
         let name = self.team_name(&player.name, Text::literal(player.name.clone()));

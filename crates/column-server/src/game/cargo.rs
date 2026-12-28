@@ -123,6 +123,10 @@ impl Game<'_> {
     pub(super) fn unpack_cargo(&mut self, entity: i32) {
         let shared = self.shared;
         let fresh = self.random.next_long();
+        let Some((low, high)) = self.cargo_bounds(entity) else {
+            return;
+        };
+        let explore = self.explorer(std::array::from_fn(|i| (low[i] + high[i]) / 2.0));
         let Some(cargo) = self.cargo_mut(entity) else {
             return;
         };
@@ -138,7 +142,7 @@ impl Game<'_> {
             let items = &shared.item_table;
             shared
                 .loot
-                .fill(items, &table, seed, None, &mut cargo.items);
+                .fill(items, &table, seed, None, Some(&explore), &mut cargo.items);
         }
     }
 
@@ -159,9 +163,11 @@ impl Game<'_> {
             } else {
                 seed
             };
+            let explore = self.explorer(position);
+            let items_table = &shared.item_table;
             shared
                 .loot
-                .fill(&shared.item_table, &table, seed, None, &mut items);
+                .fill(items_table, &table, seed, None, Some(&explore), &mut items);
         }
         for stack in items.into_iter().flatten() {
             self.drop_contents(cell, stack);

@@ -20,6 +20,7 @@ use super::tnt::Boom;
 use super::{Game, chunk_of, ticking};
 use crate::items::{Items, Stack};
 use crate::placement::{self, Pos};
+use crate::maps::Frame;
 use crate::registries::Registries;
 use crate::rules::Rule;
 
@@ -832,6 +833,7 @@ impl Game<'_> {
         };
         let creative = player.creative();
         let held = player.inventory[slot].clone();
+        let crowded = held.as_ref().is_some_and(|s| self.map_crowded(s));
         let Some(decor) = self.decor.get_mut(&entity) else {
             return;
         };
@@ -849,7 +851,7 @@ impl Game<'_> {
                     *rotation = (*rotation + 1) % 8;
                     format!("minecraft:entity.{glow}item_frame.rotate_item")
                 } else {
-                    let Some(mut one) = held else {
+                    let Some(mut one) = held.filter(|_| !crowded) else {
                         return;
                     };
                     one.count = 1;
@@ -1160,7 +1162,7 @@ impl Game<'_> {
         let Some(decor) = self.decor.get_mut(&entity) else {
             return true;
         };
-        let position = decor.position;
+        let (position, block) = (decor.position, decor.block);
         match &mut decor.form {
             Form::Frame { fixed: true, .. } if !creative => {}
             Form::Frame {
@@ -1178,6 +1180,9 @@ impl Game<'_> {
                 decor.changed = true;
                 let sound = format!("minecraft:entity.{glow}item_frame.remove_item");
                 self.sound_at(position, &sound, 1.0, 1.0, None);
+                if let Some(item) = &item {
+                    self.unframe_map(item, block, entity);
+                }
                 if let Some(item) = item.filter(|_| !creative)
                     && self.shared.rules.on(Rule::EntityDrops)
                     && self.random.next_float() < chance
@@ -1236,6 +1241,12 @@ impl Game<'_> {
             Form::Crystal { .. } => return,
         };
         self.sound_at(decor.position, sound, 1.0, 1.0, None);
+        if let Form::Frame {
+            item: Some(item), ..
+        } = &decor.form
+        {
+            self.unframe_map(item, decor.block, entity);
+        }
         if drops && self.shared.rules.on(Rule::EntityDrops) {
             let mut left = Vec::new();
             if let Ok(item) = self.shared.registries.id("item", decor.form.name()) {
@@ -1313,8 +1324,37 @@ impl Game<'_> {
             }
             if turn % 10 == 0 {
                 self.sync_decor(id);
+                if live && let Some((item, frame)) = self.framed_map(id) {
+                    self.show_framed_map(&item, frame);
+                }
             }
         }
+    }
+
+    /// Карта в рамке и где она висит.
+    fn framed_map(&self, id: i32) -> Option<(Stack, Frame)> {
+        let decor = self.decor.get(&id)?;
+        let Form::Frame {
+            item: Some(item), ..
+        } = &decor.form
+        else {
+            return None;
+        };
+        crate::maps::map_id(&self.shared.item_table, item)?;
+        // `Direction.get2DDataValue` на 90: юг 0, запад 90, север 180, восток 270, пол и потолок -90
+        let rotation = match decor.facing {
+            3 => 0,
+            4 => 90,
+            2 => 180,
+            5 => 270,
+            _ => -90,
+        };
+        let frame = Frame {
+            pos: decor.block,
+            rotation,
+            entity: id,
+        };
+        Some((item.clone(), frame))
     }
 
     /// В Крае под кристаллом всегда горит огонь.

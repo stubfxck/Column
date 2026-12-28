@@ -13,6 +13,7 @@ use crate::Shared;
 use crate::game::Game;
 use crate::game::actions::chunk_of_block;
 use crate::game::survival::SPECTATOR;
+use crate::loot::Deal;
 use crate::merchant::{self, Trade};
 use crate::mobs::Kind;
 use crate::placement::{self, Pos};
@@ -49,6 +50,11 @@ const JOBS: [(&str, &str); 13] = [
     ("toolsmith", "smithing_table"),
     ("weaponsmith", "grindstone"),
 ];
+
+/// Набор сделок профессии на ее ступени.
+fn trade_set(villager: &Villager) -> String {
+    format!("minecraft:{}/level_{}", villager.profession, villager.level)
+}
 
 /// Ремесло, которое дает этот блок.
 fn trade_of(block: &str) -> Option<&'static str> {
@@ -388,7 +394,7 @@ impl Game<'_> {
         if villager.promotion > 0 {
             villager.promotion -= 1;
             if villager.promotion == 0 {
-                self.promote(villager);
+                self.promote(id, villager, mob.position);
             }
         }
         if afraid {
@@ -581,17 +587,43 @@ impl Game<'_> {
     }
 
     /// Следующая ступень и ее сделки.
-    fn promote(&mut self, villager: &mut Villager) {
+    fn promote(&mut self, id: i32, villager: &mut Villager, at: [f64; 3]) {
         villager.level = (villager.level + 1).min(5);
-        self.new_trades(villager);
+        let set = trade_set(villager);
+        // набор с картами к постройкам ищет по миру: тик его не ждет, сделки придут потом
+        if self.shared.loot.set_explores(&set) {
+            let kind = villager.kind.clone();
+            self.wanted_deals.push((id, set, kind, at));
+        } else {
+            self.new_trades(villager, at);
+        }
     }
 
     /// Добавляет сделки нынешней ступени (`updateTrades`).
-    fn new_trades(&mut self, villager: &mut Villager) {
-        let set = format!("minecraft:{}/level_{}", villager.profession, villager.level);
-        let world = &self.shared.world;
-        let deals = self.shared.loot.deals(&set, &villager.kind, world.seed);
+    fn new_trades(&mut self, villager: &mut Villager, at: [f64; 3]) {
+        let set = trade_set(villager);
+        let seed = self.shared.world.seed;
+        let explore = self.explorer(at);
+        let loot = &self.shared.loot;
+        let deals = loot.deals(&set, &villager.kind, seed, Some(&explore));
         villager.trades.extend(deals.into_iter().map(Trade::new));
+    }
+
+    /// Пришли сделки, заказанные поиском `job`.
+    pub(in crate::game) fn take_deals(&mut self, job: u64, deals: &[Deal]) {
+        let Some(at) = self.awaited_deals.iter().position(|&(j, _)| j == job) else {
+            return;
+        };
+        let (_, id) = self.awaited_deals.swap_remove(at);
+        let mob = self.mobs.get_mut(&id);
+        let Some(villager) = mob.and_then(|m| m.villager.as_mut()) else {
+            return;
+        };
+        let new = deals.iter().cloned().map(Trade::new);
+        villager.trades.extend(new);
+        if let Some(customer) = villager.customer {
+            self.send_offers(customer, id);
+        }
     }
 
     /// Ложится на кровать, если она свободна.
@@ -680,7 +712,7 @@ impl Game<'_> {
         let position = mob.position;
         let mut villager = villager.clone();
         if trader && villager.trades.is_empty() {
-            self.new_trades(&mut villager);
+            self.new_trades(&mut villager, position);
         }
         if !grown || villager.trades.is_empty() {
             villager.unhappy = UNHAPPY;

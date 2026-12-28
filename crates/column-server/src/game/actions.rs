@@ -332,7 +332,8 @@ impl Game<'_> {
                 || signed
                 || valid && slot.is_some_and(|s| self.use_campfire(id, pos, s, service))
                 || valid && self.use_anchor(id, pos, click.hand, service)
-                || valid && self.tie_to_fence(id, pos, click.hand);
+                || valid && self.tie_to_fence(id, pos, click.hand)
+                || valid && slot.is_some_and(|s| self.mark_banner(id, s, pos));
             // рамки, картины и стойки ставятся сущностями, а не блоками
             let placed = valid
                 && !used
@@ -378,6 +379,7 @@ impl Game<'_> {
                 || self.use_spear(id, slot)
                 || self.throw_item(id, slot)
                 || self.use_ender_eye(id, slot)
+                || self.use_empty_map(id, slot)
                 || self.use_rod(id, slot)
                 || self.launch_boat(id, slot)
         }) && !self.use_bottle(id, used.hand)

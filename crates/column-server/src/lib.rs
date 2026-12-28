@@ -23,6 +23,7 @@ mod hopper;
 mod items;
 mod language;
 mod loot;
+mod maps;
 mod menu;
 mod merchant;
 mod mining;
@@ -203,6 +204,9 @@ struct Shared {
     scoreboard: Mutex<scoreboard::Scoreboard>,
     bossbars: Mutex<bossbar::Bossbars>,
     storage: Mutex<command_storage::CommandStorage>,
+    /// Карты, общие для всех измерений.
+    maps: Mutex<maps::Maps>,
+    map_colors: maps::Colors,
     goods: hopper::Goods,
     /// Виды существ.
     kinds: mobs::Kinds,
@@ -397,6 +401,7 @@ impl Server {
             .get_or_init(|| goods.record_signals.clone());
         let kinds = mobs::Kinds::load(&world.data, &registries);
         let paintings = game::decor::Paintings::load(&world.data, &registries);
+        let map_colors = maps::Colors::parse(&world.data.derived("map_colors")?);
         let pulse = config.profile.then(profile::Pulse::watched);
         let fail = |e: std::io::Error| format!("{}: {e}", config.address);
         let listener = TcpListener::bind(&config.address).map_err(fail)?;
@@ -444,6 +449,8 @@ impl Server {
                 scoreboard: Mutex::new(scoreboard.unwrap_or_default()),
                 bossbars: Mutex::new(bossbars.unwrap_or_default()),
                 storage: Mutex::default(),
+                maps: Mutex::default(),
+                map_colors,
                 goods,
                 kinds,
                 paintings,

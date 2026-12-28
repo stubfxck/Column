@@ -6,7 +6,7 @@ use column_protocol::text::Text;
 
 use super::{Dimensions, Outcome, Source, error, number, translate};
 use crate::command::world::Locate;
-use crate::game::search::{Answer, Job, Query, cores};
+use crate::game::search::{Answer, Found, Job, Query, cores};
 
 fn full(name: &str) -> String {
     match name.contains(':') {
@@ -135,8 +135,11 @@ impl Dimensions<'_, '_> {
             || self.queue.returning
             || self.queue.frame().depth > 0;
         if awaited {
-            let answer = job.run(self.shared, cores(), &AtomicBool::new(false));
-            return self.answer(source, &asked, answer);
+            let cancel = AtomicBool::new(false);
+            return match job.run(self.shared, None, cores(), &cancel) {
+                Answer::Found(found) => self.answer(source, &asked, found),
+                Answer::Trades(_) => Ok(0),
+            };
         }
         let id = self.searches.submit(job);
         self.waiting.push(Waiting {
@@ -150,7 +153,29 @@ impl Dimensions<'_, '_> {
 
     /// Отвечает тем, чьи поиски кончились.
     pub(in crate::game) fn finish_searches(&mut self) {
+        for game in &mut self.games {
+            let dimension = game.dimension;
+            let threads = game.tuning.locate_threads;
+            for (entity, set, kind, at) in std::mem::take(&mut game.wanted_deals) {
+                let job = Job {
+                    query: Query::Trades { set, kind },
+                    dimension,
+                    from: at.map(|v| v.floor() as i32),
+                    threads,
+                };
+                game.awaited_deals.push((self.searches.submit(job), entity));
+            }
+        }
         while let Some((id, answer)) = self.searches.ready() {
+            let answer = match answer {
+                Answer::Found(found) => found,
+                Answer::Trades(deals) => {
+                    self.games
+                        .iter_mut()
+                        .for_each(|game| game.take_deals(id, &deals));
+                    continue;
+                }
+            };
             let Some(at) = self.waiting.iter().position(|w| w.id == id) else {
                 continue;
             };
@@ -160,7 +185,7 @@ impl Dimensions<'_, '_> {
         }
     }
 
-    fn answer(&mut self, source: &Source, asked: &Asked, answer: Answer) -> Outcome {
+    fn answer(&mut self, source: &Source, asked: &Asked, answer: Found) -> Outcome {
         let kind = if asked.biome { "biome" } else { "structure" };
         let Some((position, name)) = answer else {
             let key = format!("commands.locate.{kind}.not_found");

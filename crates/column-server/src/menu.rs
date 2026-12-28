@@ -82,6 +82,8 @@ pub enum Layout {
     Anvil(Forge),
     /// `LoomMenu`: знамя, краска, шаблон, итог, инвентарь, полоска.
     Loom(Weave),
+    /// `CartographyTableMenu`: карта, добавка, итог, инвентарь, полоска.
+    Cartography,
     /// `BrewingStandMenu`: три пузырька, ингредиент, топливо, инвентарь, полоска.
     Brewing,
     /// `MerchantMenu`: две оплаты, товар, инвентарь, полоска.
@@ -125,7 +127,7 @@ impl Layout {
             Self::Furnace(_) => furnace::SLOTS,
             Self::Stonecutter(_) => 2,
             Self::Smithing | Self::Loom(_) => 4,
-            Self::Grindstone | Self::Anvil(_) | Self::Merchant => 3,
+            Self::Grindstone | Self::Anvil(_) | Self::Merchant | Self::Cartography => 3,
             Self::Brewing => brewing::SLOTS,
         }
     }
@@ -136,7 +138,7 @@ impl Layout {
             Self::Table | Self::Inventory => Some(0),
             Self::Stonecutter(_) => Some(1),
             Self::Smithing | Self::Loom(_) => Some(3),
-            Self::Grindstone | Self::Anvil(_) | Self::Merchant => Some(2),
+            Self::Grindstone | Self::Anvil(_) | Self::Merchant | Self::Cartography => Some(2),
             Self::Storage(_) | Self::Furnace(_) | Self::Brewing => None,
         }
     }
@@ -187,6 +189,16 @@ pub trait Rules {
     fn loom_part(&self, _part: usize, _stack: &Stack) -> bool {
         false
     }
+    /// Итог картографического стола.
+    fn chart(&self, _map: &Stack, _extra: &Stack) -> Option<Stack> {
+        None
+    }
+    /// Можно ли положить в слот картографического стола: 0 карта, 1 добавка.
+    fn chart_part(&self, _part: usize, _stack: &Stack) -> bool {
+        false
+    }
+    /// Что делается с итогом в миг, когда его забирают (`onCraftedBy`).
+    fn finish(&self, _stack: &mut Stack) {}
     /// Узоры, которые дает шаблон (без него доступные всегда), в порядке кнопок.
     fn patterns(&self, _item: Option<i32>) -> &[i32] {
         &[]
@@ -310,6 +322,11 @@ impl Menu<'_> {
                 _ => true,
             },
             Layout::Brewing => slot >= brewing::SLOTS || self.rules.brews(slot, stack),
+            Layout::Cartography => match slot {
+                0 | 1 => self.rules.chart_part(slot, stack),
+                2 => false,
+                _ => true,
+            },
         }
     }
 
@@ -355,6 +372,12 @@ impl Menu<'_> {
             }
             Layout::Anvil(forge) => {
                 (self.slots[2], *forge) = self.rules.forge(&self.slots[..2], self.creative);
+            }
+            Layout::Cartography => {
+                self.slots[2] = match (&self.slots[0], &self.slots[1]) {
+                    (Some(map), Some(extra)) => self.rules.chart(map, extra),
+                    _ => None,
+                };
             }
             Layout::Loom(weave) => {
                 let (Some(banner), Some(dye)) = (&self.slots[0], &self.slots[1]) else {
@@ -417,8 +440,9 @@ impl Menu<'_> {
         if !self.is_result(slot) {
             return split(&mut self.slots[slot], amount);
         }
-        let taken = self.slots[slot].take()?;
+        let mut taken = self.slots[slot].take()?;
         self.consume();
+        self.rules.finish(&mut taken);
         Some(taken)
     }
 
@@ -440,7 +464,7 @@ impl Menu<'_> {
                     self.recraft();
                     return;
                 }
-                Layout::Loom(_) => {
+                Layout::Loom(_) | Layout::Cartography => {
                     split(&mut self.slots[0], 1);
                     split(&mut self.slots[1], 1);
                     self.crafted = true;
@@ -624,6 +648,18 @@ impl Menu<'_> {
             Layout::Grindstone | Layout::Anvil(_) if slot < main => {
                 self.move_to(stack, main..end, false)
             }
+            Layout::Cartography if slot == 2 => self.move_to(stack, main..end, true),
+            Layout::Cartography if slot < main => self.move_to(stack, main..end, false),
+            Layout::Cartography => {
+                let part = stack
+                    .as_ref()
+                    .and_then(|s| (0..2).find(|&i| self.rules.chart_part(i, s)));
+                match part {
+                    Some(i) => self.move_to(stack, i..i + 1, false),
+                    None if slot < hotbar => self.move_to(stack, hotbar..end, false),
+                    None => self.move_to(stack, main..hotbar, false),
+                }
+            }
             Layout::Loom(_) if slot == 3 => self.move_to(stack, main..end, true),
             Layout::Loom(_) if slot < main => self.move_to(stack, main..end, false),
             Layout::Loom(_) => {
@@ -689,17 +725,25 @@ impl Menu<'_> {
     fn quick_move(&mut self, slot: usize) -> Option<Stack> {
         let before = self.slots[slot].clone()?;
         let mut moving = self.slots[slot].take();
+        if self.is_result(slot)
+            && let Some(made) = &mut moving
+        {
+            self.rules.finish(made);
+        }
         let changed = self.route(slot, &mut moving);
         if !self.is_result(slot) {
             self.slots[slot] = moving;
             return changed.then_some(before);
         }
         if !changed {
-            self.slots[slot] = moving;
+            self.slots[slot] = Some(before);
             return None;
         }
         // не влезший остаток итога падает, а сетка расходуется; у точила и наковальни он пропадает
-        let lost = matches!(self.layout, Layout::Grindstone | Layout::Anvil(_));
+        let lost = matches!(
+            self.layout,
+            Layout::Grindstone | Layout::Anvil(_) | Layout::Cartography
+        );
         self.consume();
         if !lost {
             self.dropped.extend(moving);
@@ -860,9 +904,12 @@ impl Menu<'_> {
             None => *menu.offhand = stack,
         };
         let Some(source) = source else {
-            if let Some(target) = target
+            if let Some(mut target) = target
                 && self.may_pickup(slot)
             {
+                if self.is_result(slot) {
+                    self.rules.finish(&mut target);
+                }
                 set_hand(self, Some(target));
                 self.slots[slot] = None;
                 if self.is_result(slot) {
@@ -1071,11 +1118,17 @@ impl Menu<'_> {
                 }
             }
             Input::Clone if self.creative && self.carried.is_none() => {
-                if let Some(stack) = self.index(slot).and_then(|i| self.slots[i].as_ref()) {
-                    *self.carried = Some(Stack {
+                let at = self.index(slot);
+                if let Some(stack) = at.and_then(|i| self.slots[i].as_ref()) {
+                    let mut copy = Stack {
                         count: self.rules.max_stack(stack),
                         ..stack.clone()
-                    });
+                    };
+                    // копию итога делает своей только картографический стол (`safeClone`)
+                    if self.layout == Layout::Cartography && at == self.layout.result() {
+                        self.rules.finish(&mut copy);
+                    }
+                    *self.carried = Some(copy);
                 }
             }
             Input::Throw if self.carried.is_none() => {

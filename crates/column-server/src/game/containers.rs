@@ -10,6 +10,7 @@ use super::{Game, Outbox, Player};
 use crate::brewing;
 use crate::furnace::{self, Cooker};
 use crate::items::{Items, Stack};
+use crate::maps::Atlas;
 use crate::menu::Rules;
 use crate::menu::{Cut, Drag, Input, Layout, Menu, PLAYER_SLOTS, Weave};
 use crate::merchant::{self, Market, Trading};
@@ -133,6 +134,12 @@ pub(super) enum Screen {
         weave: Weave,
         heard: i64,
     },
+    /// Картографический стол: карта, добавка, итог и тик последнего звука.
+    Cartography {
+        pos: [Pos; 1],
+        slots: [Option<Stack>; 3],
+        heard: i64,
+    },
     /// Наковальня: предмет, добавка, итог, цена и имя из поля.
     Anvil {
         pos: [Pos; 1],
@@ -165,7 +172,9 @@ impl Screen {
             Self::Stonecutter { slots, .. } => &mut slots[..1],
             Self::Smithing { slots, .. } => &mut slots[..3],
             Self::Loom { slots, .. } => &mut slots[..3],
-            Self::Grindstone { slots, .. } | Self::Anvil { slots, .. } => &mut slots[..2],
+            Self::Grindstone { slots, .. }
+            | Self::Anvil { slots, .. }
+            | Self::Cartography { slots, .. } => &mut slots[..2],
             Self::Merchant { slots, .. } => &mut slots[..2],
             _ => return Vec::new(),
         };
@@ -212,6 +221,7 @@ impl Window {
             | Screen::Smithing { pos, .. }
             | Screen::Loom { pos, .. }
             | Screen::Grindstone { pos, .. }
+            | Screen::Cartography { pos, .. }
             | Screen::Anvil { pos, .. } => pos,
             Screen::Storage { blocks, .. } => blocks,
         }
@@ -476,9 +486,9 @@ impl Game<'_> {
             Screen::Stonecutter { slots, .. } => slots.iter().chain(main).cloned().collect(),
             Screen::Smithing { slots, .. } => slots.iter().chain(main).cloned().collect(),
             Screen::Loom { slots, .. } => slots.iter().chain(main).cloned().collect(),
-            Screen::Grindstone { slots, .. } | Screen::Anvil { slots, .. } => {
-                slots.iter().chain(main).cloned().collect()
-            }
+            Screen::Grindstone { slots, .. }
+            | Screen::Anvil { slots, .. }
+            | Screen::Cartography { slots, .. } => slots.iter().chain(main).cloned().collect(),
             Screen::Merchant { slots, .. } => slots.iter().chain(main).cloned().collect(),
             Screen::Storage { storage, blocks } => {
                 let mut slots = self.contents(player, *storage, blocks)?;
@@ -727,6 +737,7 @@ impl Game<'_> {
             return;
         }
         let fresh = self.random.next_long();
+        let explore = self.explorer([pos.0, pos.1, pos.2].map(f64::from));
         let random = &mut self.random;
         let result = service.edit(chunk_of_block(pos), |view| {
             let Some((table, seed)) = view.take_loot(pos) else {
@@ -744,7 +755,7 @@ impl Game<'_> {
             let items = &shared.item_table;
             shared
                 .loot
-                .fill(items, &table, seed, Some(&biome), &mut slots);
+                .fill(items, &table, seed, Some(&biome), Some(&explore), &mut slots);
             let state = view.get(pos.0, pos.1, pos.2);
             match Holder::of(placement::kind(&shared.world.blocks, state))
                 .and_then(Holder::single_field)
@@ -1127,6 +1138,16 @@ impl Game<'_> {
                 },
                 3,
             ),
+            "cartography_table" => (
+                "minecraft:cartography_table",
+                "container.cartography_table",
+                Screen::Cartography {
+                    pos: [pos],
+                    slots: Default::default(),
+                    heard: -1,
+                },
+                3,
+            ),
             kind if ANVILS.contains(&kind) => (
                 "minecraft:anvil",
                 "container.repair",
@@ -1158,8 +1179,11 @@ impl Game<'_> {
             .chain(player.inventory[MAIN..MAIN + PLAYER_SLOTS].iter().cloned())
             .collect();
         send_all(&mut window, &player.out, &player.carried, slots);
-        // у точила полосок нет, а лишняя роняет клиент
-        if !matches!(window.screen, Screen::Grindstone { .. }) {
+        // у точила и картографического стола полосок нет, а лишняя роняет клиент
+        if !matches!(
+            window.screen,
+            Screen::Grindstone { .. } | Screen::Cartography { .. }
+        ) {
             player.out.packet(play::container_set_data(window.id, 0, 0));
         }
         player.window = Some(window);
@@ -1176,6 +1200,11 @@ impl Game<'_> {
             language: &self.shared.language,
             field: None,
             levels: 0,
+            atlas: Some(Atlas {
+                items: &self.shared.item_table,
+                maps: &self.shared.maps,
+                dir: self.saved.map(|s| &s.dir),
+            }),
         };
         let Some(player) = self.players.get_mut(&id) else {
             return;
@@ -1330,6 +1359,11 @@ impl Game<'_> {
             language: &self.shared.language,
             field: Some(&name),
             levels,
+            atlas: Some(Atlas {
+                items: &self.shared.item_table,
+                maps: &self.shared.maps,
+                dir: self.saved.map(|s| &s.dir),
+            }),
         };
         let (result, now) = rules.forge(&slots[..2], creative);
         slots[2] = result;
@@ -1552,7 +1586,7 @@ impl Game<'_> {
     }
 
     /// `Inventory.placeItemBackInInventory`: что не влезло, падает перед игроком.
-    fn give(&mut self, id: u64, stack: Stack) {
+    pub(super) fn give(&mut self, id: u64, stack: Stack) {
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
@@ -1743,6 +1777,7 @@ impl Game<'_> {
             Screen::Smithing { .. } => (Layout::Smithing, false),
             Screen::Loom { weave, .. } => (Layout::Loom(*weave), false),
             Screen::Grindstone { .. } => (Layout::Grindstone, false),
+            Screen::Cartography { .. } => (Layout::Cartography, false),
             Screen::Anvil { forge, .. } => (Layout::Anvil(*forge), false),
             Screen::Merchant { .. } => (Layout::Merchant, false),
         };
@@ -1772,6 +1807,11 @@ impl Game<'_> {
             language: &self.shared.language,
             field: field.as_deref(),
             levels: player_levels,
+            atlas: Some(Atlas {
+                items: &self.shared.item_table,
+                maps: &self.shared.maps,
+                dir: self.saved.map(|s| &s.dir),
+            }),
         };
         let Some(player) = self.players.get_mut(&id) else {
             return;
@@ -1818,6 +1858,7 @@ impl Game<'_> {
         let mut changed_cargo = None;
         let mut used_station = None;
         let (mut ground, mut forged, mut woven) = (None, None, None);
+        let mut charted = None;
         let now = self.game_time;
         let traded = market
             .map(|m| (m.trades, m.done))
@@ -1876,6 +1917,21 @@ impl Game<'_> {
                 if crafted && *heard != now {
                     *heard = now;
                     woven = Some(pos[0]);
+                }
+                None
+            }
+            Screen::Cartography {
+                pos,
+                slots: kept,
+                heard,
+            } => {
+                let (own, main) = slots.split_at(kept.len());
+                player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(main);
+                kept.clone_from_slice(own);
+                // звук не чаще раза в тик
+                if crafted && *heard != now {
+                    *heard = now;
+                    charted = Some(pos[0]);
                 }
                 None
             }
@@ -1999,6 +2055,9 @@ impl Game<'_> {
         if let Some(pos) = woven {
             self.block_sound(pos, "ui.loom.take_result");
         }
+        if let Some(pos) = charted {
+            self.block_sound(pos, "ui.cartography_table.take_result");
+        }
         self.refresh_windows(&watched);
     }
 
@@ -2070,6 +2129,7 @@ impl Game<'_> {
                     Screen::Smithing { .. } => kind == "smithing_table",
                     Screen::Loom { .. } => kind == "loom",
                     Screen::Grindstone { .. } => kind == "grindstone",
+                    Screen::Cartography { .. } => kind == "cartography_table",
                     Screen::Anvil { .. } => ANVILS.contains(&kind),
                     _ => kind == "crafting_table",
                 };

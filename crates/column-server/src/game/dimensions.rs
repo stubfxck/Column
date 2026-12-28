@@ -470,6 +470,7 @@ impl Dimensions<'_, '_> {
                 eprintln!("{name} не сохранен: {e}");
             }
         }
+        self.shared.maps.lock().expect("карты").save(&saved.dir);
         let changed = self.shared.storage.lock().expect("хранилище").take_changed();
         for (space, data) in changed {
             if let Err(e) = saved.dir.save_namespace_data(&space, "command_storage", data) {
@@ -554,7 +555,7 @@ pub fn run(
                 library: Library::default(),
                 schedule: Schedule::default(),
                 reloaded: false,
-                searches: Searches::start(scope, shared),
+                searches: Searches::start(scope, shared, saved),
                 waiting: Vec::new(),
             };
             dimensions.load_packs();

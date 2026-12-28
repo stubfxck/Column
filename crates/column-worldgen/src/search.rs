@@ -4,7 +4,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use crate::biome_source::ClimateSampler;
+use crate::biome_source::{ClimateSampler, obfuscate_seed, zoom_quart};
 use crate::climate::Searcher;
 use crate::pipeline::Pipeline;
 
@@ -165,9 +165,59 @@ impl Pipeline<'_> {
         rings: i32,
         effort: Effort,
     ) -> Option<Found<String>> {
+        self.find_structure_except(wanted, from, rings, effort, &|_| false)
+    }
+
+    /// То же, но постройки, начинающиеся в чанках `taken`, пропускаются (так ваниль не продает
+    /// вторую карту к той же постройке).
+    pub fn find_structure_except(
+        &self,
+        wanted: &[String],
+        from: (i32, i32, i32),
+        rings: i32,
+        effort: Effort,
+        taken: &(dyn Fn((i32, i32)) -> bool + Sync),
+    ) -> Option<Found<String>> {
         let (structures, _) = self.structures?;
         let generator = || self.generator().expect("структуры есть");
-        structures.nearest(&generator, wanted, from, rings, effort)
+        structures.nearest(&generator, wanted, from, rings, effort, taken)
+    }
+
+    /// Какие клетки сетки `side` на `side` с шагом `step` блоков от `origin` на высоте 0 лежат в
+    /// биомах `wanted` (границы размыты, как у `BiomeManager`). Строки по `x`.
+    pub fn biome_mask(
+        &self,
+        wanted: &[&str],
+        seed: i64,
+        origin: (i32, i32),
+        step: i32,
+        side: usize,
+        threads: usize,
+    ) -> Vec<bool> {
+        let mut mask = vec![false; side * side];
+        let zoom = obfuscate_seed(seed);
+        let world = self.world;
+        let rows = side.div_ceil(threads.max(1));
+        std::thread::scope(|scope| {
+            for (part, cells) in mask.chunks_mut(rows * side).enumerate() {
+                scope.spawn(move || {
+                    let sampler =
+                        ClimateSampler::new(&world.graph, &world.noises, world.router);
+                    let mut searcher = Searcher::new();
+                    for (at, cell) in cells.iter_mut().enumerate() {
+                        let (row, column) = (part * rows + at / side, at % side);
+                        let x = origin.0 + column as i32 * step;
+                        let z = origin.1 + row as i32 * step;
+                        let (qx, qy, qz) = zoom_quart(zoom, x, 0, z);
+                        let biome =
+                            self.biomes
+                                .biome_at(&sampler, &mut searcher, qx, qy, qz);
+                        *cell = wanted.contains(&biome);
+                    }
+                });
+            }
+        });
+        mask
     }
 }
 

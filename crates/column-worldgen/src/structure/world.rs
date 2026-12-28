@@ -134,6 +134,7 @@ impl StructureWorld {
         from: (i32, i32, i32),
         radius: i32,
         effort: Effort,
+        taken: &(dyn Fn((i32, i32)) -> bool + Sync),
     ) -> Option<Found<String>> {
         // наборы в порядке появления нужных структур
         let mut scans: Vec<(usize, Vec<&String>)> = Vec::new();
@@ -158,7 +159,7 @@ impl StructureWorld {
                         index: usize,
                         names: &[&String],
                         (cx, cz): (i32, i32)| {
-            if !self.sets.is_structure_chunk(index, cx, cz) {
+            if !self.sets.is_structure_chunk(index, cx, cz) || taken((cx, cz)) {
                 return None;
             }
             let set = &self.sets.sets[index];

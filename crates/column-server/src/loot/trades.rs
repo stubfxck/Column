@@ -8,8 +8,9 @@ use column_worldgen::fxhash::FxHashMap;
 use column_worldgen::random::Random;
 use serde_json::Value;
 
-use super::{Context, Draft, Function, Loot, Number, Parser, Result, names, read_json};
+use super::{Change, Context, Draft, Function, Loot, Number, Parser, Result, names, read_json};
 use crate::items::Stack;
+use crate::maps::Explore;
 
 /// Что житель просит за товар: предмет и число.
 #[derive(Debug, Clone, PartialEq)]
@@ -140,12 +141,28 @@ impl Parser<'_> {
 
 impl Loot {
     /// Новые сделки набора для жителя этого края.
-    pub fn deals(&self, set: &str, villager: &str, world_seed: i64) -> Vec<Deal> {
+    /// Есть ли в наборе сделки с картами к постройкам: их составление ищет по миру.
+    pub fn set_explores(&self, set: &str) -> bool {
+        self.trade_sets.get(set).is_some_and(|set| {
+            let functions = set.trades.iter().flat_map(|t| &t.functions);
+            functions
+                .into_iter()
+                .any(|f| matches!(f.change, Change::Explore(_)))
+        })
+    }
+
+    pub fn deals(
+        &self,
+        set: &str,
+        villager: &str,
+        world_seed: i64,
+        explore: Option<&Explore>,
+    ) -> Vec<Deal> {
         let Some(set) = self.trade_sets.get(set) else {
             return Vec::new();
         };
         self.sequences.draw(&set.sequence, world_seed, |random| {
-            self.draw(set, villager, random)
+            self.draw(set, villager, explore, random)
         })
     }
 
@@ -154,11 +171,17 @@ impl Loot {
     pub(super) fn deals_from(&self, set: &str, villager: &str, seed: i64) -> Vec<Deal> {
         let mut random = column_worldgen::random::LegacyRandom::new(seed);
         let set = self.trade_sets.get(set);
-        set.map_or_else(Vec::new, |set| self.draw(set, villager, &mut random))
+        set.map_or_else(Vec::new, |set| self.draw(set, villager, None, &mut random))
     }
 
     /// `AbstractVillager.addOffersFromTradeSet`.
-    fn draw<R: Random>(&self, set: &TradeSet, villager: &str, random: &mut R) -> Vec<Deal> {
+    fn draw<R: Random>(
+        &self,
+        set: &TradeSet,
+        villager: &str,
+        explore: Option<&Explore>,
+        random: &mut R,
+    ) -> Vec<Deal> {
         let mut context = Context {
             random,
             luck: 0.0,
@@ -166,6 +189,7 @@ impl Loot {
             biome: None,
             broken: None,
             slain: None,
+            explore,
         };
         let count = set.amount.int(context.random);
         let mut left: Vec<&Trade> = set.trades.iter().collect();
@@ -250,7 +274,6 @@ pub(super) fn need(predicate: &str) -> Option<Need> {
     Some(match predicate {
         "minecraft:enchantments" | "minecraft:stored_enchantments" => Need::Enchanted,
         "minecraft:dyed_color" => Need::Dyed,
-        // карт с пометками сервер пока не чертит: такие сделки не появляются
         "minecraft:map_id" => Need::Map,
         _ => return None,
     })

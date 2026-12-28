@@ -289,6 +289,63 @@ pub mod play {
         w.into_vec()
     }
 
+    /// Значок на карте: вид из реестра `map_decoration_type`, место в полупикселях от середины,
+    /// поворот в шестнадцатых долях круга и подпись.
+    pub struct MapIcon<'a> {
+        pub kind: i32,
+        pub x: i8,
+        pub y: i8,
+        pub rotation: u8,
+        pub name: Option<&'a Tag>,
+    }
+
+    /// Прямоугольник изменившихся пикселей карты, по строкам.
+    pub struct MapPatch {
+        pub x: u8,
+        pub y: u8,
+        pub width: u8,
+        pub height: u8,
+        pub colors: Vec<u8>,
+    }
+
+    pub fn map_item_data(
+        map: i32,
+        scale: u8,
+        locked: bool,
+        icons: Option<&[MapIcon]>,
+        patch: Option<&MapPatch>,
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(id::MAP_ITEM_DATA);
+        w.varint(map);
+        w.u8(scale);
+        w.bool(locked);
+        w.bool(icons.is_some());
+        if let Some(icons) = icons {
+            w.varint(icons.len() as i32);
+            for icon in icons {
+                w.varint(icon.kind);
+                w.u8(icon.x as u8);
+                w.u8(icon.y as u8);
+                w.u8(icon.rotation);
+                w.bool(icon.name.is_some());
+                if let Some(name) = icon.name {
+                    w.nbt(name);
+                }
+            }
+        }
+        match patch {
+            Some(patch) => {
+                w.u8(patch.width);
+                w.u8(patch.height);
+                w.u8(patch.x);
+                w.u8(patch.y);
+                w.byte_array(&patch.colors);
+            }
+            None => w.u8(0),
+        }
+        w.into_vec()
+    }
+
     /// Стопка в руке при открытом окне.
     pub fn set_cursor_item(item: Option<&ItemStack>) -> Vec<u8> {
         let mut w = Writer::packet(id::SET_CURSOR_ITEM);

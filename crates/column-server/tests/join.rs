@@ -244,7 +244,16 @@ fn parse_chunk(body: &[u8], dense: bool) -> (i32, i32) {
     pos
 }
 
+/// Карта у клиента: пиксели и значки (вид и место).
+#[derive(Default)]
+struct Sheet {
+    scale: u8,
+    colors: Vec<u8>,
+    icons: Vec<(i32, i8, i8)>,
+}
+
 struct World {
+    maps: BTreeMap<i32, Sheet>,
     loaded: BTreeSet<(i32, i32)>,
     center: (i32, i32),
     spawn: [f64; 3],
@@ -378,7 +387,7 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
         assert!(
             started.elapsed() < Duration::from_secs(60),
             "не дождались: чат {:?}, сущности {:?}, головы {:?}, данные {:?}, вещи {:?}, взмахи {:?}, \
-             окно {:?} {:?}, полоски {:?}, события {:?}",
+             окно {:?} {:?}, полоски {:?}, события {:?}, закрыты {:?}, сделок {}",
             world.chat,
             world.entities,
             world.heads,
@@ -388,7 +397,9 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
             world.screen,
             world.window,
             world.bars,
-            world.events
+            world.events,
+            world.closed,
+            world.offers.len()
         );
         let (id, body) = bot.recv();
         let mut r = Reader::new(&body);
@@ -806,6 +817,7 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
             }
             cb::SET_CURSOR_ITEM => world.cursor = read_stack(&mut r),
             cb::SET_HELD_SLOT => world.held = Some(r.varint().unwrap()),
+            cb::MAP_ITEM_DATA => read_map(&mut r, &mut world.maps),
             cb::CONTAINER_CLOSE => {
                 world.closed.push(r.varint().unwrap());
                 world.screen = None;
@@ -1042,6 +1054,38 @@ fn component(data: &[u8]) -> String {
     }
 }
 
+fn read_map(r: &mut Reader, maps: &mut BTreeMap<i32, Sheet>) {
+    let sheet = maps.entry(r.varint().unwrap()).or_default();
+    sheet.colors.resize(128 * 128, 0);
+    sheet.scale = r.u8().unwrap();
+    // заперта ли
+    r.bool().unwrap();
+    if r.bool().unwrap() {
+        let count = r.varint().unwrap();
+        sheet.icons = (0..count)
+            .map(|_| {
+                let kind = r.varint().unwrap();
+                let (x, z) = (r.u8().unwrap() as i8, r.u8().unwrap() as i8);
+                r.u8().unwrap();
+                assert!(!r.bool().unwrap(), "подписей тут нет");
+                (kind, x, z)
+            })
+            .collect();
+    }
+    let width = usize::from(r.u8().unwrap());
+    if width > 0 {
+        let height = usize::from(r.u8().unwrap());
+        let (left, top) = (usize::from(r.u8().unwrap()), usize::from(r.u8().unwrap()));
+        assert_eq!(r.varint().unwrap() as usize, width * height);
+        for y in 0..height {
+            for x in 0..width {
+                sheet.colors[left + x + (top + y) * 128] = r.u8().unwrap();
+            }
+        }
+    }
+    assert_eq!(r.remaining(), 0);
+}
+
 fn new_world() -> World {
     World {
         offers: Vec::new(),
@@ -1073,6 +1117,7 @@ fn new_world() -> World {
         pace: Vec::new(),
         border: Vec::new(),
         rebiomed: BTreeSet::new(),
+        maps: BTreeMap::new(),
         pushed: Vec::new(),
         tilted: Vec::new(),
         cooldowns: Vec::new(),
@@ -1195,6 +1240,25 @@ fn read_worn(r: &mut Reader) -> (Option<(i32, i32)>, i32) {
             3 => damage = r.varint().unwrap(),
             // надбавка за прежние починки
             19 => {
+                r.varint().unwrap();
+            }
+            // название предмета и метки карты: значения NBT
+            9 | 47 => {
+                let mut rest = r.take(r.remaining()).unwrap();
+                let len = column_nbt::network_len(rest).unwrap();
+                rest = &rest[len..];
+                *r = Reader::new(rest);
+            }
+            // цвет карты
+            45 => {
+                r.i32().unwrap();
+            }
+            // что сделать с картой при взятии: увеличить или запереть
+            48 => {
+                r.varint().unwrap();
+            }
+            // номер карты
+            46 => {
                 r.varint().unwrap();
             }
             // незнакомое молча не пропускается: за ним съехали бы все следующие ячейки
@@ -6682,12 +6746,12 @@ fn area_commands() {
     command(bot, &format!("{area} minecraft:plains replace minecraft:desert"));
     assert_eq!(answer(bot, world, "commands.fillbiome.success.count("), filled);
 
-    // середина в стороне: иначе жребий мог бы вернуть на то же место
-    let line = format!("spreadplayers {} {z} 0 3 false @s", x + 4);
+    // середина в стороне: иначе жребий мог бы вернуть на то же место или на поставленные блоки
+    let line = format!("spreadplayers {} {} 0 3 false @s", x + 4, z + 5);
     done(bot, world, &line, "commands.spreadplayers.success.entities(1, ");
     play_until(bot, world, |w| {
         let [px, py, pz] = w.spawn;
-        w.spawn != at && py == at[1] && (px - at[0] - 4.0).abs() <= 3.5 && (pz - at[2]).abs() <= 3.5
+        py == at[1] && (px - at[0] - 4.0).abs() <= 3.5 && (pz - at[2] - 5.0).abs() <= 3.5
     });
     done(
         bot,
@@ -7670,9 +7734,16 @@ fn villagers_take_jobs_and_trade() {
     let until = Instant::now() + Duration::from_secs(2);
     play_until(bot, world, |_| Instant::now() > until);
     world.offers.clear();
+    bring_back(console, at);
     interact(bot, villager);
     play_until(bot, world, |w| !w.offers.is_empty());
     assert_eq!(world.offers[0].2, 1);
+}
+
+/// Возвращает жителя на два блока от игрока: без собеседника он гуляет и уходит дальше руки.
+fn bring_back(console: &column_server::Console, at: [f64; 3]) {
+    let (x, y, z) = (at[0] + 2.0, at[1], at[2]);
+    assert!(console.run(&format!("tp @e[type=villager] {x} {y} {z}")));
 }
 
 /// Площадка высоко над местностью, бивший стоит в ее середине; возвращает его место.
@@ -9964,5 +10035,207 @@ fn an_ender_eye_flies_to_the_stronghold() {
     assert!(now[1] > start[1], "{start:?} {now:?}");
     // четыре секунды спустя око лопается или падает предметом
     play_until(bot, world, |w| !w.entities.contains_key(&flying));
+    duel.finish();
+}
+
+/// Пустая карта в руке заполняется: сервер чертит местность вокруг и ставит значок игрока.
+#[test]
+fn a_held_map_is_drawn_around_the_player() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("give Striker map"));
+    play_until(bot, world, |w| holds(w, 36, "map", 1));
+    let eye = [at[0], at[1] + 1.62, at[2]];
+    use_at(bot, eye, [at[0], at[1] + 30.0, at[2] + 4.0], 1);
+    play_until(bot, world, |w| holds(w, 36, "filled_map", 1));
+    // карта 128x128 блоков, игрок где-то на ней: значок и почерченные вокруг него пиксели
+    let drawn = |w: &World| {
+        w.maps.get(&0).is_some_and(|m| {
+            let painted = m.colors.iter().filter(|&&c| c > 3).count();
+            painted > 3000 && m.icons.iter().any(|i| i.0 == 0)
+        })
+    };
+    play_until(bot, world, drawn);
+    let sheet = &world.maps[&0];
+    let (_, x, z) = *sheet.icons.iter().find(|i| i.0 == 0).unwrap();
+    let pixel = |v: i8| (i32::from(v) / 2 + 64) as usize;
+    assert!(sheet.colors[pixel(x) + pixel(z) * 128] > 3);
+    duel.finish();
+}
+
+/// Картограф второй ступени продает карту к постройке: на ней метка цели и очертания берегов.
+#[test]
+fn a_cartographer_sells_a_map_to_a_structure() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("time set day"));
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    let item = |name: &str| report_id("minecraft:item", &format!("minecraft:{name}"));
+    let summon = format!("summon villager {} {} {}", at[0] + 2.0, at[1], at[2]);
+    assert!(console.run(&summon));
+    let villager = appeared(bot, world, "villager");
+    console.run("clear Striker");
+    for _ in 0..3 {
+        assert!(console.run("give Striker paper 64"));
+    }
+    play_until(bot, world, |w| holds(w, 38, "paper", 64));
+    set_block_at(console, (x + 3, y, z), "cartography_table");
+    let cartographer = report_id("minecraft:villager_profession", "minecraft:cartographer");
+    play_until(bot, world, |w| {
+        w.data.get(&(villager, 19)) == Some(&(cartographer * 10 + 1))
+    });
+
+    interact(bot, villager);
+    play_until(bot, world, |w| w.screen.is_some() && !w.offers.is_empty());
+    let paper = item("paper");
+    let selling = world.offers.iter().position(|o| o.0.0 == paper).unwrap();
+    // на одну закладку бумаги два обмена, опыта на вторую ступень хватает после пяти
+    for done in [2, 4, 6] {
+        let mut select = Writer::packet(ids::play_sb::SELECT_TRADE);
+        select.varint(selling as i32);
+        bot.send(select);
+        play_until(bot, world, |w| w.window.get(2).is_some_and(Option::is_some));
+        click_slot(bot, world, 2, 0, 1);
+        play_until(bot, world, |w| w.offers[selling].2 >= done);
+    }
+    close_screen(bot, world);
+
+    let filled = item("filled_map");
+    let until = Instant::now() + Duration::from_secs(3);
+    play_until(bot, world, |_| Instant::now() > until);
+    world.offers.clear();
+    bring_back(console, at);
+    interact(bot, villager);
+    play_until(bot, world, |w| w.offers.iter().any(|o| o.1.0 == filled));
+    let buying = world.offers.iter().position(|o| o.1.0 == filled).unwrap();
+    close_screen(bot, world);
+
+    console.run("clear Striker");
+    assert!(console.run("give Striker emerald 64"));
+    assert!(console.run("give Striker compass 1"));
+    play_until(bot, world, |w| holds(w, 37, "compass", 1));
+    bring_back(console, at);
+    interact(bot, villager);
+    play_until(bot, world, |w| w.screen.is_some());
+    let mut select = Writer::packet(ids::play_sb::SELECT_TRADE);
+    select.varint(buying as i32);
+    bot.send(select);
+    let bought = Some((filled, 1));
+    play_until(bot, world, |w| w.window.get(2) == Some(&bought));
+    // в третью ячейку пояса
+    click_slot(bot, world, 2, 0, 0);
+    play_until(bot, world, |w| w.cursor == bought);
+    click_slot(bot, world, 32, 0, 0);
+    play_until(bot, world, |w| w.window.get(32) == Some(&bought));
+    close_screen(bot, world);
+    let mut held = Writer::packet(ids::play_sb::SET_CARRIED_ITEM);
+    held.i16(2);
+    bot.send(held);
+
+    // метка цели (вид 8 и дальше: постройки и крестики) и бурые берега предпросмотра: в округе
+    // этой деревни есть реки
+    play_until(bot, world, |w| {
+        w.maps.values().any(|m| {
+            m.icons.iter().any(|i| i.0 >= 8)
+                && m.colors.iter().any(|&c| c >> 2 == 15 || c >> 2 == 26)
+        })
+    });
+    duel.finish();
+}
+
+/// Щелчок картой по баннеру ставит метку, картографический стол и верстак делают карту крупнее, а
+/// в рамке на ней стоит метка рамки.
+#[test]
+fn maps_take_banners_frames_and_grow_on_tables() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    let item = |name: &str| report_id("minecraft:item", &format!("minecraft:{name}"));
+    let (filled, paper) = (item("filled_map"), item("paper"));
+    let marked = |w: &World, map: i32, kind: i32| {
+        let sheet = w.maps.get(&map);
+        sheet.is_some_and(|m| m.icons.iter().any(|i| i.0 == kind))
+    };
+    assert!(console.run("give Striker map"));
+    play_until(bot, world, |w| holds(w, 36, "map", 1));
+    let eye = [at[0], at[1] + 1.62, at[2]];
+    use_at(bot, eye, [at[0], at[1] + 30.0, at[2] + 4.0], 1);
+    play_until(bot, world, |w| {
+        holds(w, 36, "filled_map", 1) && marked(w, 0, 0)
+    });
+
+    // вид 10: белый баннер
+    set_block_at(console, (x + 2, y, z), "white_banner");
+    click_top(bot, (x + 2, y, z), 2);
+    play_until(bot, world, |w| marked(w, 0, 10));
+
+    let table = (x, y, z + 2);
+    set_block_at(console, table, "cartography_table");
+    assert!(console.run("give Striker paper 9"));
+    play_until(bot, world, |w| holds(w, 37, "paper", 9));
+    click_top(bot, table, 3);
+    play_until(bot, world, |w| w.screen.is_some() && w.window.len() == 39);
+    click_slot(bot, world, 30, 0, 1);
+    play_until(bot, world, |w| w.window[0].is_some());
+    click_slot(bot, world, 31, 0, 1);
+    play_until(bot, world, |w| w.window[2] == Some((filled, 1)));
+    click_slot(bot, world, 2, 0, 1);
+    play_until(bot, world, |w| w.window[38] == Some((filled, 1)));
+    close_screen(bot, world);
+    play_until(bot, world, |w| w.maps.get(&1).is_some_and(|m| m.scale == 1));
+
+    // восемь листов вокруг карты на верстаке
+    let bench = (x, y, z - 2);
+    set_block_at(console, bench, "crafting_table");
+    click_top(bot, bench, 4);
+    play_until(bot, world, |w| w.window.len() == 46);
+    let held = world.window.iter().position(|s| *s == Some((paper, 8)));
+    click_slot(bot, world, held.unwrap() as i16, 0, 0);
+    play_until(bot, world, |w| w.cursor == Some((paper, 8)));
+    for cell in [1, 2, 3, 4, 6, 7, 8, 9] {
+        click_slot(bot, world, cell, 1, 0);
+        play_until(bot, world, |w| w.window[cell as usize] == Some((paper, 1)));
+    }
+    click_slot(bot, world, 45, 0, 0);
+    play_until(bot, world, |w| w.cursor == Some((filled, 1)));
+    click_slot(bot, world, 5, 0, 0);
+    play_until(bot, world, |w| w.window[0] == Some((filled, 1)));
+    click_slot(bot, world, 0, 0, 1);
+    play_until(bot, world, |w| w.window[45] == Some((filled, 1)));
+    close_screen(bot, world);
+    play_until(bot, world, |w| w.maps.get(&2).is_some_and(|m| m.scale == 2));
+
+    // вид 1: метка рамки
+    assert!(console.run("give Striker item_frame"));
+    play_until(bot, world, |w| holds(w, 36, "item_frame", 1));
+    click_top(bot, (x - 2, y - 1, z), 5);
+    let frame = appeared(bot, world, "item_frame");
+    hold_slot(bot, 8);
+    interact(bot, frame);
+    play_until(bot, world, |w| w.inventory[44].is_none() && marked(w, 2, 1));
     duel.finish();
 }

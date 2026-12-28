@@ -316,6 +316,7 @@ fn crafting_clicks_match_vanilla() {
         language: &game.language,
         field: None,
         levels: 0,
+        atlas: None,
     };
     let mut failures = Vec::new();
     for line in golden.lines() {
@@ -549,6 +550,7 @@ fn station_rules<'a>(game: &'a Vanilla, field: Option<&'a str>, levels: i32) -> 
         language: &game.language,
         field,
         levels,
+        atlas: None,
     }
 }
 
@@ -873,6 +875,7 @@ fn furnace_clicks_match_vanilla() {
         language: &game.language,
         field: None,
         levels: 0,
+        atlas: None,
     };
     let mut failures = Vec::new();
     for line in golden.lines() {

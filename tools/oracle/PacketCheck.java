@@ -89,6 +89,7 @@ final class PacketCheck {
       java.util.Set<Integer> boats = new java.util.HashSet<>();
       java.util.Map<Integer, net.minecraft.world.entity.EntityType<?>> carts = new java.util.HashMap<>();
       java.util.Set<Integer> clouds = new java.util.HashSet<>();
+      java.util.Set<Integer> eyes = new java.util.HashSet<>();
       for (String text : Files.readAllLines(file)) {
          line++;
          String[] parts = text.split(" ");
@@ -119,6 +120,7 @@ final class PacketCheck {
                boats.clear();
                carts.clear();
                clouds.clear();
+               eyes.clear();
             } else if (packet instanceof ClientboundRespawnPacket respawn) {
                dimension = dimensionOf(respawn.commonPlayerSpawnInfo());
                List.of(falling, items, primed, orbs).forEach(java.util.Set::clear);
@@ -128,6 +130,7 @@ final class PacketCheck {
                boats.clear();
                carts.clear();
                clouds.clear();
+               eyes.clear();
             } else if (packet instanceof ClientboundAddEntityPacket add) {
                var type = add.getType();
                // у стойки свои поля, хоть она и живая
@@ -135,8 +138,10 @@ final class PacketCheck {
                      && net.minecraft.world.entity.ai.attributes.DefaultAttributes.hasSupplier(type);
                check(mob || type == EntityTypes.PLAYER || type == EntityTypes.FALLING_BLOCK || type == EntityTypes.ITEM
                      || type == EntityTypes.TNT || type == EntityTypes.EXPERIENCE_ORB || type == EntityTypes.LIGHTNING_BOLT
-                     || type == EntityTypes.AREA_EFFECT_CLOUD || type == EntityTypes.LEASH_KNOT
+                     || type == EntityTypes.AREA_EFFECT_CLOUD || type == EntityTypes.LEASH_KNOT || type == EntityTypes.EYE_OF_ENDER
                      || shot(type) || decor(type) || boat(type) || cart(type), "тип сущности " + type);
+               if (type == EntityTypes.EYE_OF_ENDER) eyes.add(add.getId());
+               else eyes.remove(add.getId());
                if (type == EntityTypes.AREA_EFFECT_CLOUD) clouds.add(add.getId());
                else clouds.remove(add.getId());
                if (cart(type)) carts.put(add.getId(), type);
@@ -167,6 +172,7 @@ final class PacketCheck {
                else if (boats.contains(data.id())) checkBoatData(data);
                else if (carts.containsKey(data.id())) checkCartData(data, carts.get(data.id()));
                else if (clouds.contains(data.id())) checkCloudData(data);
+               else if (eyes.contains(data.id())) checkData(data, "ока Края", List.of(accessor(net.minecraft.world.entity.projectile.EyeOfEnder.class, "DATA_ITEM_STACK")));
                else checkPlayerData(data);
             } else if (packet instanceof ClientboundSetTimePacket time) {
                for (var clock : time.clockUpdates().keySet()) {

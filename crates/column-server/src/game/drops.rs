@@ -518,7 +518,10 @@ impl Game<'_> {
                     seed
                 };
                 let biome = Some(gone.biome.as_str());
-                self.shared.loot.fill(table, &loot, seed, biome, &mut items);
+                let explore = self.explorer([gone.pos.0, gone.pos.1, gone.pos.2].map(f64::from));
+                let explore = Some(&explore as &crate::maps::Explore);
+                let loot_tables = &self.shared.loot;
+                loot_tables.fill(table, &loot, seed, biome, explore, &mut items);
             }
             for stack in items.into_iter().flatten() {
                 self.drop_contents(gone.pos, stack);

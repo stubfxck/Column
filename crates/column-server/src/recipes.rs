@@ -9,6 +9,7 @@ use crate::furnace::Cooker;
 use crate::items::{Items, Stack};
 use crate::language::Language;
 use crate::loot::Loot;
+use crate::maps::{Atlas, LOCK, SCALE};
 use crate::menu::Rules;
 use crate::registries::{Registries, entry_names};
 use crate::stations::{Forge, Stations};
@@ -69,6 +70,12 @@ enum Recipe {
         materials: (usize, usize),
         /// Израсходованный материал прибавляется к числу предметов итога.
         add_count: bool,
+        result: Stack,
+    },
+    /// Восемь листов вокруг карты: она же, но при взятии станет крупнее.
+    MapExtending {
+        map: Ingredient,
+        material: Ingredient,
         result: Stack,
     },
     Dye {
@@ -162,6 +169,7 @@ pub struct Recipes {
     /// Цвет красителя по номеру предмета.
     dyes: Vec<(i32, u32)>,
     dyed_color_type: i32,
+    post_processing_type: i32,
     enchantments_type: i32,
     /// Проклятия: номер и имя зачарования.
     curses: Vec<(i32, String)>,
@@ -372,6 +380,11 @@ impl Parser<'_> {
                 result: self.result(&json["result"])?,
             },
             "minecraft:crafting_special_repairitem" => Recipe::Repair,
+            "minecraft:crafting_special_mapextending" => Recipe::MapExtending {
+                map: self.ingredient(&json["map"])?,
+                material: self.ingredient(&json["material"])?,
+                result: self.result(&json["result"])?,
+            },
             _ => return Ok(None),
         }))
     }
@@ -613,6 +626,7 @@ impl Recipes {
                 .map(|(color, rgb)| Ok((id(&format!("{color}_dye"))?, *rgb)))
                 .collect::<Result<_, String>>()?,
             dyed_color_type: kind("minecraft:dyed_color")?,
+            post_processing_type: kind("minecraft:map_post_processing")?,
             enchantments_type: kind("minecraft:enchantments")?,
             brewing: Mixes::load(data, registries)?,
             curses: {
@@ -814,6 +828,29 @@ impl Recipes {
                 Some(made)
             }
             Recipe::Repair => self.repair(&input.stacks, items, loot),
+            Recipe::MapExtending {
+                map,
+                material,
+                result,
+            } => {
+                if (input.width, input.height) != (3, 3) {
+                    return None;
+                }
+                let around = input.cells.iter().enumerate().filter(|&(i, _)| i != 4);
+                for (_, cell) in around {
+                    cell.filter(|s| material.test(s))?;
+                }
+                let found = input.cells[4].filter(|s| map.test(s))?;
+                let mut made = remade(result, found, result.count);
+                set_component(
+                    &mut made,
+                    self.post_processing_type,
+                    "minecraft:map_post_processing",
+                    vec![SCALE as u8],
+                    Tag::Int(SCALE),
+                );
+                Some(made)
+            }
         }
     }
 
@@ -885,6 +922,8 @@ pub struct Rulebook<'a> {
     pub field: Option<&'a str>,
     /// Уровни опыта игрока.
     pub levels: i32,
+    /// Карты мира; без них столы ничего с картами не делают.
+    pub atlas: Option<Atlas<'a>>,
 }
 
 impl Rulebook<'_> {
@@ -916,7 +955,55 @@ impl Rules for Rulebook<'_> {
     }
 
     fn craft(&self, grid: &[Option<Stack>], width: usize) -> Option<Stack> {
-        self.recipes.craft(grid, width, self.items, self.loot)
+        let made = self.recipes.craft(grid, width, self.items, self.loot)?;
+        // увеличить можно не всякую карту
+        let added = &made.components.added;
+        let grows = added
+            .iter()
+            .any(|c| c.0 == self.recipes.post_processing_type);
+        if grows {
+            let sheet = self.atlas?.sheet(&made)?;
+            return (!sheet.exploration && sheet.scale < 4).then_some(made);
+        }
+        Some(made)
+    }
+
+    /// `CartographyTableMenu.setupResultSlot`.
+    fn chart(&self, map: &Stack, extra: &Stack) -> Option<Stack> {
+        let sheet = self.atlas?.sheet(map)?;
+        let (count, step) = match self.items.name(extra.item) {
+            "minecraft:paper" if !sheet.locked && sheet.scale < 4 => (1, Some(SCALE)),
+            "minecraft:glass_pane" if !sheet.locked => (1, Some(LOCK)),
+            "minecraft:map" => (2, None),
+            _ => return None,
+        };
+        let mut made = Stack {
+            count,
+            ..map.clone()
+        };
+        if let Some(step) = step {
+            let wire = vec![step as u8];
+            let kind = self.recipes.post_processing_type;
+            self.items
+                .set_component(&mut made, kind, Some((wire, Tag::Int(step))));
+        }
+        Some(made)
+    }
+
+    fn chart_part(&self, part: usize, stack: &Stack) -> bool {
+        match part {
+            0 => crate::maps::map_id(self.items, stack).is_some(),
+            _ => matches!(
+                self.items.name(stack.item),
+                "minecraft:paper" | "minecraft:map" | "minecraft:glass_pane"
+            ),
+        }
+    }
+
+    fn finish(&self, stack: &mut Stack) {
+        if let Some(atlas) = self.atlas {
+            atlas.finish(stack);
+        }
     }
 
     fn remainder(&self, item: i32) -> Option<Stack> {

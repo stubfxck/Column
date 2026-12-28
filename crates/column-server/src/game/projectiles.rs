@@ -60,10 +60,12 @@ pub(super) enum Flies {
     SmallFireball,
     /// Заряд ветра, брошенный игроком или раздатчиком.
     WindCharge,
+    /// Череп иссушителя.
+    WitherSkull,
 }
 
 impl Flies {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::Arrow,
         Self::SpectralArrow,
         Self::Snowball,
@@ -76,6 +78,7 @@ impl Flies {
         Self::Fireball,
         Self::SmallFireball,
         Self::WindCharge,
+        Self::WitherSkull,
     ];
 
     pub(super) fn name(self) -> &'static str {
@@ -92,6 +95,7 @@ impl Flies {
             Self::Fireball => "minecraft:fireball",
             Self::SmallFireball => "minecraft:small_fireball",
             Self::WindCharge => "minecraft:wind_charge",
+            Self::WitherSkull => "minecraft:wither_skull",
         }
     }
 
@@ -110,7 +114,7 @@ impl Flies {
             }
             Self::Bottle => 0.07,
             Self::Snowball | Self::Egg | Self::Pearl => 0.03,
-            Self::Fireball | Self::SmallFireball | Self::WindCharge => 0.0,
+            Self::Fireball | Self::SmallFireball | Self::WindCharge | Self::WitherSkull => 0.0,
         }
     }
 
@@ -118,7 +122,7 @@ impl Flies {
     fn side(self) -> f64 {
         match self {
             Self::Fireball => 1.0,
-            Self::SmallFireball | Self::WindCharge => 0.3125,
+            Self::SmallFireball | Self::WindCharge | Self::WitherSkull => 0.3125,
             _ if self.arrow() => 0.5,
             _ => 0.25,
         }
@@ -126,7 +130,10 @@ impl Flies {
 
     /// Огненный шар летит с разгоном и без тяжести.
     pub(super) fn charge(self) -> bool {
-        matches!(self, Self::Fireball | Self::SmallFireball)
+        matches!(
+            self,
+            Self::Fireball | Self::SmallFireball | Self::WitherSkull
+        )
     }
 
     /// Бросок предмета из руки: что летит, с какой силой, на сколько градусов выше взгляда и с
@@ -211,6 +218,8 @@ pub(super) struct Shot {
     /// Разгон огненного шара и сила его взрыва.
     pub accel: f64,
     pub blast: u8,
+    /// Синий череп.
+    pub dangerous: bool,
     pub life: i32,
     shake: i32,
     age: i32,
@@ -335,6 +344,7 @@ impl Shot {
             curse: None,
             accel: 0.1,
             blast: 1,
+            dangerous: false,
             life: 0,
             shake: 0,
             age: 0,
@@ -423,6 +433,9 @@ impl Shot {
         if self.flies == Flies::Fireball {
             own.push(("ExplosionPower", Tag::Byte(self.blast as i8)));
         }
+        if self.flies == Flies::WitherSkull {
+            own.push(("dangerous", Tag::Byte(i8::from(self.dangerous))));
+        }
         if self.flies == Flies::Trident {
             own.push(("DealtDamage", Tag::Byte(i8::from(self.dealt))));
         }
@@ -451,6 +464,7 @@ impl Shot {
         shot.item = record.get(key).and_then(|t| table.read(t)).map(|i| i.1);
         shot.left_owner = number("LeftOwner") == Some(1);
         shot.stuck = number("inGround") == Some(1);
+        shot.dangerous = number("dangerous") == Some(1);
         shot.shown_stuck = shot.stuck;
         shot.life = number("life").unwrap_or(0);
         shot.shake = number("shake").unwrap_or(0);
@@ -1341,7 +1355,7 @@ impl Game<'_> {
             Flies::Potion => self.splash(shot, target.is_some(), service),
             Flies::Lingering => self.shatter_lingering(shot),
             Flies::Arrow | Flies::SpectralArrow | Flies::Trident | Flies::WindCharge => {}
-            Flies::Fireball | Flies::SmallFireball => {}
+            Flies::Fireball | Flies::SmallFireball | Flies::WitherSkull => {}
         }
     }
 
@@ -1396,6 +1410,7 @@ impl Game<'_> {
             harmless: true,
             spare_rails: false,
             gust: Some(gust),
+            skull: None,
         };
         self.explode(&boom, service);
     }
@@ -1674,6 +1689,9 @@ impl Game<'_> {
                 data: owner,
             }));
             let mut data = Vec::new();
+            if shot.dangerous {
+                data.push(EntityData::Dangerous(true));
+            }
             if shot.flies.arrow() {
                 if flags != 0 {
                     data.push(EntityData::ArrowFlags(flags));

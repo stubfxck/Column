@@ -357,8 +357,35 @@ impl Game<'_> {
         })
     }
 
+    /// Железный голем, на которого кинутся зомби и пауки.
+    pub(super) fn golem_near(&mut self, mob: &Mob, kind: &Kind) -> Option<i32> {
+        let name = kind.name.as_str();
+        if !matches!(
+            name,
+            "minecraft:zombie"
+                | "minecraft:husk"
+                | "minecraft:drowned"
+                | "minecraft:zombie_villager"
+                | "minecraft:spider"
+                | "minecraft:cave_spider"
+        ) {
+            return None;
+        }
+        let reach = kind.follow.max(16.0);
+        let low = mob.position.map(|v| v - reach);
+        let high = mob.position.map(|v| v + reach);
+        let eyes = mob.eyes(kind);
+        self.mobs_around(low, high).into_iter().find(|other| {
+            let found = self.mobs.get(other).filter(|m| m.alive());
+            found.is_some_and(|golem| {
+                let look = self.shared.kinds.get(golem.kind);
+                look.name == super::golem::IRON && self.sees(eyes, golem.eyes(look))
+            })
+        })
+    }
+
     /// Погоня за существом и укус; `None`, если гнаться больше не за кем.
-    fn maul(
+    pub(super) fn maul(
         &mut self,
         id: i32,
         mob: &mut Mob,

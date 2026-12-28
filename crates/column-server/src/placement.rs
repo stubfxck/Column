@@ -54,7 +54,7 @@ pub use end::{
     is_end_portal, podium,
 };
 pub use explosion::{
-    FUSE, blow_up, disturb_tnt, exploded, gusted, light_tnt, primed, seen_percent, set_fire,
+    FUSE, blow_up, disturb_tnt, exploded, gusted, shattered, light_tnt, primed, seen_percent, set_fire,
 };
 pub use falling::Falling;
 
@@ -863,6 +863,23 @@ fn interact(
         redstone::knock(view, pos, name, 0.3, pitch, false);
     } else {
         redstone::swing(data, view, pos, new, now, true, random);
+    }
+}
+
+/// Разбирает фигуру голема или иссушителя: блоки пропадают с крошками, соседи узнают потом.
+pub fn dismantle(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    cells: &[Pos],
+    random: &mut impl Random,
+) {
+    for &pos in cells {
+        let old = at(view, pos);
+        set_flags(data, view, pos, data.air, CLIENTS, random);
+        view.level_event(pos, 2001, i32::from(old));
+    }
+    for &pos in cells {
+        notify(data, view, pos, data.air, random);
     }
 }
 

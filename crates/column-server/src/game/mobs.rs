@@ -4,12 +4,14 @@
 mod crowd;
 mod cubes;
 mod ender;
+mod golem;
 mod husbandry;
 pub(in crate::game) mod leash;
 mod nether;
 mod tame;
 mod villager;
 mod witch;
+mod wither;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -90,7 +92,7 @@ const COLORS: [&str; 16] = [
     "black",
 ];
 /// Поля записи, которые сервер пишет сам; остальные берутся из прочитанного как есть.
-const OWN: [&str; 12] = [
+const OWN: [&str; 15] = [
     "CustomName",
     "leash",
     "Health",
@@ -100,6 +102,9 @@ const OWN: [&str; 12] = [
     "Age",
     "InLove",
     "Sheared",
+    "PlayerCreated",
+    "Pumpkin",
+    "Invul",
     "powered",
     "Size",
     "wasOnGround",
@@ -191,6 +196,7 @@ struct Sent {
     baby: bool,
     charged: bool,
     wool: u8,
+    golem: u8,
     size: u8,
     /// Гаст с раскрытой пастью или разгоревшийся всполох.
     lit: bool,
@@ -249,6 +255,9 @@ pub(super) struct Mob {
     sheared: bool,
     /// Крипер после удара молнии.
     charged: bool,
+    /// Железный голем, сложенный игроком.
+    built: bool,
+    wither: Option<Box<wither::Wither>>,
     /// Размер слизня или магмового куба, у прочих единица.
     size: u8,
     /// Блок в руках эндермена.
@@ -399,6 +408,7 @@ impl Mob {
                 drawing: false,
                 baby: false,
                 charged: false,
+                golem: golem::plain_flags(look),
                 wool: 0,
                 size: 1,
                 lit: false,
@@ -426,6 +436,8 @@ impl Mob {
             courting: 0,
             sheared: false,
             charged: false,
+            built: false,
+            wither: (look.name == wither::WITHER).then(Box::default),
             size: 1,
             carried: None,
             tags: BTreeSet::new(),
@@ -542,6 +554,15 @@ impl Mob {
             own.push(("Color", Tag::Byte(self.color as i8)));
             own.push(("Sheared", Tag::Byte(i8::from(self.sheared))));
         }
+        if kind.name == golem::IRON {
+            own.push(("PlayerCreated", Tag::Byte(i8::from(self.built))));
+        }
+        if let Some(wither) = &self.wither {
+            own.push(("Invul", Tag::Int(wither.charge)));
+        }
+        if kind.name == golem::SNOW {
+            own.push(("Pumpkin", Tag::Byte(i8::from(!self.sheared))));
+        }
         if kind.cube() {
             own.push(("Size", Tag::Int(i32::from(self.size) - 1)));
             own.push(("wasOnGround", Tag::Byte(i8::from(self.on_ground))));
@@ -602,7 +623,11 @@ impl Mob {
         mob.color = number("Color").unwrap_or(0).clamp(0, 15) as u8;
         mob.growth = number("Age").unwrap_or(0);
         mob.love = number("InLove").unwrap_or(0).max(0);
-        mob.sheared = number("Sheared") == Some(1);
+        mob.sheared = number("Sheared") == Some(1) || number("Pumpkin") == Some(0);
+        mob.built = number("PlayerCreated") == Some(1);
+        if let Some(wither) = &mut mob.wither {
+            wither.charge = number("Invul").unwrap_or(0).max(0);
+        }
         mob.charged = number("powered") == Some(1);
         mob.tags = stored::read_tags(record);
         mob.name = record.get("CustomName").cloned();
@@ -658,6 +683,22 @@ pub(super) struct Blow {
 
 impl Game<'_> {
     /// Новое существо вида `kind`. `persistent` значит, что вдали оно не пропадет.
+    /// Сложенный игроком голем (железный на своих не нападает) или иссушитель: тот встает с
+    /// третью здоровья и копит силы.
+    pub(super) fn spawn_built(&mut self, kind: usize, position: [f64; 3], yaw: f32) {
+        let id = self.spawn_mob(kind, position, true);
+        let health = self.shared.kinds.get(kind).health;
+        if let Some(mut mob) = self.mobs.remove(&id) {
+            mob.built = self.shared.kinds.get(kind).name == golem::IRON;
+            mob.set_rotation((yaw, 0.0));
+            if let Some(wither) = &mut mob.wither {
+                wither.gather();
+                mob.health = health / 3.0;
+            }
+            self.mobs.insert(id, mob);
+        }
+    }
+
     pub(super) fn spawn_mob(&mut self, kind: usize, position: [f64; 3], persistent: bool) -> i32 {
         let shared = self.shared;
         let look = shared.kinds.get(kind);
@@ -746,6 +787,9 @@ impl Game<'_> {
     pub(super) fn take_mob(&mut self, id: i32) -> Option<Mob> {
         let mut mob = self.mobs.remove(&id)?;
         self.send_to_all(&mob.watchers, &play::remove_entities(&[id]));
+        if mob.wither.is_some() {
+            self.send_to_all(&mob.watchers, &play::boss_remove(mob.uuid));
+        }
         mob.watchers.clear();
         mob.brain = Brain::default();
         Some(mob)
@@ -913,6 +957,9 @@ impl Game<'_> {
                 self.mobs.insert(id, mob);
             } else {
                 self.send_to_all(&mob.watchers, &play::remove_entities(&[id]));
+                if mob.wither.is_some() {
+                    self.send_to_all(&mob.watchers, &play::boss_remove(mob.uuid));
+                }
                 self.forget_scores(mob.uuid);
             }
         }
@@ -968,6 +1015,10 @@ impl Game<'_> {
                 self.ender(id, mob, kind, service)
             } else if kind.witch() {
                 self.witch(id, mob, kind)
+            } else if golem::golem(kind) {
+                self.golem_think(id, mob, kind, service)
+            } else if mob.wither.is_some() {
+                self.wither_think(id, mob, kind, service)
             } else {
                 self.think(id, mob, kind, service)
             };
@@ -983,12 +1034,13 @@ impl Game<'_> {
             self.crowd(id, mob, kind, service);
         }
         self.suffer(id, mob, kind, service);
+        self.golem_care(id, mob, kind, service);
         mob.position[1] > f64::from(self.dimension.vert.min_y) - 64.0
     }
 
     /// `checkDespawn`: монстр вдали от всех игроков пропадает.
     fn despawns(&mut self, mob: &Mob) -> bool {
-        if mob.persistent || mob.riding.is_some() || mob.leash.is_some() {
+        if mob.persistent || mob.riding.is_some() || mob.leash.is_some() || mob.wither.is_some() {
             return false;
         }
         let players = self.players.values().filter(|p| p.game_mode != SPECTATOR);
@@ -1081,6 +1133,18 @@ impl Game<'_> {
         mob.brain.strafe = None;
         if mob.leash.is_some() && mob.brain.panic == 0 {
             return self.heel(mob, kind);
+        }
+        // чудовище, задетое големом, дерется с ним; зомби и пауки нападают и сами
+        if kind.monster {
+            if mob.brain.quarry.is_none() && (mob.age + id) % 10 == 0 {
+                mob.brain.quarry = self.golem_near(mob, kind);
+            }
+            if let Some(quarry) = mob.brain.quarry {
+                match self.maul(id, mob, kind, quarry, service) {
+                    Some(wish) => return wish,
+                    None => mob.brain.quarry = None,
+                }
+            }
         }
         if mob.brain.panic == 0
             && let Some(partner) = self.court(id, mob, kind)
@@ -1299,8 +1363,15 @@ impl Game<'_> {
 
     /// Удар по игроку (`Mob.doHurtTarget`); сила зависит от сложности.
     fn bite(&mut self, id: i32, mob: &Mob, kind: &Kind, target: u64, service: &ChunkService) {
-        self.send_to_all(&mob.watchers, &play::animate(id, 0));
-        let damage = scaled(kind.damage, self.shared.difficulty());
+        let iron = kind.name == golem::IRON;
+        let damage = if iron {
+            self.golem_swing(id, mob);
+            golem::fist(kind, &mut self.random)
+        } else {
+            self.send_to_all(&mob.watchers, &play::animate(id, 0));
+            kind.damage
+        };
+        let damage = scaled(damage, self.shared.difficulty());
         let attacker = Attacker {
             id: None,
             entity: id,
@@ -1308,6 +1379,12 @@ impl Game<'_> {
         };
         self.remember_mob(target, mob.title(kind));
         self.strike(target, Cause::Mob, damage, Some(attacker), service);
+        // железный голем подбрасывает
+        if iron && let Some(player) = self.players.get(&target) {
+            player
+                .out
+                .packet(play::set_entity_motion(player.entity_id, [0.0, 0.4, 0.0]));
+        }
     }
 
     /// Кто обидел игрока: для сообщения о смерти.
@@ -1744,6 +1821,9 @@ impl Game<'_> {
         if !mob.alive() || amount < 0.0 || amount == 0.0 && blow.kind.is_none() {
             return false;
         }
+        if wither::shrugs(mob, kind, &blow, amount) {
+            return false;
+        }
         // от стрел и зелий эндермен просто уходит
         if kind.enderman() && blow.kind.is_some_and(ender::dodged) {
             for _ in 0..64 {
@@ -1783,6 +1863,9 @@ impl Game<'_> {
         };
         mob.last_hurt = amount;
         mob.health -= taken;
+        if let Some(wither) = &mut mob.wither {
+            wither.bruised();
+        }
         // ушибленный питомец встает
         mob.pet.sitting = false;
         if let Some(player) = blow.player {
@@ -1846,6 +1929,15 @@ impl Game<'_> {
             }
         }
         true
+    }
+
+    pub(super) fn heal_mob(&mut self, id: i32, amount: f32) {
+        if let Some(mob) = self.mobs.get_mut(&id)
+            && mob.alive()
+        {
+            let max = tame::max_health(mob, self.shared.kinds.get(mob.kind));
+            mob.health = (mob.health + amount).min(max);
+        }
     }
 
     pub(super) fn mob_by_uuid(&self, uuid: u128) -> Option<i32> {
@@ -2133,6 +2225,12 @@ impl Game<'_> {
         }
         if shared.rules.on(Rule::MobDrops) {
             self.drop_carried(mob);
+            // звезда Незера не из таблицы добычи
+            if mob.wither.is_some()
+                && let Ok(star) = shared.registries.id("item", "minecraft:nether_star")
+            {
+                self.drop_item(mob.position, [0.0, 0.2, 0.0], Stack::new(star, 1), 10);
+            }
         }
         // с детенышей ни добычи, ни опыта
         if !shared.rules.on(Rule::MobDrops) || mob.growth < 0 {
@@ -2159,8 +2257,10 @@ impl Game<'_> {
             let velocity = [side(), 0.2, side()];
             self.drop_item(mob.position, velocity, stack, 10);
         }
-        if credited.is_some() {
-            let points = if kind.cube() {
+        if credited.is_some() && !golem::golem(kind) {
+            let points = if mob.wither.is_some() {
+                50
+            } else if kind.cube() {
                 i32::from(mob.size)
             } else if kind.monster {
                 5
@@ -2196,6 +2296,7 @@ impl Game<'_> {
             harmless: !self.shared.rules.on(Rule::MobGriefing),
             spare_rails: false,
             gust: None,
+            skull: None,
         };
         self.explode(&boom, service);
     }
@@ -2325,6 +2426,12 @@ impl Game<'_> {
                 mob.sent.baby = baby;
                 data.push(EntityData::Baby(baby));
             }
+            let entity_of = |viewer| self.players.get(&viewer).map_or(0, |p| p.entity_id);
+            wither::news(mob, kind, entity_of, &mut data, &mut updates);
+            if golem::golem(kind) && golem::flags(mob, kind) != mob.sent.golem {
+                mob.sent.golem = golem::flags(mob, kind);
+                data.push(EntityData::GolemFlags(mob.sent.golem));
+            }
             let sheep = kind.name == "minecraft:sheep";
             if sheep && husbandry::wool(mob) != mob.sent.wool {
                 mob.sent.wool = husbandry::wool(mob);
@@ -2357,6 +2464,9 @@ impl Game<'_> {
             for viewer in mob.watchers.difference(&now) {
                 if let Some(other) = self.players.get(viewer) {
                     other.out.packet(play::remove_entities(&[id]));
+                    if mob.wither.is_some() {
+                        other.out.packet(play::boss_remove(mob.uuid));
+                    }
                 }
             }
             for viewer in &now {
@@ -2414,6 +2524,12 @@ impl Game<'_> {
                 }
                 if mob.sent.angry {
                     data.push(anger(true, now_tick));
+                }
+                if let Some(wither) = &mob.wither {
+                    wither.introduce(&mut data);
+                }
+                if golem::golem(kind) && golem::flags(mob, kind) != golem::plain_flags(kind) {
+                    data.push(EntityData::GolemFlags(golem::flags(mob, kind)));
                 }
                 if sheep {
                     data.push(EntityData::Wool(husbandry::wool(mob)));
@@ -2476,6 +2592,10 @@ impl Game<'_> {
                     other.out.packet(health_limit(shared, id, max));
                 }
                 other.out.packet(play::bundle_delimiter());
+                if let (Some(wither), name) = (&mob.wither, &mob.name) {
+                    let progress = wither.progress(mob.health, kind);
+                    other.out.packet(wither::bar(mob.uuid, name.as_ref(), progress));
+                }
             }
             mob.watchers = now;
         }

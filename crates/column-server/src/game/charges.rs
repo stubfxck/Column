@@ -10,7 +10,8 @@ use super::actions::eye_position;
 use super::health::{Attacker, Cause};
 use super::mobs::Blow;
 use super::projectiles::{Flies, Shot, Target};
-use super::tnt::Boom;
+use super::tnt::{Boom, Skull};
+use crate::effects::Instance;
 use crate::placement::{self, Pos, ray};
 use crate::rules::Rule;
 
@@ -21,6 +22,9 @@ const REFLECTED: f32 = 1000.0;
 /// Урон от прямого попадания большого и малого шара.
 const LARGE_DAMAGE: f32 = 6.0;
 const SMALL_DAMAGE: f32 = 5.0;
+/// Череп бьет сильнее, а без хозяина как зелье вреда.
+const SKULL_DAMAGE: f32 = 8.0;
+const ORPHAN_DAMAGE: f32 = 5.0;
 /// Малый шар поджигает на пять секунд.
 const SCORCH: i32 = 100;
 /// Ниже дна мира на столько блоков снаряд пропадает.
@@ -60,7 +64,11 @@ impl Game<'_> {
     pub(super) fn fly_charge(&mut self, shot: &mut Shot, service: &ChunkService) -> bool {
         let data = &self.shared.world.blocks;
         let wet = data.has(self.block(cell(shot.position)), flag::WATER);
-        let inertia = if wet { 0.8 } else { 0.95 };
+        let inertia = match (wet, shot.dangerous) {
+            (true, _) => 0.8,
+            (false, true) => 0.73,
+            (false, false) => 0.95,
+        };
         let speed = shot.velocity.iter().map(|v| v * v).sum::<f64>().sqrt();
         let push = if speed > 1.0e-7 {
             shot.accel / speed
@@ -84,11 +92,16 @@ impl Game<'_> {
         if target.is_none() && wall.is_none() {
             return shot.position[1] > f64::from(self.dimension.vert.min_y - VOID);
         }
+        let skull = shot.flies == Flies::WitherSkull;
         let large = shot.flies == Flies::Fireball;
         if let Some((target, _)) = target {
-            self.charge_strikes(shot, target, service);
+            if skull {
+                self.skull_strikes(shot, target, service);
+            } else {
+                self.charge_strikes(shot, target, service);
+            }
         }
-        if large {
+        if large || skull {
             self.charge_bursts(shot, service);
         } else if target.is_none() {
             // клетка перед гранью, в которую уперся шар
@@ -149,7 +162,68 @@ impl Game<'_> {
         }
     }
 
-    /// Взрыв большого шара; правило `mob_griefing` бережет блоки.
+    /// Прямое попадание черепа: сильный удар, иссушение, а убийство лечит хозяина.
+    fn skull_strikes(&mut self, shot: &Shot, target: Target, service: &ChunkService) {
+        let owner = shot.owner.and_then(|uuid| self.mob_by_uuid(uuid));
+        let behind = |at: [f64; 3]| [at[0] - shot.velocity[0], at[1], at[2] - shot.velocity[2]];
+        let (kind, amount) = match owner {
+            Some(_) => ("minecraft:wither_skull", SKULL_DAMAGE),
+            None => ("minecraft:magic", ORPHAN_DAMAGE),
+        };
+        let slain = match target {
+            Target::Player(victim) => {
+                let Some(player) = self.players.get(&victim) else {
+                    return;
+                };
+                let at = player.position;
+                let attacker = Attacker {
+                    id: None,
+                    entity: owner.unwrap_or(0),
+                    position: behind(at),
+                };
+                let Some(&damage) = self.shared.damage_types.get(kind) else {
+                    return;
+                };
+                let cause = Cause::named(damage, owner.is_some());
+                if !self.shot_player(victim, cause, amount, attacker, shot, service) {
+                    return;
+                }
+                // секунды иссушения по сложности
+                let ticks = match self.shared.difficulty() {
+                    2 => 200,
+                    3 => 800,
+                    _ => 0,
+                };
+                if ticks > 0
+                    && let Some(wither) = self.shared.effects.id("minecraft:wither")
+                {
+                    self.add_effect(victim, Instance::new(wither, ticks, 1));
+                }
+                self.players
+                    .get(&victim)
+                    .is_some_and(|p| !p.vitals.alive())
+            }
+            Target::Mob(victim) => {
+                let blow = Blow {
+                    player: None,
+                    from: self.mob_position(victim).map(behind),
+                    kind: Some(kind),
+                };
+                self.shot_mob(victim, amount, blow, service)
+                    && self.mob_box(victim).is_none()
+            }
+            Target::Crystal(crystal) => {
+                self.burst_crystal(crystal, true, None, service);
+                false
+            }
+            Target::Dragon(_) => false,
+        };
+        if slain && let Some(owner) = owner {
+            self.heal_mob(owner, 5.0);
+        }
+    }
+
+    /// Взрыв большого шара и черепа; правило `mob_griefing` бережет блоки.
     fn charge_bursts(&mut self, shot: &Shot, service: &ChunkService) {
         let grief = self.shared.rules.on(Rule::MobGriefing);
         let center = shot.position();
@@ -171,13 +245,17 @@ impl Game<'_> {
         let boom = Boom {
             center,
             radius: f32::from(shot.blast),
-            fire: grief,
+            fire: grief && shot.flies == Flies::Fireball,
             decay: true,
             cause: Cause::Explosion,
             flooded: None,
             harmless: !grief,
             spare_rails: false,
             gust: None,
+            skull: (shot.flies == Flies::WitherSkull).then_some(Skull {
+                blue: shot.dangerous,
+                owner: shot.owner,
+            }),
         };
         self.explode(&boom, service);
     }

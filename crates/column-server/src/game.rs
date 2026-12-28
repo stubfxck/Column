@@ -16,6 +16,7 @@ mod clouds;
 mod combat;
 mod compass;
 mod conduits;
+mod construct;
 mod commands;
 mod containers;
 mod crossbow;
@@ -440,6 +441,8 @@ pub struct Game<'a> {
     dispensing: Vec<Pos>,
     /// Вести командным блокам: `true` это их тик, иначе поменялся сосед.
     commanded: Vec<(Pos, bool)>,
+    /// Поставленные тыквы: из них может сложиться голем.
+    constructs: Vec<Pos>,
     songs: holders::Songs,
     /// Маяки прогруженных чанков.
     beacons: BTreeMap<Pos, beacons::Beacon>,
@@ -568,6 +571,7 @@ impl<'a> Game<'a> {
             hoppers: Default::default(),
             dispensing: Vec::new(),
             commanded: Vec::new(),
+            constructs: Vec::new(),
             songs: Default::default(),
             beacons: Default::default(),
             conduits: Default::default(),
@@ -758,6 +762,7 @@ impl<'a> Game<'a> {
             self.spawn_naturally();
             self.tick_spawners(service);
         }
+        self.run_constructs(service);
         self.tick_mobs(service);
         self.tick_shots(service);
         self.tick_gliding();
@@ -1330,6 +1335,7 @@ impl<'a> Game<'a> {
         self.award_custom(id, "leave_game", 1);
         self.write_player(id);
         self.leave_fight(id);
+        self.leave_withers(id);
         let Some(player) = self.players.remove(&id) else {
             return;
         };

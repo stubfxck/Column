@@ -12148,3 +12148,98 @@ fn debug_sticks_cycle_states_and_knowledge_books_teach() {
     play_until(bot, world, |w| w.unlocked.len() > known);
     duel.finish();
 }
+
+/// Тыква на снегу и на железе оживает големом, третий череп на песке душ иссушителем.
+#[test]
+fn golems_and_the_wither_are_built_from_blocks() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    let floor = y + 40;
+    let stand = [
+        f64::from(x) + 0.5,
+        f64::from(floor + 1),
+        f64::from(z) + 0.5,
+    ];
+    assert!(console.run(&format!(
+        "fill {} {floor} {} {} {floor} {} obsidian",
+        x - 6,
+        z - 6,
+        x + 6,
+        z + 6
+    )));
+    assert!(console.run("gamemode creative Striker"));
+    assert!(console.run(&format!(
+        "tp Striker {} {} {}",
+        stand[0], stand[1], stand[2]
+    )));
+    play_until(bot, world, |w| w.spawn == stand);
+    stand_at(bot, stand);
+    let set = |at: (i32, i32, i32), block: &str| {
+        let line = format!("setblock {} {} {} {block}", at.0, at.1, at.2);
+        assert!(console.run(&line), "{line}");
+    };
+    let alive = |w: &World, name: &str| {
+        let kind = report_id("minecraft:entity_type", name);
+        let found = w.kinds.iter().find(|&(_, &k)| k == kind);
+        found.map(|(&id, _)| id)
+    };
+
+    // снежный голем: два снега и тыква; фигура разбирается, а под ним остается снежный след
+    let feet = (x + 3, floor + 1, z);
+    set(feet, "snow_block");
+    set((feet.0, floor + 2, z), "snow_block");
+    play_until(bot, world, |w| w.blocks.contains_key(&(x + 3, floor + 2, z)));
+    let solid = world.blocks[&feet];
+    set((feet.0, floor + 3, z), "carved_pumpkin");
+    play_until(bot, world, |w| {
+        alive(w, "minecraft:snow_golem").is_some()
+            && w.blocks[&(x + 3, floor + 2, z)] == 0
+            && w.blocks[&(x + 3, floor + 3, z)] == 0
+    });
+    play_until(bot, world, |w| w.blocks[&feet] != solid && w.blocks[&feet] != 0);
+
+    // железный голем: буквой Т из железа; построенный игроком помечен этим
+    set((x - 3, floor + 1, z), "iron_block");
+    for side in [-1, 0, 1] {
+        set((x - 3, floor + 2, z + side), "iron_block");
+    }
+    set((x - 3, floor + 3, z), "carved_pumpkin");
+    play_until(bot, world, |w| {
+        alive(w, "minecraft:iron_golem").is_some_and(|id| w.data.get(&(id, 16)) == Some(&1))
+    });
+
+    // иссушитель: два черепа командой ничего не будят, третий ставит игрок
+    let base = z + 4;
+    set((x, floor + 1, base), "soul_sand");
+    for side in [-1, 0, 1] {
+        set((x + side, floor + 2, base), "soul_sand");
+    }
+    set((x - 1, floor + 3, base), "wither_skeleton_skull");
+    set((x + 1, floor + 3, base), "wither_skeleton_skull");
+    play_until(bot, world, |w| w.blocks.contains_key(&(x + 1, floor + 3, base)));
+    assert!(alive(world, "minecraft:wither").is_none());
+    hold(bot, report_id("minecraft:item", "minecraft:wither_skeleton_skull"));
+    click_top(bot, (x, floor + 2, base), 1);
+    play_until(bot, world, |w| {
+        alive(w, "minecraft:wither").is_some() && w.bosses.values().any(|&p| p > 0.05)
+    });
+    let wither = alive(world, "minecraft:wither").unwrap();
+    assert!(world.data.contains_key(&(wither, 19)), "{:?}", world.data);
+    // набор сил кончается взрывом, после него иссушитель стреляет черепами по големам
+    play_until(bot, world, |w| w.blasts.iter().any(|b| b.0 == 7.0));
+    play_until(bot, world, |w| alive(w, "minecraft:wither_skull").is_some());
+    let star = report_id("minecraft:item", "minecraft:nether_star");
+    assert!(console.run("kill @e[type=wither]"));
+    play_until(bot, world, |w| {
+        w.bosses.is_empty() && w.items.values().any(|&i| i == (star, 1))
+    });
+    duel.finish();
+}

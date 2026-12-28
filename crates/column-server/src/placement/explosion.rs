@@ -50,6 +50,22 @@ pub fn exploded(
     rays(view.height_range(), center, radius, random, held)
 }
 
+/// Взрыв синего черепа: все, кроме неподвластного иссушителю, держит не крепче камня из песка.
+pub fn shattered(
+    data: &BlockData,
+    view: &impl BlockView,
+    center: [f64; 3],
+    radius: f32,
+    random: &mut impl Random,
+) -> Vec<Pos> {
+    let held = |(x, y, z): Pos| {
+        let state = view.get(x, y, z);
+        let immune = super::tagged(data, "minecraft:wither_immune", state);
+        resistance(data, state).map(|r| if immune { r } else { r.min(0.8) })
+    };
+    rays(view.height_range(), center, radius, random, held)
+}
+
 /// Клетки порыва ветра: лучи гасят только блоки, неподвластные ветру, остальные им не помеха.
 pub fn gusted(
     data: &BlockData,

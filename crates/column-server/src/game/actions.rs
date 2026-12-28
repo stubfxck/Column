@@ -806,6 +806,10 @@ impl Game<'_> {
                 })
             });
             let put = put.map(|&(pos, _)| pos);
+            let skull = edited.blocks.iter().find(|&&(pos, state)| {
+                Some(pos) == put && super::construct::wither_skull(data.reg.name(state))
+            });
+            self.constructs.extend(skull.map(|&(pos, _)| pos));
             let carried = put.and_then(|_| self.players.get(&id)?.inventory[slot].clone());
             // поставленная табличка сразу открывается на правку
             let data = &self.shared.world.blocks;

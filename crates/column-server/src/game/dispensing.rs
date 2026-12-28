@@ -349,6 +349,9 @@ impl Game<'_> {
                 self.stand_up(at, yaw_of(facing));
                 Done::spent(stack, CLICK)
             }
+            "minecraft:carved_pumpkin" | "minecraft:wither_skeleton_skull" => {
+                self.stand_figure(pos, facing, stack, service)
+            }
             other if is_boat(other) => self.launch(pos, facing, stack),
             other if other.ends_with("minecart") => self.roll_out(pos, facing, stack),
             other if other.ends_with("shulker_box") => {
@@ -374,6 +377,38 @@ impl Game<'_> {
             }
             _ => self.equip_or_toss(pos, facing, stack),
         }
+    }
+
+    /// Тыкву и череп раздатчик ставит, только если так соберется голем или иссушитель, иначе
+    /// надевает на стоящего впереди.
+    fn stand_figure(&mut self, pos: Pos, facing: Pos, stack: Stack, service: &ChunkService) -> Done {
+        let front = offset(pos, facing);
+        let shared = self.shared;
+        let name = shared.item_table.name(stack.item).to_string();
+        let data = &shared.world.blocks;
+        if data.is_air_state(self.block(front))
+            && self.would_assemble(front, &name)
+            && let Some(mut state) = data.reg.default_state(&name)
+        {
+            // череп смотрит туда же, куда раздатчик
+            let turn = ((yaw_of(facing) / 22.5) as u8).to_string();
+            if let Some(turned) = data.reg.with_property(state, "rotation", &turn) {
+                state = turned;
+            }
+            self.touch_block(front, service, |data, view, random| {
+                placement::replace(data, view, front, state, random);
+            });
+            if super::construct::wither_skull(&name) {
+                self.constructs.push(front);
+            }
+            return Done::spent(stack, CLICK);
+        }
+        if let Some(slot) = shared.item_table.equip_slot(stack.item)
+            && self.dress(front, slot, one(&stack))
+        {
+            return Done::spent(stack, CLICK);
+        }
+        Done::kept(stack, FAIL)
     }
 
     fn item(&self, name: &str) -> Option<i32> {

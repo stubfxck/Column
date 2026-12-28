@@ -482,6 +482,7 @@ impl Game<'_> {
     pub(super) fn take(&mut self, id: u64) -> Option<Player> {
         self.drop_window(id);
         self.leave_fight(id);
+        self.leave_withers(id);
         let mut player = self.players.remove(&id)?;
         player.riding = None;
         for pos in player.tracker.held() {
@@ -669,6 +670,10 @@ impl Game<'_> {
     /// Следит за порталами по изменениям блоков.
     pub(super) fn note_block(&mut self, pos: Pos, state: StateId) {
         let kind = placement::kind(&self.shared.world.blocks, state);
+        // черепа же считаются, только когда их ставят руками или раздатчиком
+        if super::construct::pumpkin(self.shared.world.blocks.reg.name(state)) {
+            self.constructs.push(pos);
+        }
         let hopper = kind == "hopper";
         let rod = matches!(kind, "lightning_rod" | "weathering_lightning_rod");
         self.note_hopper(pos, hopper);

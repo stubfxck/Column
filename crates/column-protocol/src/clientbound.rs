@@ -1791,6 +1791,14 @@ pub mod play {
         Charging(bool),
         /// Всполох разгорелся (0x01).
         BlazeFlags(u8),
+        /// Цель головы иссушителя (номер сущности, 0 нет).
+        WitherTarget(u8, i32),
+        /// Сколько иссушитель еще копит силы.
+        WitherCharge(i32),
+        /// Синий череп.
+        Dangerous(bool),
+        /// Тыква снежного голема (0x10) или «построен игроком» у железного (0x01).
+        GolemFlags(u8),
         /// Блок в руках эндермена, ноль значит пусто.
         Carried(i32),
         /// Эндермен с целью кричит и разевает рот.
@@ -1888,6 +1896,8 @@ pub mod play {
         const CUBE_SIZE: u8 = 18;
         const GHAST_CHARGING: u8 = 16;
         const BLAZE_FLAGS: u8 = 16;
+        const GOLEM_FLAGS: u8 = 16;
+        const WITHER_TARGET: u8 = 16;
         const ENDERMAN_CARRIED: u8 = 16;
         const ENDERMAN_CREEPY: u8 = 17;
         const ENDERMAN_STARED: u8 = 18;
@@ -2098,6 +2108,26 @@ pub mod play {
                     w.u8(GHAST_CHARGING);
                     w.varint(BOOLEAN);
                     w.bool(charging);
+                }
+                EntityData::GolemFlags(flags) => {
+                    w.u8(GOLEM_FLAGS);
+                    w.varint(BYTE);
+                    w.u8(flags);
+                }
+                EntityData::WitherTarget(head, entity) => {
+                    w.u8(WITHER_TARGET + head);
+                    w.varint(INT);
+                    w.varint(entity);
+                }
+                EntityData::WitherCharge(ticks) => {
+                    w.u8(WITHER_TARGET + 3);
+                    w.varint(INT);
+                    w.varint(ticks);
+                }
+                EntityData::Dangerous(blue) => {
+                    w.u8(8);
+                    w.varint(BOOLEAN);
+                    w.bool(blue);
                 }
                 EntityData::BlazeFlags(flags) => {
                     w.u8(BLAZE_FLAGS);

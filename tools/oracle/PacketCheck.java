@@ -356,6 +356,14 @@ final class PacketCheck {
       if (type == EntityTypes.WITCH) known.add(accessor(net.minecraft.world.entity.monster.Witch.class, "DATA_USING_ITEM"));
       if (type == EntityTypes.GHAST) known.add(accessor(net.minecraft.world.entity.monster.Ghast.class, "DATA_IS_CHARGING"));
       if (type == EntityTypes.BLAZE) known.add(accessor(net.minecraft.world.entity.monster.Blaze.class, "DATA_FLAGS_ID"));
+      if (type == EntityTypes.IRON_GOLEM) known.add(accessor(net.minecraft.world.entity.animal.golem.IronGolem.class, "DATA_FLAGS_ID"));
+      if (type == EntityTypes.SNOW_GOLEM) known.add(accessor(net.minecraft.world.entity.animal.golem.SnowGolem.class, "DATA_PUMPKIN_ID"));
+      if (type == EntityTypes.WITHER) {
+         var wither = net.minecraft.world.entity.boss.wither.WitherBoss.class;
+         for (String field : List.of("DATA_TARGET_A", "DATA_TARGET_B", "DATA_TARGET_C", "DATA_ID_INV")) {
+            known.add(accessor(wither, field));
+         }
+      }
       // хозяин, ошейник и злость у прирученных
       if (type == EntityTypes.WOLF || type == EntityTypes.CAT) {
          var tamable = net.minecraft.world.entity.TamableAnimal.class;
@@ -403,7 +411,7 @@ final class PacketCheck {
          || type == EntityTypes.ENDER_PEARL || type == EntityTypes.EXPERIENCE_BOTTLE || type == EntityTypes.SPLASH_POTION
          || type == EntityTypes.TRIDENT || type == EntityTypes.LINGERING_POTION || type == EntityTypes.DRAGON_FIREBALL
          || type == EntityTypes.FIREBALL || type == EntityTypes.SMALL_FIREBALL || type == EntityTypes.FISHING_BOBBER
-         || type == EntityTypes.FIREWORK_ROCKET || type == EntityTypes.WIND_CHARGE;
+         || type == EntityTypes.FIREWORK_ROCKET || type == EntityTypes.WIND_CHARGE || type == EntityTypes.WITHER_SKULL;
    }
 
    /** Поля облака эффектов: радиус, ожидание и частица. */
@@ -494,6 +502,8 @@ final class PacketCheck {
          known.add(accessor(rocket, "DATA_ID_FIREWORKS_ITEM"));
          known.add(accessor(rocket, "DATA_ATTACHED_TO_TARGET"));
          known.add(accessor(rocket, "DATA_SHOT_AT_ANGLE"));
+      } else if (type == EntityTypes.WITHER_SKULL) {
+         known.add(accessor(net.minecraft.world.entity.projectile.hurtingprojectile.WitherSkull.class, "DATA_DANGEROUS"));
       } else if (type != EntityTypes.DRAGON_FIREBALL) {
          known.add(accessor(net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile.class, "DATA_ITEM_STACK"));
       }

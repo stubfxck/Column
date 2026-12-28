@@ -84,6 +84,15 @@ pub(super) struct Boom {
     pub spare_rails: bool,
     /// Порыв ветра: только толкает и дергает блоки.
     pub gust: Option<Gust>,
+    /// Взрыв черепа иссушителя.
+    pub skull: Option<Skull>,
+}
+
+/// Череп не ранит выпустившего, а синий еще и крушит почти все.
+#[derive(Clone, Copy)]
+pub(super) struct Skull {
+    pub blue: bool,
+    pub owner: Option<u128>,
 }
 
 #[derive(Clone, Copy)]
@@ -228,6 +237,7 @@ impl Game<'_> {
                     harmless: false,
                     spare_rails: false,
                     gust: None,
+                    skull: None,
                 };
                 if self.shared.rules.on(Rule::TntExplodes) {
                     self.explode(&boom, service);
@@ -346,6 +356,7 @@ impl Game<'_> {
             harmless,
             spare_rails,
             gust,
+            skull,
             ..
         } = *boom;
         let shared = self.shared;
@@ -359,7 +370,11 @@ impl Game<'_> {
             } else if harmless {
                 Default::default()
             } else {
-                let mut blocks = placement::exploded(data, view, center, radius, flooded, random);
+                let mut blocks = if skull.is_some_and(|s| s.blue) {
+                    placement::shattered(data, view, center, radius, random)
+                } else {
+                    placement::exploded(data, view, center, radius, flooded, random)
+                };
                 if spare_rails {
                     let rail = |(x, y, z): Pos| {
                         placement::tagged(data, "minecraft:rails", view.get(x, y, z))
@@ -529,6 +544,10 @@ impl Game<'_> {
                     }
                 }
                 Body::Mob(id) => {
+                    let own = boom.skull.and_then(|s| s.owner);
+                    if own.is_some() && self.mob_uuid(id) == own {
+                        continue;
+                    }
                     let knockback = away.map(|v| v * strength);
                     self.blast_mob(id, damage, knockback, service);
                 }

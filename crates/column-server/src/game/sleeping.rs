@@ -68,6 +68,7 @@ fn bad_respawn(pos: Pos, flooded: Option<Pos>, decay: bool) -> Boom {
         harmless: false,
         spare_rails: false,
         gust: None,
+        skull: None,
     }
 }
 

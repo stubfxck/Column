@@ -866,6 +866,17 @@ fn interact(
     }
 }
 
+/// Замена состояния без оглядки на соседей: так правит блоки отладочная палка.
+pub fn repaint(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    state: StateId,
+    random: &mut impl Random,
+) {
+    set_flags(data, view, pos, state, CLIENTS | KNOWN_SHAPE, random);
+}
+
 /// `onExplosionHit` порыва ветра: двери, люки, калитки, рычаги, кнопки и колокол отзываются,
 /// будто их тронули. `true`, если тут горящая свеча: гасит ее зовущий.
 pub fn gust(

@@ -293,6 +293,13 @@ pub fn parse(data: &[u8]) -> Result<Tag> {
     r.payload(kind, 0)
 }
 
+/// Значение без имени в корне, как оно ходит по сети: тип и тело.
+pub fn parse_network(data: &[u8]) -> Result<Tag> {
+    let mut r = Reader { data, at: 0 };
+    let kind = r.u8()?;
+    r.payload(kind, 0)
+}
+
 /// Корневой тег NBT, сжатого gzip (формат `.nbt` в данных ванили).
 pub fn parse_gzip(data: &[u8]) -> Result<Tag> {
     let mut plain = Vec::new();

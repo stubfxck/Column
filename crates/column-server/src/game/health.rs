@@ -251,6 +251,21 @@ impl Cause {
         }
     }
 
+    /// Метка `is_projectile`.
+    fn is_projectile(self) -> bool {
+        matches!(
+            self.kind(),
+            "minecraft:arrow"
+                | "minecraft:trident"
+                | "minecraft:mob_projectile"
+                | "minecraft:unattributed_fireball"
+                | "minecraft:fireball"
+                | "minecraft:wither_skull"
+                | "minecraft:thrown"
+                | "minecraft:wind_charge"
+        )
+    }
+
     fn is_drowning(self) -> bool {
         match self {
             Self::Typed(kind, _) => kind.drowning,
@@ -836,6 +851,7 @@ impl Game<'_> {
                     "minecraft:protection" if !cause.bypasses_invulnerability() => level,
                     "minecraft:fire_protection" if cause.is_fire() => level * 2,
                     "minecraft:blast_protection" if cause.is_explosion() => level * 2,
+                    "minecraft:projectile_protection" if cause.is_projectile() => level * 2,
                     "minecraft:feather_falling" if cause.is_fall() => level * 3,
                     _ => 0,
                 };
@@ -1539,6 +1555,9 @@ mod tests {
         assert!((after_armor(100.0, 20.0, 8.0, 0.0) - 84.0).abs() < 1e-4);
         assert!((after_protection(10.0, 16.0) - 3.6).abs() < 1e-6);
         assert!((after_protection(10.0, 40.0) - 2.0).abs() < 1e-6);
+        // защита от снарядов берет свое только со снарядов
+        assert!(Cause::Arrow.is_projectile() && Cause::Trident.is_projectile());
+        assert!(!Cause::Fall.is_projectile() && !Cause::Attack.is_projectile());
     }
 
     #[test]

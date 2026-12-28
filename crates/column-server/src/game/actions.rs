@@ -260,6 +260,20 @@ impl Game<'_> {
             _ => {}
         }
         let pos = action.position;
+        // отладочной палкой блок не ломают: левой кнопкой она выбирает свойство
+        if matches!(action.action, 0 | 2) && self.wields_debug_stick(id) {
+            let held = self.players.get(&id).map(|p| (p.creative(), HOTBAR + p.held));
+            if let Some((true, slot)) = held
+                && action.action == 0
+            {
+                self.debug_stick(id, slot, pos, false, service);
+            }
+            self.resend(id, pos);
+            if let Some(player) = self.players.get(&id) {
+                player.out.packet(play::block_changed_ack(action.sequence));
+            }
+            return;
+        }
         let Some(player) = self.players.get(&id) else {
             return;
         };
@@ -392,6 +406,7 @@ impl Game<'_> {
             let by_item = !by_block
                 && (valid && slot.is_some_and(|s| self.mark_banner(id, s, pos))
                     || valid && slot.is_some_and(|s| self.use_compass(id, s, pos))
+                    || valid && slot.is_some_and(|s| self.debug_stick(id, s, pos, true, service))
                     || valid && slot.is_some_and(|s| self.start_brushing(id, s)));
             if by_item && let Some(item) = held {
                 self.count_stat(id, Kind::Used, item, 1);
@@ -446,6 +461,7 @@ impl Game<'_> {
                 || self.swap_in(id, slot)
                 || self.use_rocket(id, slot)
                 || self.open_written_book(id, used.hand, slot)
+                || self.use_knowledge_book(id, slot)
                 || self.blow_horn(id, slot)
                 || self.place_on_water(id, &used, slot, service)
                 || self.raise_shield(id, slot)

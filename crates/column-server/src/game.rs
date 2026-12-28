@@ -68,6 +68,7 @@ pub(crate) mod survival;
 mod teams;
 mod tickrate;
 mod tnt;
+mod tools;
 mod travel;
 mod waypoints;
 mod trident;

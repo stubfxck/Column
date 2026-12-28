@@ -782,19 +782,14 @@ impl Items {
 
     /// Свое имя предмета как текстовый компонент.
     pub fn custom_name(&self, stack: &Stack) -> Option<Tag> {
-        match self.component(stack, self.custom_name_type) {
-            (Some(wire), _) => {
-                // сетевой корень без имени, разборщику нужно пустое
-                let named = [&[*wire.first()?, 0, 0][..], &wire[1..]].concat();
-                column_worldgen::nbt::parse(&named)
-                    .ok()
-                    .or_else(|| match wire {
-                        [8, _, _, text @ ..] => {
-                            Some(Tag::String(String::from_utf8_lossy(text).into()))
-                        }
-                        _ => None,
-                    })
-            }
+        self.component_tag(stack, self.custom_name_type)
+    }
+
+    /// Компонент, что ходит по сети как NBT: пришедший от клиента разбирается, из мира берется
+    /// как есть.
+    pub fn component_tag(&self, stack: &Stack, kind: i32) -> Option<Tag> {
+        match self.component(stack, kind) {
+            (Some(wire), _) => column_worldgen::nbt::parse_network(wire).ok(),
             (None, saved) => saved.cloned(),
         }
     }

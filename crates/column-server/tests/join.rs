@@ -1382,6 +1382,12 @@ fn read_worn(r: &mut Reader) -> (Option<(i32, i32)>, i32) {
                 }
                 r.bool().unwrap();
             }
+            // отладочная палка с выбранными свойствами и книга знаний: NBT
+            57 | 58 => {
+                let rest = r.take(r.remaining()).unwrap();
+                let len = column_nbt::network_len(rest).unwrap();
+                *r = Reader::new(&rest[len..]);
+            }
             // незнакомое молча не пропускается: за ним съехали бы все следующие ячейки
             kind => panic!("бот не разбирает компонент {kind}"),
         }
@@ -12065,5 +12071,80 @@ fn wind_charges_push_blocks_and_spare_the_fall() {
     play_until(foe, seen, |w| quick(w, 0.1615));
     stand_at(foe, [stand[0], stand[1], stand[2] + 1.0]);
     play_until(foe, seen, |w| quick(w, 0.1));
+    duel.finish();
+}
+
+/// Отладочная палка выбирает и меняет свойства блока, не ломая его; книга знаний открывает
+/// рецепты, что в ней записаны, и тратится.
+#[test]
+fn debug_sticks_cycle_states_and_knowledge_books_teach() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("op Striker"));
+    assert!(console.run("gamemode creative Striker"));
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    let stairs = (x + 2, y + 1, z);
+    assert!(console.run(&format!(
+        "setblock {} {} {} oak_stairs",
+        stairs.0, stairs.1, stairs.2
+    )));
+    assert!(console.run("item replace entity Striker hotbar.0 with debug_stick"));
+    play_until(bot, world, |w| {
+        w.blocks.contains_key(&stairs) && w.inventory.get(36).is_some_and(|s| s.is_some())
+    });
+    let placed = world.blocks[&stairs];
+    let said = |w: &World, line: &str| w.chat.iter().any(|l| l.starts_with(line));
+
+    // левая кнопка берет первое свойство, правая листает его значения
+    dig(bot, stairs, 1);
+    play_until(bot, world, |w| {
+        said(w, "item.minecraft.debug_stick.select(facing, north)")
+    });
+    click_top(bot, stairs, 2);
+    play_until(bot, world, |w| {
+        said(w, "item.minecraft.debug_stick.update(facing, south)") && w.blocks[&stairs] != placed
+    });
+    // следующее свойство: половина ступени
+    dig(bot, stairs, 3);
+    play_until(bot, world, |w| {
+        said(w, "item.minecraft.debug_stick.select(half, bottom)")
+    });
+    let turned = world.blocks[&stairs];
+    click_top(bot, stairs, 4);
+    play_until(bot, world, |w| {
+        said(w, "item.minecraft.debug_stick.update(half, top)") && w.blocks[&stairs] != turned
+    });
+
+    // книга с двумя рецептами кладется творческим щелчком
+    let book = report_id("minecraft:item", "minecraft:knowledge_book");
+    let recipes = report_id("minecraft:data_component_type", "minecraft:recipes");
+    let names = Tag::List(
+        ["minecraft:crafting_table", "minecraft:furnace"]
+            .map(|n| Tag::String(n.to_string()))
+            .to_vec(),
+    );
+    let mut list = Vec::new();
+    column_nbt::write_network(&names, &mut list);
+    let mut w = Writer::packet(ids::play_sb::SET_CREATIVE_MODE_SLOT);
+    w.i16(36);
+    w.varint(1);
+    w.varint(book);
+    w.varint(1);
+    w.varint(0);
+    w.varint(recipes);
+    w.varint(list.len() as i32);
+    w.bytes(&list);
+    bot.send(w);
+    let known = world.unlocked.len();
+    let eye = [world.spawn[0], world.spawn[1] + 1.62, world.spawn[2]];
+    use_at(bot, eye, [eye[0], eye[1], eye[2] + 2.0], 5);
+    play_until(bot, world, |w| w.unlocked.len() > known);
     duel.finish();
 }

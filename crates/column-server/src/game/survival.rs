@@ -99,6 +99,7 @@ impl Game<'_> {
         let now = self.ticks;
         match action {
             0 => {
+                self.attack_block(id, pos, service);
                 let air = self.shared.world.blocks.is_air_state(self.block(pos));
                 let progress = if air {
                     1.0

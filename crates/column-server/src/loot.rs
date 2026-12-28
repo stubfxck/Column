@@ -665,6 +665,24 @@ impl Loot {
         })
     }
 
+    /// Сбор с целого блока (`dropFromBlockInteractLootTable`): ягоды, соты, семечки тыквы.
+    pub fn harvest(
+        &self,
+        items: &Items,
+        table: &str,
+        broken: &Broken,
+        world_seed: i64,
+    ) -> Vec<Stack> {
+        let id = full_id(table);
+        let Some(table) = self.tables.get(&id) else {
+            return Vec::new();
+        };
+        let name = table.sequence.as_deref().unwrap_or(&id);
+        self.sequences.draw(name, world_seed, |random| {
+            self.block_drops(items, table, broken, random)
+        })
+    }
+
     fn block_table(&self, broken: &Broken) -> Option<(&str, &Table)> {
         let name = self.block_tables.get(broken.data.reg.name(broken.state))?;
         Some((name, self.tables.get(name)?))

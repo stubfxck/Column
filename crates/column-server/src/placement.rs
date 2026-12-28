@@ -72,6 +72,7 @@ pub use grow::{grow_tree, shape_rules};
 pub use lightning::{strike_block, strike_fire};
 pub use portal::is_portal;
 pub use rail::detect;
+pub use redstone::{play_note, shelf_row};
 pub use random_tick::{Effect, bone_meal, random_tick};
 pub use standup::{anchor_stand_up, bed_stand_up, look_yaw};
 use state::state_for;
@@ -784,7 +785,6 @@ fn takes_click(data: &BlockData, state: StateId) -> bool {
             | "weathering_copper_trapdoor"
             | "fence_gate"
             | "bed"
-            | "cake"
             | "cartography_table"
             | "loom"
             | "stonecutter"

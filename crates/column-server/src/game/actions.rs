@@ -21,6 +21,7 @@ use super::containers::{BLOCKS_SOURCE, add_to_inventory};
 use super::signs;
 use super::stats::Kind;
 use super::survival::{ADVENTURE, CREATIVE, SPECTATOR};
+use super::use_block::Hit;
 use super::{Game, Player, near, ticking};
 use crate::chunk::CachedChunk;
 use crate::items::{Items, Stack};
@@ -62,7 +63,7 @@ pub(super) fn chunk_of_block(pos: Pos) -> ChunkPos {
     (pos.0 >> 4, pos.2 >> 4)
 }
 
-fn in_height(dimension: &Dimension, pos: Pos) -> bool {
+pub(super) fn in_height(dimension: &Dimension, pos: Pos) -> bool {
     let vert = dimension.vert;
     pos.1 >= vert.min_y && pos.1 < vert.min_y + vert.height
 }
@@ -352,7 +353,16 @@ impl Game<'_> {
                 || signed
                 || valid && slot.is_some_and(|s| self.use_campfire(id, pos, s, service))
                 || valid && self.use_anchor(id, pos, click.hand, service)
-                || valid && self.tie_to_fence(id, pos, click.hand);
+                || valid && self.tie_to_fence(id, pos, click.hand)
+                || valid && {
+                    let hit = Hit {
+                        pos,
+                        face,
+                        cursor: click.cursor,
+                        main: click.hand == 0,
+                    };
+                    self.use_block(id, hit, service)
+                };
             // эти действуют самой вещью (`ItemStack.useOn`), и она идет в статистику
             let by_item = !by_block
                 && (valid && slot.is_some_and(|s| self.mark_banner(id, s, pos))

@@ -61,6 +61,7 @@ mod spawning;
 mod spear;
 mod stands;
 mod stats;
+mod use_block;
 mod stored;
 pub(crate) mod survival;
 mod teams;

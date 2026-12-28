@@ -308,6 +308,20 @@ impl Items {
         Some(out)
     }
 
+    /// Флаг без верхнего узора, одной штукой (`CauldronInteractions.bannerInteraction`);
+    /// `None`, если узоров нет.
+    pub fn without_top_pattern(&self, stack: &Stack) -> Option<Stack> {
+        let Some(Tag::List(mut layers)) = self.patterns(stack) else {
+            return None;
+        };
+        layers.pop()?;
+        let kind = self.component_kind("minecraft:banner_patterns")?;
+        let mut clean = stack.clone();
+        clean.count = 1;
+        self.set_component(&mut clean, kind, self.layers(&Tag::List(layers)));
+        Some(clean)
+    }
+
     fn patterns(&self, stack: &Stack) -> Option<Tag> {
         if let Some(saved) = self.saved_component(stack, "minecraft:banner_patterns") {
             return Some(saved.clone());

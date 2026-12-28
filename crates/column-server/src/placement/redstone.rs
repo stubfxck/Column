@@ -640,15 +640,15 @@ fn shelf_at(data: &BlockData, view: &impl BlockView, pos: Pos, ahead: Pos) -> Op
     (chains(data, state) && facing(data, state) == ahead).then_some(state)
 }
 
-/// `getAllBlocksConnectedTo`: длина цепочки, в которой стоит полка.
-fn chain_length(data: &BlockData, view: &impl BlockView, pos: Pos) -> i32 {
+/// `getAllBlocksConnectedTo`: полки цепочки, в которой стоит эта, слева направо.
+pub fn shelf_row(data: &BlockData, view: &impl BlockView, pos: Pos) -> Vec<Pos> {
     let state = at(view, pos);
     if !chains(data, state) {
-        return 0;
+        return Vec::new();
     }
     let ahead = facing(data, state);
     let left = left_of(ahead);
-    let mut length = 1;
+    let mut row = vec![pos];
     for (dir, toward_left) in [(left, true), (opposite(left), false)] {
         let mut cell = pos;
         for _ in 1..SHELF_CHAIN {
@@ -658,14 +658,18 @@ fn chain_length(data: &BlockData, view: &impl BlockView, pos: Pos) -> i32 {
             };
             let (l, r) = links(data, next);
             if if toward_left { r } else { l } {
-                length += 1;
+                if toward_left {
+                    row.insert(0, cell);
+                } else {
+                    row.push(cell);
+                }
             }
             if !(l && r) {
                 break;
             }
         }
     }
-    length
+    row
 }
 
 fn set_links(
@@ -719,7 +723,7 @@ fn chain_up(
     let left = offset(pos, left_of(ahead));
     let right = offset(pos, opposite(left_of(ahead)));
     let beside = |view: &_, cell| {
-        shelf_at(data, view, cell, ahead).map(|s| (s, chain_length(data, view, cell)))
+        shelf_at(data, view, cell, ahead).map(|s| (s, shelf_row(data, view, cell).len() as i32))
     };
     let (on_left, on_right) = (beside(view, left), beside(view, right));
     let mut length = 1;
@@ -977,7 +981,8 @@ fn flip_bulb(
     }
 }
 
-fn play_note(data: &BlockData, view: &mut impl BlockView, pos: Pos) {
+/// `NoteBlock.playNote`: звук идет событием блока, если над блоком пусто.
+pub fn play_note(data: &BlockData, view: &mut impl BlockView, pos: Pos) {
     let state = at(view, pos);
     let above = get(data, state, "instrument").is_some_and(|i| {
         matches!(

@@ -11271,3 +11271,139 @@ fn statistics_are_counted_sent_and_saved() {
     assert!(saved.contains("\"minecraft:leave_game\": 1"), "{saved}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Торт едят, в горшок сажают, котел наполняют и черпают, проигрыватель играет, тыкву режут.
+#[test]
+fn blocks_answer_clicks() {
+    let dir = std::env::temp_dir().join(format!("column-clicks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let Some(mut duel) = Duel::start_in(dir.clone()) else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    let data = column_worldgen::data::DataDir::new(data);
+    let blocks = column_worldgen::features::level::BlockData::load(&data).unwrap();
+    let is = |world: &World, pos, block: &str| {
+        world.blocks.get(&pos).is_some_and(|&state| {
+            let state = u16::try_from(state).unwrap();
+            blocks.reg.name(state) == format!("minecraft:{block}")
+        })
+    };
+    let has = |world: &World, pos, name: &str, value: &str| {
+        world.blocks.get(&pos).is_some_and(|&state| {
+            let state = u16::try_from(state).unwrap();
+            blocks.reg.property(state, name) == Some(value)
+        })
+    };
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    let at = (x + 2, y, z);
+    play_until(bot, world, |w| !w.blocks.is_empty());
+    stand_at(bot, world.spawn);
+    assert!(console.run("gamemode survival Striker"));
+    // еда нужна неполная, иначе торт не дается
+    assert!(console.run("effect give Striker hunger 2 255"));
+    // блок на земле рядом с игроком
+    let prepare = |console: &column_server::Console, block: &str| {
+        let below = y - 1;
+        assert!(console.run(&format!("setblock {} {below} {z} dirt", at.0)));
+        assert!(console.run(&format!("setblock {} {y} {z} {block}", at.0)));
+    };
+    // вещь в первой ячейке хотбара
+    let hold = |console: &column_server::Console, bot: &mut Bot, world: &mut World, item: &str| {
+        let number = report_id("minecraft:item", &format!("minecraft:{item}"));
+        assert!(console.run("clear Striker"));
+        assert!(console.run(&format!("give Striker {item}")));
+        hold_slot(bot, 0);
+        play_until(bot, world, |w| {
+            w.inventory.get(36).and_then(|s| s.as_ref()).map(|s| s.0) == Some(number)
+        });
+    };
+    let empty_hand = |console: &column_server::Console, bot: &mut Bot, world: &mut World| {
+        assert!(console.run("clear Striker"));
+        play_until(bot, world, |w| w.inventory.iter().all(Option::is_none));
+    };
+    let mut sequence = 0;
+    let mut click = |bot: &mut Bot| {
+        sequence += 1;
+        click_top(bot, at, sequence);
+    };
+
+    // горшок: цветок внутрь и обратно
+    empty_hand(console, bot, world);
+    prepare(console, "flower_pot");
+    hold(console, bot, world, "dandelion");
+    play_until(bot, world, |w| is(w, at, "flower_pot"));
+    click(bot);
+    play_until(bot, world, |w| is(w, at, "potted_dandelion"));
+    empty_hand(console, bot, world);
+    click(bot);
+    play_until(bot, world, |w| {
+        is(w, at, "flower_pot") && w.inventory.iter().any(Option::is_some)
+    });
+
+    // компостер: торт поднимает уровень наверняка
+    prepare(console, "composter");
+    hold(console, bot, world, "cake");
+    click(bot);
+    play_until(bot, world, |w| has(w, at, "level", "1"));
+
+    // котел: вылить ведро и набрать обратно
+    prepare(console, "cauldron");
+    hold(console, bot, world, "water_bucket");
+    click(bot);
+    play_until(bot, world, |w| {
+        is(w, at, "water_cauldron") && has(w, at, "level", "3")
+    });
+    let water = report_id("minecraft:item", "minecraft:water_bucket");
+    play_until(bot, world, |w| {
+        w.inventory[36].as_ref().is_some_and(|s| s.0 != water)
+    });
+    click(bot);
+    play_until(bot, world, |w| {
+        is(w, at, "cauldron") && w.inventory[36].as_ref().is_some_and(|s| s.0 == water)
+    });
+
+    // проигрыватель: поставить пластинку и вынуть
+    prepare(console, "jukebox");
+    hold(console, bot, world, "music_disc_13");
+    click(bot);
+    play_until(bot, world, |w| has(w, at, "has_record", "true"));
+    empty_hand(console, bot, world);
+    click(bot);
+    play_until(bot, world, |w| has(w, at, "has_record", "false"));
+
+    // тыква под ножницами
+    prepare(console, "pumpkin");
+    hold(console, bot, world, "shears");
+    click(bot);
+    play_until(bot, world, |w| is(w, at, "carved_pumpkin"));
+
+    // торт: кусок за щелчок
+    empty_hand(console, bot, world);
+    prepare(console, "cake");
+    play_until(bot, world, |w| is(w, at, "cake") && has(w, at, "bites", "0"));
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    click(bot);
+    play_until(bot, world, |w| has(w, at, "bites", "1"));
+
+    // свеча на целый торт и ягоды с куста
+    prepare(console, "cake");
+    hold(console, bot, world, "candle");
+    play_until(bot, world, |w| has(w, at, "bites", "0"));
+    click(bot);
+    play_until(bot, world, |w| is(w, at, "candle_cake"));
+    empty_hand(console, bot, world);
+    prepare(console, "sweet_berry_bush[age=3]");
+    play_until(bot, world, |w| has(w, at, "age", "3"));
+    click(bot);
+    play_until(bot, world, |w| has(w, at, "age", "1"));
+
+    duel.finish();
+    let _ = std::fs::remove_dir_all(&dir);
+}

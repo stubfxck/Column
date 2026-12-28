@@ -311,16 +311,25 @@ impl WorldDir {
 
     /// Сохраняемые данные всего мира (`SavedData` сервера): то, что лежит под `data`.
     pub fn world_data(&self, name: &str) -> Result<Option<Tag>> {
-        let root = self.read(&format!("data/minecraft/{name}.dat"))?;
-        Ok(root.and_then(|root| root.get("data").cloned()))
+        self.namespace_data("minecraft", name)
     }
 
     pub fn save_world_data(&self, name: &str, data: Tag) -> Result<()> {
+        self.save_namespace_data("minecraft", name, data)
+    }
+
+    /// Файл `data/<пространство имен>/<имя>.dat`.
+    pub fn namespace_data(&self, space: &str, name: &str) -> Result<Option<Tag>> {
+        let root = self.read(&format!("data/{space}/{name}.dat"))?;
+        Ok(root.and_then(|root| root.get("data").cloned()))
+    }
+
+    pub fn save_namespace_data(&self, space: &str, name: &str, data: Tag) -> Result<()> {
         let root = compound(vec![
             ("data", data),
             ("DataVersion", Tag::Int(DATA_VERSION)),
         ]);
-        self.write(&format!("data/minecraft/{name}.dat"), &root)
+        self.write(&format!("data/{space}/{name}.dat"), &root)
     }
 
     fn data_file(dimension: &Dimension, name: &str) -> String {

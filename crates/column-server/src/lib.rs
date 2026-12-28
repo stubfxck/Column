@@ -8,6 +8,7 @@ mod brewing;
 mod campfire;
 mod chunk;
 mod command;
+mod command_storage;
 mod component_wire;
 mod connection;
 mod border;
@@ -199,6 +200,7 @@ struct Shared {
     /// Табло и команды игроков, общие для всех измерений.
     scoreboard: Mutex<scoreboard::Scoreboard>,
     bossbars: Mutex<bossbar::Bossbars>,
+    storage: Mutex<command_storage::CommandStorage>,
     goods: hopper::Goods,
     /// Виды существ.
     kinds: mobs::Kinds,
@@ -439,6 +441,7 @@ impl Server {
                 stopwatches: Mutex::default(),
                 scoreboard: Mutex::new(scoreboard.unwrap_or_default()),
                 bossbars: Mutex::new(bossbars.unwrap_or_default()),
+                storage: Mutex::default(),
                 goods,
                 kinds,
                 paintings,

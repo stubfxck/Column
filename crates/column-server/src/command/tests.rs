@@ -145,7 +145,13 @@ fn value(data: &BlockData, step: &Step) -> Option<String> {
         | Value::Criteria(_)
         | Value::Operation(_)
         | Value::Slot(_)
-        | Value::Color(_) => "*".to_string(),
+        | Value::Color(_)
+        | Value::Path(_)
+        | Value::Swizzle(_)
+        | Value::Heightmap(_)
+        | Value::Slots(_)
+        | Value::Seconds(..)
+        | Value::Function(_) => "*".to_string(),
     })
 }
 

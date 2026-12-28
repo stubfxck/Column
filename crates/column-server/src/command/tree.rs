@@ -2,7 +2,9 @@
 //! правилам Brigadier, пакет для подсказок клиента и строки `/help`.
 
 mod board;
+mod data;
 mod entity;
+mod execute;
 mod server;
 mod world;
 
@@ -410,10 +412,12 @@ fn commands() -> Vec<Spec> {
             .then(argument("pos", Kind::BlockPos).then(block))
     };
     vec![
+        execute::execute(),
         board::bossbar(),
         clear(),
         world::clone_blocks(),
         entity::damage(),
+        data::data(),
         literal("defaultgamemode")
             .requires(GAMEMASTERS)
             .then(argument("gamemode", Kind::GameMode).runs()),
@@ -561,18 +565,22 @@ impl Tree {
         };
         let mut tree = Self { nodes: vec![root] };
         let specs = commands();
-        let top: Vec<usize> = specs.iter().map(|s| tree.add(s)).collect();
-        for (spec, &node) in specs.iter().zip(&top) {
-            if let Some(to) = spec.redirect {
-                let target = specs.iter().position(|s| s.name == to);
-                tree.nodes[node].redirect = target.map(|i| top[i]);
-            }
+        let mut jumps = Vec::new();
+        let top: Vec<usize> = specs.iter().map(|s| tree.add(s, &mut jumps)).collect();
+        // переход ведет в корень или в команду по имени
+        for (node, to) in jumps {
+            let target = specs.iter().position(|s| s.name == to);
+            tree.nodes[node].redirect = if to.is_empty() {
+                Some(0)
+            } else {
+                target.map(|i| top[i])
+            };
         }
         tree.nodes[0].children = top;
         tree
     }
 
-    fn add(&mut self, spec: &Spec) -> usize {
+    fn add(&mut self, spec: &Spec, jumps: &mut Vec<(usize, &'static str)>) -> usize {
         let index = self.nodes.len();
         self.nodes.push(Node {
             name: spec.name,
@@ -582,7 +590,10 @@ impl Tree {
             level: spec.level,
             redirect: None,
         });
-        let children = spec.children.iter().map(|c| self.add(c)).collect();
+        if let Some(to) = spec.redirect {
+            jumps.push((index, to));
+        }
+        let children = spec.children.iter().map(|c| self.add(c, jumps)).collect();
         self.nodes[index].children = children;
         index
     }
@@ -821,7 +832,10 @@ impl Tree {
             return own;
         }
         if let Some(to) = node.redirect {
-            return format!("{own} -> {}", self.nodes[to].usage_text());
+            return match to {
+                0 => format!("{own} ..."),
+                _ => format!("{own} -> {}", self.nodes[to].usage_text()),
+            };
         }
         let child_optional = node.executable;
         let (open, close) = if child_optional {
@@ -938,6 +952,14 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
         Kind::Rotation => "minecraft:rotation",
         Kind::Anchor => "minecraft:entity_anchor",
         Kind::Nbt => "minecraft:nbt_compound_tag",
+        Kind::NbtTag => "minecraft:nbt_tag",
+        Kind::NbtPath => "minecraft:nbt_path",
+        Kind::Swizzle => "minecraft:swizzle",
+        Kind::Heightmap => "minecraft:heightmap",
+        Kind::Slots => "minecraft:item_slots",
+        Kind::FloatRange => "minecraft:float_range",
+        Kind::LootPredicate => "minecraft:loot_predicate",
+        Kind::Function => "minecraft:function",
         Kind::Component => "minecraft:component",
         Kind::BlockState => "minecraft:block_state",
         Kind::BlockPredicate => "minecraft:block_predicate",
@@ -959,7 +981,15 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
 }
 
 /// Все имена разборщиков, которые встречаются в дереве.
-pub const PARSERS: [&str; 35] = [
+pub const PARSERS: [&str; 43] = [
+    "minecraft:nbt_tag",
+    "minecraft:nbt_path",
+    "minecraft:swizzle",
+    "minecraft:heightmap",
+    "minecraft:item_slots",
+    "minecraft:float_range",
+    "minecraft:loot_predicate",
+    "minecraft:function",
     "minecraft:score_holder",
     "minecraft:objective",
     "minecraft:objective_criteria",

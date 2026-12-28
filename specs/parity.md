@@ -6,15 +6,17 @@
 
 ## Команды
 
-Из 90 корневых команд выделенного сервера ванили есть 67.
+Из 90 корневых команд выделенного сервера ванили есть 69.
 
 - [x] `enchant`, `damage`, `swing`, `rotate`, `spectate`
 - [ ] `ride`
 - [x] `clone`, `fillbiome`, `forceload`, `spreadplayers`, `tick`, `worldborder`
 - [ ] `locate`, `place`
 - [ ] `clone`: поршни в движении и данные условия `filtered` (NBT блока)
-- [ ] `loot`, `item`, `data`, `attribute`
-- [ ] `execute` и условия в нем
+- [x] `data`
+- [ ] `loot`, `item`, `attribute`
+- [x] `execute` и условия в нем
+- [ ] `execute`: функции и предикаты (ждут наборов данных), связи `on` с транспортом и снарядами, предметы у мобов в `if items`
 - [x] `scoreboard`, `team`, `teammsg`, `tm`, `trigger`, `bossbar`
 - [ ] `function`, `schedule`, `return`, `datapack`, `reload`
 - [ ] `advancement`, `recipe`

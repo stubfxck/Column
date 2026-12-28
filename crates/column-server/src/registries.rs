@@ -45,6 +45,7 @@ const SYNCED: &[&str] = &[
 
 /// Встроенные реестры без тегов, номера из которых нужны серверу.
 const BUILTIN_PLAIN: &[&str] = &[
+    "block_entity_type",
     "attribute",
     "command_argument_type",
     "custom_stat",

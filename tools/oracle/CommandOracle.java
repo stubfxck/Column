@@ -44,7 +44,7 @@ import net.minecraft.world.flag.FeatureFlags;
 final class CommandOracle {
    /** Команды, которые умеет сервер, в порядке регистрации. */
    private static final List<String> COMMANDS = List.of(
-      "bossbar", "clear", "clone", "damage", "defaultgamemode", "difficulty", "effect", "me", "enchant", "experience", "xp", "fill", "fillbiome", "forceload", "gamemode",
+      "execute", "bossbar", "clear", "clone", "damage", "data", "defaultgamemode", "difficulty", "effect", "me", "enchant", "experience", "xp", "fill", "fillbiome", "forceload", "gamemode",
       "gamerule", "give", "help", "kick", "kill", "list", "msg", "tell", "w", "swing", "playsound", "random", "rotate", "say",
       "scoreboard", "seed", "version", "setblock", "spawnpoint", "setworldspawn", "spectate", "spreadplayers", "stopsound", "stopwatch", "summon", "tag", "team", "teammsg", "tm",
       "teleport", "tp", "tellraw", "tick", "time", "title", "trigger", "weather", "worldborder", "ban-ip", "banlist", "ban", "deop", "op", "pardon", "pardon-ip",
@@ -149,6 +149,29 @@ final class CommandOracle {
       "[]", "{text:\"a\"}", "{font:5}", "{insertion:\"x\",underlined:0b}"
    };
 
+   private static final String[] PATHS = {
+      "a", "a.b", "a[0]", "a[]", "a[-1].b", "a{b:1}", "{a:1}", "{a:1}.b", "a[{b:1}]", "\"a b\".c", "'a'.b", "a..b", ".a",
+      "a.", "a[", "a[x]", "a[0", "a{", "a b", "[0]", "[]", "[{}]", "a]", "a}", "a[0]b", "a{}b", "Items[{Slot:0b}].id", "\"\""
+   };
+   private static final String[] TAGS = {
+      "1", "1.5", "1b", "\"a\"", "abc", "{a:1}", "[1,2]", "[B;1b]", "true", "{", "[1,", "\"open", "-5L"
+   };
+   private static final String[] SWIZZLES = {"x", "xy", "xyz", "zyx", "xx", "w", "X", "xyzz", "a"};
+   private static final String[] HEIGHTMAPS = {
+      "world_surface", "ocean_floor", "motion_blocking", "motion_blocking_no_leaves", "WORLD_SURFACE",
+      "world_surface_wg", "nothing"
+   };
+   private static final String[] ITEM_SLOTS = {
+      "container.0", "container.53", "container.54", "container.*", "hotbar.3", "hotbar.9", "inventory.26",
+      "armor.head", "armor.*", "weapon", "weapon.*", "weapon.offhand", "contents", "saddle", "horse.chest",
+      "player.cursor", "player.crafting.3", "enderchest.26", "villager.7", "horse.0", "*", "nothing", "container"
+   };
+   private static final String[] DECIMAL_RANGES = {
+      "0..5", "0", "-5", "-100..", "..100", "5..1", "1.5", "..", "a", "1.5..2.5", ".5..", "1..2..3", "1e3", "--1"
+   };
+   private static final String[] PREDICATES = {"nothing", "minecraft:nothing", "a/b", "{}"};
+   private static final String[] FUNCTIONS = {"a", "minecraft:a/b", "#a", "#minecraft:load", "Bad", "a:b:c", "#"};
+
    /** Битые записи SNBT: случайный подбор их почти не дает. */
    private static final String[] BROKEN = {
       "{a:1", "{a:1 ", "{a 1}", "{a:1 b:2}", "{a:[1 2]}", "{a:[1,2}", "{a:\"b}", "{:1}", "{a:}", "{,}", "{a:1,}", "{a:{b:1}", "{a:1}}", "{a:\"\\q\"}", "{a:1;}", "{\"a\":1", "{a:[", "{a", "{", "{a:,b:1}", "{a:[1,,2]}", "{a: 1 }", "{a:999b}", "{a:1.5.5}", "{a:true,b:FALSE}", "{a:bool(1)}", "[", "[1", "[1 2]", "[1,", "\"open", "'open", "{a:\"x\" y}", "[{}", "{a:[}", "{a:]", "}", "]", ",", "{a::1}", "[B;1", "[B;1,x]", "[I;1.5]", "[L;\"a\"]", "[B; 1b, 2b]", "{a:- 1}", "{a:.}", "{a:1e}"
@@ -230,7 +253,9 @@ final class CommandOracle {
          "teleport Steve 1 2 3 facing", "fill 1 2 3 4 5 6 stone", "fill 1 2 3 4 5 6 stone replace",
          "setblock 1 2 3 stone", "weather rain", "msg Steve", "tell Steve hi", "nothing", "time junk",
          "setworldspawn 1 2 3", "list uuids", "difficulty easy", "gamerule keep_inventory",
-         "gamerule minecraft:random_tick_speed", "help help", "gamemode creative", "gamemode spectator Steve"));
+         "gamerule minecraft:random_tick_speed", "help help", "gamemode creative", "gamemode spectator Steve",
+         "execute run", "execute as Steve", "execute if block 1 2 3 stone", "execute store result score Steve a",
+         "data get entity Steve", "data modify storage a b set"));
       for (String command : asked) {
          var parsed = dispatcher.parse(command, source);
          if (parsed.getContext().getNodes().isEmpty()) {
@@ -280,6 +305,9 @@ final class CommandOracle {
       for (int depth = 0; depth < 9; depth++) {
          CommandNode<CommandSourceStack> at = node.getRedirect() == null ? node : node.getRedirect();
          List<CommandNode<CommandSourceStack>> children = new ArrayList<>(at.getChildren());
+         if (at == dispatcher.getRoot()) {
+            children.removeIf(child -> !COMMANDS.contains(child.getName()));
+         }
          if (children.isEmpty() || random.nextInt(node.getCommand() == null ? 25 : 3) == 0) {
             break;
          }
@@ -298,6 +326,14 @@ final class CommandOracle {
             case "Vec2Argument", "ColumnPosArgument" -> out.append(coordinates(random, random.nextInt(8) == 0 ? 1 : 2));
             case "FloatArgumentType", "DoubleArgumentType" -> out.append(pick(random, FLOATS));
             case "Ints" -> out.append(pick(random, RANGES));
+            case "Floats" -> out.append(pick(random, DECIMAL_RANGES));
+            case "NbtPathArgument" -> out.append(pick(random, PATHS));
+            case "NbtTagArgument" -> out.append(pick(random, TAGS));
+            case "SwizzleArgument" -> out.append(pick(random, SWIZZLES));
+            case "HeightmapTypeArgument" -> out.append(pick(random, HEIGHTMAPS));
+            case "SlotsArgument" -> out.append(pick(random, ITEM_SLOTS));
+            case "LootPredicateArgument" -> out.append(pick(random, PREDICATES));
+            case "FunctionArgument" -> out.append(pick(random, FUNCTIONS));
             case "ResourceArgument" -> out.append(pick(random, switch (argument.getName()) {
                case "effect" -> EFFECTS;
                case "entity" -> ENTITIES;
@@ -359,6 +395,10 @@ final class CommandOracle {
    }
 
    private static void parse(CommandDispatcher<CommandSourceStack> dispatcher, String input, int level, CommandSourceStack source) {
+      // предикаты этот набор реестров не загружает и принимает любые, сверять тут нечего
+      if (input.contains("if predicate ") || input.contains("unless predicate ")) {
+         return;
+      }
       ParseResults<CommandSourceStack> parsed = dispatcher.parse(input, source);
       CommandSyntaxException error = Commands.getParseException(parsed);
       if (error == null && ContextChain.tryFlatten(parsed.getContext().build(input)).isEmpty()) {

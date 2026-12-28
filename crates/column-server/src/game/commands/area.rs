@@ -97,7 +97,7 @@ impl Game<'_> {
 
 impl Dimensions<'_, '_> {
     /// Измерение по имени из команды; без имени то, где вызвавший.
-    fn named_game(&self, source: &Source, name: Option<&str>) -> Result<usize, Text> {
+    pub(super) fn named_game(&self, source: &Source, name: Option<&str>) -> Result<usize, Text> {
         let Some(name) = name else {
             return Ok(source.game);
         };
@@ -109,13 +109,13 @@ impl Dimensions<'_, '_> {
     }
 
     /// Блок точки команды, загруженный в измерении `game`.
-    fn loaded_block(&self, source: &Source, game: usize, at: &Coords) -> Result<Pos, Text> {
-        let pos = containing(at.resolve(source.position, source.rotation));
+    pub(super) fn loaded_block(&self, source: &Source, game: usize, at: &Coords) -> Result<Pos, Text> {
+        let pos = containing(source.point(at));
         self.games[game].check_loaded(self.services[game], pos)?;
         Ok(pos)
     }
 
-    fn loaded_area(&self, game: usize, low: Pos, high: Pos) -> Outcome {
+    pub(super) fn loaded_area(&self, game: usize, low: Pos, high: Pos) -> Result<(), Text> {
         let service = self.services[game];
         for chunk in chunks(low, high) {
             if service.edit(chunk, |_| ()).is_none() {
@@ -277,7 +277,7 @@ impl Dimensions<'_, '_> {
         }
         let args = vec![number(count)];
         self.report(source, translate("commands.clone.success", args));
-        Ok(())
+        Ok(count as i32)
     }
 
     pub(super) fn fill_biome(
@@ -340,7 +340,7 @@ impl Dimensions<'_, '_> {
         let args = [count as i32, low.0, low.1, low.2, high.0, high.1, high.2];
         let args = args.into_iter().map(number).collect();
         self.report(source, translate("commands.fillbiome.success.count", args));
-        Ok(())
+        Ok(count as i32)
     }
 }
 
@@ -470,27 +470,20 @@ impl Dimensions<'_, '_> {
             let source = job.source.clone();
             if !ready {
                 self.games[game].release_chunks(&job.held);
-                self.failed(&source, error("argument.pos.unloaded"));
+                self.finish(&source, Err(error("argument.pos.unloaded")));
                 continue;
             }
-            if let Err(message) = self.try_spread(job) {
-                self.failed(&source, message);
+            self.deferred = false;
+            let outcome = self.try_spread(job);
+            if !std::mem::take(&mut self.deferred) {
+                self.finish(&source, outcome);
             }
         }
     }
 
-    /// Ошибка отложенной команды, красным, как при выполнении сразу.
-    fn failed(&self, source: &Source, message: Text) {
-        let message = Text::literal("").append(message).colored("red");
-        self.send(source, message);
-    }
-
     fn try_spread(&mut self, mut job: Spreading) -> Outcome {
         let game = job.source.game;
-        let at = job
-            .spread
-            .center
-            .resolve(job.source.position, job.source.rotation);
+        let at = job.source.point(&job.spread.center);
         // ваниль хранит центр и радиус в одинарной точности
         let center = [at[0] as f32, at[2] as f32];
         let range = job.spread.range;
@@ -511,7 +504,8 @@ impl Dimensions<'_, '_> {
                 self.games[game].keep_chunks(&more);
                 job.held.extend(more);
                 self.spreading.push(job);
-                return Ok(());
+                self.deferred = true;
+                return Ok(0);
             }
             Err(Stuck::Crowded(closest)) => {
                 self.games[game].release_chunks(&job.held);
@@ -557,7 +551,7 @@ impl Dimensions<'_, '_> {
         let average = Text::literal(format!("{average:.2}"));
         let args = vec![number(points.len()), x, z, average];
         self.report(&job.source, translate(key, args));
-        Ok(())
+        Ok(points.len() as i32)
     }
 
     /// Раздвигает точки, пока между ними не станет нужное расстояние и под каждой не будет

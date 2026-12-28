@@ -35,7 +35,8 @@ use crate::properties;
 use crate::rules::{RULES, Rule};
 
 /// Ошибка команды, ее видит только вызвавший.
-type Outcome = Result<(), Text>;
+/// Число, которое команда возвращает (`execute store`), или отказ.
+type Outcome = Result<i32, Text>;
 
 /// Высота глаз стоящего игрока над ногами.
 const EYE_HEIGHT: f64 = 1.62;
@@ -43,23 +44,49 @@ const EYE_HEIGHT: f64 = 1.62;
 mod announce;
 mod area;
 mod board;
+mod data;
 mod entity;
+mod execute;
 mod server;
 mod world;
 
 pub(super) use area::Spreading;
 
-/// Кто вызвал команду.
+/// Кто вызвал команду (`CommandSourceStack`).
 #[derive(Clone)]
 pub(super) struct Source {
-    /// Соединение игрока; `None` у консоли.
+    /// Кому идет ответ: набравший команду игрок; `None` у консоли.
+    viewer: Option<u64>,
+    /// Кто выполняет: номер в списке селектора.
+    entity: Option<u64>,
+    /// Он же, если это игрок.
     player: Option<u64>,
     level: u8,
     name: String,
+    /// Показанное имя исполнителя, если его подменил `execute as`.
+    shown: Option<Text>,
     /// Номер измерения, где он стоит.
     game: usize,
     position: [f64; 3],
     rotation: (f32, f32),
+    /// `execute anchored eyes` и высота глаз исполнителя.
+    anchored: bool,
+    eye: f64,
+    /// Кто ждет итог (`execute store`).
+    stores: Vec<execute::Sink>,
+    /// Ветка `execute`: ее ошибки никому не показывают.
+    forked: bool,
+}
+
+impl Source {
+    /// Точка по доводу: `^` отсчитывается от глаз, если так велели.
+    fn point(&self, coords: &Coords) -> [f64; 3] {
+        let mut origin = self.position;
+        if self.anchored && matches!(coords, Coords::Local(_)) {
+            origin[1] += self.eye;
+        }
+        coords.resolve(origin, self.rotation)
+    }
 }
 
 /// Игрок, найденный селектором.
@@ -93,6 +120,11 @@ enum Other {
 /// Ключи игроков идут с нуля, ключи существ в списке селектора считаются с конца.
 fn mob_key(entity: i32) -> u64 {
     u64::MAX - entity.unsigned_abs() as u64
+}
+
+/// Время как итог команды (`TimeCommand.wrapTime`).
+fn wrap_time(ticks: i64) -> i32 {
+    (ticks % 2_147_483_647) as i32
 }
 
 fn squared(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -198,12 +230,19 @@ impl Dimensions<'_, '_> {
             .position(|g| g.players.contains_key(&id))?;
         let player = &self.games[at].players[&id];
         Some(Source {
+            viewer: Some(id),
+            entity: Some(id),
             player: Some(id),
             level: self.games[at].permission(player.uuid),
             name: player.name.clone(),
+            shown: None,
             game: at,
             position: player.position,
             rotation: player.rotation,
+            anchored: false,
+            eye: player.eye_height(),
+            stores: Vec::new(),
+            forked: false,
         })
     }
 
@@ -215,12 +254,19 @@ impl Dimensions<'_, '_> {
 
     fn console_source(&self) -> Source {
         Source {
+            viewer: None,
+            entity: None,
             player: None,
             level: 4,
             name: "Server".into(),
+            shown: None,
             game: 0,
             position: self.games[0].spawn,
             rotation: (0.0, 0.0),
+            anchored: false,
+            eye: 0.0,
+            stores: Vec::new(),
+            forked: false,
         }
     }
 
@@ -244,30 +290,66 @@ impl Dimensions<'_, '_> {
             selectors: source.level >= 2,
             resources: &resources,
         };
-        let outcome = match command::parse(&shared.commands, line, source.level, &context) {
-            Ok(command) => self.perform(source, command, &context),
+        match command::parse(&shared.commands, line, source.level, &context) {
+            Ok(command) => self.run_command(source, command, &context),
             Err(e) => {
                 for part in e.report(line) {
                     self.send(source, part);
                 }
-                Ok(())
+            }
+        }
+    }
+
+    /// Выполняет разобранную команду: ошибку показывает, итог отдает ждущим.
+    fn run_command(&mut self, source: &Source, command: Command, context: &Context) {
+        match command {
+            Command::Execute(chain) => self.run_chain(source, chain, context),
+            command => {
+                self.deferred = false;
+                let outcome = self.perform(source, command, context);
+                // отложенная команда доложит об итоге сама
+                if !std::mem::take(&mut self.deferred) {
+                    self.finish(source, outcome);
+                }
+            }
+        }
+    }
+
+    /// Команда кончилась (`CommandResultCallback`).
+    fn finish(&mut self, source: &Source, outcome: Outcome) {
+        let (success, result) = match outcome {
+            Ok(result) => (true, result),
+            Err(message) => {
+                self.complain(source, message);
+                (false, 0)
             }
         };
-        if let Err(message) = outcome {
-            self.send(source, Text::literal("").append(message).colored("red"));
+        self.store_results(&source.stores, success, result);
+    }
+
+    /// Отказ (`handleError`): в ветках `execute` молчит.
+    fn complain(&self, source: &Source, message: Text) {
+        if !source.forked {
+            self.fail(source, message);
         }
+    }
+
+    /// Красный ответ вызвавшему (`sendFailure`); команда при этом не считается сорвавшейся.
+    fn fail(&self, source: &Source, message: Text) -> i32 {
+        self.send(source, Text::literal("").append(message).colored("red"));
+        0
     }
 
     /// Ответ вызвавшему (`sendSuccess`): игроку не идет при выключенном `send_command_feedback`.
     fn tell(&self, source: &Source, text: Text) {
-        if source.player.is_none() || self.shared.rules.on(Rule::SendCommandFeedback) {
+        if source.viewer.is_none() || self.shared.rules.on(Rule::SendCommandFeedback) {
             self.send(source, text);
         }
     }
 
     /// Сообщение вызвавшему, что бы ни стояло в правилах: ошибки.
     fn send(&self, source: &Source, text: Text) {
-        match source.player {
+        match source.viewer {
             Some(id) => {
                 let packet = play::system_chat(&text, false);
                 for game in &self.games {
@@ -295,13 +377,13 @@ impl Dimensions<'_, '_> {
             let packet = play::system_chat(&admin, false);
             for game in &self.games {
                 for (&id, player) in &game.players {
-                    if Some(id) != source.player && game.permission(player.uuid) > 0 {
+                    if Some(id) != source.viewer && game.permission(player.uuid) > 0 {
                         player.out.packet(packet.clone());
                     }
                 }
             }
         }
-        if source.player.is_some() && rules.on(Rule::LogAdminCommands) {
+        if source.viewer.is_some() && rules.on(Rule::LogAdminCommands) {
             println!("{}", self.shared.language.render(&admin));
         }
     }
@@ -419,9 +501,10 @@ impl Dimensions<'_, '_> {
 
     /// Имя вызвавшего так, как его показывают (`getDisplayName`): у игрока с его командой.
     fn source_name(&self, source: &Source) -> Text {
-        match source.player {
-            Some(_) => self.player_name(&source.name),
-            None => source.name.clone().into(),
+        match (&source.shown, source.player) {
+            (Some(shown), _) => shown.clone(),
+            (None, Some(_)) => self.player_name(&source.name),
+            (None, None) => source.name.clone().into(),
         }
     }
 
@@ -430,9 +513,12 @@ impl Dimensions<'_, '_> {
         // существ находят только селекторы по сущностям и UUID
         let any = match selector {
             Selector::Entities | Selector::NearestEntity | Selector::Uuid(_) => true,
-            Selector::Query(query) => {
-                matches!(query.base, Selector::Entities | Selector::NearestEntity)
-            }
+            Selector::Source => source.entity != source.player,
+            Selector::Query(query) => match query.base {
+                Selector::Entities | Selector::NearestEntity => true,
+                Selector::Source => source.entity != source.player,
+                _ => false,
+            },
             _ => false,
         };
         if any {
@@ -441,7 +527,7 @@ impl Dimensions<'_, '_> {
         match selector {
             Selector::Name(name) => all.retain(|p| p.name.eq_ignore_ascii_case(name)),
             Selector::Uuid(uuid) => all.retain(|p| p.uuid == *uuid),
-            Selector::Source => all.retain(|p| Some(p.id) == source.player),
+            Selector::Source => all.retain(|p| Some(p.id) == source.entity),
             Selector::Nearest | Selector::NearestEntity => {
                 if *selector == Selector::NearestEntity {
                     all.retain(|p| p.alive);
@@ -535,7 +621,7 @@ impl Dimensions<'_, '_> {
                 })
             };
             let alive = !matches!(query.base, Selector::Entities | Selector::NearestEntity);
-            (query.base != Selector::Source || Some(p.id) == source.player)
+            (query.base != Selector::Source || Some(p.id) == source.entity)
                 && (alive || p.alive)
                 && (!query.world_limited() || p.game == source.game)
                 && inside
@@ -626,17 +712,23 @@ impl Dimensions<'_, '_> {
 
     fn perform(&mut self, source: &Source, command: Command, context: &Context) -> Outcome {
         match command {
-            Command::Help(asked) => self.help(source, asked.as_deref(), context)?,
-            Command::DefaultGameMode(mode) => self.default_game_mode(source, mode),
-            Command::AutoSave(on) => self.set_autosave(source, on)?,
+            // разбирается в `run`
+            Command::Execute(chain) => {
+                self.run_chain(source, chain, context);
+                Ok(0)
+            }
+            Command::Data(command) => self.data_command(source, command),
+            Command::Help(asked) => self.help(source, asked.as_deref(), context),
+            Command::DefaultGameMode(mode) => Ok(self.default_game_mode(source, mode)),
+            Command::AutoSave(on) => self.set_autosave(source, on),
             Command::SpawnPoint {
                 targets,
                 pos,
                 rotation,
-            } => self.spawn_point(source, targets.as_ref(), pos, rotation)?,
-            Command::Tags(targets, action) => self.tags(source, &targets, action)?,
-            Command::TellRaw(targets, message) => self.tell_raw(source, &targets, &message)?,
-            Command::Title(targets, action) => self.title(source, &targets, action)?,
+            } => self.spawn_point(source, targets.as_ref(), pos, rotation),
+            Command::Tags(targets, action) => self.tags(source, &targets, action),
+            Command::TellRaw(targets, message) => self.tell_raw(source, &targets, &message),
+            Command::Title(targets, action) => self.title(source, &targets, action),
             Command::PlaySound {
                 sound,
                 source: channel,
@@ -655,66 +747,76 @@ impl Dimensions<'_, '_> {
                     pitch,
                     min_volume,
                 };
-                self.play_sound(source, noise)?;
+                self.play_sound(source, noise)
             }
             Command::StopSound(targets, channel, sound) => {
-                self.stop_sound(source, &targets, channel, sound)?;
+                self.stop_sound(source, &targets, channel, sound)
             }
-            Command::List { uuids } => self.list_players(source, uuids),
+            Command::List { uuids } => Ok(self.list_players(source, uuids)),
             Command::Seed => {
                 let seed = translate("chat.square_brackets", vec![number(self.shared.world.seed)]);
                 let text = translate("commands.seed.success", vec![seed.colored("green")]);
                 self.tell(source, text);
+                Ok(self.shared.world.seed as i32)
             }
             Command::Me(action) => {
                 let action = self.message(source, &action);
                 let args = vec![self.source_name(source), action];
                 self.say(&translate("chat.type.emote", args));
+                Ok(1)
             }
             Command::Say(message) => {
                 let message = self.message(source, &message);
                 let args = vec![self.source_name(source), message];
                 self.say(&translate("chat.type.announcement", args));
+                Ok(1)
             }
-            Command::Msg(targets, message) => self.whisper(source, &targets, &message)?,
-            Command::Teleport(teleport) => self.teleport(source, teleport)?,
-            Command::Time { clock, action } => self.time(source, clock, action)?,
-            Command::Weather(sky, duration) => self.weather(source, sky, duration),
-            Command::GameRule(rule, value) => self.game_rule(source, rule, value),
-            Command::Difficulty(level) => self.difficulty(source, level)?,
-            Command::GameMode(mode, targets) => self.game_mode(source, mode, targets)?,
-            Command::Kill(targets) => self.kill(source, targets)?,
-            Command::Summon(kind, pos, nbt) => self.summon(source, &kind, pos, nbt)?,
-            Command::Experience(targets, action) => self.experience(source, &targets, action)?,
+            Command::Msg(targets, message) => self.whisper(source, &targets, &message),
+            Command::Teleport(teleport) => self.teleport(source, teleport),
+            Command::Time { clock, action } => self.time(source, clock, action),
+            Command::Weather(sky, duration) => {
+                self.weather(source, sky, duration);
+                Ok(duration.unwrap_or(-1))
+            }
+            Command::GameRule(rule, value) => Ok(self.game_rule(source, rule, value)),
+            Command::Difficulty(level) => self.difficulty(source, level),
+            Command::GameMode(mode, targets) => self.game_mode(source, mode, targets),
+            Command::Kill(targets) => self.kill(source, targets),
+            Command::Summon(kind, pos, nbt) => self.summon(source, &kind, pos, nbt),
+            Command::Experience(targets, action) => self.experience(source, &targets, action),
             Command::Effect(targets, effect, seconds, amplifier, particles) => {
                 let mut new = Instance::new(self.effect_id(&effect)?, 0, amplifier);
                 new.visible = particles;
                 new.icon = particles;
-                self.give_effect(source, &targets, &effect, seconds, new)?;
+                self.give_effect(source, &targets, &effect, seconds, new)
             }
             Command::EffectClear(targets, effect) => {
-                self.take_effects(source, targets, effect.as_deref())?;
+                self.take_effects(source, targets, effect.as_deref())
             }
-            Command::Give(targets, item, count) => self.give(source, &targets, &item, count)?,
+            Command::Give(targets, item, count) => self.give(source, &targets, &item, count),
             Command::Clear(targets, filter, limit) => {
-                self.clear(source, targets.as_ref(), &filter, limit)?;
+                self.clear(source, targets.as_ref(), &filter, limit)
             }
             Command::Kick(targets, reason) => {
                 let reason = match reason {
                     Some(reason) => self.message(source, &reason),
                     None => error("multiplayer.disconnect.kicked"),
                 };
+                let mut count = 0;
                 for target in self.players(source, &targets)? {
                     let args = vec![target.name.into(), reason.clone()];
                     self.report(source, translate("commands.kick.success", args));
                     let service = self.services[target.game];
                     self.games[target.game].kick(target.id, reason.clone(), service);
+                    count += 1;
                 }
                 self.settle();
+                Ok(count)
             }
             Command::Stop => {
                 self.report(source, error("commands.stop.stopping"));
                 self.stopping = true;
+                Ok(1)
             }
             Command::SaveAll => {
                 self.tell(source, error("commands.save.saving"));
@@ -723,32 +825,36 @@ impl Dimensions<'_, '_> {
                     service.save_dirty(usize::MAX);
                 }
                 self.report(source, error("commands.save.success"));
+                Ok(1)
             }
             Command::Ban(targets, reason) => {
                 let reason = reason.map(|r| self.message(source, &r));
-                self.ban(source, &targets, reason)?;
+                self.ban(source, &targets, reason)
             }
             Command::BanIp(target, reason) => {
                 let reason = reason.map(|r| self.message(source, &r));
-                self.ban_ip(source, &target, reason)?;
+                self.ban_ip(source, &target, reason)
             }
-            Command::Pardon(targets) => self.pardon(source, &targets)?,
-            Command::PardonIp(target) => self.pardon_ip(source, &target)?,
-            Command::BanList { players, addresses } => self.ban_list(source, players, addresses),
-            Command::Whitelist(action) => self.whitelist(source, action)?,
-            Command::Op(targets) => self.op(source, &targets, true)?,
-            Command::Deop(targets) => self.op(source, &targets, false)?,
+            Command::Pardon(targets) => self.pardon(source, &targets),
+            Command::PardonIp(target) => self.pardon_ip(source, &target),
+            Command::BanList { players, addresses } => {
+                Ok(self.ban_list(source, players, addresses))
+            }
+            Command::Whitelist(action) => self.whitelist(source, action),
+            Command::Op(targets) => self.op(source, &targets, true),
+            Command::Deop(targets) => self.op(source, &targets, false),
             Command::SetBlock {
                 pos,
                 block,
                 mode,
                 strict,
             } => {
-                let pos = containing(pos.resolve(source.position, source.rotation));
+                let pos = containing(source.point(&pos));
                 let service = self.services[source.game];
                 self.games[source.game].set_by_command(service, pos, &block, mode, strict)?;
                 let args = vec![number(pos.0), number(pos.1), number(pos.2)];
                 self.report(source, translate("commands.setblock.success", args));
+                Ok(1)
             }
             Command::Fill {
                 from,
@@ -758,7 +864,7 @@ impl Dimensions<'_, '_> {
                 filter,
                 strict,
             } => {
-                let corner = |c: Coords| containing(c.resolve(source.position, source.rotation));
+                let corner = |c: Coords| containing(source.point(&c));
                 let region = [corner(from), corner(to)];
                 let fill = Fill {
                     block,
@@ -770,29 +876,31 @@ impl Dimensions<'_, '_> {
                 let count = self.games[source.game].fill_by_command(service, region, &fill)?;
                 let args = vec![number(count)];
                 self.report(source, translate("commands.fill.success", args));
+                Ok(count as i32)
             }
-            Command::Entity(command) => self.entity_command(source, command)?,
-            Command::Server(command) => self.server_command(source, command)?,
-            Command::World(command) => self.world_command(source, command)?,
-            Command::Board(command) => self.board_command(source, command)?,
+            Command::Entity(command) => self.entity_command(source, command),
+            Command::Server(command) => self.server_command(source, command),
+            Command::World(command) => self.world_command(source, command),
+            Command::Board(command) => self.board_command(source, command),
             Command::SetWorldSpawn(pos, rotation) => {
                 self.set_world_spawn(source, pos, rotation)?;
+                Ok(1)
             }
         }
-        Ok(())
     }
 
-    fn game_rule(&mut self, source: &Source, rule: Rule, value: Option<i32>) {
+    fn game_rule(&mut self, source: &Source, rule: Rule, value: Option<i32>) -> i32 {
         let name = rule.info().name;
         let Some(value) = value else {
-            let value = rule.show(self.shared.rules.get(rule));
-            let args = vec![name.into(), value.into()];
+            let current = self.shared.rules.get(rule);
+            let args = vec![name.into(), rule.show(current).into()];
             self.tell(source, translate("commands.gamerule.query", args));
-            return;
+            return current;
         };
         self.set_rule(rule, value);
         let args = vec![name.into(), rule.show(value).into()];
         self.report(source, translate("commands.gamerule.set", args));
+        value
     }
 
     /// Окно правил игры у операторов (`handleSetGameRule`, `sendGameRuleValues`).
@@ -886,7 +994,7 @@ impl Dimensions<'_, '_> {
                 source,
                 translate("commands.difficulty.query", vec![name(current)]),
             );
-            return Ok(());
+            return Ok(i32::from(current));
         };
         if level == current {
             return Err(translate("commands.difficulty.failure", vec![name(level)]));
@@ -900,7 +1008,7 @@ impl Dimensions<'_, '_> {
             source,
             translate("commands.difficulty.success", vec![name(level)]),
         );
-        Ok(())
+        Ok(0)
     }
 
     fn help(&mut self, source: &Source, asked: Option<&str>, context: &Context) -> Outcome {
@@ -911,13 +1019,14 @@ impl Dimensions<'_, '_> {
                 .help(command, source.level, context)
                 .ok_or_else(|| error("commands.help.failed"))?,
         };
+        let count = lines.len() as i32;
         for line in lines {
             self.tell(source, Text::literal(format!("/{line}")));
         }
-        Ok(())
+        Ok(count)
     }
 
-    fn list_players(&self, source: &Source, uuids: bool) {
+    fn list_players(&self, source: &Source, uuids: bool) -> i32 {
         let players = self.roster_found();
         let count = players.len();
         let names = list(players.into_iter().map(|p| {
@@ -930,15 +1039,22 @@ impl Dimensions<'_, '_> {
         }));
         let args = vec![number(count), number(self.shared.config.max_players), names];
         self.tell(source, translate("commands.list.players", args));
+        count as i32
     }
 
     fn whisper(&mut self, source: &Source, targets: &Selector, message: &Message) -> Outcome {
         let targets = self.players(source, targets)?;
         let text = self.message(source, message);
+        let count = targets.len() as i32;
+        // копия отправленного идет самому исполнителю, если это игрок (`sendChatMessage`)
+        let sender = Source {
+            viewer: source.player.or(source.viewer),
+            ..source.clone()
+        };
         for target in targets {
             let args = vec![self.display(&target), text.clone()];
             let sent = translate("commands.message.display.outgoing", args);
-            self.tell(source, sent.colored("gray").italic());
+            self.send(&sender, sent.colored("gray").italic());
             let args = vec![self.source_name(source), text.clone()];
             let got = translate("commands.message.display.incoming", args);
             let packet = play::system_chat(&got.colored("gray").italic(), false);
@@ -946,7 +1062,7 @@ impl Dimensions<'_, '_> {
                 player.out.packet(packet);
             }
         }
-        Ok(())
+        Ok(count)
     }
 
     /// Переносит игрока в точку измерения `to`.
@@ -982,12 +1098,14 @@ impl Dimensions<'_, '_> {
             None if source.player.is_some() => self.players(source, &Selector::Source)?,
             None => return Err(error("permissions.requires.player")),
         };
+        let mut changed = 0;
         for target in targets {
             if !self.games[target.game].set_game_mode(target.id, mode) {
                 continue;
             }
+            changed += 1;
             let text = Game::mode_text(mode);
-            if source.player == Some(target.id) {
+            if source.entity == Some(target.id) {
                 let args = vec![text];
                 self.report(source, translate("commands.gamemode.success.self", args));
                 continue;
@@ -1000,14 +1118,14 @@ impl Dimensions<'_, '_> {
             self.report(source, translate("commands.gamemode.success.other", args));
         }
         self.settle();
-        Ok(())
+        Ok(changed)
     }
 
     fn give(&mut self, source: &Source, targets: &Selector, item: &str, count: i32) -> Outcome {
         let targets = self.players(source, targets)?;
         let shared = self.shared;
         let Ok(id) = shared.registries.id("item", item) else {
-            return Ok(());
+            return Ok(0);
         };
         let label = shared.item_table.label(id);
         let most = shared
@@ -1016,7 +1134,8 @@ impl Dimensions<'_, '_> {
             .saturating_mul(100);
         if count > most {
             let args = vec![number(most), label];
-            return Err(translate("commands.give.failed.toomanyitems", args));
+            let text = translate("commands.give.failed.toomanyitems", args);
+            return Ok(self.fail(source, text));
         }
         for target in &targets {
             self.games[target.game].grant(target.id, id, count);
@@ -1028,7 +1147,7 @@ impl Dimensions<'_, '_> {
         };
         let args = vec![number(count), label, who];
         self.report(source, translate("commands.give.success.single", args));
-        Ok(())
+        Ok(targets.len() as i32)
     }
 
     fn clear(
@@ -1068,7 +1187,7 @@ impl Dimensions<'_, '_> {
         };
         let key = format!("commands.clear.{verb}.{size}");
         self.report(source, translate(&key, vec![number(count), who]));
-        Ok(())
+        Ok(count as i32)
     }
 
     fn experience(&mut self, source: &Source, targets: &Selector, action: XpAction) -> Outcome {
@@ -1078,7 +1197,7 @@ impl Dimensions<'_, '_> {
             XpAction::Query { levels } => {
                 let target = &targets[0];
                 let Some(player) = self.games[target.game].players.get(&target.id) else {
-                    return Ok(());
+                    return Ok(0);
                 };
                 let value = if levels {
                     player.xp.level
@@ -1088,7 +1207,7 @@ impl Dimensions<'_, '_> {
                 let key = format!("commands.experience.query.{}", unit(levels));
                 let args = vec![target.name.clone().into(), number(value)];
                 self.tell(source, translate(&key, args));
-                return Ok(());
+                return Ok(value);
             }
             XpAction::Add { amount, levels } => {
                 for target in &targets {
@@ -1136,7 +1255,7 @@ impl Dimensions<'_, '_> {
         };
         self.report(source, translate(&key, args));
         self.settle();
-        Ok(())
+        Ok(targets.len() as i32)
     }
 
     fn effect_id(&self, name: &str) -> Result<i32, Text> {
@@ -1189,7 +1308,7 @@ impl Dimensions<'_, '_> {
             }
         };
         self.report(source, text);
-        Ok(())
+        Ok(changed)
     }
 
     fn take_effects(
@@ -1229,7 +1348,7 @@ impl Dimensions<'_, '_> {
         let args = label.into_iter().chain([who]).collect();
         let key = format!("commands.effect.clear.{what}.success.{count}");
         self.report(source, translate(&key, args));
-        Ok(())
+        Ok(changed)
     }
 
     fn kill(&mut self, source: &Source, targets: Option<Selector>) -> Outcome {
@@ -1258,7 +1377,7 @@ impl Dimensions<'_, '_> {
         };
         self.report(source, text);
         self.settle();
-        Ok(())
+        Ok(targets.len() as i32)
     }
 
     fn summon(
@@ -1272,9 +1391,20 @@ impl Dimensions<'_, '_> {
         if kind == "minecraft:player" || kind == "minecraft:fishing_bobber" {
             return Err(translate("entity.not_summonable", vec![name]));
         }
-        let position = pos.map_or(source.position, |p| {
-            p.resolve(source.position, source.rotation)
-        });
+        let position = pos.map_or(source.position, |p| source.point(&p));
+        self.summon_at(source.game, kind, position, nbt)?;
+        self.report(source, translate("commands.summon.success", vec![name]));
+        Ok(1)
+    }
+
+    /// `SummonCommand.createEntity`. Номер отдается только у существ.
+    fn summon_at(
+        &mut self,
+        game: usize,
+        kind: &str,
+        position: [f64; 3],
+        nbt: Option<Tag>,
+    ) -> Result<Option<i32>, Text> {
         let block = containing(position);
         let inside = (-20_000_000..20_000_000).contains(&block.1)
             && [block.0, block.2]
@@ -1283,11 +1413,13 @@ impl Dimensions<'_, '_> {
         if !inside {
             return Err(error("commands.summon.invalidPosition"));
         }
-        if !self.games[source.game].summon(kind, position, nbt) {
+        // номера растут, поэтому созданное отличается от прежних по номеру
+        let before = self.shared.entity_id();
+        if !self.games[game].summon(kind, position, nbt) {
             return Err(error("commands.summon.failed"));
         }
-        self.report(source, translate("commands.summon.success", vec![name]));
-        Ok(())
+        let mobs = self.games[game].mobs.keys();
+        Ok(mobs.copied().find(|&id| id > before))
     }
 
     fn teleport(&mut self, source: &Source, teleport: Teleport) -> Outcome {
@@ -1296,7 +1428,7 @@ impl Dimensions<'_, '_> {
         };
         let targets = match targets {
             Some(selector) => self.entities(source, selector)?,
-            None if source.player.is_some() => self.entities(source, &Selector::Source)?,
+            None if source.entity.is_some() => self.entities(source, &Selector::Source)?,
             None => return Err(error("permissions.requires.entity")),
         };
         let one = targets.first().map(|t| self.display(t));
@@ -1322,7 +1454,7 @@ impl Dimensions<'_, '_> {
                 facing,
                 ..
             } => {
-                let position = location.resolve(source.position, source.rotation);
+                let position = source.point(&location);
                 let block = containing(position);
                 let inside = (-20_000_000..20_000_000).contains(&block.1)
                     && [block.0, block.2]
@@ -1339,7 +1471,7 @@ impl Dimensions<'_, '_> {
                 });
                 let looks_at = match facing {
                     None => None,
-                    Some(Facing::Pos(at)) => Some(at.resolve(source.position, source.rotation)),
+                    Some(Facing::Pos(at)) => Some(source.point(&at)),
                     Some(Facing::Entity { target, eyes }) => {
                         let found = self.entities(source, &target)?.remove(0);
                         let [x, y, z] = found.position;
@@ -1363,7 +1495,7 @@ impl Dimensions<'_, '_> {
                 self.report(source, translate(key, vec![first, x, y, z]));
             }
         }
-        Ok(())
+        Ok(many as i32)
     }
 
     /// Меняет часы и сообщает о них всем (`ServerClockManager.modifyClock`).
@@ -1379,12 +1511,12 @@ impl Dimensions<'_, '_> {
 
     fn time(&mut self, source: &Source, clock: Option<usize>, action: TimeAction) -> Outcome {
         if action == TimeAction::QueryGametime {
-            let time = number(self.games[source.game].game_time);
+            let game_time = self.games[source.game].game_time;
             self.tell(
                 source,
-                translate("commands.time.query.gametime", vec![time]),
+                translate("commands.time.query.gametime", vec![number(game_time)]),
             );
-            return Ok(());
+            return Ok(wrap_time(game_time));
         }
         let clock = match clock {
             Some(clock) => clock,
@@ -1400,6 +1532,12 @@ impl Dimensions<'_, '_> {
         let name = || Text::literal(CLOCK_NAMES[clock]);
         let timelines = &self.shared.timelines;
         let state = &mut self.clocks[clock];
+        // пауза и темп возвращают единицу, остальное время на часах
+        let action_result = matches!(
+            action,
+            TimeAction::Pause | TimeAction::Resume | TimeAction::Rate(_)
+        )
+        .then_some(1);
         let message = match action {
             TimeAction::Set(ticks) => {
                 state.total_ticks = i64::from(ticks);
@@ -1435,9 +1573,10 @@ impl Dimensions<'_, '_> {
                 translate("commands.time.rate", args)
             }
             TimeAction::QueryTime => {
-                let args = vec![name(), number(state.total_ticks)];
+                let total = state.total_ticks;
+                let args = vec![name(), number(total)];
                 self.tell(source, translate("commands.time.query.absolute", args));
-                return Ok(());
+                return Ok(wrap_time(total));
             }
             TimeAction::QueryTimeline {
                 timeline,
@@ -1458,13 +1597,17 @@ impl Dimensions<'_, '_> {
                 };
                 let args = vec![timeline.into(), number(value)];
                 self.tell(source, translate(key, args));
-                return Ok(());
+                return Ok(wrap_time(value));
             }
             TimeAction::QueryGametime => unreachable!("отвечено выше"),
         };
+        let total = state.total_ticks;
         self.set_clock(clock);
         self.report(source, message);
-        Ok(())
+        Ok(match action_result {
+            Some(result) => result,
+            None => wrap_time(total),
+        })
     }
 
     /// Погода Верхнего мира (`MinecraftServer.setWeatherParameters`).
@@ -1547,7 +1690,7 @@ impl Dimensions<'_, '_> {
 
     fn ban(&mut self, source: &Source, targets: &Selector, reason: Option<Text>) -> Outcome {
         let reason = reason.map(|r| self.shared.language.render(&r));
-        let mut banned = false;
+        let mut banned = 0;
         for (uuid, name) in self.profiles(source, targets)? {
             let ban = Ban::new(&source.name, reason.clone());
             let shown = ban.reason_text();
@@ -1556,16 +1699,15 @@ impl Dimensions<'_, '_> {
                 access.ban(uuid, &name, ban)
             };
             if added {
-                banned = true;
+                banned += 1;
                 let args = vec![name.into(), shown];
                 self.report(source, translate("commands.ban.success", args));
                 self.kick_all("multiplayer.disconnect.banned", |p, _| p.uuid == uuid);
             }
         }
-        if banned {
-            Ok(())
-        } else {
-            Err(error("commands.ban.failed"))
+        match banned {
+            0 => Err(error("commands.ban.failed")),
+            count => Ok(count),
         }
     }
 
@@ -1601,28 +1743,28 @@ impl Dimensions<'_, '_> {
             })
             .map(|f| f.name.into())
             .collect();
+        let count = names.len() as i32;
         if !names.is_empty() {
             let args = vec![number(names.len()), list(names)];
             self.report(source, translate("commands.banip.info", args));
         }
         self.kick_all("multiplayer.disconnect.ip_banned", |_, from| from == ip);
-        Ok(())
+        Ok(count)
     }
 
     fn pardon(&mut self, source: &Source, targets: &Selector) -> Outcome {
-        let mut pardoned = false;
+        let mut pardoned = 0;
         for (uuid, name) in self.profiles(source, targets)? {
             let removed = self.shared.access.lock().expect("списки").pardon(uuid);
             if removed {
-                pardoned = true;
+                pardoned += 1;
                 let args = vec![name.into()];
                 self.report(source, translate("commands.pardon.success", args));
             }
         }
-        if pardoned {
-            Ok(())
-        } else {
-            Err(error("commands.pardon.failed"))
+        match pardoned {
+            0 => Err(error("commands.pardon.failed")),
+            count => Ok(count),
         }
     }
 
@@ -1635,10 +1777,10 @@ impl Dimensions<'_, '_> {
         }
         let args = vec![ip.to_string().into()];
         self.report(source, translate("commands.pardonip.success", args));
-        Ok(())
+        Ok(1)
     }
 
-    fn ban_list(&mut self, source: &Source, players: bool, addresses: bool) {
+    fn ban_list(&mut self, source: &Source, players: bool, addresses: bool) -> i32 {
         let entries: Vec<Text> = {
             let access = self.shared.access.lock().expect("списки");
             let players = players.then(|| access.player_bans()).into_iter().flatten();
@@ -1660,16 +1802,19 @@ impl Dimensions<'_, '_> {
         };
         if entries.is_empty() {
             self.tell(source, error("commands.banlist.none"));
-            return;
+            return 0;
         }
+        let count = entries.len() as i32;
         let args = vec![number(entries.len())];
         self.tell(source, translate("commands.banlist.list", args));
         for entry in entries {
             self.tell(source, entry);
         }
+        count
     }
 
     fn whitelist(&mut self, source: &Source, action: Whitelist) -> Outcome {
+        let mut result = 1;
         match action {
             Whitelist::On | Whitelist::Off => {
                 let on = action == Whitelist::On;
@@ -1699,6 +1844,7 @@ impl Dimensions<'_, '_> {
                 let text = {
                     let access = self.shared.access.lock().expect("списки");
                     let names = access.listed_names();
+                    result = names.len() as i32;
                     if names.is_empty() {
                         error("commands.whitelist.none")
                     } else {
@@ -1722,7 +1868,7 @@ impl Dimensions<'_, '_> {
                 self.kick_unlisted();
             }
             Whitelist::Add(targets) => {
-                let mut added = false;
+                let mut added = 0;
                 for (uuid, name) in self.profiles(source, &targets)? {
                     let new = self
                         .shared
@@ -1731,32 +1877,34 @@ impl Dimensions<'_, '_> {
                         .expect("списки")
                         .allow(uuid, &name);
                     if new {
-                        added = true;
+                        added += 1;
                         let args = vec![name.into()];
                         self.report(source, translate("commands.whitelist.add.success", args));
                     }
                 }
-                if !added {
+                if added == 0 {
                     return Err(error("commands.whitelist.add.failed"));
                 }
+                result = added;
             }
             Whitelist::Remove(targets) => {
-                let mut removed = false;
+                let mut removed = 0;
                 for (uuid, name) in self.profiles(source, &targets)? {
                     let gone = self.shared.access.lock().expect("списки").disallow(uuid);
                     if gone {
-                        removed = true;
+                        removed += 1;
                         let args = vec![name.into()];
                         self.report(source, translate("commands.whitelist.remove.success", args));
                     }
                 }
-                if !removed {
+                if removed == 0 {
                     return Err(error("commands.whitelist.remove.failed"));
                 }
+                result = removed;
                 self.kick_unlisted();
             }
         }
-        Ok(())
+        Ok(result)
     }
 
     /// `kickUnlistedPlayers`: только при `enforce-whitelist`, операторов не щадит.
@@ -1800,7 +1948,7 @@ impl Dimensions<'_, '_> {
     /// `op` и `deop`.
     fn op(&mut self, source: &Source, targets: &Selector, grant: bool) -> Outcome {
         let chosen = self.profiles(source, targets)?;
-        let mut changed = false;
+        let mut changed = 0;
         for (uuid, name) in chosen {
             {
                 let mut ops = self.shared.ops.lock().expect("список операторов");
@@ -1813,7 +1961,7 @@ impl Dimensions<'_, '_> {
                     ops.remove(uuid);
                 }
             }
-            changed = true;
+            changed += 1;
             let key = if grant {
                 "commands.op.success"
             } else {
@@ -1826,8 +1974,8 @@ impl Dimensions<'_, '_> {
                 }
             }
         }
-        if changed {
-            Ok(())
+        if changed > 0 {
+            Ok(changed)
         } else if grant {
             Err(error("commands.op.failed"))
         } else {
@@ -1844,9 +1992,7 @@ impl Dimensions<'_, '_> {
         if source.game != 0 {
             return Err("Точка появления пока задается только в Верхнем мире".into());
         }
-        let pos = pos.map_or(source.position, |p| {
-            p.resolve(source.position, source.rotation)
-        });
+        let pos = pos.map_or(source.position, |p| source.point(&p));
         let pos = containing(pos);
         // `Level.isInSpawnableBounds`: высота измерения тут не важна
         let flat = -30_000_000..30_000_000;
@@ -1883,7 +2029,7 @@ impl Dimensions<'_, '_> {
             Dimension::OVERWORLD.id.into(),
         ];
         self.report(source, translate("commands.setworldspawn.success", args));
-        Ok(())
+        Ok(1)
     }
 
     pub(super) fn count(&self) {
@@ -1916,7 +2062,7 @@ impl Game<'_> {
                 .all(|(name, value)| data.reg.property(state, name) == Some(value))
     }
 
-    fn check_loaded(&self, service: &ChunkService, pos: Pos) -> Outcome {
+    fn check_loaded(&self, service: &ChunkService, pos: Pos) -> Result<(), Text> {
         let vert = self.dimension.vert;
         if !(vert.min_y..vert.min_y + vert.height).contains(&pos.1) {
             return Err(error("argument.pos.outofworld"));
@@ -1979,7 +2125,7 @@ impl Game<'_> {
         }
         self.publish(edited);
         if done {
-            Ok(())
+            Ok(1)
         } else {
             Err(error("commands.setblock.failed"))
         }

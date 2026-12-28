@@ -427,7 +427,7 @@
 
 Игрок набирает команду пакетом `chat_command`, консоль принимает строки с чертой и без. Дерево, доводы и тексты ошибок повторяют Brigadier и классы доводов ванили (`command/`), ответы приходят переводимыми компонентами, так что клиент видит их на своем языке. Консоль переводит их сама, если `tools/fetch-reference.sh` достал `en_us.json`.
 
-Есть `help`, `list`, `me`, `say`, `msg`/`tell`/`w`, `seed`, `teleport`/`tp`, `time`, `weather`, `setblock`, `fill`, `setworldspawn`, `gamemode`, `gamerule`, `difficulty`, `experience`/`xp`, `effect`, `give`, `clear`, `summon`, `ban`, `ban-ip`, `banlist`, `pardon`, `pardon-ip`, `whitelist`, `kill`, `kick`, `op`, `deop`, `save-all`, `save-off`, `save-on`, `stop`, `defaultgamemode`, `spawnpoint`, `tag`, `tellraw`, `title`, `playsound`, `stopsound`, `damage`, `enchant`, `swing`, `rotate`, `spectate`, `random`, `stopwatch`, `version`, `setidletimeout`, `transfer`, `worldborder`, `tick`, `forceload`, `clone`, `fillbiome`, `spreadplayers`, `scoreboard`, `team`, `teammsg`/`tm`, `trigger`, `bossbar`.
+Есть `help`, `list`, `me`, `say`, `msg`/`tell`/`w`, `seed`, `teleport`/`tp`, `time`, `weather`, `setblock`, `fill`, `setworldspawn`, `gamemode`, `gamerule`, `difficulty`, `experience`/`xp`, `effect`, `give`, `clear`, `summon`, `ban`, `ban-ip`, `banlist`, `pardon`, `pardon-ip`, `whitelist`, `kill`, `kick`, `op`, `deop`, `save-all`, `save-off`, `save-on`, `stop`, `defaultgamemode`, `spawnpoint`, `tag`, `tellraw`, `title`, `playsound`, `stopsound`, `damage`, `enchant`, `swing`, `rotate`, `spectate`, `random`, `stopwatch`, `version`, `setidletimeout`, `transfer`, `worldborder`, `tick`, `forceload`, `clone`, `fillbiome`, `spreadplayers`, `scoreboard`, `team`, `teammsg`/`tm`, `trigger`, `bossbar`, `execute`, `data`.
 
 - Права как у ванили: уровни 0-4, операторы в `ops.json` формата ванили, консоль имеет полные права. Игрок получает только доступную ему часть дерева.
 - Селекторы `@a`, `@p`, `@r`, `@s`, `@e`, `@n`, имена и UUID. `@e`, `@n` и UUID находят игроков, мобов и дракона, прочие сущности пока нет.
@@ -443,6 +443,16 @@
 - `spectate` и удар наблюдателя по сущности переключают камеру; наблюдатель следует за целью, пока не присядет или цель не пропадет.
 - `random` с именем последовательности берет из тех же последовательностей мира, что и добыча, `random reset` начинает их заново. Состояние последовательностей и секундомеры на диск не пишутся.
 - `setidletimeout` и `player-idle-timeout` выгоняют за простой; взгляд по сторонам простоя не прерывает.
+
+## `execute` и `data`
+
+- `execute` разбирается в цепочку подкоманд (`command/execute.rs`) и исполняется по шагам (`game/commands/execute.rs`): `as`, `at`, `positioned` (с `as` и `over`), `rotated`, `facing`, `align`, `anchored`, `in`, `summon`, `on`, `store`, `if` и `unless`. Ветки, которых больше `max_command_forks`, обрывают команду.
+- Ошибки ведут себя как в Brigadier: без ветвления ошибка подкоманды останавливает всю команду и показывается, после ветвления молча пропадает только ее ветка. `store` получает итог и при ошибке самой команды (0).
+- Условия: `block`, `biome`, `loaded`, `dimension`, `score`, `blocks`, `entity`, `items`, `stopwatch`, `data`. `function` и `predicate` отвечают как на сервере без наборов данных; предикат, записанный на месте, пока не понимается.
+- `data` читает, сливает, удаляет и изменяет данные блок-сущностей, сущностей и хранилища `storage`. Игрока менять нельзя, как и в ванили. Пути NBT свои (`command/nbt_path.rs`), ответ печатается так же, как `NbtUtils.toPrettyComponent`, вместе с цветами.
+- Хранилище (`command_storage.rs`) лежит в `data/<пространство>/command_storage.dat` и пишется вместе с табло.
+- Команды возвращают те же числа, что и в ванили: их забирает `execute store`.
+- Чего нет: `on vehicle`, `controller`, `origin` и `passengers` пусты (лодок и снарядов селекторы не видят), у мобов нет своих предметов, `summon` не существа не меняет исполнителя.
 
 ## Табло, команды и полосы боссов
 

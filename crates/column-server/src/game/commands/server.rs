@@ -40,17 +40,17 @@ impl Dimensions<'_, '_> {
                     error("commands.setidletimeout.success.disabled")
                 };
                 self.report(source, text);
+                Ok(minutes)
             }
             ServerCommand::Transfer(host, port, targets) => {
-                self.transfer(source, &host, port, targets)?;
+                self.transfer(source, &host, port, targets)
             }
-            ServerCommand::Random(action) => self.random(source, action)?,
-            ServerCommand::Stopwatch(id, watch) => self.stopwatch(source, &id, watch)?,
+            ServerCommand::Random(action) => self.random(source, action),
+            ServerCommand::Stopwatch(id, watch) => self.stopwatch(source, &id, watch),
         }
-        Ok(())
     }
 
-    fn version(&self, source: &Source) {
+    fn version(&self, source: &Source) -> Outcome {
         self.send(source, error("commands.version.header"));
         let line = |key: &str, value: &str| translate(key, vec![Text::literal(value)]);
         for (key, value) in VERSION {
@@ -64,6 +64,7 @@ impl Dimensions<'_, '_> {
             self.send(source, line(key, value));
         }
         self.send(source, error("commands.version.stable.yes"));
+        Ok(1)
     }
 
     fn transfer(
@@ -99,7 +100,7 @@ impl Dimensions<'_, '_> {
             }
         };
         self.report(source, text);
-        Ok(())
+        Ok(targets.len() as i32)
     }
 
     fn random(&mut self, source: &Source, action: RandomAction) -> Outcome {
@@ -139,6 +140,7 @@ impl Dimensions<'_, '_> {
                     let args = vec![number(value)];
                     self.tell(source, translate("commands.random.sample.success", args));
                 }
+                Ok(value)
             }
             RandomAction::Reset { sequence, seed } => {
                 let salting = seed.map(|(salt, world_seed, name)| Salting {
@@ -146,22 +148,23 @@ impl Dimensions<'_, '_> {
                     world_seed,
                     name,
                 });
-                let text = match sequence {
+                let (text, result) = match sequence {
                     Some(name) => {
                         sequences.reset(&name, world_seed, salting);
                         let args = vec![Text::literal(name)];
-                        translate("commands.random.reset.success", args)
+                        (translate("commands.random.reset.success", args), 1)
                     }
                     None => {
                         let count = sequences.clear(salting);
                         let args = vec![number(count)];
-                        translate("commands.random.reset.all.success", args)
+                        let text = translate("commands.random.reset.all.success", args);
+                        (text, count as i32)
                     }
                 };
                 self.tell(source, text);
+                Ok(result)
             }
         }
-        Ok(())
     }
 
     fn stopwatch(&mut self, source: &Source, id: &str, watch: Watch) -> Outcome {
@@ -172,6 +175,7 @@ impl Dimensions<'_, '_> {
             .stopwatches
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let mut result = 1;
         let text = match watch {
             Watch::Create => {
                 if watches.contains_key(id) {
@@ -181,9 +185,10 @@ impl Dimensions<'_, '_> {
                 watches.insert(id.to_string(), Instant::now());
                 translate("commands.stopwatch.create.success", vec![name.clone()])
             }
-            Watch::Query(_) => {
+            Watch::Query(scale) => {
                 let started = watches.get(id).ok_or_else(missing)?;
                 let seconds = started.elapsed().as_millis() as f64 / 1000.0;
+                result = (seconds * scale) as i32;
                 let args = vec![name.clone(), Text::literal(format!("{seconds:?}"))];
                 translate("commands.stopwatch.query", args)
             }
@@ -199,6 +204,6 @@ impl Dimensions<'_, '_> {
         };
         drop(watches);
         self.report(source, text);
-        Ok(())
+        Ok(result)
     }
 }

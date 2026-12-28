@@ -20,7 +20,7 @@ use crate::scoreboard::{
 };
 
 /// Участник табло, найденный доводом команды.
-struct Member {
+pub(super) struct Member {
     /// Имя в табло: у игрока ник, у существа UUID.
     key: String,
     /// Как его называют в ответах (`getFeedbackDisplayName`).
@@ -30,6 +30,11 @@ struct Member {
 }
 
 impl Member {
+    /// Ключ в табло и имя, под которым счет показывают.
+    pub(super) fn stored(self) -> (String, Option<Tag>) {
+        (self.key, self.display)
+    }
+
     fn named(name: &str) -> Self {
         Self {
             key: name.to_string(),
@@ -65,26 +70,24 @@ fn names(list_of: &[Member]) -> Text {
 }
 
 impl Dimensions<'_, '_> {
-    fn board(&self) -> MutexGuard<'_, Scoreboard> {
+    pub(super) fn board(&self) -> MutexGuard<'_, Scoreboard> {
         self.shared.scoreboard.lock().expect("табло")
     }
 
-    fn bars(&self) -> MutexGuard<'_, Bossbars> {
+    pub(super) fn bars(&self) -> MutexGuard<'_, Bossbars> {
         self.shared.bossbars.lock().expect("боссбары")
     }
 
     pub(super) fn board_command(&mut self, source: &Source, command: BoardCommand) -> Outcome {
-        match command {
-            BoardCommand::Score(command) => self.score_command(source, command)?,
-            BoardCommand::Team(command) => self.team_command(source, command)?,
-            BoardCommand::TeamMessage(message) => self.team_message(source, &message)?,
-            BoardCommand::Trigger(objective, change) => {
-                self.trigger(source, &objective, change)?;
-            }
-            BoardCommand::Bar(command) => self.bar_command(source, command)?,
-        }
+        let result = match command {
+            BoardCommand::Score(command) => self.score_command(source, command),
+            BoardCommand::Team(command) => self.team_command(source, command),
+            BoardCommand::TeamMessage(message) => self.team_message(source, &message),
+            BoardCommand::Trigger(objective, change) => self.trigger(source, &objective, change),
+            BoardCommand::Bar(command) => self.bar_command(source, command),
+        };
         self.settle();
-        Ok(())
+        result
     }
 
     /// Имя игрока с приставкой и цветом его команды.
@@ -107,7 +110,7 @@ impl Dimensions<'_, '_> {
     }
 
     /// Кого называет довод; `*` это все, у кого есть счета.
-    fn members(&mut self, source: &Source, holder: &Holder) -> Result<Vec<Member>, Text> {
+    pub(super) fn members(&mut self, source: &Source, holder: &Holder) -> Result<Vec<Member>, Text> {
         let found = match holder {
             Holder::All => {
                 let all: Vec<Member> = self.board().owners().map(|n| Member::named(n)).collect();
@@ -137,12 +140,12 @@ impl Dimensions<'_, '_> {
         Ok(found.iter().map(|f| self.member_of(f)).collect())
     }
 
-    fn member(&mut self, source: &Source, holder: &Holder) -> Result<Member, Text> {
+    pub(super) fn member(&mut self, source: &Source, holder: &Holder) -> Result<Member, Text> {
         let mut found = self.members(source, holder)?;
         Ok(found.swap_remove(0))
     }
 
-    fn objective(&self, name: &str) -> Result<Objective, Text> {
+    pub(super) fn objective(&self, name: &str) -> Result<Objective, Text> {
         let found = self.board().objective(name).cloned();
         found.ok_or_else(|| translate("arguments.objective.notFound", vec![name.into()]))
     }
@@ -157,9 +160,11 @@ impl Dimensions<'_, '_> {
     }
 
     fn score_command(&mut self, source: &Source, command: ScoreCommand) -> Outcome {
+        let mut result = 0;
         match command {
             ScoreCommand::ListObjectives => {
                 let titles: Vec<Text> = self.board().objectives().iter().map(Objective::title).collect();
+                result = titles.len() as i32;
                 if titles.is_empty() {
                     self.tell(source, error("commands.scoreboard.objectives.list.empty"));
                 } else {
@@ -190,6 +195,7 @@ impl Dimensions<'_, '_> {
                 };
                 let title = objective.title();
                 self.board().add_objective(objective);
+                result = self.board().objectives().len() as i32;
                 let key = "commands.scoreboard.objectives.add.success";
                 self.report(source, translate(key, vec![title]));
             }
@@ -199,6 +205,7 @@ impl Dimensions<'_, '_> {
             ScoreCommand::Remove(name) => {
                 let title = self.objective(&name)?.title();
                 self.board().remove_objective(&name);
+                result = self.board().objectives().len() as i32;
                 let key = "commands.scoreboard.objectives.remove.success";
                 self.report(source, translate(key, vec![title]));
             }
@@ -211,7 +218,7 @@ impl Dimensions<'_, '_> {
                     self.board().set_display(slot, None);
                     let key = "commands.scoreboard.objectives.display.cleared";
                     self.report(source, translate(key, vec![SLOTS[slot].into()]));
-                    return Ok(());
+                    return Ok(0);
                 };
                 let found = self.objective(&name)?;
                 if shown.as_deref() == Some(name.as_str()) {
@@ -224,6 +231,7 @@ impl Dimensions<'_, '_> {
             }
             ScoreCommand::ListPlayers(None) => {
                 let owners: Vec<Text> = self.board().owners().map(Text::literal).collect();
+                result = owners.len() as i32;
                 if owners.is_empty() {
                     self.tell(source, error("commands.scoreboard.players.list.empty"));
                 } else {
@@ -242,6 +250,7 @@ impl Dimensions<'_, '_> {
                     });
                     titled.collect()
                 };
+                result = entries.len() as i32;
                 if entries.is_empty() {
                     let key = "commands.scoreboard.players.list.entity.empty";
                     self.tell(source, translate(key, vec![target.shown]));
@@ -266,6 +275,7 @@ impl Dimensions<'_, '_> {
                 let args = vec![target.shown, number(value), found.title()];
                 let key = "commands.scoreboard.players.get.success";
                 self.tell(source, translate(key, args));
+                result = value;
             }
             ScoreCommand::Set {
                 targets,
@@ -279,6 +289,7 @@ impl Dimensions<'_, '_> {
                     let mut board = self.board();
                     board.edit_score(&target.key, &objective, name, |s| s.value = value);
                 }
+                result = value.wrapping_mul(targets.len() as i32);
                 let (key, who) = counted("commands.scoreboard.players.set.success", &targets);
                 self.report(source, translate(&key, vec![title, who, number(value)]));
             }
@@ -299,6 +310,7 @@ impl Dimensions<'_, '_> {
                     });
                     total = total.wrapping_add(new);
                 }
+                result = total;
                 let word = if remove { "remove" } else { "add" };
                 let key = format!("commands.scoreboard.players.{word}.success");
                 let (key, who) = counted(&key, &targets);
@@ -320,6 +332,7 @@ impl Dimensions<'_, '_> {
                         None => self.board().reset_all(&target.key),
                     }
                 }
+                result = targets.len() as i32;
                 let kind = if title.is_some() { "specific" } else { "all" };
                 let key = format!("commands.scoreboard.players.reset.{kind}");
                 let (key, who) = counted(&key, &targets);
@@ -350,6 +363,7 @@ impl Dimensions<'_, '_> {
                 if opened == 0 {
                     return Err(error("commands.scoreboard.players.enable.failed"));
                 }
+                result = opened;
                 let (key, who) = counted("commands.scoreboard.players.enable.success", &targets);
                 self.report(source, translate(&key, vec![found.title(), who]));
             }
@@ -366,6 +380,7 @@ impl Dimensions<'_, '_> {
                     let mut board = self.board();
                     board.edit_score(&target.key, &objective, None, |s| s.display = shown);
                 }
+                result = targets.len() as i32;
                 let word = if name.is_some() { "set" } else { "clear" };
                 let key = format!("commands.scoreboard.players.display.name.{word}.success");
                 let (key, who) = counted(&key, &targets);
@@ -387,6 +402,7 @@ impl Dimensions<'_, '_> {
                     let mut board = self.board();
                     board.edit_score(&target.key, &objective, None, |s| s.format = format);
                 }
+                result = targets.len() as i32;
                 let word = if format.is_some() { "set" } else { "clear" };
                 let key = format!("commands.scoreboard.players.display.numberFormat.{word}.success");
                 let (key, who) = counted(&key, &targets);
@@ -404,6 +420,7 @@ impl Dimensions<'_, '_> {
                 let sources = self.members(source, &sources)?;
                 self.objective(&from)?;
                 let total = self.operate(&targets, &target, &operation, &sources, &from)?;
+                result = total;
                 let (key, who) = counted("commands.scoreboard.players.operation.success", &targets);
                 let mut args = vec![title, who];
                 if targets.len() == 1 {
@@ -412,7 +429,7 @@ impl Dimensions<'_, '_> {
                 self.report(source, translate(&key, args));
             }
         }
-        Ok(())
+        Ok(result)
     }
 
     /// `OperationArgument`: действия идут по порядку, счет источника заводится, если его не было.
@@ -499,7 +516,7 @@ impl Dimensions<'_, '_> {
                 self.report(source, translate(&key, vec![name.into()]));
             }
         }
-        Ok(())
+        Ok(0)
     }
 
     fn team(&self, name: &str) -> Result<Team, Text> {
@@ -508,9 +525,11 @@ impl Dimensions<'_, '_> {
     }
 
     fn team_command(&mut self, source: &Source, command: TeamCommand) -> Outcome {
+        let result;
         match command {
             TeamCommand::List(None) => {
                 let titles: Vec<Text> = self.board().teams().map(Team::title).collect();
+                result = titles.len() as i32;
                 if titles.is_empty() {
                     self.tell(source, error("commands.team.list.teams.empty"));
                 } else {
@@ -520,6 +539,7 @@ impl Dimensions<'_, '_> {
             }
             TeamCommand::List(Some(name)) => {
                 let team = self.team(&name)?;
+                result = team.players.len() as i32;
                 if team.players.is_empty() {
                     let args = vec![team.title()];
                     self.tell(source, translate("commands.team.list.members.empty", args));
@@ -540,11 +560,13 @@ impl Dimensions<'_, '_> {
                 };
                 self.board().add_team(&name, display);
                 let title = self.team(&name)?.title();
+                result = self.board().teams().count() as i32;
                 self.report(source, translate("commands.team.add.success", vec![title]));
             }
             TeamCommand::Remove(name) => {
                 let title = self.team(&name)?.title();
                 self.board().remove_team(&name);
+                result = self.board().teams().count() as i32;
                 self.report(source, translate("commands.team.remove.success", vec![title]));
             }
             TeamCommand::Empty(name) => {
@@ -555,6 +577,7 @@ impl Dimensions<'_, '_> {
                 for player in &team.players {
                     self.board().leave_team(player);
                 }
+                result = team.players.len() as i32;
                 let args = vec![number(team.players.len()), team.title()];
                 self.report(source, translate("commands.team.empty.success", args));
             }
@@ -562,7 +585,7 @@ impl Dimensions<'_, '_> {
                 let title = self.team(&team)?.title();
                 let members = match members {
                     Some(holder) => self.members(source, &holder)?,
-                    None if source.player.is_some() => {
+                    None if source.entity.is_some() => {
                         self.members(source, &Holder::Selected(Selector::Source))?
                     }
                     None => return Err(error("permissions.requires.entity")),
@@ -570,6 +593,7 @@ impl Dimensions<'_, '_> {
                 for member in &members {
                     self.board().join_team(&member.key, &team);
                 }
+                result = members.len() as i32;
                 let (key, who) = counted("commands.team.join.success", &members);
                 self.report(source, translate(&key, vec![who, title]));
             }
@@ -578,12 +602,15 @@ impl Dimensions<'_, '_> {
                 for member in &members {
                     self.board().leave_team(&member.key);
                 }
+                result = members.len() as i32;
                 let (key, who) = counted("commands.team.leave.success", &members);
                 self.report(source, translate(&key, vec![who]));
             }
-            TeamCommand::Modify { team, change } => self.modify_team(source, &team, change)?,
+            TeamCommand::Modify { team, change } => {
+                result = self.modify_team(source, &team, change)?;
+            }
         }
-        Ok(())
+        Ok(result)
     }
 
     fn modify_team(&mut self, source: &Source, name: &str, change: TeamChange) -> Outcome {
@@ -686,30 +713,32 @@ impl Dimensions<'_, '_> {
                 let key = format!("{option}.{word}.success");
                 // ваниль не рассказывает об этом другим операторам
                 self.tell(source, translate(&key, vec![shown]));
-                return Ok(());
+                return Ok(1);
             }
         };
         self.report(source, translate(&format!("{option}.{key}"), args));
-        Ok(())
+        Ok(0)
     }
 
     /// `teammsg`: сообщение своей команде.
     fn team_message(&mut self, source: &Source, message: &Message) -> Outcome {
-        if source.player.is_none() {
+        if source.entity.is_none() {
             return Err(error("permissions.requires.entity"));
         }
-        let Some(team) = self.board().team_of(&source.name).cloned() else {
+        let speaker = self.entities(source, &Selector::Source)?.remove(0);
+        let Some(team) = self.board().team_of(&board_key(&speaker)).cloned() else {
             return Err(error("commands.teammsg.failed.noteam"));
         };
         let text = self.message(source, message);
-        let sender = team.decorate(Text::literal(source.name.clone()));
+        let sender = self.display(&speaker);
         let receivers: Vec<Found> = self
             .roster_found()
             .into_iter()
-            .filter(|p| Some(p.id) == source.player || team.players.contains(&p.name))
+            .filter(|p| Some(p.id) == source.entity || team.players.contains(&p.name))
             .collect();
+        let count = receivers.len() as i32;
         for receiver in receivers {
-            let key = if Some(receiver.id) == source.player {
+            let key = if Some(receiver.id) == source.entity {
                 "chat.type.team.sent"
             } else {
                 "chat.type.team.text"
@@ -720,7 +749,7 @@ impl Dimensions<'_, '_> {
                 player.out.packet(packet);
             }
         }
-        Ok(())
+        Ok(count)
     }
 
     fn trigger(
@@ -737,6 +766,7 @@ impl Dimensions<'_, '_> {
             return Err(error("commands.trigger.failed.invalid"));
         }
         let display = self.player_name(&source.name).tag();
+        let mut score = 0;
         {
             let mut board = self.board();
             let open = board
@@ -752,6 +782,7 @@ impl Dimensions<'_, '_> {
                     Some((false, value)) => s.value = s.value.wrapping_add(value),
                     None => s.value = s.value.wrapping_add(1),
                 }
+                score = s.value;
             });
         }
         let title = found.title();
@@ -764,7 +795,11 @@ impl Dimensions<'_, '_> {
             }
         };
         self.report(source, text);
-        Ok(())
+        // `set` возвращает названное число, остальное новый счет
+        Ok(match change {
+            Some((true, value)) => value,
+            _ => score,
+        })
     }
 
     /// Название полосы с таким именем или отказ.
@@ -774,6 +809,7 @@ impl Dimensions<'_, '_> {
     }
 
     fn bar_command(&mut self, source: &Source, command: BarCommand) -> Outcome {
+        let result;
         match command {
             BarCommand::Add { id, name } => {
                 if self.bars().get(&id).is_some() {
@@ -782,17 +818,20 @@ impl Dimensions<'_, '_> {
                 let name = self.resolved(source, &name);
                 let uuid = self.games[source.game].new_uuid();
                 self.bars().create(&id, uuid, name);
+                result = self.bars().bars().count() as i32;
                 let args = vec![self.bar_title(&id)?];
                 self.report(source, translate("commands.bossbar.create.success", args));
             }
             BarCommand::Remove(id) => {
                 let title = self.bar_title(&id)?;
                 self.bars().remove(&id);
+                result = self.bars().bars().count() as i32;
                 let args = vec![title];
                 self.report(source, translate("commands.bossbar.remove.success", args));
             }
             BarCommand::List => {
                 let titles: Vec<Text> = self.bars().bars().map(|(id, b)| b.title(id)).collect();
+                result = titles.len() as i32;
                 if titles.is_empty() {
                     self.tell(source, error("commands.bossbar.list.bars.none"));
                 } else {
@@ -800,20 +839,24 @@ impl Dimensions<'_, '_> {
                     self.tell(source, translate("commands.bossbar.list.bars.some", args));
                 }
             }
-            BarCommand::Set { id, change } => self.set_bar(source, &id, change)?,
+            BarCommand::Set { id, change } => result = self.set_bar(source, &id, change)?,
             BarCommand::Get { id, value } => {
                 let title = self.bar_title(&id)?;
                 let bar = self.bars().get(&id).cloned().expect("полоса только что была");
+                let got;
                 let text = match value {
                     BarValue::Value => {
+                        got = bar.value;
                         let args = vec![title, number(bar.value)];
                         translate("commands.bossbar.get.value", args)
                     }
                     BarValue::Max => {
+                        got = bar.max;
                         let args = vec![title, number(bar.max)];
                         translate("commands.bossbar.get.max", args)
                     }
                     BarValue::Visible => {
+                        got = i32::from(bar.visible);
                         let word = if bar.visible { "visible" } else { "hidden" };
                         let key = format!("commands.bossbar.get.visible.{word}");
                         translate(&key, vec![title])
@@ -821,6 +864,7 @@ impl Dimensions<'_, '_> {
                     BarValue::Players => {
                         let mut online = self.roster_found();
                         online.retain(|p| bar.players.contains(&p.uuid));
+                        got = online.len() as i32;
                         if online.is_empty() {
                             translate("commands.bossbar.get.players.none", vec![title])
                         } else {
@@ -832,9 +876,10 @@ impl Dimensions<'_, '_> {
                     }
                 };
                 self.report(source, text);
+                result = got;
             }
         }
-        Ok(())
+        Ok(result)
     }
 
     fn set_bar(&mut self, source: &Source, id: &str, change: BarChange) -> Outcome {
@@ -842,6 +887,7 @@ impl Dimensions<'_, '_> {
         let bar = self.bars().get(id).cloned().expect("полоса только что была");
         let prefix = "commands.bossbar.set";
         let same = |word: &str| error(&format!("{prefix}.{word}.unchanged"));
+        let mut result = 0;
         let (key, extra) = match change {
             BarChange::Name(name) => {
                 let name = self.resolved(source, &name);
@@ -870,6 +916,7 @@ impl Dimensions<'_, '_> {
                     return Err(same("value"));
                 }
                 self.bars().change(id, |b| b.value = value);
+                result = value;
                 ("value.success".to_string(), vec![number(value)])
             }
             BarChange::Max(max) => {
@@ -877,6 +924,7 @@ impl Dimensions<'_, '_> {
                     return Err(same("max"));
                 }
                 self.bars().change(id, |b| b.max = max);
+                result = max;
                 ("max.success".to_string(), vec![number(max)])
             }
             BarChange::Visible(visible) => {
@@ -902,6 +950,7 @@ impl Dimensions<'_, '_> {
                     return Err(same("players"));
                 }
                 self.bars().change(id, |b| b.players = players);
+                result = found.len() as i32;
                 if found.is_empty() {
                     ("players.success.none".to_string(), Vec::new())
                 } else {
@@ -914,6 +963,6 @@ impl Dimensions<'_, '_> {
         let mut args = vec![self.bar_title(id)?];
         args.extend(extra);
         self.report(source, translate(&format!("{prefix}.{key}"), args));
-        Ok(())
+        Ok(result)
     }
 }

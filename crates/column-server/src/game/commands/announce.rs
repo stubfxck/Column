@@ -28,6 +28,7 @@ fn audible(volume: f32) -> f64 {
 /// `@s` в показанном тексте это тот, кому он показан (`withEntityOverride`).
 fn seen_by(source: &Source, target: &Found) -> Source {
     Source {
+        entity: Some(target.id),
         player: Some(target.id),
         ..source.clone()
     }
@@ -54,12 +55,14 @@ impl Dimensions<'_, '_> {
         }
     }
 
-    pub(super) fn default_game_mode(&mut self, source: &Source, mode: u8) {
+    pub(super) fn default_game_mode(&mut self, source: &Source, mode: u8) -> i32 {
         self.shared.default_mode.store(mode, Ordering::Relaxed);
         let name = MODES[usize::from(mode) % MODES.len()];
         let name = translate(&format!("gameMode.{name}"), Vec::new());
         let text = translate("commands.defaultgamemode.success", vec![name]);
         self.report(source, text);
+        // сколько игроков переведено принудительно: `force-gamemode` на ходу не меняется
+        0
     }
 
     pub(super) fn set_autosave(&mut self, source: &Source, on: bool) -> Outcome {
@@ -77,7 +80,7 @@ impl Dimensions<'_, '_> {
             "commands.save.disabled"
         };
         self.report(source, error(key));
-        Ok(())
+        Ok(1)
     }
 
     pub(super) fn spawn_point(
@@ -88,9 +91,7 @@ impl Dimensions<'_, '_> {
         rotation: Option<(Coord, Coord)>,
     ) -> Outcome {
         let targets = self.or_self(source, targets)?;
-        let place = pos.map_or(source.position, |p| {
-            p.resolve(source.position, source.rotation)
-        });
+        let place = pos.map_or(source.position, |p| source.point(&p));
         let [x, y, z] = place.map(|v| v.floor() as i32);
         let (yaw, pitch) = rotation.map_or((0.0, 0.0), |(yaw, pitch)| {
             let turn = |c: Coord, base: f32| c.resolve(f64::from(base)) as f32;
@@ -126,7 +127,7 @@ impl Dimensions<'_, '_> {
             "commands.spawnpoint.success.multiple"
         };
         self.report(source, translate(key, args));
-        Ok(())
+        Ok(targets.len() as i32)
     }
 
     /// Метки найденного.
@@ -156,6 +157,7 @@ impl Dimensions<'_, '_> {
                 for target in &targets {
                     all.extend(self.tags_of(target).into_iter().flat_map(|t| t.clone()));
                 }
+                let found = all.len() as i32;
                 let size = number(all.len());
                 let names = list(
                     all.iter()
@@ -173,7 +175,7 @@ impl Dimensions<'_, '_> {
                     ),
                 };
                 self.tell(source, translate(key, args));
-                return Ok(());
+                return Ok(found);
             }
         };
         let mut changed = 0;
@@ -203,7 +205,7 @@ impl Dimensions<'_, '_> {
             ),
         };
         self.report(source, text);
-        Ok(())
+        Ok(changed as i32)
     }
 
     /// Компонент, где селекторы заменены именами найденных.
@@ -266,13 +268,15 @@ impl Dimensions<'_, '_> {
         targets: &Selector,
         message: &Tag,
     ) -> Outcome {
+        let mut told = 0;
         for target in self.players(source, targets)? {
             let message = self.resolved(&seen_by(source, &target), message);
             if let Some(player) = self.games[target.game].players.get(&target.id) {
                 player.out.packet(play::system_chat_tag(&message, false));
             }
+            told += 1;
         }
-        Ok(())
+        Ok(told)
     }
 
     pub(super) fn title(
@@ -314,14 +318,12 @@ impl Dimensions<'_, '_> {
             translate(&format!("commands.title.{kind}.multiple"), vec![count])
         };
         self.report(source, text);
-        Ok(())
+        Ok(targets.len() as i32)
     }
 
     pub(super) fn play_sound(&mut self, source: &Source, noise: Noise) -> Outcome {
         let targets = self.or_self(source, noise.targets.as_ref())?;
-        let at = noise.pos.map_or(source.position, |p| {
-            p.resolve(source.position, source.rotation)
-        });
+        let at = noise.pos.map_or(source.position, |p| source.point(&p));
         let id = self.shared.registries.id("sound_event", &noise.sound).ok();
         let range = audible(noise.volume);
         let seed = self.games[source.game].random.next_long();
@@ -367,7 +369,7 @@ impl Dimensions<'_, '_> {
             }
         };
         self.report(source, text);
-        Ok(())
+        Ok(heard.len() as i32)
     }
 
     pub(super) fn stop_sound(
@@ -396,7 +398,7 @@ impl Dimensions<'_, '_> {
             (None, None) => ("commands.stopsound.success.sourceless.any", Vec::new()),
         };
         self.report(source, translate(key, args));
-        Ok(())
+        Ok(targets.len() as i32)
     }
 }
 

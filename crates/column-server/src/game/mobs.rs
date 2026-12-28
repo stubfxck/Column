@@ -283,6 +283,15 @@ fn cell(position: [f64; 3]) -> Pos {
     (x, y, z)
 }
 
+/// С кем связано существо (`execute on`): хозяин и держащий поводок по UUID, остальные по номеру
+/// игрока.
+pub(super) struct Kin {
+    pub owner: Option<u128>,
+    pub leasher: Option<u128>,
+    pub target: Option<u64>,
+    pub attacker: Option<u64>,
+}
+
 /// Поворот в сторону `goal` не больше чем на `step` градусов.
 fn turn(from: f32, goal: f32, step: f32) -> f32 {
     let difference = (goal - from + 180.0).rem_euclid(360.0) - 180.0;
@@ -694,6 +703,41 @@ impl Game<'_> {
         mob.watchers.clear();
         mob.brain = Brain::default();
         Some(mob)
+    }
+
+    /// `Entity.load` поверх живого существа (`/data ... entity`): номер, UUID и место в лодке
+    /// остаются, клиенты видят его заново.
+    pub(super) fn reload_mob(&mut self, id: i32, record: &Tag) -> bool {
+        let shared = self.shared;
+        let Some(old) = self.mobs.get(&id) else {
+            return false;
+        };
+        let look = shared.kinds.get(old.kind);
+        let Some(mut mob) = Mob::load(record, old.kind, look, shared) else {
+            return false;
+        };
+        (mob.uuid, mob.riding, mob.boarding) = (old.uuid, old.riding, old.boarding);
+        if let Some([_, Tag::Float(pitch)]) = record.get("Rotation").and_then(Tag::as_list) {
+            mob.pitch = *pitch;
+        }
+        self.take_mob(id);
+        self.mobs.insert(id, mob);
+        true
+    }
+
+    pub(super) fn kin(&self, id: i32) -> Option<Kin> {
+        let mob = self.mobs.get(&id)?;
+        let leasher = mob.leash.and_then(|leash| match leash.holder {
+            leash::Holder::Player(uuid) | leash::Holder::Saved(uuid) => Some(uuid),
+            leash::Holder::Mob(_, uuid) => Some(uuid),
+            leash::Holder::Knot(_) => None,
+        });
+        Some(Kin {
+            owner: mob.pet.owner,
+            leasher,
+            target: mob.brain.target,
+            attacker: mob.hit_by.map(|(player, _)| player),
+        })
     }
 
     pub(super) fn put_mob(&mut self, id: i32, mut mob: Mob, at: [f64; 3], rotation: (f32, f32)) {

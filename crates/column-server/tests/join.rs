@@ -9450,3 +9450,187 @@ fn scoreboard_team_and_bossbar_commands() {
     );
     duel.finish();
 }
+
+/// `/execute` и `/data`: подкоманды, условия, `store` и чтение с записью данных.
+#[test]
+fn execute_and_data_commands() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        foe,
+        seen,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
+
+    // ветки от каждого из двух игроков
+    command(bot, "execute as @a run say hello");
+    play_until(bot, world, |w| {
+        w.chat.iter().filter(|l| l.starts_with("chat.type.announcement(")).count() == 2
+    });
+    world.chat.clear();
+    done(
+        bot,
+        world,
+        "execute unless entity @e[type=cow] run tag @s add alone",
+        "commands.tag.add.success.single(alone, Striker)",
+    );
+    done(
+        bot,
+        world,
+        "execute if entity @a",
+        "commands.execute.conditional.pass_count(2)",
+    );
+    done(
+        bot,
+        world,
+        "execute unless entity @a",
+        "commands.execute.conditional.fail_count(2)",
+    );
+
+    // блок и сундук над головой
+    done(
+        bot,
+        world,
+        "execute align xyz run setblock ~ ~3 ~ chest",
+        "commands.setblock.success(",
+    );
+    done(
+        bot,
+        world,
+        "execute if block ~ ~3 ~ chest",
+        "commands.execute.conditional.pass",
+    );
+    done(
+        bot,
+        world,
+        "execute if block ~ ~3 ~ stone",
+        "commands.execute.conditional.fail",
+    );
+    done(
+        bot,
+        world,
+        "data merge block ~ ~3 ~ {Items:[{Slot:0b,id:\"minecraft:stone\",count:7}]}",
+        "commands.data.block.modified(",
+    );
+    done(
+        bot,
+        world,
+        "execute if items block ~ ~3 ~ container.* stone",
+        "commands.execute.conditional.pass_count(7)",
+    );
+    done(
+        bot,
+        world,
+        "data get block ~ ~3 ~ Items[0].count",
+        "commands.data.block.get(Items[0].count, ",
+    );
+    done(
+        bot,
+        world,
+        "data get block ~ ~5 ~",
+        "commands.data.block.invalid",
+    );
+
+    // хранилище и store
+    done(
+        bot,
+        world,
+        "data merge storage test:a {x:3,list:[1]}",
+        "commands.data.storage.modified(test:a)",
+    );
+    done(
+        bot,
+        world,
+        "data modify storage test:a list append value 2",
+        "commands.data.storage.modified(test:a)",
+    );
+    done(
+        bot,
+        world,
+        "execute store result storage test:a y int 2 run list",
+        "commands.list.players(",
+    );
+    done(
+        bot,
+        world,
+        "execute if data storage test:a {y:4,list:[2]}",
+        "commands.execute.conditional.pass_count(1)",
+    );
+    done(
+        bot,
+        world,
+        "scoreboard objectives add n dummy",
+        "commands.scoreboard.objectives.add.success(",
+    );
+    done(
+        bot,
+        world,
+        "execute store result score @s n run data get storage test:a x",
+        "commands.data.storage.get(test:a, ",
+    );
+    done(
+        bot,
+        world,
+        "execute if score @s n matches 3",
+        "commands.execute.conditional.pass",
+    );
+    done(
+        bot,
+        world,
+        "execute store success score @s n run data get storage test:a nothing",
+        "arguments.nbtpath.nothing_found(nothing)",
+    );
+    done(
+        bot,
+        world,
+        "execute if score @s n matches 0",
+        "commands.execute.conditional.pass",
+    );
+    done(
+        bot,
+        world,
+        "data remove storage test:a list",
+        "commands.data.storage.modified(test:a)",
+    );
+
+    // данные существа; его позиция, поворот и исполнитель
+    done(
+        bot,
+        world,
+        "data get entity @s Health",
+        "commands.data.entity.query(Striker, 20.0f)",
+    );
+    done(
+        bot,
+        world,
+        "data merge entity @s {Health:1f}",
+        "commands.data.entity.invalid",
+    );
+    done(
+        bot,
+        world,
+        "execute summon cow run data merge entity @s {NoAI:1b,Tags:[\"made\"]}",
+        "commands.data.entity.modified(entity.minecraft.cow)",
+    );
+    done(
+        bot,
+        world,
+        "execute as @e[tag=made] at @s positioned ~ ~1 ~ run tp Victim ~ ~ ~",
+        "commands.teleport.success.location.single(Victim, ",
+    );
+    done(
+        bot,
+        world,
+        "execute as Victim at @s if entity @e[type=cow,distance=..2]",
+        "commands.execute.conditional.pass_count(1)",
+    );
+    command(bot, "execute as Victim run say mine");
+    answer(foe, seen, "chat.type.announcement(Victim, mine)");
+    duel.finish();
+}

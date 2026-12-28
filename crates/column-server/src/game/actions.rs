@@ -784,6 +784,13 @@ impl Game<'_> {
             .collect()
     }
 
+    /// Тикают ли в этом чанке сущности (`execute if loaded`).
+    pub(super) fn entity_ticking(&self, chunk: ChunkPos) -> bool {
+        let range = self.shared.config.simulation_distance;
+        let forced = || self.forced_list().into_iter().any(|c| c == chunk);
+        ticking(&self.slots, chunk) && (near(&self.tick_centers(), chunk, range) || forced())
+    }
+
     /// Выполняет тики блоков, которым пора, в чанках рядом с игроками.
     pub(super) fn run_block_ticks(&mut self, service: &ChunkService) {
         let range = self.shared.config.simulation_distance + 1;

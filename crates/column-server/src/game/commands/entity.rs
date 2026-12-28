@@ -88,7 +88,7 @@ impl Dimensions<'_, '_> {
                 };
                 let by = self.one(source, by.as_ref())?;
                 let from = self.one(source, from.as_ref())?.or_else(|| by.clone());
-                let at = at.map(|c: Coords| c.resolve(source.position, source.rotation));
+                let at = at.map(|c: Coords| source.point(&c));
                 let strike = Strike {
                     kind,
                     amount,
@@ -188,7 +188,7 @@ impl Dimensions<'_, '_> {
         let shown = Text::literal(crate::command::args::java_float(amount));
         self.report(source, translate("commands.damage.success", vec![shown, name]));
         self.settle();
-        Ok(())
+        Ok(1)
     }
 
     /// Название чар с уровнем (`Enchantment.getFullname`).
@@ -269,13 +269,13 @@ impl Dimensions<'_, '_> {
         };
         self.report(source, text);
         self.settle();
-        Ok(())
+        Ok(success)
     }
 
     fn swing(&mut self, source: &Source, targets: Option<Selector>, offhand: bool) -> Outcome {
         let targets = match targets {
             Some(selector) => self.entities(source, &selector)?,
-            None if source.player.is_some() => self.entities(source, &Selector::Source)?,
+            None if source.entity.is_some() => self.entities(source, &Selector::Source)?,
             None => return Err(error("permissions.requires.entity")),
         };
         let action = if offhand { 3 } else { 0 };
@@ -314,7 +314,7 @@ impl Dimensions<'_, '_> {
             many => translate("commands.swing.success.multiple", vec![number(many.len())]),
         };
         self.report(source, text);
-        Ok(())
+        Ok(living.len() as i32)
     }
 
     fn rotate(&mut self, source: &Source, target: &Selector, turn: Turn) -> Outcome {
@@ -325,7 +325,7 @@ impl Dimensions<'_, '_> {
                 (pitch.resolve(f64::from(source.rotation.1)) as f32).clamp(-90.0, 90.0),
             ),
             Turn::Point(at) => {
-                let at = at.resolve(source.position, source.rotation);
+                let at = source.point(&at);
                 look(target.position, at)
             }
             Turn::Entity {
@@ -361,7 +361,7 @@ impl Dimensions<'_, '_> {
             }
         }
         self.report(source, translate("commands.rotate.success", vec![name]));
-        Ok(())
+        Ok(1)
     }
 
     fn spectate(
@@ -402,7 +402,7 @@ impl Dimensions<'_, '_> {
             }
         }
         self.settle();
-        Ok(())
+        Ok(1)
     }
 
     /// Наблюдатели с камерой идут за тем, на кого смотрят (`ServerPlayer.tick`).

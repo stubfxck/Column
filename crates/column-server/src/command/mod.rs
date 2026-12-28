@@ -4,7 +4,12 @@
 pub mod args;
 pub mod board;
 pub mod component;
+pub mod data;
 pub mod entity;
+pub mod execute;
+mod line;
+pub mod nbt_path;
+pub mod pretty;
 mod reader;
 pub mod selector;
 pub mod server;
@@ -17,6 +22,7 @@ mod tests;
 
 use column_protocol::text::{Content, Text};
 use column_worldgen::blocks::StateId;
+use column_worldgen::features::level::Heightmap;
 use column_worldgen::jmath::{mth_cos, mth_sin};
 use column_worldgen::nbt::Tag;
 
@@ -84,6 +90,16 @@ pub enum Value {
     Slot(usize),
     /// Номер цвета команды.
     Color(usize),
+    Path(nbt_path::Path),
+    /// Оси `x`, `y`, `z`.
+    Swizzle([bool; 3]),
+    Heightmap(Heightmap),
+    /// Номера мест в инвентаре.
+    Slots(Vec<u32>),
+    /// Промежуток дробных.
+    Seconds(Option<f64>, Option<f64>),
+    /// Имя функции или тега функций с `#`.
+    Function(String),
 }
 
 /// Действие `/whitelist`.
@@ -212,6 +228,8 @@ pub enum Command {
     Server(server::ServerCommand),
     World(world::WorldCommand),
     Board(board::BoardCommand),
+    Execute(execute::Chain),
+    Data(data::DataCommand),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -446,7 +464,7 @@ pub fn parse(
     context: &Context,
 ) -> Result<Command, ParseError> {
     let path = tree.parse(input, level, context)?;
-    Ok(build(tree.command_name(&path), &path))
+    Ok(build(tree, &path))
 }
 
 /// Довод узла `name`.
@@ -531,8 +549,9 @@ pub fn selector_from(input: &str, context: &Context) -> Option<Selector> {
 }
 
 /// Команда по пройденным узлам. Дерево гарантирует, что нужные доводы на месте.
-fn build(name: &str, path: &[Step]) -> Command {
+fn build(tree: &Tree, path: &[Step]) -> Command {
     const ARGUMENT: &str = "довод есть в дереве";
+    let name = tree.command_name(path);
     let targets = || selector(path, "targets").expect(ARGUMENT);
     match name {
         "help" => Command::Help(text(path, "command")),
@@ -774,6 +793,8 @@ fn build(name: &str, path: &[Step]) -> Command {
         "version" | "setidletimeout" | "transfer" | "random" | "stopwatch" => {
             server::build(name, path)
         }
+        "execute" => Command::Execute(execute::build(tree, path)),
+        "data" => Command::Data(data::build(path)),
         _ => unreachable!("команда {name} есть в дереве"),
     }
 }

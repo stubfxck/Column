@@ -51,7 +51,7 @@ impl Dimensions<'_, '_> {
     fn world_border(&mut self, source: &Source, action: Border) -> Outcome {
         let game = &mut self.games[source.game];
         let border = &mut game.border;
-        let (text, packet) = match action {
+        let (text, packet, result) = match action {
             Border::Add(distance, time) => {
                 let size = border.size() + distance;
                 let ticks = time.map_or(0, |time| border.lerp_time() + time);
@@ -59,7 +59,7 @@ impl Dimensions<'_, '_> {
             }
             Border::Set(size, ticks) => return self.resize(source, size, ticks),
             Border::Center(at) => {
-                let at = at.resolve(source.position, source.rotation);
+                let at = source.point(&at);
                 // ваниль берет точку в одинарной точности
                 let [x, z] = [at[0], at[2]].map(|v| f64::from(v as f32));
                 if border.center() == [x, z] {
@@ -74,6 +74,7 @@ impl Dimensions<'_, '_> {
                 (
                     translate("commands.worldborder.center.success", args),
                     Some(play::set_border_center(x, z)),
+                    0,
                 )
             }
             Border::DamageAmount(amount) => {
@@ -86,6 +87,7 @@ impl Dimensions<'_, '_> {
                 (
                     translate("commands.worldborder.damage.amount.success", args),
                     None,
+                    amount as i32,
                 )
             }
             Border::DamageBuffer(distance) => {
@@ -98,13 +100,15 @@ impl Dimensions<'_, '_> {
                 (
                     translate("commands.worldborder.damage.buffer.success", args),
                     None,
+                    distance as i32,
                 )
             }
             Border::Get => {
-                let args = vec![fixed(border.size(), 0)];
+                let size = border.size();
+                let args = vec![fixed(size, 0)];
                 let text = translate("commands.worldborder.get", args);
                 self.tell(source, text);
-                return Ok(());
+                return Ok((size + 0.5).floor() as i32);
             }
             Border::WarningDistance(blocks) => {
                 if border.warning_blocks == blocks {
@@ -116,6 +120,7 @@ impl Dimensions<'_, '_> {
                 (
                     translate("commands.worldborder.warning.distance.success", args),
                     Some(play::set_border_warning_distance(blocks)),
+                    blocks,
                 )
             }
             Border::WarningTime(ticks) => {
@@ -128,6 +133,7 @@ impl Dimensions<'_, '_> {
                 (
                     translate("commands.worldborder.warning.time.success", args),
                     Some(play::set_border_warning_delay(ticks)),
+                    ticks,
                 )
             }
         };
@@ -135,7 +141,7 @@ impl Dimensions<'_, '_> {
             game.broadcast(&packet);
         }
         self.report(source, text);
-        Ok(())
+        Ok(result)
     }
 
     fn resize(&mut self, source: &Source, size: f64, ticks: i64) -> Outcome {
@@ -166,7 +172,7 @@ impl Dimensions<'_, '_> {
             translate("commands.worldborder.set.immediate", vec![fixed(size, 1)])
         };
         self.report(source, text);
-        Ok(())
+        Ok((size - current) as i32)
     }
 
     /// Новый темп виден всем клиентам сразу.
@@ -189,15 +195,21 @@ impl Dimensions<'_, '_> {
     }
 
     fn tick_command(&mut self, source: &Source, action: Tick) -> Outcome {
+        let mut result = 1;
         match action {
-            Tick::Query => self.tick_query(source),
+            Tick::Query => {
+                self.tick_query(source);
+                result = self.rate.rate() as i32;
+            }
             Tick::Rate(rate) => {
+                result = rate as i32;
                 self.rate.set_rate(rate);
                 self.announce_pace();
                 let args = vec![fixed(f64::from(rate), 1)];
                 self.report(source, translate("commands.tick.rate.success", args));
             }
             Tick::Freeze(freeze) => {
+                result = i32::from(freeze);
                 if freeze {
                     if let Some(report) = self.rate.stop_sprinting() {
                         self.sprint_over(report);
@@ -215,7 +227,7 @@ impl Dimensions<'_, '_> {
             }
             Tick::Step(ticks) => {
                 if !self.rate.step(ticks) {
-                    return Err(error("commands.tick.step.fail"));
+                    return Ok(self.fail(source, error("commands.tick.step.fail")));
                 }
                 self.announce_pace();
                 let args = vec![number(ticks)];
@@ -223,7 +235,7 @@ impl Dimensions<'_, '_> {
             }
             Tick::StopStepping => {
                 if !self.rate.stop_stepping() {
-                    return Err(error("commands.tick.step.stop.fail"));
+                    return Ok(self.fail(source, error("commands.tick.step.stop.fail")));
                 }
                 self.announce_pace();
                 self.report(source, error("commands.tick.step.stop.success"));
@@ -237,13 +249,13 @@ impl Dimensions<'_, '_> {
             }
             Tick::StopSprinting => {
                 let Some(report) = self.rate.stop_sprinting() else {
-                    return Err(error("commands.tick.sprint.stop.fail"));
+                    return Ok(self.fail(source, error("commands.tick.sprint.stop.fail")));
                 };
                 self.sprint_over(report);
                 self.report(source, error("commands.tick.sprint.stop.success"));
             }
         }
-        Ok(())
+        Ok(result)
     }
 
     fn tick_query(&mut self, source: &Source) {
@@ -273,10 +285,11 @@ impl Dimensions<'_, '_> {
 
     fn force_load(&mut self, source: &Source, action: Force) -> Outcome {
         let column = |at: &Coords| {
-            let [x, _, z] = at.resolve(source.position, source.rotation);
+            let [x, _, z] = source.point(at);
             (x.floor() as i32, z.floor() as i32)
         };
         let dimension = Text::literal(self.games[source.game].dimension.id);
+        let mut result = 1;
         match action {
             Force::Query(at) => {
                 let (x, z) = column(&at);
@@ -293,10 +306,12 @@ impl Dimensions<'_, '_> {
                     .map(|(x, z)| format!("[{x}, {z}]"))
                     .collect();
                 let list = Text::literal(chunks.join(", "));
+                result = chunks.len() as i32;
                 match chunks.len() {
                     0 => {
                         let args = vec![dimension];
-                        return Err(translate("commands.forceload.added.none", args));
+                        let text = translate("commands.forceload.added.none", args);
+                        return Ok(self.fail(source, text));
                     }
                     1 => {
                         let args = vec![dimension, list];
@@ -316,6 +331,7 @@ impl Dimensions<'_, '_> {
                 }
                 let args = vec![dimension];
                 self.report(source, translate("commands.forceload.removed.all", args));
+                result = 0;
             }
             Force::Change(from, to, keep) => {
                 let (from, to) = (column(&from), column(&to));
@@ -345,6 +361,7 @@ impl Dimensions<'_, '_> {
                     }
                 }
                 let verb = if keep { "added" } else { "removed" };
+                result = changed.len() as i32;
                 let text = match changed.as_slice() {
                     [] => return Err(error(&format!("commands.forceload.{verb}.failure"))),
                     [one] => {
@@ -365,6 +382,6 @@ impl Dimensions<'_, '_> {
             }
         }
         self.settle();
-        Ok(())
+        Ok(result)
     }
 }

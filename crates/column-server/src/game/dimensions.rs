@@ -29,7 +29,7 @@ const TICK: Duration = Duration::from_millis(50);
 
 pub(super) struct Dimensions<'a, 's> {
     pub(super) shared: &'a Shared,
-    saved: Option<&'a Saved>,
+    pub(super) saved: Option<&'a Saved>,
     /// В порядке [`Dimension::ALL`].
     pub(super) services: [&'a ChunkService<'s>; 3],
     pub(super) games: [Game<'a>; 3],
@@ -45,6 +45,8 @@ pub(super) struct Dimensions<'a, 's> {
     pub(super) rate: TickRate,
     /// `spreadplayers`, ждущие загрузки чанков.
     pub(super) spreading: Vec<Spreading>,
+    /// Только что выполненная команда доложит об итоге позже.
+    pub(super) deferred: bool,
 }
 
 impl Dimensions<'_, '_> {
@@ -398,7 +400,7 @@ impl Dimensions<'_, '_> {
         }
     }
 
-    /// Табло и боссбары пишутся, когда менялись.
+    /// Табло, боссбары и хранилище команд пишутся, когда менялись.
     fn save_boards(&self) {
         let Some(saved) = self.saved else {
             return;
@@ -410,6 +412,12 @@ impl Dimensions<'_, '_> {
                 && let Err(e) = saved.dir.save_world_data(name, data)
             {
                 eprintln!("{name} не сохранен: {e}");
+            }
+        }
+        let changed = self.shared.storage.lock().expect("хранилище").take_changed();
+        for (space, data) in changed {
+            if let Err(e) = saved.dir.save_namespace_data(&space, "command_storage", data) {
+                eprintln!("хранилище {space} не сохранено: {e}");
             }
         }
     }
@@ -481,6 +489,7 @@ pub fn run(
             tuning_file,
             rate: TickRate::default(),
             spreading: Vec::new(),
+            deferred: false,
         };
         dimensions.run(events);
         dimensions.close()

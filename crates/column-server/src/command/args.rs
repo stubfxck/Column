@@ -2,9 +2,11 @@
 //! блоки. Каждый читает довод с того места, где стоит читатель.
 
 use column_protocol::text::Text;
+use column_worldgen::features::level::Heightmap;
 use column_worldgen::features::level::BlockData;
 
 use super::board::Holder;
+use super::nbt_path;
 use super::reader::Reader;
 use super::selector;
 use super::{
@@ -86,6 +88,21 @@ pub enum Kind {
     ItemPredicate,
     GameMode,
     Bool,
+    /// Путь внутри NBT.
+    NbtPath,
+    /// Любой тег в записи SNBT.
+    NbtTag,
+    /// Оси из букв `x`, `y`, `z`.
+    Swizzle,
+    Heightmap,
+    /// Имя места или набора мест инвентаря.
+    Slots,
+    /// Промежуток дробных.
+    FloatRange,
+    /// Предикат из набора данных или записанный на месте.
+    LootPredicate,
+    /// Функция или `#тег` функций.
+    Function,
     /// `IntegerArgumentType` с границами.
     Int {
         min: i32,
@@ -213,6 +230,83 @@ pub fn parse(kind: &Kind, r: &mut Reader, context: &Context) -> Parsed<Value> {
         }
         Kind::BlockState => Value::Block(block_input(r, context.data)?),
         Kind::Nbt => Value::Nbt(super::snbt::compound(r)?),
+        Kind::NbtTag => Value::Nbt(super::snbt::any(r)?),
+        Kind::NbtPath => Value::Path(nbt_path::parse(r)?),
+        Kind::Swizzle => {
+            let mut axes = [false; 3];
+            while let Some(c) = r.peek().filter(|&c| c != ' ') {
+                r.skip();
+                let axis = "xyz".find(c).filter(|&axis| !axes[axis]);
+                let Some(axis) = axis else {
+                    return Err(r.error("arguments.swizzle.invalid"));
+                };
+                axes[axis] = true;
+            }
+            Value::Swizzle(axes)
+        }
+        Kind::Heightmap => {
+            let name = r.unquoted();
+            let map = match name {
+                "world_surface" => Heightmap::WorldSurface,
+                "ocean_floor" => Heightmap::OceanFloor,
+                "motion_blocking" => Heightmap::MotionBlocking,
+                "motion_blocking_no_leaves" => Heightmap::MotionBlockingNoLeaves,
+                other => {
+                    let args = vec![other.to_string().into()];
+                    let at = r.cursor();
+                    return Err(ParseError::with("argument.enum.invalid", args, at));
+                }
+            };
+            Value::Heightmap(map)
+        }
+        Kind::Slots => {
+            let rest = r.remaining();
+            let name = rest.split(' ').next().unwrap_or(rest);
+            for _ in name.chars() {
+                r.skip();
+            }
+            let Some(slots) = slot_range(name) else {
+                let args = vec![name.to_string().into()];
+                return Err(ParseError::with("slot.unknown", args, r.cursor()));
+            };
+            Value::Slots(slots)
+        }
+        Kind::FloatRange => {
+            let start = r.cursor();
+            let range = selector::ordered(selector::range::<f64>(r, "double")?, start)?;
+            Value::Seconds(range.min, range.max)
+        }
+        Kind::LootPredicate => {
+            // разбор SNBT пропускает пробелы перед значением
+            whitespace(r);
+            let start = r.cursor();
+            let token = r.remaining().split(' ').next().unwrap_or_default();
+            let part = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "_.-".contains(c);
+            let id = token.split_once(':').unwrap_or(("", token));
+            let is_name = !token.is_empty()
+                && id.0.chars().all(part)
+                && id.1.chars().all(|c| part(c) || c == '/');
+            // все, что не имя, это предикат, записанный на месте; они пока не понимаются
+            if !is_name {
+                super::snbt::any(r)?;
+                let shown = Text::literal(&r.text()[start..r.cursor()]);
+                let key = "argument.resource_or_id.failed_to_parse";
+                return Err(ParseError::with(key, vec![shown], start));
+            }
+            // своих предикатов без наборов данных нет
+            let name = r.identifier()?;
+            let args = vec![name.into(), "minecraft:predicate".into()];
+            let key = "argument.resource_or_id.no_such_element";
+            return Err(ParseError::with(key, args, r.cursor()));
+        }
+        Kind::Function => {
+            let tag = r.peek() == Some('#');
+            if tag {
+                r.skip();
+            }
+            let name = r.identifier()?;
+            Value::Function(if tag { format!("#{name}") } else { name })
+        }
         Kind::Component => {
             let start = r.cursor();
             let tag = super::snbt::any(r)?;
@@ -243,6 +337,46 @@ pub fn parse(kind: &Kind, r: &mut Reader, context: &Context) -> Parsed<Value> {
             Value::GameMode(mode as u8)
         }
     })
+}
+
+/// Номера мест по имени (`SlotRanges`).
+fn slot_range(name: &str) -> Option<Vec<u32>> {
+    const NUMBERED: [(&str, u32, u32); 7] = [
+        ("container.", 0, 54),
+        ("hotbar.", 0, 9),
+        ("inventory.", 9, 27),
+        ("enderchest.", 200, 27),
+        ("mob.inventory.", 300, 8),
+        ("horse.", 500, 15),
+        ("player.crafting.", 500, 4),
+    ];
+    for (prefix, first, count) in NUMBERED {
+        let Some(rest) = name.strip_prefix(prefix) else {
+            continue;
+        };
+        if rest == "*" {
+            return Some((first..first + count).collect());
+        }
+        return (0..count)
+            .find(|i| i.to_string() == rest)
+            .map(|i| vec![first + i]);
+    }
+    let slots: &[u32] = match name {
+        "contents" => &[0],
+        "weapon" | "weapon.mainhand" => &[98],
+        "weapon.offhand" => &[99],
+        "weapon.*" => &[98, 99],
+        "armor.head" => &[103],
+        "armor.chest" => &[102],
+        "armor.legs" => &[101],
+        "armor.feet" => &[100],
+        "armor.body" => &[105],
+        "armor.*" => &[103, 102, 101, 100, 105],
+        "saddle" => &[106],
+        "horse.chest" | "player.cursor" => &[499],
+        _ => return None,
+    };
+    Some(slots.to_vec())
 }
 
 /// Действия `OperationArgument`.

@@ -424,6 +424,29 @@ impl Game<'_> {
         }
     }
 
+    /// Слоты одного блока, как их считают команды; `None`, если хранить тут нечего.
+    pub(super) fn container_items(&self, pos: Pos) -> Option<Vec<Option<Stack>>> {
+        if let Some(furnace) = self.furnace_state(pos) {
+            return Some(furnace.items.to_vec());
+        }
+        if let Some(stand) = self.stand_state(pos) {
+            return Some(stand.items.to_vec());
+        }
+        let kind = self.kind_at(pos);
+        let size = match Storage::of(kind) {
+            Some(Storage::EnderChest) => return None,
+            Some(storage) => storage.size(),
+            None => match kind {
+                "crafter" => 9,
+                "chiseled_bookshelf" => 6,
+                kind if kind.ends_with("_shelf") => 3,
+                _ => return None,
+            },
+        };
+        let nbt = self.block_entity_at(pos)?;
+        Some(read_items(&self.shared.item_table, nbt.as_deref(), size))
+    }
+
     /// Содержимое хранилища по его блокам. `None`, если чанк еще не готов.
     fn contents(
         &self,

@@ -340,6 +340,21 @@ fn teleport() -> Spec {
         )
 }
 
+fn waypoint() -> Spec {
+    let color = literal("color")
+        .then(argument("color", Kind::TeamColor).runs())
+        .then(literal("hex").then(argument("color", Kind::HexColor).runs()))
+        .then(literal("reset").runs());
+    let style = literal("style")
+        .then(literal("reset").runs())
+        .then(literal("set").then(argument("style", Kind::Location).runs()));
+    let target = argument("waypoint", ENTITY).then(color).then(style);
+    literal("waypoint")
+        .requires(GAMEMASTERS)
+        .then(literal("list").runs())
+        .then(literal("modify").then(target))
+}
+
 fn weather() -> Spec {
     let mut weather = literal("weather").requires(GAMEMASTERS);
     for sky in ["clear", "rain", "thunder"] {
@@ -633,6 +648,7 @@ fn commands() -> Vec<Spec> {
         time(),
         title(),
         board::trigger(),
+        waypoint(),
         weather(),
         world::worldborder(),
         ban_ip(),
@@ -1179,6 +1195,7 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
         Kind::Slot => "minecraft:scoreboard_slot",
         Kind::Team => "minecraft:team",
         Kind::TeamColor => "minecraft:team_color",
+        Kind::HexColor => "minecraft:hex_color",
         Kind::Style => "minecraft:style",
         Kind::Location => "minecraft:resource_location",
         Kind::Vec3 | Kind::Offset => "minecraft:vec3",
@@ -1221,7 +1238,8 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
 }
 
 /// Все имена разборщиков, которые встречаются в дереве.
-pub const PARSERS: [&str; 49] = [
+pub const PARSERS: [&str; 50] = [
+    "minecraft:hex_color",
     "minecraft:loot_table",
     "minecraft:item_slot",
     "minecraft:loot_modifier",

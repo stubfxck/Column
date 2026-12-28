@@ -47,8 +47,10 @@ final class CommandOracle {
       "advancement", "attribute", "execute", "bossbar", "clear", "clone", "damage", "data", "datapack", "defaultgamemode", "difficulty", "effect", "me", "enchant", "experience", "xp", "fill", "fillbiome", "forceload", "function", "gamemode",
       "gamerule", "give", "help", "item", "kick", "kill", "list", "locate", "loot", "msg", "tell", "w", "swing", "particle", "playsound", "random", "reload", "recipe", "return", "rotate", "say",
       "schedule", "scoreboard", "seed", "version", "setblock", "spawnpoint", "setworldspawn", "spectate", "spreadplayers", "stopsound", "stopwatch", "summon", "tag", "team", "teammsg", "tm",
-      "teleport", "tp", "tellraw", "tick", "time", "title", "trigger", "weather", "worldborder", "ban-ip", "banlist", "ban", "deop", "op", "pardon", "pardon-ip",
+      "teleport", "tp", "tellraw", "tick", "time", "title", "trigger", "waypoint", "weather", "worldborder", "ban-ip", "banlist", "ban", "deop", "op", "pardon", "pardon-ip",
       "save-all", "save-off", "save-on", "setidletimeout", "stop", "transfer", "whitelist");
+
+   private static final String[] HEX_COLORS = {"F00", "ff8000", "123456", "0", "12345", "1234567", "abc", ""};
 
    private static final String[] COMPONENTS = {
       "hello", "\"two words\"", "{text:\"a\"}", "{text:5}", "{}", "[]", "[\"a\",{text:\"b\",bold:1b}]",
@@ -388,6 +390,7 @@ final class CommandOracle {
             case "OperationArgument" -> out.append(pick(random, OPERATIONS));
             case "ScoreboardSlotArgument" -> out.append(pick(random, SLOTS));
             case "TeamColorArgument" -> out.append(pick(random, TEAM_COLORS));
+            case "HexColorArgument" -> out.append(pick(random, HEX_COLORS));
             case "StyleArgument" -> out.append(pick(random, STYLES));
             case "ItemArgument", "ItemPredicateArgument" -> out.append(pick(random, ITEMS));
             case "BoolArgumentType" -> out.append(pick(random, FLAGS));

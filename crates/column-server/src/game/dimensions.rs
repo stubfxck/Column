@@ -22,6 +22,7 @@ use super::search::Searches;
 use super::tickrate::TickRate;
 use super::clock;
 use super::travel::Journey;
+use super::waypoints::Waypoints;
 use super::{AUTOSAVE_EVERY, Game, playerdata, spawn};
 use crate::connection::{Event, Joined};
 use crate::datapacks::Repository;
@@ -61,6 +62,7 @@ pub(super) struct Dimensions<'a, 's> {
     pub(super) reloaded: bool,
     /// Долгие поиски по миру и команды, ждущие их ответа.
     pub(super) searches: Searches,
+    pub(super) waypoints: Waypoints,
     pub(super) waiting: Vec<Waiting>,
 }
 
@@ -344,6 +346,7 @@ impl Dimensions<'_, '_> {
         lap.mark("рассылка");
         self.travel();
         lap.mark("порталы");
+        self.update_waypoints();
         if self.games[0].ticks % AUTOSAVE_EVERY == 0 {
             self.save(self.shared.autosave.load(Ordering::Relaxed));
             lap.mark("сохранение");
@@ -563,6 +566,7 @@ pub fn run(
                 schedule: Schedule::default(),
                 reloaded: false,
                 searches: Searches::start(scope, shared, saved),
+                waypoints: Waypoints::default(),
                 waiting: Vec::new(),
             };
             dimensions.load_packs();

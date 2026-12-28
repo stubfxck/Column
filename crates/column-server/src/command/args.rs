@@ -80,6 +80,8 @@ pub enum Kind {
     /// Имя команды игроков.
     Team,
     TeamColor,
+    /// `HexColorArgument`: цвет из трех или шести шестнадцатеричных цифр.
+    HexColor,
     /// Стиль компонента в записи SNBT.
     Style,
     Location,
@@ -223,6 +225,7 @@ pub fn parse(kind: &Kind, r: &mut Reader, context: &Context) -> Parsed<Value> {
             let key = "argument.scoreboardDisplaySlot.invalid";
             Value::Slot(listed(r, &scoreboard::SLOTS, key)?)
         }
+        Kind::HexColor => Value::Int(hex_color(r)?),
         Kind::TeamColor => {
             Value::Color(listed(r, &scoreboard::COLORS, "argument.color.invalid")?)
         }
@@ -426,6 +429,25 @@ fn slot_range(name: &str) -> Option<Vec<u32>> {
 pub const OPERATIONS: [&str; 9] = ["=", "+=", "-=", "*=", "/=", "%=", "<", ">", "><"];
 
 /// Одно из перечисленных слов, в ответе его номер.
+fn hex_color(r: &mut Reader) -> Parsed<i32> {
+    let start = r.cursor();
+    let text = r.unquoted().to_string();
+    let digits: Option<Vec<i32>> = text
+        .chars()
+        .map(|c| c.to_digit(16).map(|d| d as i32))
+        .collect();
+    let color = match digits.as_deref() {
+        // каждая цифра удваивается
+        Some(&[r, g, b]) => Some((r << 16 | g << 8 | b) * 17),
+        Some(all @ [_, _, _, _, _, _]) => Some(all.iter().fold(0, |sum, d| sum << 4 | d)),
+        _ => None,
+    };
+    color.ok_or_else(|| {
+        let args = vec![Text::literal(&r.text()[start..r.cursor()])];
+        ParseError::with("argument.hexcolor.invalid", args, r.cursor())
+    })
+}
+
 fn listed(r: &mut Reader, names: &[&str], key: &str) -> Parsed<usize> {
     let name = r.unquoted();
     let found = names.iter().position(|&n| n == name);

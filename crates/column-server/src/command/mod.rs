@@ -222,6 +222,22 @@ pub enum XpAction {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum WaypointAction {
+    List,
+    /// Без цвета значок берет цвет команды игрока.
+    Color(Selector, Option<WaypointColor>),
+    /// Без стиля возвращается обычный.
+    Style(Selector, Option<String>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WaypointColor {
+    /// Номер цвета команды.
+    Team(usize),
+    Hex(i32),
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     DefaultGameMode(u8),
     /// `/advancement`: выдать или забрать.
@@ -298,6 +314,7 @@ pub enum Command {
         action: TimeAction,
     },
     Weather(Sky, Option<i32>),
+    Waypoint(WaypointAction),
     /// Вид, место (иначе у вызвавшего) и начальные поля.
     Summon(String, Option<Coords>, Option<Tag>),
     /// Номер режима и кому его сменить; без них себе.
@@ -886,6 +903,7 @@ fn build(tree: &Tree, path: &[Step]) -> Command {
         }),
         "teleport" => Command::Teleport(teleport(path)),
         "time" => time(path),
+        "waypoint" => Command::Waypoint(waypoint(path)),
         "weather" => {
             let sky = if has(path, "clear") {
                 Sky::Clear
@@ -1134,6 +1152,22 @@ fn teleport(path: &[Step]) -> Teleport {
         rotation,
         facing,
     }
+}
+
+fn waypoint(path: &[Step]) -> WaypointAction {
+    if has(path, "list") {
+        return WaypointAction::List;
+    }
+    let target = selector(path, "waypoint").expect("довод есть в дереве");
+    if has(path, "style") {
+        return WaypointAction::Style(target, text(path, "style"));
+    }
+    let color = match find(path, "color") {
+        Some(&Value::Color(named)) => Some(WaypointColor::Team(named)),
+        Some(&Value::Int(rgb)) => Some(WaypointColor::Hex(rgb)),
+        _ => None,
+    };
+    WaypointAction::Color(target, color)
 }
 
 fn time(path: &[Step]) -> Command {

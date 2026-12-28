@@ -3,7 +3,7 @@
 
 use super::actions::{HOTBAR, OFFHAND};
 use super::sleeping::Respawn;
-use super::{Player, health, stored, survival};
+use super::{Player, health, stored, survival, waypoints};
 use crate::effects::{Commanded, Effects, Instance, Modifier, Operation};
 use crate::items::{Items, Stack};
 use column_storage::DATA_VERSION;
@@ -240,6 +240,7 @@ pub(super) fn restore(player: &mut Player, data: &Tag, table: &Items, effects: &
     player.book.load(data);
     player.tags = stored::read_tags(data);
     player.attributes = read_attributes(data, effects);
+    player.icon = waypoints::Icon::load(data);
     player.respawn = respawn(data);
     player.death = last_death(data);
     player.sleep.counter = number(data, "SleepTimer").map_or(0, |t| t.clamp(0.0, 100.0) as u32);
@@ -410,6 +411,8 @@ pub(super) fn snapshot(
     if !attributes.is_empty() {
         fields.push(("attributes".to_string(), Tag::List(attributes)));
     }
+    fields.retain(|(name, _)| name != "locator_bar_icon");
+    fields.extend(player.icon.save().map(|tag| ("locator_bar_icon".to_string(), tag)));
     fields.retain(|(name, _)| name != "Tags");
     if !player.tags.is_empty() {
         fields.push(("Tags".to_string(), stored::tag_list(&player.tags)));

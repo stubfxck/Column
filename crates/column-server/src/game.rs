@@ -68,6 +68,7 @@ mod teams;
 mod tickrate;
 mod tnt;
 mod travel;
+mod waypoints;
 mod trident;
 mod vehicles;
 mod walls;
@@ -277,6 +278,8 @@ struct Player {
     tags: BTreeSet<String>,
     /// Заданное командой `/attribute`.
     attributes: crate::effects::Commanded,
+    /// Свой значок на полоске локатора.
+    icon: waypoints::Icon,
     /// Номера карт в инвентаре на прошлом тике.
     maps: BTreeSet<i32>,
     /// Прочитанное из файла игрока при входе: поля, которых сервер не знает, уйдут обратно.
@@ -1212,6 +1215,7 @@ impl<'a> Game<'a> {
             death: None,
             tags: BTreeSet::new(),
             attributes: Default::default(),
+            icon: Default::default(),
             maps: BTreeSet::new(),
             saved,
         };

@@ -55,6 +55,7 @@ mod function;
 mod item;
 mod loot;
 mod suggest;
+mod waypoint;
 mod locate;
 pub(super) mod queue;
 mod server;
@@ -833,6 +834,7 @@ impl Dimensions<'_, '_> {
             Command::Msg(targets, message) => self.whisper(source, &targets, &message),
             Command::Teleport(teleport) => self.teleport(source, teleport),
             Command::Time { clock, action } => self.time(source, clock, action),
+            Command::Waypoint(action) => self.waypoint(source, action),
             Command::Weather(sky, duration) => {
                 self.weather(source, sky, duration);
                 Ok(duration.unwrap_or(-1))

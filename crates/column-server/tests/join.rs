@@ -252,6 +252,15 @@ struct Sheet {
     icons: Vec<(i32, i8, i8)>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct Mark {
+    style: String,
+    color: Option<[u8; 3]>,
+    /// 1 клетка, 2 чанк, 3 направление.
+    kind: i32,
+    at: Vec<i32>,
+}
+
 struct World {
     maps: BTreeMap<i32, Sheet>,
     loaded: BTreeSet<(i32, i32)>,
@@ -347,6 +356,8 @@ struct World {
     closed: Vec<i32>,
     /// Руки, книги в которых сервер велел открыть.
     books: Vec<i32>,
+    /// Метки на полоске локатора по UUID: стиль, цвет, вид и числа.
+    marks: BTreeMap<u128, Mark>,
     /// Последние подсказки: номер запроса, что заменить (начало и длина) и слова.
     suggested: Option<(i32, i32, i32, Vec<String>)>,
     /// Тела пакетов достижений и открывшихся рецептов.
@@ -766,6 +777,32 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 }
             }
             cb::OPEN_BOOK => world.books.push(r.varint().unwrap()),
+            cb::WAYPOINT => {
+                let operation = r.varint().unwrap();
+                assert!(r.bool().unwrap(), "метка названа по UUID");
+                let uuid = r.uuid().unwrap();
+                let style = r.string(32767).unwrap().to_string();
+                let color = r.bool().unwrap().then(|| [(); 3].map(|()| r.u8().unwrap()));
+                let kind = r.varint().unwrap();
+                let numbers = [0, 3, 2, 1][kind as usize];
+                let at = (0..numbers)
+                    .map(|_| match kind {
+                        3 => r.f32().unwrap().to_bits() as i32,
+                        _ => r.varint().unwrap(),
+                    })
+                    .collect();
+                if operation == 1 {
+                    world.marks.remove(&uuid);
+                } else {
+                    let mark = Mark {
+                        style,
+                        color,
+                        kind,
+                        at,
+                    };
+                    world.marks.insert(uuid, mark);
+                }
+            }
             cb::COMMAND_SUGGESTIONS => {
                 let [transaction, start, length] = [(); 3].map(|()| r.varint().unwrap());
                 let words = (0..r.varint().unwrap())
@@ -1134,6 +1171,7 @@ fn read_map(r: &mut Reader, maps: &mut BTreeMap<i32, Sheet>) {
 fn new_world() -> World {
     World {
         suggested: None,
+        marks: BTreeMap::new(),
         offers: Vec::new(),
         merchant: (0, 0),
         kinds: BTreeMap::new(),
@@ -11851,5 +11889,71 @@ fn tab_asks_the_server_for_suggestions() {
     assert!(has(&words, "Striker"), "{words:?}");
     let (_, _, words) = ask(bot, world, "/tick rate ");
     assert_eq!(words, ["20"]);
+    duel.finish();
+}
+
+#[test]
+fn locator_bar_shows_where_the_others_are() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        foe,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("op Striker"));
+    let only = |w: &World| {
+        assert!(w.marks.len() <= 1, "{:?}", w.marks);
+        w.marks.values().next().cloned()
+    };
+    let kind = |w: &World, kind: i32| only(w).is_some_and(|m| m.kind == kind);
+    play_until(bot, world, |w| kind(w, 1));
+    let first = only(world).unwrap();
+    assert_eq!(first.style, "minecraft:default");
+    assert_eq!(first.color, None);
+
+    assert!(console.run("execute as Victim at @s run tp @s ~1 ~ ~"));
+    let moved = first.at[0] + 1;
+    play_until(bot, world, |w| only(w).is_some_and(|m| m.at[0] == moved));
+    // дальше 332 клеток остается только направление
+    assert!(console.run("execute as Victim at @s run tp @s ~600 ~ ~"));
+    play_until(bot, world, |w| kind(w, 3));
+    assert!(console.run("tp Victim Striker"));
+    play_until(bot, world, |w| kind(w, 1));
+
+    // цвет команды, потом свой
+    assert!(console.run("team add red"));
+    assert!(console.run("team modify red color red"));
+    assert!(console.run("team join red Victim"));
+    let color = |w: &World| only(w).and_then(|m| m.color);
+    play_until(bot, world, |w| color(w) == Some([0xFF, 0x55, 0x55]));
+    command(bot, "waypoint modify Victim color hex 123456");
+    play_until(bot, world, |w| color(w) == Some([0x12, 0x34, 0x56]));
+    command(bot, "waypoint modify Victim style set test:flag");
+    play_until(bot, world, |w| only(w).is_some_and(|m| m.style == "test:flag"));
+    command(bot, "waypoint list");
+    answer(bot, world, "commands.waypoint.list.success");
+
+    assert!(console.run("gamerule locator_bar false"));
+    play_until(bot, world, |w| w.marks.is_empty());
+    assert!(console.run("gamerule locator_bar true"));
+    play_until(bot, world, |w| w.marks.len() == 1);
+    // присевшего и невидимого на полоске нет
+    let keys = |foe: &mut Bot, held: u8| {
+        let mut w = Writer::packet(ids::play_sb::PLAYER_INPUT);
+        w.u8(held);
+        foe.send(w);
+    };
+    keys(foe, 32);
+    play_until(bot, world, |w| w.marks.is_empty());
+    keys(foe, 0);
+    play_until(bot, world, |w| w.marks.len() == 1);
+    assert!(console.run("effect give Victim invisibility 100"));
+    play_until(bot, world, |w| w.marks.is_empty());
+    assert!(console.run("effect clear Victim"));
+    play_until(bot, world, |w| w.marks.len() == 1);
     duel.finish();
 }

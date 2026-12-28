@@ -968,6 +968,56 @@ pub mod play {
         pub suggestions: Option<String>,
     }
 
+    /// Где метка на полоске локатора.
+    pub enum Waypoint {
+        /// Только убрать.
+        Gone,
+        Block([i32; 3]),
+        Chunk(i32, i32),
+        /// Направление в радианах: источник слишком далеко.
+        Angle(f32),
+    }
+
+    /// `ClientboundTrackedWaypointPacket`: 0 добавить, 1 убрать, 2 поправить.
+    pub fn waypoint(
+        operation: i32,
+        uuid: u128,
+        style: &str,
+        color: Option<i32>,
+        at: Waypoint,
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(id::WAYPOINT);
+        w.varint(operation);
+        // метка названа по UUID, а не строкой
+        w.bool(true);
+        w.uuid(uuid);
+        w.string(style);
+        w.bool(color.is_some());
+        if let Some(color) = color {
+            let [_, red, green, blue] = color.to_be_bytes();
+            w.bytes(&[red, green, blue]);
+        }
+        match at {
+            Waypoint::Gone => w.varint(0),
+            Waypoint::Block(at) => {
+                w.varint(1);
+                for axis in at {
+                    w.varint(axis);
+                }
+            }
+            Waypoint::Chunk(x, z) => {
+                w.varint(2);
+                w.varint(x);
+                w.varint(z);
+            }
+            Waypoint::Angle(angle) => {
+                w.varint(3);
+                w.f32(angle);
+            }
+        }
+        w.into_vec()
+    }
+
     /// Ответ на запрос подсказок: что заменить в строке (в единицах UTF-16) и чем.
     pub fn command_suggestions(
         transaction: i32,

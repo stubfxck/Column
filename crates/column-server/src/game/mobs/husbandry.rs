@@ -109,6 +109,7 @@ impl Game<'_> {
             || self.villager_interact(id, entity)
             || self.pet_interact(id, slot, entity)
             || self.golem_interact(id, slot, entity)
+            || self.scoop(id, slot, entity)
         {
             return;
         }

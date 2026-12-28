@@ -1,6 +1,6 @@
 //! Естественное появление мобов (`NaturalSpawner`): каждый тик в каждом чанке рядом с игроком
-//! берется случайная точка и вокруг нее пробуется стайка. Появляются только сухопутные чудовища
-//! и животные; крепости Нижнего мира, цена появления и заселение при генерации пока не учтены.
+//! берется случайная точка и вокруг нее пробуется стайка. Чудовища, животные и водные; крепости
+//! Нижнего мира, цена появления и заселение при генерации пока не учтены.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,10 +8,12 @@ use column_worldgen::biome_source::{obfuscate_seed, zoom_quart};
 use column_worldgen::blocks::StateId;
 use column_worldgen::dimension::Dimension;
 use column_worldgen::features::level::{BlockData, Heightmap, flag};
+use column_worldgen::fluid::Fluid;
 use column_worldgen::random::Random;
 use column_worldgen::service::ChunkPos;
 
 use super::grid::Placed;
+use super::mobs::swim;
 use super::survival::SPECTATOR;
 use super::{Game, chunk_of, ticking};
 use crate::mobs::{Kind, Spawn};
@@ -32,12 +34,29 @@ const SEA_LEVEL: i32 = 63;
 enum Category {
     Monster,
     Creature,
+    Water,
+    Ambient,
+    Deep,
+}
+
+const CATEGORIES: usize = 5;
+
+impl Category {
+    fn of(kind: &Kind) -> Self {
+        match kind.name.as_str() {
+            "minecraft:squid" | "minecraft:dolphin" => Self::Water,
+            "minecraft:glow_squid" => Self::Deep,
+            _ if swim::fish(kind) => Self::Ambient,
+            _ if kind.monster => Self::Monster,
+            _ => Self::Creature,
+        }
+    }
 }
 
 /// Что посчитано на этот тик.
 struct Census {
-    /// Чудовищ и животных рядом с каждым игроком (`LocalMobCapCalculator`).
-    near: BTreeMap<u64, [usize; 2]>,
+    /// Сколько каких рядом с каждым игроком (`LocalMobCapCalculator`).
+    near: BTreeMap<u64, [usize; CATEGORIES]>,
 }
 
 /// Держит ли блок появившегося над ним (`isValidSpawn`).
@@ -78,13 +97,15 @@ impl Game<'_> {
             && self.shared.difficulty() > 0
             && self.game_time % self.tuning.monster_spawn_period == 0;
         let friends = self.game_time % CREATURE_PERIOD == 0;
+        // водные не навсегда и пробуют каждый тик
+        let swimmers = self.game_time % self.tuning.monster_spawn_period == 0;
         let players: Vec<(u64, [f64; 3])> = self
             .players
             .iter()
             .filter(|(_, p)| !p.won && p.game_mode != SPECTATOR)
             .map(|(&id, p)| (id, p.position))
             .collect();
-        if !(enemies || friends) || players.is_empty() {
+        if !(enemies || friends || swimmers) || players.is_empty() {
             return;
         }
         let mut area: BTreeSet<ChunkPos> = BTreeSet::new();
@@ -95,16 +116,18 @@ impl Game<'_> {
             }
         }
         let cap = |max: usize| max * area.len() / AREA;
-        let mut total = [0usize; 2];
+        let mut total = [0usize; CATEGORIES];
         let mut census = Census {
-            near: players.iter().map(|&(id, _)| (id, [0; 2])).collect(),
+            near: players
+                .iter()
+                .map(|&(id, _)| (id, [0; CATEGORIES]))
+                .collect(),
         };
         for (_, mob) in self.mobs.iter() {
             if mob.persistent() {
                 continue;
             }
-            let monster = self.shared.kinds.get(mob.kind).monster;
-            let index = usize::from(!monster);
+            let index = Category::of(self.shared.kinds.get(mob.kind)) as usize;
             total[index] += 1;
             let at = chunk_of(mob.position());
             for &(id, position) in &players {
@@ -115,13 +138,25 @@ impl Game<'_> {
                 }
             }
         }
-        let mut wanted = Vec::with_capacity(2);
-        if enemies && total[0] < cap(self.tuning.monster_limit) {
-            wanted.push(Category::Monster);
-        }
-        if friends && total[1] < cap(self.tuning.creature_limit) {
-            wanted.push(Category::Creature);
-        }
+        let limits = [
+            self.tuning.monster_limit,
+            self.tuning.creature_limit,
+            5,
+            20,
+            5,
+        ];
+        let open = [enemies, friends, swimmers, swimmers, swimmers];
+        let all = [
+            Category::Monster,
+            Category::Creature,
+            Category::Water,
+            Category::Ambient,
+            Category::Deep,
+        ];
+        let wanted: Vec<Category> = all
+            .into_iter()
+            .filter(|&c| open[c as usize] && total[c as usize] < cap(limits[c as usize]))
+            .collect();
         if wanted.is_empty() {
             return;
         }
@@ -144,10 +179,8 @@ impl Game<'_> {
         }
         for chunk in chunks {
             for &category in &wanted {
-                let (index, max) = match category {
-                    Category::Monster => (0, self.tuning.monster_limit),
-                    Category::Creature => (1, self.tuning.creature_limit),
-                };
+                let index = category as usize;
+                let max = limits[index];
                 // место есть, если хоть у одного игрока рядом с чанком не набран его предел
                 let open = players.iter().any(|&(id, position)| {
                     flat_square(position, chunk) < 128.0 * 128.0
@@ -228,7 +261,14 @@ impl Game<'_> {
                 let Some(kind) = chosen.and_then(|c| c.0) else {
                     continue;
                 };
-                if !self.can_spawn(kind, (x, y, z), nearest) {
+                let fits = match category {
+                    Category::Monster | Category::Creature => {
+                        self.can_spawn(kind, (x, y, z), nearest)
+                            || self.drowned_spot(kind, (x, y, z), nearest)
+                    }
+                    _ => self.water_spot(kind, (x, y, z)),
+                };
+                if !fits {
                     continue;
                 }
                 self.spawn_mob(kind, at, false);
@@ -298,6 +338,9 @@ impl Game<'_> {
         let list: &[Spawn] = match category {
             Category::Monster => &spawners.monster,
             Category::Creature => &spawners.creature,
+            Category::Water => &spawners.water,
+            Category::Ambient => &spawners.ambient,
+            Category::Deep => &spawners.deep,
         };
         let total: i32 = list.iter().map(|s| s.weight).sum();
         if total <= 0 {
@@ -310,6 +353,45 @@ impl Game<'_> {
                 roll < 0
             })
             .map(|s| (s.kind, s.min, s.max))
+    }
+
+    /// Клетка полна водой, и сверху тоже вода.
+    fn flooded(&self, (x, y, z): Pos) -> bool {
+        let data = &self.shared.world.blocks;
+        [y, y + 1].into_iter().all(|y| {
+            let state = self.block((x, y, z));
+            Fluid::of(data, state).is_some_and(|f| !f.lava) && data.collision.boxes(state, (x, y, z)).is_empty()
+        })
+    }
+
+    /// Водный: у поверхности моря (тропические в пышной пещере где угодно), светящийся кальмар
+    /// в темноте на глубине.
+    fn water_spot(&mut self, kind: usize, at: Pos) -> bool {
+        let shared = self.shared;
+        let kind = shared.kinds.get(kind);
+        if !self.flooded(at) {
+            return false;
+        }
+        match kind.name.as_str() {
+            "minecraft:glow_squid" => at.1 <= SEA_LEVEL - 33 && self.light_at(at) == (0, 0),
+            "minecraft:tropical_fish" if self.biome_at(at) == "lush_caves" => true,
+            _ => (SEA_LEVEL - 13..=SEA_LEVEL).contains(&at.1),
+        }
+    }
+
+    /// Утопленник появляется и прямо в воде: в реке чаще, в океане на глубине.
+    fn drowned_spot(&mut self, kind: usize, at: Pos, nearest: f64) -> bool {
+        if self.shared.kinds.get(kind).name != "minecraft:drowned"
+            || nearest > 128.0 * 128.0
+            || !self.flooded(at)
+        {
+            return false;
+        }
+        let river = self.biome_at(at).ends_with("river");
+        let odds = if river { 15 } else { 40 };
+        (river || at.1 < SEA_LEVEL - 5)
+            && self.random.next_int_bounded(odds) == 0
+            && self.dark_enough(at)
     }
 
     /// Годится ли место виду: опора, свободные клетки, свет и коробка без помех.

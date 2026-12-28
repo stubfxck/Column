@@ -12455,3 +12455,54 @@ fn nature_takes_its_course() {
     spot(bot, world, "minecraft:silverfish");
     duel.finish();
 }
+
+/// Треска плавает, уходит в ведро и выливается обратно; кальмар тоже живет в воде.
+#[test]
+fn fish_swim_and_ride_in_buckets() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    // бассейн по колено в двух блоках перед игроком
+    let fill = |a: [i32; 3], b: [i32; 3], with: &str| {
+        let line = format!(
+            "fill {} {} {} {} {} {} {with}",
+            a[0], a[1], a[2], b[0], b[1], b[2]
+        );
+        assert!(console.run(&line));
+    };
+    fill([x + 1, y, z - 3], [x + 6, y + 1, z + 3], "stone");
+    fill([x + 2, y, z - 2], [x + 5, y + 1, z + 2], "water");
+    let start = [f64::from(x) + 3.5, f64::from(y) + 0.5, f64::from(z) + 0.5];
+    let line = format!("summon cod {} {} {}", start[0], start[1], start[2]);
+    assert!(console.run(&line));
+    let cod = spot(bot, world, "minecraft:cod");
+    play_until(bot, world, |w| {
+        w.entities.get(&cod).is_some_and(|p| {
+            (p[0] - start[0]).hypot(p[2] - start[2]) > 0.3
+        })
+    });
+    assert!(console.run("give Striker water_bucket"));
+    play_until(bot, world, |w| holds(w, 36, "water_bucket", 1));
+    interact(bot, cod);
+    play_until(bot, world, |w| holds(w, 36, "cod_bucket", 1));
+    let kind = report_id("minecraft:entity_type", "minecraft:cod");
+    world.kinds.retain(|_, k| *k != kind);
+    // выливает на бортик у ног
+    let eye = [at[0], at[1] + 1.62, at[2]];
+    let rim = [f64::from(x) + 1.5, f64::from(y) + 2.0, f64::from(z) + 0.5];
+    use_at(bot, eye, rim, 5);
+    spot(bot, world, "minecraft:cod");
+    play_until(bot, world, |w| holds(w, 36, "bucket", 1));
+    let line = format!("summon squid {} {} {}", start[0], start[1], start[2]);
+    assert!(console.run(&line));
+    spot(bot, world, "minecraft:squid");
+    duel.finish();
+}

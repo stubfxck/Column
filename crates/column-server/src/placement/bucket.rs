@@ -33,8 +33,8 @@ impl Bucket {
 
 /// Чем кончился щелчок.
 pub enum Poured {
-    /// Ведро вылито.
-    Emptied,
+    /// Ведро вылито: в какую клетку.
+    Emptied(Pos),
     /// Пустое ведро набрано: каким предметом оно стало.
     Filled(&'static str),
 }
@@ -90,11 +90,14 @@ pub fn use_bucket(
         offset(hit.pos, hit.face)
     };
     let side = offset(hit.pos, hit.face);
-    let done = pour(data, view, bucket, place, eyes.sneaking, random).unwrap_or_else(|| {
+    let done = match pour(data, view, bucket, place, eyes.sneaking, random) {
+        Some(done) => done.then_some(place),
         // в этой клетке жидкости не место: тогда рядом с гранью
-        pour(data, view, bucket, side, false, random).unwrap_or(false)
-    });
-    done.then_some(Poured::Emptied)
+        None => pour(data, view, bucket, side, false, random)
+            .unwrap_or(false)
+            .then_some(side),
+    };
+    done.map(Poured::Emptied)
 }
 
 /// `canPlaceLiquid` игрока в творческом режиме: воду-источник берет любой блок с `waterlogged`,

@@ -175,6 +175,10 @@ pub(crate) struct Spawn {
 pub(crate) struct Spawners {
     pub monster: Vec<Spawn>,
     pub creature: Vec<Spawn>,
+    /// Водные: кальмары и дельфины, рыбы, светящиеся кальмары.
+    pub water: Vec<Spawn>,
+    pub ambient: Vec<Spawn>,
+    pub deep: Vec<Spawn>,
 }
 
 /// Виды, чье движение сервер пока не умеет: прыгуны, летуны и водные.
@@ -286,6 +290,9 @@ impl Kinds {
             let found = Spawners {
                 monster: list("monster"),
                 creature: list("creature"),
+                water: list("water_creature"),
+                ambient: list("water_ambient"),
+                deep: list("underground_water_creature"),
             };
             // в чанке биомы названы без пространства имен
             self.spawners.insert(path.to_string(), found);

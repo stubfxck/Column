@@ -537,9 +537,23 @@ impl Game<'_> {
         }
         player.rotation = (wrap_degrees(used.yaw), wrap_degrees(used.pitch));
         let registries = &self.shared.registries;
-        let Some(&(_, bucket)) = Bucket::ITEMS
+        // ведро с рыбой льется как водяное и выпускает ее
+        let held = self.shared.item_table.name(item).to_string();
+        let fishy = matches!(
+            held.as_str(),
+            "minecraft:cod_bucket"
+                | "minecraft:salmon_bucket"
+                | "minecraft:tropical_fish_bucket"
+                | "minecraft:pufferfish_bucket"
+                | "minecraft:axolotl_bucket"
+                | "minecraft:tadpole_bucket"
+        );
+        let found = Bucket::ITEMS
             .iter()
-            .find(|(name, _)| registries.id("item", name).is_ok_and(|i| i == item))
+            .find(|(name, _)| registries.id("item", name).is_ok_and(|i| i == item));
+        let Some(bucket) = found
+            .map(|&(_, bucket)| bucket)
+            .or(fishy.then_some(Bucket::Water))
         else {
             return;
         };
@@ -576,9 +590,14 @@ impl Game<'_> {
                     self.achieve(id, Event::FilledBucket(filled));
                 }
             }
-            Some(Poured::Emptied) => {
+            Some(Poured::Emptied(at)) => {
                 self.used_slot(id, slot);
                 self.empty_bucket(id, slot);
+                self.publish_by(edited, Some(id));
+                if fishy {
+                    self.release_fish(&held, at);
+                }
+                return;
             }
             None => {}
         }

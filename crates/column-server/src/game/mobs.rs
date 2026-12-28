@@ -9,6 +9,7 @@ mod husbandry;
 mod nature;
 pub(in crate::game) mod leash;
 mod nether;
+pub(crate) mod swim;
 mod tame;
 mod villager;
 mod witch;
@@ -125,6 +126,9 @@ struct Wish {
 
 #[derive(Default)]
 struct Brain {
+    /// Водный: куда плывет и сколько тиков без воды.
+    course: Option<[f64; 3]>,
+    dry: i32,
     /// Клетки пути, ближайшая последней.
     path: Vec<Pos>,
     /// Множитель скорости на этом пути.
@@ -1023,7 +1027,8 @@ impl Game<'_> {
             }
             return true;
         }
-        if kind.monster && (shared.difficulty() == 0 || self.despawns(mob)) {
+        let wild = kind.monster || swim::swimmer(kind);
+        if kind.monster && shared.difficulty() == 0 || wild && self.despawns(mob) {
             return false;
         }
         if !self.soak(mob, kind) {
@@ -1032,6 +1037,9 @@ impl Game<'_> {
         self.ripen(id, mob, kind, service);
         if mob.inert || kind.anchored() || asleep && !self.restless(id, mob, kind, service) {
             mob.velocity = [0.0; 3];
+        } else if swim::swimmer(kind) && mob.riding.is_none() {
+            self.mutter(mob, kind);
+            self.swim(id, mob, kind, service);
         } else if kind.ghast() && mob.riding.is_none() {
             self.float_ghast(id, mob, kind);
         } else {

@@ -177,6 +177,7 @@ impl Game<'_> {
             flooded: None,
             harmless: !grief,
             spare_rails: false,
+            gust: None,
         };
         self.explode(&boom, service);
     }

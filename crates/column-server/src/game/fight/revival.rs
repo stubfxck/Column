@@ -240,6 +240,7 @@ impl Game<'_> {
             flooded: None,
             harmless,
             spare_rails: false,
+            gust: None,
         };
         self.explode(&boom, service);
     }

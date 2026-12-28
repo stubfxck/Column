@@ -406,7 +406,7 @@ pub fn play(packet: &[u8]) -> Result<Play> {
         sb::CHAT => Play::Chat(r.string(256)?),
         // подписи сообщений в командах не проверяются, нужна сама строка
         sb::CHAT_COMMAND | sb::CHAT_COMMAND_SIGNED => Play::Command(r.string(32767)?),
-        sb::COMMAND_SUGGESTION => Play::Suggest(r.varint()?, r.string(32500)?.into()),
+        sb::COMMAND_SUGGESTION => Play::Suggest(r.varint()?, r.string(32500)?),
         // `PERFORM_RESPAWN`, `REQUEST_STATS` и `REQUEST_GAMERULE_VALUES`
         sb::CLIENT_COMMAND => match r.varint()? {
             0 => Play::Respawn,

@@ -1754,7 +1754,9 @@ impl Game<'_> {
             return false;
         }
         let amount = if armored {
-            after_armor(amount, mob.armor(kind), kind.toughness)
+            let by = blow.player.filter(|_| blow.kind.is_none());
+            let breach = by.map_or(0.0, |by| self.breach(by));
+            after_armor(amount, mob.armor(kind), kind.toughness, breach)
         } else {
             amount
         };
@@ -2193,6 +2195,7 @@ impl Game<'_> {
             flooded: None,
             harmless: !self.shared.rules.on(Rule::MobGriefing),
             spare_rails: false,
+            gust: None,
         };
         self.explode(&boom, service);
     }

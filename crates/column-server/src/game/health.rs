@@ -358,6 +358,10 @@ pub(super) struct Vitals {
     pub max_health: f32,
     pub max_absorption: f32,
     pub safe_fall: f64,
+    /// Подброшен ветром или булавой: высота того места и тики до того, как это забудется
+    /// (`currentImpulseImpactPos` с отсрочкой).
+    pub impulse: Option<(f64, i32)>,
+    pub soul: super::soul::Soul,
     /// Атрибуты, которые уже меняли эффекты: об их возвращении тоже надо сказать.
     pub touched: Vec<i32>,
     /// Что клиент знает о себе из-за эффектов.
@@ -386,6 +390,16 @@ pub(super) struct SentEffects {
     pub absorption: f32,
     pub flags: u8,
 }
+
+impl Vitals {
+    /// Толчок порывом ветра на высоте `at`: ближайшие 40 тиков падение считается оттуда.
+    pub(super) fn shield_fall(&mut self, at: f64) {
+        let grace = self.impulse.map_or(0, |i| i.1).max(IMPULSE_GRACE);
+        self.impulse = Some((at, grace));
+    }
+}
+
+const IMPULSE_GRACE: i32 = 40;
 
 impl Default for Vitals {
     fn default() -> Self {
@@ -418,6 +432,8 @@ impl Default for Vitals {
             max_health: MAX_HEALTH,
             max_absorption: 0.0,
             safe_fall: SAFE_FALL,
+            impulse: None,
+            soul: Default::default(),
             touched: Vec::new(),
             sent_effects: SentEffects::default(),
             lived: 0,
@@ -594,10 +610,10 @@ impl Vitals {
 }
 
 /// `CombatRules.getDamageAfterAbsorb`.
-pub(super) fn after_armor(damage: f32, armor: f32, toughness: f32) -> f32 {
+pub(super) fn after_armor(damage: f32, armor: f32, toughness: f32, breach: f32) -> f32 {
     let weakening = 2.0 + toughness / 4.0;
     let armor = (armor - damage / weakening).clamp(armor * 0.2, 20.0);
-    damage * (1.0 - armor / 25.0)
+    damage * (1.0 - (armor / 25.0 + breach).clamp(0.0, 1.0))
 }
 
 /// `CombatRules.getDamageAfterMagicAbsorb`.
@@ -721,7 +737,10 @@ impl Game<'_> {
             more
         };
         if amount > 0.0 || parried <= 0.0 {
-            self.wound(id, cause, amount);
+            // пролом есть только у оружия в руке бьющего
+            let by = attacker.and_then(|a| a.id).filter(|_| cause == Cause::Attack);
+            let breach = by.map_or(0.0, |by| self.breach(by));
+            self.wound(id, cause, amount, breach);
         }
         let dead = self
             .players
@@ -786,7 +805,7 @@ impl Game<'_> {
     }
 
     /// `actuallyHurt`: броня и зачарования смягчают удар, остаток отнимает здоровье.
-    fn wound(&mut self, id: u64, cause: Cause, mut amount: f32) {
+    fn wound(&mut self, id: u64, cause: Cause, mut amount: f32, breach: f32) {
         let Some(player) = self.players.get(&id) else {
             return;
         };
@@ -827,7 +846,7 @@ impl Game<'_> {
             for slot in worn {
                 self.wear(id, slot, lost);
             }
-            amount = after_armor(amount, armor, toughness);
+            amount = after_armor(amount, armor, toughness, breach);
         }
         // голод мимо эффектов и чар
         if cause != Cause::Starve {
@@ -1071,11 +1090,15 @@ impl Game<'_> {
             let vitals = &mut player.vitals;
             vitals.loading = (vitals.loading - 1).max(0);
             vitals.invulnerable = (vitals.invulnerable - 1).max(0);
+            if let Some((_, grace)) = &mut vitals.impulse {
+                *grace = (*grace - 1).max(0);
+            }
             if player.game_mode != SPECTATOR {
                 self.breathe(id, service);
                 self.burn(id, service);
                 self.starve(id, service);
                 self.tick_effects(id, service);
+                self.soul_tick(id);
                 self.chew(id, service);
             }
             self.fall_out(id, service);
@@ -1386,9 +1409,21 @@ impl Game<'_> {
             _ if name.ends_with("_bed") => (Cause::Fall, fall * 0.5, 1.0),
             _ => (Cause::Fall, fall, 1.0),
         };
-        let damage = ((fall + 1.0e-6 - player.vitals.safe_fall) * scale).floor();
         // `causeFallDamage`: высота от двух блоков идет в статистику
-        let height = if name.ends_with("_bed") { fall } else { player.vitals.fall };
+        let height = fall;
+        let mut fall = fall;
+        // подброшенному засчитывается только то, что ниже места толчка
+        let mut spent = false;
+        if let Some((at, grace)) = player.vitals.impulse {
+            fall = fall.min(at - player.position[1]);
+            spent = fall <= 0.0 || grace == 0;
+        }
+        let damage = ((fall + 1.0e-6 - player.vitals.safe_fall) * scale).floor();
+        if (spent || damage > 0.0)
+            && let Some(player) = self.players.get_mut(&id)
+        {
+            player.vitals.impulse = None;
+        }
         if height >= 2.0 {
             self.award_custom(id, "fall_one_cm", (height * 100.0).round() as i32);
         }
@@ -1498,8 +1533,10 @@ mod tests {
     #[test]
     fn armor_and_protection_follow_vanilla_formulas() {
         // полный алмазный доспех: 20 брони и 8 прочности
-        assert!((after_armor(10.0, 20.0, 8.0) - 3.0).abs() < 1e-6);
-        assert!((after_armor(100.0, 20.0, 8.0) - 84.0).abs() < 1e-4);
+        assert!((after_armor(10.0, 20.0, 8.0, 0.0) - 3.0).abs() < 1e-6);
+        // пролом 4 уровня оставляет броне на 60 долей меньше
+        assert!((after_armor(10.0, 20.0, 8.0, -0.6) - 9.0).abs() < 1e-5);
+        assert!((after_armor(100.0, 20.0, 8.0, 0.0) - 84.0).abs() < 1e-4);
         assert!((after_protection(10.0, 16.0) - 3.6).abs() < 1e-6);
         assert!((after_protection(10.0, 40.0) - 2.0).abs() < 1e-6);
     }

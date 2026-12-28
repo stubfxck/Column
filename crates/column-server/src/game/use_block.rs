@@ -295,7 +295,7 @@ impl Game<'_> {
         true
     }
 
-    fn put_out(&mut self, pos: Pos, state: StateId, service: &ChunkService) {
+    pub(super) fn put_out(&mut self, pos: Pos, state: StateId, service: &ChunkService) {
         let new = self.with(state, "lit", "false");
         self.block_sound(pos, "minecraft:block.candle.extinguish");
         self.set_block(pos, new, service);

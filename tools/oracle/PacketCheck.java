@@ -403,7 +403,7 @@ final class PacketCheck {
          || type == EntityTypes.ENDER_PEARL || type == EntityTypes.EXPERIENCE_BOTTLE || type == EntityTypes.SPLASH_POTION
          || type == EntityTypes.TRIDENT || type == EntityTypes.LINGERING_POTION || type == EntityTypes.DRAGON_FIREBALL
          || type == EntityTypes.FIREBALL || type == EntityTypes.SMALL_FIREBALL || type == EntityTypes.FISHING_BOBBER
-         || type == EntityTypes.FIREWORK_ROCKET;
+         || type == EntityTypes.FIREWORK_ROCKET || type == EntityTypes.WIND_CHARGE;
    }
 
    /** Поля облака эффектов: радиус, ожидание и частица. */

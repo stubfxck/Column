@@ -168,6 +168,9 @@ impl Game<'_> {
             all.extend(own.map(|w| w.modifier.clone()));
             for (name, level) in shared.loot.enchantments(stack) {
                 all.extend(shared.enchants.of(&name, level, slot));
+                if player.vitals.soul.active {
+                    all.extend(shared.enchants.located(&name, level, slot));
+                }
             }
         }
         if player.sprinting

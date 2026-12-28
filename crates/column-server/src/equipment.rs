@@ -111,6 +111,8 @@ struct Strike {
     /// Добавка против видов из тега: небесная кара и бич членистоногих.
     versus: Vec<(String, Level)>,
     knockback: Option<Level>,
+    /// Добавка к доле брони.
+    breach: Option<Level>,
     /// Секунды горения жертвы.
     ignite: Option<Level>,
     thorns: Option<Thorns>,
@@ -151,6 +153,7 @@ impl Strike {
             })
             .collect();
         found.knockback = plain("minecraft:knockback");
+        found.breach = plain("minecraft:armor_effectiveness");
         for entry in effects["minecraft:post_attack"]
             .as_array()
             .into_iter()
@@ -188,13 +191,19 @@ impl Thorns {
 }
 
 /// Добавки чар по их именам.
-pub struct Enchants(FxHashMap<String, Vec<Enchant>>, FxHashMap<String, Strike>);
+pub struct Enchants(
+    FxHashMap<String, Vec<Enchant>>,
+    FxHashMap<String, Strike>,
+    /// Добавки, что действуют только на подходящем месте (скорость душ).
+    FxHashMap<String, Vec<Enchant>>,
+);
 
 impl Enchants {
     pub fn load(data: &DataDir, registries: &Registries) -> Result<Self> {
         let root = data.root().join("data/minecraft/enchantment");
         let mut found = FxHashMap::default();
         let mut strikes = FxHashMap::default();
+        let mut located = FxHashMap::default();
         for (name, _) in registries.entries("enchantment") {
             let path = name.strip_prefix("minecraft:").unwrap_or(name);
             let file = root.join(format!("{path}.json"));
@@ -202,31 +211,34 @@ impl Enchants {
             let text = std::fs::read_to_string(&file).map_err(|e| broken(&e))?;
             let json: Value = serde_json::from_str(&text).map_err(|e| broken(&e))?;
             strikes.insert(name.to_string(), Strike::load(&json["effects"]));
-            // добавки, зависящие от места (скорость душ), сюда не входят
-            let Some(list) = json["effects"]["minecraft:attributes"].as_array() else {
-                continue;
-            };
             let slots = json["slots"].as_array().into_iter().flatten();
             let slots = slots
                 .filter_map(Value::as_str)
                 .fold(0, |all, s| all | group(s));
-            let effects: Vec<Enchant> = list
-                .iter()
-                .filter_map(|entry| {
-                    Some(Enchant {
-                        slots,
-                        attribute: registries
-                            .id("attribute", entry["attribute"].as_str()?)
-                            .ok()?,
-                        id: entry["id"].as_str()?.to_string(),
-                        amount: Level::parse(&entry["amount"])?,
-                        operation: operation(entry["operation"].as_str()?)?,
-                    })
+            let enchant = |entry: &Value| {
+                Some(Enchant {
+                    slots,
+                    attribute: registries
+                        .id("attribute", entry["attribute"].as_str()?)
+                        .ok()?,
+                    id: entry["id"].as_str()?.to_string(),
+                    amount: Level::parse(&entry["amount"])?,
+                    operation: operation(entry["operation"].as_str()?)?,
                 })
-                .collect();
-            found.insert(name.to_string(), effects);
+            };
+            let list = json["effects"]["minecraft:attributes"].as_array();
+            let list = list.into_iter().flatten();
+            found.insert(name.to_string(), list.filter_map(enchant).collect());
+            // у зависящих от места добавки лежат внутри `all_of`
+            let placed = json["effects"]["minecraft:location_changed"].as_array();
+            let placed = placed.into_iter().flatten().flat_map(|entry| {
+                let inner = entry["effect"]["effects"].as_array();
+                inner.into_iter().flatten()
+            });
+            let placed = placed.filter(|e| e["type"] == "minecraft:attribute");
+            located.insert(name.to_string(), placed.filter_map(enchant).collect());
         }
-        Ok(Self(found, strikes))
+        Ok(Self(found, strikes, located))
     }
 
     /// Что чара добавляет к урону удара.
@@ -242,6 +254,11 @@ impl Enchants {
             .filter(|v| fits(&v.0))
             .map(|v| v.1.at(level))
             .sum()
+    }
+
+    /// Насколько чара меняет долю урона, что держит броня цели (пролом).
+    pub fn armor_effectiveness(&self, name: &str, level: i32) -> f32 {
+        self.strike(name, |s| &s.breach, level)
     }
 
     /// Добавка к силе отбрасывания.
@@ -272,7 +289,20 @@ impl Enchants {
 
     /// Добавки чары уровня `level` на вещи в ячейке с номером `slot`.
     pub fn of(&self, name: &str, level: i32, slot: usize) -> impl Iterator<Item = Modifier> {
-        let held = self.0.get(name).map_or(&[][..], Vec::as_slice);
+        Self::fitting(self.0.get(name), level, slot)
+    }
+
+    /// То же для добавок, что действуют только на подходящем месте.
+    pub fn located(&self, name: &str, level: i32, slot: usize) -> impl Iterator<Item = Modifier> {
+        Self::fitting(self.2.get(name), level, slot)
+    }
+
+    fn fitting(
+        held: Option<&Vec<Enchant>>,
+        level: i32,
+        slot: usize,
+    ) -> impl Iterator<Item = Modifier> {
+        let held = held.map_or(&[][..], Vec::as_slice);
         held.iter()
             .filter(move |e| e.slots & (1 << slot) != 0)
             .map(move |e| Modifier {

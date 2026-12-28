@@ -41,7 +41,37 @@ pub fn exploded(
     flooded: Option<Pos>,
     random: &mut impl Random,
 ) -> Vec<Pos> {
-    let (min_y, max_y) = view.height_range();
+    let held = |pos: Pos| {
+        if flooded == Some(pos) {
+            return Some(WATER_RESISTANCE);
+        }
+        resistance(data, view.get(pos.0, pos.1, pos.2))
+    };
+    rays(view.height_range(), center, radius, random, held)
+}
+
+/// Клетки порыва ветра: лучи гасят только блоки, неподвластные ветру, остальные им не помеха.
+pub fn gusted(
+    data: &BlockData,
+    view: &impl BlockView,
+    center: [f64; 3],
+    radius: f32,
+    random: &mut impl Random,
+) -> Vec<Pos> {
+    let held = |(x, y, z): Pos| {
+        let immune = "minecraft:blocks_wind_charge_explosions";
+        super::tagged(data, immune, view.get(x, y, z)).then_some(3_600_000.0)
+    };
+    rays(view.height_range(), center, radius, random, held)
+}
+
+fn rays(
+    (min_y, max_y): (i32, i32),
+    center: [f64; 3],
+    radius: f32,
+    random: &mut impl Random,
+    held: impl Fn(Pos) -> Option<f32>,
+) -> Vec<Pos> {
     let edge = |v: i32| v == 0 || v == RAYS - 1;
     let mut found = PosSet::new();
     for x in 0..RAYS {
@@ -57,12 +87,7 @@ pub fn exploded(
                     if !(min_y..=max_y).contains(&py) {
                         break;
                     }
-                    let found_here = if flooded == Some((px, py, pz)) {
-                        Some(WATER_RESISTANCE)
-                    } else {
-                        resistance(data, view.get(px, py, pz))
-                    };
-                    if let Some(resistance) = found_here {
+                    if let Some(resistance) = held((px, py, pz)) {
                         power -= (resistance + 0.3) * 0.3;
                     }
                     if power > 0.0 {

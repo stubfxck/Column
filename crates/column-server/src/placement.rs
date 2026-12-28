@@ -54,7 +54,7 @@ pub use end::{
     is_end_portal, podium,
 };
 pub use explosion::{
-    FUSE, blow_up, disturb_tnt, exploded, light_tnt, primed, seen_percent, set_fire,
+    FUSE, blow_up, disturb_tnt, exploded, gusted, light_tnt, primed, seen_percent, set_fire,
 };
 pub use falling::Falling;
 
@@ -864,6 +864,62 @@ fn interact(
     } else {
         redstone::swing(data, view, pos, new, now, true, random);
     }
+}
+
+/// `onExplosionHit` порыва ветра: двери, люки, калитки, рычаги, кнопки и колокол отзываются,
+/// будто их тронули. `true`, если тут горящая свеча: гасит ее зовущий.
+pub fn gust(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    random: &mut impl Random,
+) -> bool {
+    let state = at(view, pos);
+    let free = !redstone::is(data, state, "powered");
+    match kind(data, state) {
+        // железные двери и люки ветру не по силам
+        "door" | "weathering_copper_door"
+            if get(data, state, "half") == Some("lower") && takes_click(data, state) && free =>
+        {
+            let open = !redstone::is(data, state, "open");
+            let new = redstone::with(data, state, "open", open);
+            if set_flags(data, view, pos, new, CLIENTS | IMMEDIATE, random) {
+                redstone::swing(data, view, pos, new, open, false, random);
+            }
+        }
+        "trapdoor" | "weathering_copper_trapdoor" if takes_click(data, state) && free => {
+            let open = !redstone::is(data, state, "open");
+            let new = redstone::with(data, state, "open", open);
+            if set_flags(data, view, pos, new, CLIENTS | IMMEDIATE, random) {
+                redstone::swing(data, view, pos, new, open, false, random);
+                if redstone::is(data, new, "waterlogged") {
+                    fluid::schedule_water(view, pos);
+                }
+            }
+        }
+        "fence_gate" if free => {
+            let open = !redstone::is(data, state, "open");
+            let new = redstone::with(data, state, "open", open);
+            if set_flags(data, view, pos, new, CLIENTS | IMMEDIATE | NEIGHBORS, random) {
+                redstone::swing(data, view, pos, new, open, false, random);
+            }
+        }
+        "lever" => {
+            let on = !redstone::is(data, state, "powered");
+            let new = redstone::with(data, state, "powered", on);
+            if set_flags(data, view, pos, new, NEIGHBORS | CLIENTS, random) {
+                notify_attached(data, view, pos, new, random);
+            }
+            let pitch = if on { 0.6 } else { 0.5 };
+            let name = "minecraft:block.lever.click".to_string();
+            redstone::knock(view, pos, name, 0.3, pitch, false);
+        }
+        "button" => redstone::press_button(data, view, pos, state, false, random),
+        "bell" => redstone::ring(view, pos, facing(data, state)),
+        "candle" | "candle_cake" => return redstone::is(data, state, "lit"),
+        _ => {}
+    }
+    false
 }
 
 /// Щелчок правой кнопкой по блоку.

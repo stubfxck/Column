@@ -18,6 +18,7 @@ use super::gateway::Traveller;
 use super::health::{Attacker, Cause};
 use super::mobs::{Blow, scaled};
 use super::stored::Common;
+use super::tnt::{Boom, Gust};
 use super::survival::{CREATIVE, SPECTATOR};
 use super::{Game, chunk_of, ticking};
 use crate::effects::{Instance, Work};
@@ -57,10 +58,12 @@ pub(super) enum Flies {
     Fireball,
     /// Малый огненный шар всполоха.
     SmallFireball,
+    /// Заряд ветра, брошенный игроком или раздатчиком.
+    WindCharge,
 }
 
 impl Flies {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Arrow,
         Self::SpectralArrow,
         Self::Snowball,
@@ -72,6 +75,7 @@ impl Flies {
         Self::Trident,
         Self::Fireball,
         Self::SmallFireball,
+        Self::WindCharge,
     ];
 
     pub(super) fn name(self) -> &'static str {
@@ -87,6 +91,7 @@ impl Flies {
             Self::Trident => "minecraft:trident",
             Self::Fireball => "minecraft:fireball",
             Self::SmallFireball => "minecraft:small_fireball",
+            Self::WindCharge => "minecraft:wind_charge",
         }
     }
 
@@ -105,7 +110,7 @@ impl Flies {
             }
             Self::Bottle => 0.07,
             Self::Snowball | Self::Egg | Self::Pearl => 0.03,
-            Self::Fireball | Self::SmallFireball => 0.0,
+            Self::Fireball | Self::SmallFireball | Self::WindCharge => 0.0,
         }
     }
 
@@ -113,7 +118,7 @@ impl Flies {
     fn side(self) -> f64 {
         match self {
             Self::Fireball => 1.0,
-            Self::SmallFireball => 0.3125,
+            Self::SmallFireball | Self::WindCharge => 0.3125,
             _ if self.arrow() => 0.5,
             _ => 0.25,
         }
@@ -130,6 +135,9 @@ impl Flies {
         match item {
             "minecraft:snowball" => Some((Self::Snowball, 1.5, 0.0, "entity.snowball.throw")),
             "minecraft:egg" => Some((Self::Egg, 1.5, 0.0, "entity.egg.throw")),
+            "minecraft:wind_charge" => {
+                Some((Self::WindCharge, 1.5, 0.0, "entity.wind_charge.throw"))
+            }
             "minecraft:ender_pearl" => Some((Self::Pearl, 1.5, 0.0, "entity.ender_pearl.throw")),
             "minecraft:experience_bottle" => {
                 Some((Self::Bottle, 0.7, -20.0, "entity.experience_bottle.throw"))
@@ -160,6 +168,14 @@ const AMMO: [&str; 3] = [
 const SPREAD: f64 = 0.017_227_5;
 /// Перезарядка эндер-жемчуга.
 const PEARL_COOLDOWN: i32 = 20;
+/// Перезарядка заряда ветра (`use_cooldown` 0,5 секунды).
+const WIND_COOLDOWN: i32 = 10;
+/// Радиус порыва и множитель толчка заряда, брошенного игроком.
+const WIND_RADIUS: f32 = 1.2;
+const THROWN_GUST: Gust = Gust {
+    push: 1.22,
+    charge: true,
+};
 
 /// Один снаряд.
 pub(super) struct Shot {
@@ -617,14 +633,23 @@ impl Game<'_> {
         let pitch = 0.4 / (self.random.next_float() * 0.4 + 0.8);
         self.sound_at(at, &format!("minecraft:{sound}"), 0.5, pitch, None);
         let mut shot = self.launched(id, flies, power, lift);
+        // заряд ветра вылетает из самых глаз
+        if flies == Flies::WindCharge {
+            shot.position[1] += 0.1;
+        }
         shot.item = Some(stack);
         self.add_shot(shot);
-        if flies == Flies::Pearl
+        let cooldown = match flies {
+            Flies::Pearl => Some(PEARL_COOLDOWN),
+            Flies::WindCharge => Some(WIND_COOLDOWN),
+            _ => None,
+        };
+        if let Some(ticks) = cooldown
             && let Some(player) = self.players.get_mut(&id)
         {
-            player.combat.cool(item, PEARL_COOLDOWN);
+            player.combat.cool(item, ticks);
             let group = self.shared.item_table.name(item);
-            player.out.packet(play::cooldown(group, PEARL_COOLDOWN));
+            player.out.packet(play::cooldown(group, ticks));
         }
         self.used_slot(id, slot);
         self.consume(id, slot);
@@ -864,8 +889,12 @@ impl Game<'_> {
                 offer(Target::Mob(id), min, max);
             }
         }
+        // заряд ветра пролетает сквозь кристаллы Края
+        let windy = shot.flies == Flies::WindCharge;
         for (id, min, max) in self.crystals_around(low, high) {
-            offer(Target::Crystal(id), min, max);
+            if !windy {
+                offer(Target::Crystal(id), min, max);
+            }
         }
         for (id, min, max) in self.dragon_parts_around(low, high) {
             if !shot.pierced.contains(&id) {
@@ -1207,7 +1236,19 @@ impl Game<'_> {
         shot.velocity[1] -= shot.flies.gravity();
         let data = &self.shared.world.blocks;
         let wet = data.has(self.block(cell(shot.position)), flag::WATER);
-        let drag = if wet { 0.8 } else { 0.99 };
+        let windy = shot.flies == Flies::WindCharge;
+        // заряд ветра не тормозит ни в воздухе, ни в воде
+        let drag = match (windy, wet) {
+            (true, _) => 1.0,
+            (false, true) => 0.8,
+            (false, false) => 0.99,
+        };
+        // улетевший выше мира заряд лопается сам
+        let top = self.dimension.vert.min_y + self.dimension.vert.height - 1;
+        if windy && shot.position[1] > f64::from(top + 30) {
+            self.wind_burst(shot.position, WIND_RADIUS, THROWN_GUST, service);
+            return false;
+        }
         shot.velocity = shot.velocity.map(|v| v * drag);
         self.check_left(shot);
         let from = shot.position;
@@ -1223,6 +1264,21 @@ impl Game<'_> {
             None => end,
         };
         if target.is_some() || wall.is_some() {
+            if windy {
+                // о стену порыв идет чуть в стороне от нее
+                let face = match (target, wall) {
+                    (None, Some(_)) => {
+                        let data = &self.shared.world.blocks;
+                        ray::struck(data, |pos| self.block(pos), from, to)
+                    }
+                    _ => None,
+                };
+                let away = face.map_or([0.0; 3], |f| [f.0, f.1, f.2].map(|v| 0.25 * f64::from(v)));
+                let at = std::array::from_fn(|a| shot.position[a] + away[a]);
+                self.wind_hit(shot, target.map(|t| t.0), service);
+                self.wind_burst(at, WIND_RADIUS, THROWN_GUST, service);
+                return false;
+            }
             self.burst(id, shot, target.map(|t| t.0), from, service);
             return false;
         }
@@ -1284,9 +1340,64 @@ impl Game<'_> {
             }
             Flies::Potion => self.splash(shot, target.is_some(), service),
             Flies::Lingering => self.shatter_lingering(shot),
-            Flies::Arrow | Flies::SpectralArrow | Flies::Trident => {}
+            Flies::Arrow | Flies::SpectralArrow | Flies::Trident | Flies::WindCharge => {}
             Flies::Fireball | Flies::SmallFireball => {}
         }
+    }
+
+    /// Прямое попадание заряда ветра стоит единицы здоровья (`AbstractWindCharge.onHitEntity`).
+    fn wind_hit(&mut self, shot: &Shot, target: Option<Target>, service: &ChunkService) {
+        let shooter = shot.owner.and_then(|uuid| self.player_by_uuid(uuid));
+        let from: [f64; 3] = std::array::from_fn(|a| shot.position[a] - shot.velocity[a]);
+        let kind = "minecraft:wind_charge";
+        match target {
+            Some(Target::Mob(victim)) => {
+                let blow = Blow {
+                    player: shooter,
+                    from: Some(from),
+                    kind: Some(kind),
+                };
+                self.shot_mob(victim, 1.0, blow, service);
+            }
+            Some(Target::Player(victim)) => {
+                let Some(&damage) = self.shared.damage_types.get(kind) else {
+                    return;
+                };
+                let entity = shooter
+                    .and_then(|id| self.players.get(&id))
+                    .map(|p| p.entity_id);
+                let attacker = entity.map(|entity| Attacker {
+                    id: shooter,
+                    entity,
+                    position: from,
+                });
+                let cause = Cause::named(damage, attacker.is_some());
+                self.strike(victim, cause, 1.0, attacker, service);
+            }
+            _ => {}
+        }
+    }
+
+    /// Порыв ветра: толкает всех вокруг и дергает блоки, ничего не ломая.
+    pub(super) fn wind_burst(
+        &mut self,
+        center: [f64; 3],
+        radius: f32,
+        gust: Gust,
+        service: &ChunkService,
+    ) {
+        let boom = Boom {
+            center,
+            radius,
+            fire: false,
+            decay: false,
+            cause: Cause::Explosion,
+            flooded: None,
+            harmless: true,
+            spare_rails: false,
+            gust: Some(gust),
+        };
+        self.explode(&boom, service);
     }
 
     /// Бросивший жемчуг оказывается там, где тот был перед ударом.

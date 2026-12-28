@@ -11957,3 +11957,113 @@ fn locator_bar_shows_where_the_others_are() {
     play_until(bot, world, |w| w.marks.len() == 1);
     duel.finish();
 }
+
+/// Заряд ветра дергает рычаг и свечу, ничего не ломает и не ранит, а подброшенному им засчитывают
+/// только то, что ниже места порыва. Пролом булавы обходит броню.
+#[test]
+fn wind_charges_push_blocks_and_spare_the_fall() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        foe,
+        seen,
+        foe_id,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    let floor = y + 40;
+    let (low, high) = ((x - 3, z - 3), (x + 3, z + 3));
+    let stand = [
+        f64::from(x) + 0.5,
+        f64::from(floor + 1),
+        f64::from(z) + 0.5,
+    ];
+    assert!(console.run(&format!(
+        "fill {} {floor} {} {} {floor} {} stone",
+        low.0, low.1, high.0, high.1
+    )));
+    let lever = (x + 1, floor + 1, z);
+    let candle = (x - 1, floor + 1, z);
+    assert!(console.run(&format!(
+        "setblock {} {} {z} lever[face=floor]",
+        lever.0, lever.1
+    )));
+    assert!(console.run(&format!(
+        "setblock {} {} {z} candle[lit=true]",
+        candle.0, candle.1
+    )));
+    assert!(console.run(&format!(
+        "tp Striker {} {} {}",
+        stand[0], stand[1], stand[2]
+    )));
+    play_until(bot, world, |w| {
+        w.spawn == stand && w.blocks.contains_key(&lever) && w.blocks.contains_key(&candle)
+    });
+    let (pulled, lit) = (world.blocks[&lever], world.blocks[&candle]);
+    assert!(console.run("give Striker wind_charge 2"));
+    play_until(bot, world, |w| w.inventory.get(36).is_some_and(|s| s.is_some()));
+    stand_at(bot, stand);
+
+    let eye = [stand[0], stand[1] + 1.62, stand[2]];
+    use_at(bot, eye, stand, 1);
+    play_until(bot, world, |w| {
+        w.blocks[&lever] != pulled && w.blocks[&candle] != lit
+    });
+    let pushed = |b: &(f32, i32, bool)| b.0 == 1.2 && b.2;
+    assert!(world.blasts.iter().any(pushed), "{:?}", world.blasts);
+    assert_eq!(world.health, 20.0);
+
+    // четыре блока до места порыва даром, следующие пять уже с уроном
+    for height in [4.0, 5.0] {
+        move_to(bot, [stand[0], stand[1] + height, stand[2]]);
+        stand_at(bot, stand);
+    }
+    play_until(bot, world, |w| w.health < 20.0);
+    assert_eq!(world.health, 18.0);
+
+    // алмазная броня держит три четверти удара булавы, пролом оставляет ей одну восьмую
+    let struck = *foe_id;
+    for (slot, piece) in [
+        ("head", "helmet"),
+        ("chest", "chestplate"),
+        ("legs", "leggings"),
+        ("feet", "boots"),
+    ] {
+        let line = format!("item replace entity Victim armor.{slot} with diamond_{piece}");
+        assert!(console.run(&line));
+    }
+    assert!(console.run("item replace entity Striker hotbar.0 with mace"));
+    assert!(console.run("enchant Striker minecraft:breach 4"));
+    assert!(console.run("tp Victim Striker"));
+    command(foe, "me ready");
+    answer(foe, seen, "chat.type.emote");
+    std::thread::sleep(Duration::from_secs(2));
+    hit(bot, struck);
+    play_until(foe, seen, |w| w.health < 20.0);
+    assert!((seen.health - 14.84).abs() < 0.01, "{}", seen.health);
+
+    // скорость душ: на песке душ быстрее, шаг на камень добавку снимает
+    let speed = report_id("minecraft:attribute", "minecraft:movement_speed");
+    assert!(console.run(&format!("setblock {x} {floor} {z} soul_sand")));
+    assert!(console.run("item replace entity Victim hotbar.0 with diamond_boots"));
+    assert!(console.run("enchant Victim minecraft:soul_speed 3"));
+    let worn = "item replace entity Victim armor.feet from entity Victim hotbar.0";
+    assert!(console.run(worn));
+    assert!(console.run(&format!(
+        "tp Victim {} {} {}",
+        stand[0], stand[1], stand[2]
+    )));
+    stand_at(foe, stand);
+    let quick = |w: &World, value: f64| {
+        let found = w.attributes.get(&(struck, speed));
+        found.is_some_and(|v| (v - value).abs() < 1e-6)
+    };
+    play_until(foe, seen, |w| quick(w, 0.1615));
+    stand_at(foe, [stand[0], stand[1], stand[2] + 1.0]);
+    play_until(foe, seen, |w| quick(w, 0.1));
+    duel.finish();
+}

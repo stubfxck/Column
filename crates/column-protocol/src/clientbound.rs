@@ -642,7 +642,7 @@ pub mod play {
         pub particle: i32,
         pub sound: i32,
         /// Частицы от разрушенных блоков: тип, размах, скорость и вес.
-        pub debris: [(i32, f32, f32, i32); 2],
+        pub debris: Vec<(i32, f32, f32, i32)>,
     }
 
     pub fn explode(explosion: &Explosion) -> Vec<u8> {
@@ -660,7 +660,7 @@ pub mod play {
         // ссылка на запись реестра: номер со сдвигом
         w.varint(explosion.sound + 1);
         w.varint(explosion.debris.len() as i32);
-        for (particle, scaling, speed, weight) in explosion.debris {
+        for &(particle, scaling, speed, weight) in &explosion.debris {
             w.varint(particle);
             w.f32(scaling);
             w.f32(speed);

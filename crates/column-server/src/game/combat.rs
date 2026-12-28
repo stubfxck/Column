@@ -538,7 +538,7 @@ impl Game<'_> {
                 }
             }
             if let Some(fallen) = smash {
-                self.smash(id, entity, feet, fallen);
+                self.smash(id, entity, feet, fallen, service);
             }
             if let Some(weapon) = weapon {
                 self.used_slot(id, slot);
@@ -621,7 +621,7 @@ impl Game<'_> {
         }
         self.after_hit(id, victim, &swing.enchantments, service);
         if let Some(fallen) = smash {
-            self.smash(id, entity, feet, fallen);
+            self.smash(id, entity, feet, fallen, service);
         }
         let after = self.players.get(&victim).map(|p| p.vitals.health);
         self.damage_stat(id, "damage_dealt", health - after.unwrap_or(health));

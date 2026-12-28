@@ -22,6 +22,7 @@ const LAUNCH: i32 = 1002;
 const FIRE_CHARGE: i32 = 1018;
 const ROCKET: i32 = 1004;
 const SMOKE: i32 = 2000;
+const WIND_SHOT: i32 = 1051;
 /// Частицы костной муки.
 const BONE_MEAL_USED: i32 = 1505;
 /// Разброс выдачи и выстрела на единицу неточности.
@@ -236,6 +237,19 @@ impl Game<'_> {
             return Done::spent(stack, LAUNCH);
         }
         match name.as_str() {
+            // заряд ветра вылетает на клетку вперед и без силы: скорость это сам разброс
+            "minecraft:wind_charge" => {
+                let way = step(facing);
+                let from = center(pos);
+                let at = std::array::from_fn(|a| from[a] + way[a]);
+                let velocity = way.map(|v| self.random.triangle(v, CHARGE_SPREAD));
+                let uuid = self.new_uuid();
+                let mut shot = Shot::new(Flies::WindCharge, uuid, at);
+                shot.launch(velocity);
+                shot.item = Some(one(&stack));
+                self.add_shot(shot);
+                Done::spent(stack, WIND_SHOT)
+            }
             "minecraft:fire_charge" => {
                 self.fire_charge(pos, facing);
                 Done::spent(stack, FIRE_CHARGE)

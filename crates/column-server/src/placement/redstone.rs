@@ -27,11 +27,11 @@ const MAX_TOGGLES: usize = 8;
 const TOGGLE_WINDOW: i64 = 60;
 const RESTART_DELAY: i32 = 160;
 
-fn is(data: &BlockData, state: StateId, property: &str) -> bool {
+pub(super) fn is(data: &BlockData, state: StateId, property: &str) -> bool {
     get(data, state, property) == Some("true")
 }
 
-fn with(data: &BlockData, state: StateId, property: &str, on: bool) -> StateId {
+pub(super) fn with(data: &BlockData, state: StateId, property: &str, on: bool) -> StateId {
     set(data, state, property, bool_text(on))
 }
 
@@ -1269,6 +1269,35 @@ pub(super) fn placed_by(data: &BlockData, view: &mut impl BlockView, pos: Pos) {
 }
 
 /// Щелчок по механизму. Ложь, если блок на него не отвечает.
+/// `ButtonBlock.press`; `own` значит, что нажал игрок: у него клиент щелчок играет сам.
+pub(super) fn press_button(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    state: StateId,
+    own: bool,
+    random: &mut impl Random,
+) {
+    if is(data, state, "powered") {
+        return;
+    }
+    let on = with(data, state, "powered", true);
+    set_flags(data, view, pos, on, NEIGHBORS | CLIENTS, random);
+    notify_attached(data, view, pos, on, random);
+    let time = if data.reg.name(on).contains("stone") {
+        20
+    } else {
+        30
+    };
+    schedule(data, view, on, pos, time);
+    let made = match material(data.reg.name(on)) {
+        "" => "wooden",
+        other => other,
+    };
+    let name = format!("minecraft:block.{made}_button.click_on");
+    knock(view, pos, name, 1.0, 1.0, own);
+}
+
 pub(super) fn click(
     data: &BlockData,
     view: &mut impl BlockView,
@@ -1306,26 +1335,7 @@ pub(super) fn click(
             replace(data, view, pos, new, random);
             play_note(data, view, pos);
         }
-        "button" => {
-            if is(data, state, "powered") {
-                return true;
-            }
-            let on = with(data, state, "powered", true);
-            set_flags(data, view, pos, on, NEIGHBORS | CLIENTS, random);
-            notify_attached(data, view, pos, on, random);
-            let time = if data.reg.name(on).contains("stone") {
-                20
-            } else {
-                30
-            };
-            schedule(data, view, on, pos, time);
-            let made = match material(data.reg.name(on)) {
-                "" => "wooden",
-                other => other,
-            };
-            let name = format!("minecraft:block.{made}_button.click_on");
-            knock(view, pos, name, 1.0, 1.0, true);
-        }
+        "button" => press_button(data, view, pos, state, true, random),
         _ => return false,
     }
     true

@@ -119,6 +119,19 @@ pub fn impact(
     })
 }
 
+/// Грань, в которую уперся отрезок, идя по коллизии блоков.
+pub fn struck(
+    data: &BlockData,
+    state_at: impl Fn(Pos) -> StateId,
+    from: [f64; 3],
+    to: [f64; 3],
+) -> Option<Pos> {
+    walk(from, to, |pos| {
+        let shape = data.collision.boxes(state_at(pos), pos);
+        clip_boxes(&shape, pos, from, to).map(|touch| touch.face)
+    })
+}
+
 /// Клетка с первым источником жидкости на отрезке, если раньше не попался контур блока
 /// (`ClipContext.Fluid.SOURCE_ONLY`).
 pub fn source(

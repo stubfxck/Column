@@ -44,6 +44,9 @@ pub(crate) struct Blast {
     smoke: i32,
     sound: i32,
     hiss: i32,
+    gust_small: i32,
+    gust_large: i32,
+    burst: i32,
 }
 
 impl Blast {
@@ -56,6 +59,9 @@ impl Blast {
             smoke: particle("minecraft:smoke")?,
             sound: registries.id("sound_event", "minecraft:entity.generic.explode")?,
             hiss: registries.id("sound_event", "minecraft:entity.tnt.primed")?,
+            gust_small: particle("minecraft:gust_emitter_small")?,
+            gust_large: particle("minecraft:gust_emitter_large")?,
+            burst: registries.id("sound_event", "minecraft:entity.wind_charge.wind_burst")?,
         })
     }
 }
@@ -76,6 +82,16 @@ pub(super) struct Boom {
     pub harmless: bool,
     /// Щадит рельсы и блоки под ними: так взрывается подожженная вагонетка.
     pub spare_rails: bool,
+    /// Порыв ветра: только толкает и дергает блоки.
+    pub gust: Option<Gust>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Gust {
+    /// Множитель толчка.
+    pub push: f32,
+    /// От самого заряда ветра: подброшенному не засчитают падение до этой высоты.
+    pub charge: bool,
 }
 
 /// Взведенный динамит в мире.
@@ -211,6 +227,7 @@ impl Game<'_> {
                     flooded: None,
                     harmless: false,
                     spare_rails: false,
+                    gust: None,
                 };
                 if self.shared.rules.on(Rule::TntExplodes) {
                     self.explode(&boom, service);
@@ -328,6 +345,7 @@ impl Game<'_> {
             flooded,
             harmless,
             spare_rails,
+            gust,
             ..
         } = *boom;
         let shared = self.shared;
@@ -336,7 +354,9 @@ impl Game<'_> {
         let targets = self.blast_targets(center, radius);
         let random = &mut self.random;
         let looked = service.edit(chunk, |view| {
-            let blocks = if harmless {
+            let blocks = if gust.is_some() {
+                placement::gusted(data, view, center, radius, random)
+            } else if harmless {
                 Default::default()
             } else {
                 let mut blocks = placement::exploded(data, view, center, radius, flooded, random);
@@ -359,7 +379,11 @@ impl Game<'_> {
         };
         let pushed = self.hurt_targets(boom, &targets, &seen, service);
         // клиент получает взрыв раньше, чем изменения блоков
-        self.send_explosion(center, radius, blocks.len(), &pushed);
+        self.send_explosion(center, radius, blocks.len(), &pushed, gust.is_some());
+        if gust.is_some() {
+            self.gust_blocks(chunk, blocks, service);
+            return;
+        }
         let random = &mut self.random;
         let result = service.edit(chunk, |view| {
             let destroyed = placement::blow_up(data, view, &mut blocks, random);
@@ -471,7 +495,12 @@ impl Game<'_> {
             let away = normalize([x - center[0], target.eyes - center[1], z - center[2]]);
             let power = (1.0 - distance) * f64::from(exposure);
             let damage = ((power * power + power) / 2.0 * 7.0 * f64::from(reach) + 1.0) as f32;
-            let strength = (1.0 - distance) * f64::from(exposure);
+            let multiplier = f64::from(boom.gust.map_or(1.0, |g| g.push));
+            let strength = (1.0 - distance) * f64::from(exposure) * multiplier;
+            if let Some(gust) = boom.gust {
+                self.blow_away(target, away.map(|v| v * strength), gust, &mut pushed);
+                continue;
+            }
             match target.body {
                 Body::Player(id) => {
                     let resistance = self.blast_resistance(id);
@@ -518,6 +547,75 @@ impl Game<'_> {
         pushed
     }
 
+    /// Порыв ветра не ранит, только толкает.
+    fn blow_away(
+        &mut self,
+        target: &Target,
+        push: [f64; 3],
+        gust: Gust,
+        pushed: &mut Vec<(u64, [f64; 3])>,
+    ) {
+        match target.body {
+            Body::Player(id) => {
+                let resistance = self.blast_resistance(id);
+                let at = target.position[1];
+                let Some(player) = self.players.get_mut(&id) else {
+                    return;
+                };
+                if !(player.creative() && player.flying) {
+                    pushed.push((id, push.map(|v| v * (1.0 - resistance))));
+                }
+                // подброшенный зарядом разбивается только с того, что ниже места порыва; прочий
+                // порыв отсрочку, наоборот, снимает
+                if gust.charge {
+                    player.vitals.shield_fall(at);
+                } else if let Some((_, grace)) = &mut player.vitals.impulse {
+                    *grace = 0;
+                }
+            }
+            Body::Item(id) => {
+                if let Some(mut item) = self.drops.remove(&id) {
+                    if item.blasted(0.0, push) {
+                        self.drops.insert(id, item);
+                    } else {
+                        self.forget_drop(id, &item);
+                    }
+                }
+            }
+            Body::Mob(id) => self.push_mob(id, push),
+            Body::Tnt(id) => {
+                if let Some(lit) = self.tnt.get_mut(&id) {
+                    for (speed, push) in lit.velocity.iter_mut().zip(push) {
+                        *speed += push;
+                    }
+                }
+            }
+            Body::Dragon(..) => {}
+        }
+    }
+
+    fn gust_blocks(&mut self, chunk: (i32, i32), mut blocks: Vec<Pos>, service: &ChunkService) {
+        let data = &self.shared.world.blocks;
+        // `Util.shuffle`
+        for i in (1..blocks.len()).rev() {
+            let other = self.random.next_int_bounded(i as i32 + 1) as usize;
+            blocks.swap(i, other);
+        }
+        let random = &mut self.random;
+        let looked = service.edit(chunk, |view| {
+            let lit = |&pos: &Pos| placement::gust(data, view, pos, random);
+            blocks.into_iter().filter(lit).collect::<Vec<_>>()
+        });
+        let Some((candles, edited)) = looked else {
+            return;
+        };
+        self.publish(edited);
+        for pos in candles {
+            let state = self.block(pos);
+            self.put_out(pos, state, service);
+        }
+    }
+
     /// Урон взрыва растет и падает со сложностью (`scaling: always`).
     fn scaled(&self, damage: f32) -> f32 {
         match self.shared.difficulty() {
@@ -548,6 +646,7 @@ impl Game<'_> {
         radius: f32,
         blocks: usize,
         pushed: &[(u64, [f64; 3])],
+        gust: bool,
     ) {
         let blast = &self.shared.blast;
         for (&id, player) in &self.players {
@@ -562,13 +661,18 @@ impl Game<'_> {
                 radius,
                 blocks: blocks as i32,
                 knockback: pushed.iter().find(|p| p.0 == id).map(|p| p.1),
-                particle: if radius < 2.0 {
-                    blast.small
-                } else {
-                    blast.large
+                particle: match (gust, radius < 2.0) {
+                    (false, true) => blast.small,
+                    (false, false) => blast.large,
+                    (true, true) => blast.gust_small,
+                    (true, false) => blast.gust_large,
                 },
-                sound: blast.sound,
-                debris: [(blast.poof, 0.5, 1.0, 1), (blast.smoke, 1.0, 1.0, 1)],
+                sound: if gust { blast.burst } else { blast.sound },
+                debris: if gust {
+                    Vec::new()
+                } else {
+                    vec![(blast.poof, 0.5, 1.0, 1), (blast.smoke, 1.0, 1.0, 1)]
+                },
             });
             player.out.packet(packet);
         }

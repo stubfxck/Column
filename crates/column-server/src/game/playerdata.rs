@@ -281,6 +281,9 @@ pub(super) fn restore(player: &mut Player, data: &Tag, table: &Items, effects: &
         vitals.fire = fire as i32;
     }
     vitals.fall = number(data, "fall_distance").unwrap_or(0.0).max(0.0);
+    let grace = number(data, "current_impulse_context_reset_grace_time").map_or(0, |t| t as i32);
+    let impulse = numbers::<3>(data, "current_explosion_impact_pos");
+    vitals.impulse = impulse.map(|at| (at[1], grace));
     // вышедший мертвым возвращается на экран смерти
     if vitals.health <= 0.0 {
         vitals.dead = Some(0);
@@ -416,6 +419,18 @@ pub(super) fn snapshot(
     fields.retain(|(name, _)| name != "Tags");
     if !player.tags.is_empty() {
         fields.push(("Tags".to_string(), stored::tag_list(&player.tags)));
+    }
+    fields.retain(|(name, _)| name != "current_explosion_impact_pos");
+    let grace = vitals.impulse.map_or(0, |i| i.1);
+    set(
+        &mut fields,
+        "current_impulse_context_reset_grace_time",
+        Tag::Int(grace),
+    );
+    if let Some((height, _)) = vitals.impulse {
+        let at = [player.position[0], height, player.position[2]];
+        let at = at.into_iter().map(Tag::Double).collect();
+        fields.push(("current_explosion_impact_pos".to_string(), Tag::List(at)));
     }
     fields.retain(|(name, _)| name != "LastDeathLocation");
     if let Some((dimension, (x, y, z))) = player.death {

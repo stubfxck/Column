@@ -55,6 +55,7 @@ mod recipebook;
 mod search;
 pub(crate) mod signs;
 mod sleeping;
+mod soul;
 mod spawn;
 pub(crate) mod spawners;
 mod spawning;

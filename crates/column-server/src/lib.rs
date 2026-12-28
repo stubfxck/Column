@@ -15,6 +15,7 @@ mod border;
 mod damage;
 mod datapacks;
 mod effects;
+mod enchanting;
 mod equipment;
 mod functions;
 mod furnace;

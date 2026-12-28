@@ -729,24 +729,29 @@ impl Game<'_> {
     /// Звук, частицы и выпавшее после инструмента; `old` это блок до него.
     /// Звук блока всем, кто рядом (`Level.playSound`).
     pub(super) fn block_sound(&mut self, pos: Pos, name: &str) {
-        self.block_sound_except(None, pos, name);
+        self.block_sound_except(None, pos, name, 1.0);
+    }
+
+    /// Звук блока со своей высотой тона.
+    pub(super) fn block_sound_pitched(&mut self, pos: Pos, name: &str, pitch: f32) {
+        self.block_sound_except(None, pos, name, pitch);
     }
 
     /// То же, кроме того, чей клиент уже сыграл звук сам.
-    fn block_sound_except(&mut self, except: Option<u64>, pos: Pos, name: &str) {
+    fn block_sound_except(&mut self, except: Option<u64>, pos: Pos, name: &str, pitch: f32) {
         let name = format!("minecraft:{name}");
         let Ok(sound) = self.shared.registries.id("sound_event", &name) else {
             return;
         };
         let center = [pos.0, pos.1, pos.2].map(|v| f64::from(v) + 0.5);
         let seed = self.random.next_long();
-        let packet = play::sound(sound, BLOCKS_SOURCE, center, 1.0, 1.0, seed);
+        let packet = play::sound(sound, BLOCKS_SOURCE, center, 1.0, pitch, seed);
         self.send_near_except(center, BLOCK_SOUND, except, &packet);
     }
 
     fn after_tool(&mut self, id: u64, pos: Pos, face: Pos, old: StateId, done: Tooled) {
         if let Some(name) = done.sound {
-            self.block_sound_except(Some(id), pos, name);
+            self.block_sound_except(Some(id), pos, name, 1.0);
         }
         if let Some((event, everyone)) = done.event {
             let data = &self.shared.world.blocks;

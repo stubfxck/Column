@@ -3,11 +3,14 @@
 //! Содержимое хранилищ лежит в данных блока-сущности чанка, клики меняют его сразу, а каждому
 //! смотрящему уходят отличия от того, что он уже знает.
 
+mod enchanting;
+
 use super::actions::{HOTBAR, OFFHAND, chunk_of_block};
 use super::holders::{Holder, write_single};
 use super::survival::SPECTATOR;
 use super::{Game, Outbox, Player};
 use crate::brewing;
+use crate::enchanting::Offer;
 use crate::furnace::{self, Cooker};
 use crate::items::{Items, Stack};
 use crate::maps::Atlas;
@@ -134,6 +137,13 @@ pub(super) enum Screen {
         weave: Weave,
         heard: i64,
     },
+    /// Стол зачарований: вещь и лазурит, предложение и то, что из его полосок знает клиент.
+    Enchanting {
+        pos: [Pos; 1],
+        slots: [Option<Stack>; 2],
+        offer: Offer,
+        data: [Option<i16>; 10],
+    },
     /// Картографический стол: карта, добавка, итог и тик последнего звука.
     Cartography {
         pos: [Pos; 1],
@@ -176,6 +186,7 @@ impl Screen {
             | Self::Anvil { slots, .. }
             | Self::Cartography { slots, .. } => &mut slots[..2],
             Self::Merchant { slots, .. } => &mut slots[..2],
+            Self::Enchanting { slots, .. } => &mut slots[..],
             _ => return Vec::new(),
         };
         inputs.iter_mut().filter_map(Option::take).collect()
@@ -222,6 +233,7 @@ impl Window {
             | Screen::Loom { pos, .. }
             | Screen::Grindstone { pos, .. }
             | Screen::Cartography { pos, .. }
+            | Screen::Enchanting { pos, .. }
             | Screen::Anvil { pos, .. } => pos,
             Screen::Storage { blocks, .. } => blocks,
         }
@@ -489,6 +501,7 @@ impl Game<'_> {
             Screen::Grindstone { slots, .. }
             | Screen::Anvil { slots, .. }
             | Screen::Cartography { slots, .. } => slots.iter().chain(main).cloned().collect(),
+            Screen::Enchanting { slots, .. } => slots.iter().chain(main).cloned().collect(),
             Screen::Merchant { slots, .. } => slots.iter().chain(main).cloned().collect(),
             Screen::Storage { storage, blocks } => {
                 let mut slots = self.contents(player, *storage, blocks)?;
@@ -772,11 +785,7 @@ impl Game<'_> {
 
     /// Заголовок окна: свое имя хранилища или имя по виду.
     fn title(&self, storage: Storage, blocks: &[Pos]) -> Tag {
-        let custom = blocks.iter().find_map(|&pos| {
-            let slot = self.slots.get(&chunk_of_block(pos))?;
-            let nbt = slot.chunk.as_ref()?.full.chunk.block_entity_nbt.get(&pos)?;
-            nbt.get("CustomName").cloned()
-        });
+        let custom = blocks.iter().find_map(|&pos| self.custom_name(pos));
         custom.unwrap_or_else(|| {
             let key = match storage {
                 Storage::Chest if blocks.len() > 1 => "container.chestDouble",
@@ -1148,6 +1157,17 @@ impl Game<'_> {
                 },
                 3,
             ),
+            "enchantment_table" => (
+                "minecraft:enchantment",
+                "container.enchant",
+                Screen::Enchanting {
+                    pos: [pos],
+                    slots: Default::default(),
+                    offer: Offer::default(),
+                    data: [None; 10],
+                },
+                2,
+            ),
             kind if ANVILS.contains(&kind) => (
                 "minecraft:anvil",
                 "container.repair",
@@ -1165,7 +1185,10 @@ impl Game<'_> {
             return false;
         }
         self.close_window(id, service);
-        let title = Text::translate(title, Vec::new()).tag();
+        let own_name = matches!(screen, Screen::Enchanting { .. })
+            .then(|| self.custom_name(pos))
+            .flatten();
+        let title = own_name.unwrap_or_else(|| Text::translate(title, Vec::new()).tag());
         let menu = self.shared.registries.id("menu", menu);
         let Some(player) = self.players.get_mut(&id) else {
             return true;
@@ -1179,19 +1202,38 @@ impl Game<'_> {
             .chain(player.inventory[MAIN..MAIN + PLAYER_SLOTS].iter().cloned())
             .collect();
         send_all(&mut window, &player.out, &player.carried, slots);
-        // у точила и картографического стола полосок нет, а лишняя роняет клиент
+        // у точила и картографического стола полосок нет, а лишняя роняет клиент; стол
+        // зачарований шлет свои десять сам
         if !matches!(
             window.screen,
-            Screen::Grindstone { .. } | Screen::Cartography { .. }
+            Screen::Grindstone { .. } | Screen::Cartography { .. } | Screen::Enchanting { .. }
         ) {
             player.out.packet(play::container_set_data(window.id, 0, 0));
         }
         player.window = Some(window);
+        self.offer_table(id);
         true
+    }
+
+    /// Свое имя блока с данными.
+    fn custom_name(&self, pos: Pos) -> Option<Tag> {
+        let slot = self.slots.get(&chunk_of_block(pos))?;
+        let nbt = slot.chunk.as_ref()?.full.chunk.block_entity_nbt.get(&pos)?;
+        nbt.get("CustomName").cloned()
     }
 
     /// Кнопка окна: выбор рецепта камнереза или узора ткацкого станка.
     pub(super) fn container_button(&mut self, id: u64, container: i32, button: i32) {
+        let table = self.players.get(&id).is_some_and(|p| {
+            p.game_mode != SPECTATOR
+                && p.window.as_ref().is_some_and(|w| {
+                    w.id == container && matches!(w.screen, Screen::Enchanting { .. })
+                })
+        });
+        if table {
+            self.enchant_at_table(id, button);
+            return;
+        }
         let rules = Rulebook {
             items: &self.shared.item_table,
             loot: &self.shared.loot,
@@ -1778,6 +1820,7 @@ impl Game<'_> {
             Screen::Loom { weave, .. } => (Layout::Loom(*weave), false),
             Screen::Grindstone { .. } => (Layout::Grindstone, false),
             Screen::Cartography { .. } => (Layout::Cartography, false),
+            Screen::Enchanting { .. } => (Layout::Enchanting, false),
             Screen::Anvil { forge, .. } => (Layout::Anvil(*forge), false),
             Screen::Merchant { .. } => (Layout::Merchant, false),
         };
@@ -1863,6 +1906,7 @@ impl Game<'_> {
         let traded = market
             .map(|m| (m.trades, m.done))
             .filter(|m| !m.1.is_empty());
+        let mut recount = false;
         let changed_storage = match &mut window.screen {
             Screen::Merchant { slots: kept, .. } => {
                 let (own, main) = slots.split_at(kept.len());
@@ -1933,6 +1977,14 @@ impl Game<'_> {
                     *heard = now;
                     charted = Some(pos[0]);
                 }
+                None
+            }
+            Screen::Enchanting { slots: kept, .. } => {
+                let (own, main) = slots.split_at(kept.len());
+                player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(main);
+                // предложение пересчитывается, только когда задеты слоты стола
+                recount = kept[..] != own[..];
+                kept.clone_from_slice(own);
                 None
             }
             Screen::Grindstone { pos, slots: kept } => {
@@ -2015,6 +2067,9 @@ impl Game<'_> {
             player.window = Some(window);
         }
 
+        if recount {
+            self.offer_table(id);
+        }
         if let Some((entity, items)) = changed_cargo {
             self.store_cargo(entity, items);
         }
@@ -2130,6 +2185,7 @@ impl Game<'_> {
                     Screen::Loom { .. } => kind == "loom",
                     Screen::Grindstone { .. } => kind == "grindstone",
                     Screen::Cartography { .. } => kind == "cartography_table",
+                    Screen::Enchanting { .. } => kind == "enchantment_table",
                     Screen::Anvil { .. } => ANVILS.contains(&kind),
                     _ => kind == "crafting_table",
                 };

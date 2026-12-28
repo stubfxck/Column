@@ -29,6 +29,15 @@ pub(super) struct Experience {
 }
 
 impl Experience {
+    /// Зерно стола зачарований.
+    pub fn seed(&self) -> i32 {
+        self.seed
+    }
+
+    pub fn reseed(&mut self, seed: i32) {
+        self.seed = seed;
+    }
+
     /// Весь накопленный опыт.
     pub fn total(&self) -> i32 {
         self.total

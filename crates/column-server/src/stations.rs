@@ -76,7 +76,7 @@ impl Stations<'_> {
         self.levels(stack, self.home(stack))
     }
 
-    fn set_enchantments(&self, stack: &mut Stack, levels: &[(usize, i32)]) {
+    pub(crate) fn set_enchantments(&self, stack: &mut Stack, levels: &[(usize, i32)]) {
         let component = self.home(stack);
         let Some(kind) = self.items.component_kind(component) else {
             return;

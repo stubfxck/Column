@@ -267,6 +267,8 @@ pub struct Loot {
     tables: FxHashMap<String, Table>,
     /// В порядке номеров сети.
     enchantments: Vec<Enchantment>,
+    /// Чары, которые дает стол зачарований, в порядке тега `in_enchanting_table`.
+    table_options: Vec<usize>,
     info: Vec<ItemInfo>,
     types: Types,
     potions: FxHashMap<String, i32>,
@@ -1050,6 +1052,31 @@ impl Loot {
             .ok()
             .and_then(|i| self.info.get(i))
             .unwrap_or(&NONE)
+    }
+
+    /// Цена строки стола (`getEnchantmentCost`); ноль у того, что не зачаровывают.
+    pub fn table_cost(&self, random: &mut impl Random, row: i32, shelves: i32, item: i32) -> i32 {
+        if self.info(item).enchantability.is_none() {
+            return 0;
+        }
+        let shelves = shelves.min(15);
+        let picked = random.next_int_bounded(8) + 1 + (shelves >> 1);
+        let picked = picked + random.next_int_bounded(shelves + 1);
+        match row {
+            0 => (picked / 3).max(1),
+            1 => picked * 2 / 3 + 1,
+            _ => picked.max(shelves * 2),
+        }
+    }
+
+    /// Чары строки стола (`getEnchantmentList`); random уже посеян зерном игрока и номером
+    /// строки. У книги из нескольких чар одни выпадают обратно.
+    pub fn table_list(&self, random: &mut impl Random, item: i32, cost: i32) -> Vec<(usize, i32)> {
+        let mut list = self.select(random, item, cost, &self.table_options);
+        if item == self.book && list.len() > 1 {
+            list.remove(random.next_int_bounded(list.len() as i32) as usize);
+        }
+        list
     }
 
     /// `EnchantmentHelper.selectEnchantment`: что наложил бы стол зачарований за такую цену.
@@ -1926,10 +1953,13 @@ impl Loot {
             read(format!("gameplay/{name}"))?;
         }
         let trade_sets = parser.trade_sets(&root)?;
+        let table_options =
+            parser.enchantment_list(&Value::String("#minecraft:in_enchanting_table".into()))?;
         Ok(Self {
             tables,
             trade_sets,
             enchantments,
+            table_options,
             info,
             types: Types {
                 damage: component("minecraft:damage")?,

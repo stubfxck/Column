@@ -338,7 +338,9 @@ struct World {
     window: Vec<Option<(i32, i32)>>,
     cursor: Option<(i32, i32)>,
     /// Числа полосок открытого окна.
-    bars: [i16; 4],
+    bars: [i16; 10],
+    /// Первый слот открытого окна, как пришел последним.
+    first_slot: Vec<u8>,
     /// Время мира в тиках из последней сводки.
     time: i64,
     /// Закрытые сервером окна.
@@ -787,6 +789,11 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                     world.inventory[slot] = read_stack(&mut r);
                 } else {
                     world.window_state = state;
+                    if slot == 0 {
+                        let rest = r.take(r.remaining()).unwrap();
+                        world.first_slot = rest.to_vec();
+                        r = Reader::new(rest);
+                    }
                     world.window[slot] = read_stack(&mut r);
                 }
             }
@@ -1142,7 +1149,8 @@ fn new_world() -> World {
         own_state: 0,
         window: Vec::new(),
         cursor: None,
-        bars: [0; 4],
+        bars: [0; 10],
+        first_slot: Vec::new(),
         time: 0,
         closed: Vec::new(),
         block_events: Vec::new(),
@@ -7744,6 +7752,118 @@ fn villagers_take_jobs_and_trade() {
 fn bring_back(console: &column_server::Console, at: [f64; 3]) {
     let (x, y, z) = (at[0] + 2.0, at[1], at[2]);
     assert!(console.run(&format!("tp @e[type=villager] {x} {y} {z}")));
+}
+
+/// Предмет и его чары из стопки в сетевом виде; прочих компонентов у нее быть не должно.
+fn charms(stack: &[u8]) -> (i32, Vec<(i32, i32)>) {
+    let mut r = Reader::new(stack);
+    r.varint().unwrap();
+    let item = r.varint().unwrap();
+    let (added, removed) = (r.varint().unwrap(), r.varint().unwrap());
+    assert_eq!(removed, 0);
+    let mut all = Vec::new();
+    for _ in 0..added {
+        let kind = r.varint().unwrap();
+        assert!(kind == 13 || kind == 42, "компонент {kind}");
+        for _ in 0..r.varint().unwrap() {
+            all.push((r.varint().unwrap(), r.varint().unwrap()));
+        }
+    }
+    (item, all)
+}
+
+/// Стол зачарований: цены по полкам, подсказка, уровни и лазурит за строку.
+#[test]
+fn enchanting_table_spends_levels_and_lapis() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    let table = (x + 2, y, z);
+    set_block_at(console, table, "enchanting_table");
+    for side in [z - 2, z + 2] {
+        assert!(console.run(&format!(
+            "fill {x} {y} {side} {} {} {side} bookshelf",
+            x + 4,
+            y + 1
+        )));
+    }
+    for given in ["diamond_sword", "lapis_lazuli 10", "book"] {
+        assert!(console.run(&format!("give Striker {given}")));
+    }
+    assert!(console.run("experience add Striker 40 levels"));
+    play_until(bot, world, |w| w.level == 40 && holds(w, 38, "book", 1));
+
+    click_top(bot, table, 1);
+    let menu = report_id("minecraft:menu", "minecraft:enchantment");
+    play_until(bot, world, |w| {
+        w.screen.is_some_and(|s| s.1 == menu) && w.window.len() == 38 && w.bars[4] == -1
+    });
+    assert_eq!(world.bars[..3], [0; 3]);
+    let seed = world.bars[3];
+
+    let slot = |w: &World, at: usize| w.window.get(at).copied().flatten();
+    let item = |name: &str| report_id("minecraft:item", name);
+    let (sword, lapis) = (item("minecraft:diamond_sword"), item("minecraft:lapis_lazuli"));
+    let (book, filled) = (item("minecraft:book"), item("minecraft:enchanted_book"));
+    click_slot(bot, world, 29, 0, 1);
+    click_slot(bot, world, 30, 0, 1);
+    // полоски приходят по одной, уровень подсказки третьей строки последним
+    play_until(bot, world, |w| {
+        slot(w, 0) == Some((sword, 1)) && slot(w, 1) == Some((lapis, 10)) && w.bars[9] > 0
+    });
+    // пятнадцать полок и больше: третья строка стоит тридцать
+    assert_eq!(world.bars[2], 30);
+    assert!(world.bars[..3].iter().all(|&cost| cost > 0), "{:?}", world.bars);
+    let clue = (i32::from(world.bars[6]), i32::from(world.bars[9]));
+    assert!(clue.0 >= 0 && clue.1 > 0, "{:?}", world.bars);
+
+    let press = |bot: &mut Bot, world: &World, row: i32| {
+        let mut w = Writer::packet(ids::play_sb::CONTAINER_BUTTON_CLICK);
+        w.varint(world.screen.unwrap().0);
+        w.varint(row);
+        bot.send(w);
+    };
+    press(bot, world, 2);
+    play_until(bot, world, |w| {
+        w.level == 37 && slot(w, 1) == Some((lapis, 7)) && w.bars[2] == 0 && w.bars[3] != seed
+    });
+    play_until(bot, world, |w| !w.first_slot.is_empty());
+    let (got, list) = charms(&world.first_slot);
+    assert_eq!(got, sword);
+    assert!(list.contains(&clue), "подсказка {clue:?} среди {list:?}");
+    let used = report_id("minecraft:sound_event", "minecraft:block.enchantment_table.use");
+    play_until(bot, world, |w| w.sounds.contains(&used));
+
+    // книга становится зачарованной и берет чары из своей строки
+    click_slot(bot, world, 0, 0, 1);
+    play_until(bot, world, |w| slot(w, 0).is_none());
+    let at_book = (2..38).find(|&i| slot(world, i) == Some((book, 1)));
+    click_slot(bot, world, at_book.expect("книга в окне") as i16, 0, 1);
+    play_until(bot, world, |w| slot(w, 0) == Some((book, 1)) && w.bars[7] > 0);
+    let clue = (i32::from(world.bars[4]), i32::from(world.bars[7]));
+    press(bot, world, 0);
+    play_until(bot, world, |w| {
+        w.level == 36 && slot(w, 1) == Some((lapis, 6)) && slot(w, 0) == Some((filled, 1))
+    });
+    let (got, list) = charms(&world.first_slot);
+    assert_eq!(got, filled);
+    assert!(list.contains(&clue), "подсказка {clue:?} среди {list:?}");
+
+    // лазурит и вещь возвращаются при закрытии
+    close_screen(bot, world);
+    play_until(bot, world, |w| {
+        let has = |item: i32, count: i32| w.inventory.contains(&Some((item, count)));
+        has(lapis, 6) && has(filled, 1) && has(sword, 1)
+    });
+    duel.finish();
 }
 
 /// Площадка высоко над местностью, бивший стоит в ее середине; возвращает его место.

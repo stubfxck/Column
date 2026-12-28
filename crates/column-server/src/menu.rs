@@ -84,6 +84,8 @@ pub enum Layout {
     Loom(Weave),
     /// `CartographyTableMenu`: карта, добавка, итог, инвентарь, полоска.
     Cartography,
+    /// `EnchantmentMenu`: вещь, лазурит, инвентарь, полоска. Чары накладывает кнопка окна.
+    Enchanting,
     /// `BrewingStandMenu`: три пузырька, ингредиент, топливо, инвентарь, полоска.
     Brewing,
     /// `MerchantMenu`: две оплаты, товар, инвентарь, полоска.
@@ -125,7 +127,7 @@ impl Layout {
             Self::Table => 10,
             Self::Inventory => 9,
             Self::Furnace(_) => furnace::SLOTS,
-            Self::Stonecutter(_) => 2,
+            Self::Stonecutter(_) | Self::Enchanting => 2,
             Self::Smithing | Self::Loom(_) => 4,
             Self::Grindstone | Self::Anvil(_) | Self::Merchant | Self::Cartography => 3,
             Self::Brewing => brewing::SLOTS,
@@ -139,7 +141,7 @@ impl Layout {
             Self::Stonecutter(_) => Some(1),
             Self::Smithing | Self::Loom(_) => Some(3),
             Self::Grindstone | Self::Anvil(_) | Self::Merchant | Self::Cartography => Some(2),
-            Self::Storage(_) | Self::Furnace(_) | Self::Brewing => None,
+            Self::Storage(_) | Self::Furnace(_) | Self::Brewing | Self::Enchanting => None,
         }
     }
 
@@ -195,6 +197,10 @@ pub trait Rules {
     }
     /// Можно ли положить в слот картографического стола: 0 карта, 1 добавка.
     fn chart_part(&self, _part: usize, _stack: &Stack) -> bool {
+        false
+    }
+    /// Лазурит для стола зачарований.
+    fn lapis(&self, _stack: &Stack) -> bool {
         false
     }
     /// Что делается с итогом в миг, когда его забирают (`onCraftedBy`).
@@ -286,6 +292,7 @@ impl Menu<'_> {
             Layout::Inventory => ARMOR.contains(&slot),
             Layout::Furnace(_) => slot == furnace::FUEL && self.rules.bucket(stack),
             Layout::Brewing => slot < brewing::INGREDIENT,
+            Layout::Enchanting => slot == 0,
             _ => false,
         };
         if single { own.min(1) } else { own }
@@ -327,6 +334,7 @@ impl Menu<'_> {
                 2 => false,
                 _ => true,
             },
+            Layout::Enchanting => slot != 1 || self.rules.lapis(stack),
         }
     }
 
@@ -647,6 +655,17 @@ impl Menu<'_> {
             }
             Layout::Grindstone | Layout::Anvil(_) if slot < main => {
                 self.move_to(stack, main..end, false)
+            }
+            Layout::Enchanting if slot < main => self.move_to(stack, main..end, true),
+            Layout::Enchanting => {
+                if stack.as_ref().is_some_and(|s| self.rules.lapis(s)) {
+                    self.move_to(stack, 1..2, true)
+                } else if self.slots[0].is_none() {
+                    // в стол уходит одна штука, остальное остается
+                    self.move_to(stack, 0..1, false)
+                } else {
+                    false
+                }
             }
             Layout::Cartography if slot == 2 => self.move_to(stack, main..end, true),
             Layout::Cartography if slot < main => self.move_to(stack, main..end, false),

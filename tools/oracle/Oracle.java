@@ -671,6 +671,11 @@ public class Oracle {
          }
          return;
       }
+      if ("enchanting".equals(System.getenv("ORACLE_ONLY"))) {
+         EnchantTableOracle.run(dir.resolve("../../../column-server/tests/golden/enchant_table.txt").normalize(),
+               Integer.parseInt(System.getenv().getOrDefault("CASES", "3000")));
+         return;
+      }
       if ("menus".equals(System.getenv("ORACLE_ONLY"))) {
          Path golden = dir.resolve("../../../column-server/tests/golden/menus.txt").normalize();
          Path out = System.getenv("OUT") == null ? golden : Path.of(System.getenv("OUT"));

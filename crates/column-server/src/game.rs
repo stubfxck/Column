@@ -77,7 +77,7 @@ use column_worldgen::biome_source::obfuscate_seed;
 use column_worldgen::dimension::Dimension;
 use column_worldgen::fxhash::{FxBuild, FxHashMap, FxHashSet};
 use column_worldgen::nbt::Tag;
-use column_worldgen::random::LegacyRandom;
+use column_worldgen::random::{LegacyRandom, Random};
 use column_worldgen::service::{ChunkPos, ChunkService, FullChunk};
 
 use crate::chunk::CachedChunk;
@@ -1147,6 +1147,10 @@ impl<'a> Game<'a> {
         if let Some(data) = player.saved.clone() {
             let (table, effects) = (&self.shared.item_table, &self.shared.effects);
             playerdata::restore(&mut player, &data, table, effects);
+            // сохраненному игроку без зерна стола оно выдается при загрузке
+            if player.xp.seed() == 0 {
+                player.xp.reseed(self.random.next_int());
+            }
             player.sent = entities::Sent::new(player.position, player.skin_parts, player.main_hand);
         }
         let mode = player.game_mode;

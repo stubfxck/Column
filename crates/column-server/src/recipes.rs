@@ -1056,6 +1056,10 @@ impl Rules for Rulebook<'_> {
         self.levels >= cost
     }
 
+    fn lapis(&self, stack: &Stack) -> bool {
+        self.items.id("minecraft:lapis_lazuli") == Some(stack.item)
+    }
+
     fn loom_part(&self, part: usize, stack: &Stack) -> bool {
         match part {
             0 => self.items.name(stack.item).ends_with("_banner"),

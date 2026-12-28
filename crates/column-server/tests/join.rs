@@ -12552,3 +12552,74 @@ fn distant_foes_reach_the_player() {
     play_until(bot, world, |w| w.health < 20.0);
     duel.finish();
 }
+
+/// Свинью седлают и ведут морковкой на удочке, лошадь садят под себя и приручают.
+#[test]
+fn saddled_animals_carry_the_player() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let input = |bot: &mut Bot, keys: u8| {
+        let mut w = Writer::packet(ids::play_sb::PLAYER_INPUT);
+        w.u8(keys);
+        bot.send(w);
+    };
+    let summon = |name: &str, dx: f64, nbt: &str| {
+        let line = format!("summon {name} {} {} {} {nbt}", at[0] + dx, at[1], at[2]);
+        assert!(console.run(line.trim_end()));
+    };
+    assert!(console.run("give Striker saddle"));
+    play_until(bot, world, |w| holds(w, 36, "saddle", 1));
+    summon("pig", 2.0, "{NoAI:1b}");
+    let pig = spot(bot, world, "minecraft:pig");
+    interact(bot, pig);
+    play_until(bot, world, |w| {
+        w.gear.get(&(pig, 7)).is_some_and(Option::is_some)
+    });
+    interact(bot, pig);
+    play_until(bot, world, |w| {
+        w.passengers.get(&pig).is_some_and(|p| p.len() == 1)
+    });
+    assert!(console.run("give Striker carrot_on_a_stick"));
+    play_until(bot, world, |w| holds(w, 36, "carrot_on_a_stick", 1));
+    let ahead = [at[0] + 3.0, at[1], at[2]];
+    let mut w = Writer::packet(ids::play_sb::MOVE_VEHICLE);
+    for v in ahead {
+        w.f64(v);
+    }
+    w.f32(0.0);
+    w.f32(0.0);
+    w.bool(true);
+    bot.send(w);
+    input(bot, 32);
+    play_until(bot, world, |w| {
+        w.passengers.get(&pig).is_some_and(Vec::is_empty)
+    });
+    input(bot, 0);
+    // свинья там, куда ее привели
+    let there = format!(
+        "kill @e[type=pig,x={},y={},z={},distance=..0.5]",
+        ahead[0], ahead[1], ahead[2]
+    );
+    assert!(console.run(&there));
+
+    assert!(console.run("clear Striker"));
+    move_to(bot, at);
+    summon("horse", 2.0, "{Temper:100,NoAI:1b}");
+    let horse = spot(bot, world, "minecraft:horse");
+    interact(bot, horse);
+    // смирившись, показывает сердечки
+    play_until(bot, world, |w| w.statuses.contains(&(horse, 7)));
+    input(bot, 32);
+    play_until(bot, world, |w| {
+        w.passengers.get(&horse).is_some_and(Vec::is_empty)
+    });
+    duel.finish();
+}

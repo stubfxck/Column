@@ -675,6 +675,11 @@ impl Game<'_> {
 
     /// Присед ссаживает (`Player.wantsToStopRiding`) на сушу рядом с бортом.
     pub(super) fn dismount(&mut self, id: u64) {
+        if let Some(entity) = self.players.get(&id).and_then(|p| p.riding)
+            && self.dismount_mob(id, entity)
+        {
+            return;
+        }
         let Some(entity) = self.unseat(id) else {
             return;
         };
@@ -723,6 +728,12 @@ impl Game<'_> {
             return;
         };
         let Some(entity) = player.riding.filter(|_| player.teleport.is_none()) else {
+            return;
+        };
+        if self.steer_mob(id, entity, position, yaw, on_ground) {
+            return;
+        }
+        let Some(player) = self.players.get(&id) else {
             return;
         };
         let Some(boat) = self.boats.get(&entity) else {

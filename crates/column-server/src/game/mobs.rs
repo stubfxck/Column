@@ -8,6 +8,7 @@ mod golem;
 mod husbandry;
 mod nature;
 pub(in crate::game) mod leash;
+mod mount;
 mod nether;
 mod ranged;
 pub(crate) mod swim;
@@ -95,7 +96,7 @@ const COLORS: [&str; 16] = [
     "black",
 ];
 /// Поля записи, которые сервер пишет сам; остальные берутся из прочитанного как есть.
-const OWN: [&str; 17] = [
+const OWN: [&str; 20] = [
     "CustomName",
     "leash",
     "Health",
@@ -109,6 +110,9 @@ const OWN: [&str; 17] = [
     "Pumpkin",
     "Invul",
     "powered",
+    "Tame",
+    "Temper",
+    "equipment",
     "InWaterTime",
     "DrownedConversionTime",
     "Size",
@@ -124,6 +128,9 @@ struct Wish {
     /// Шаг боком: доли скорости вперед и в сторону вместо ходьбы прямо.
     strafe: Option<(f64, f64)>,
 }
+
+/// Ячейка седла в пакете экипировки.
+const SADDLE_SLOT: u8 = 7;
 
 #[derive(Default)]
 struct Brain {
@@ -211,6 +218,9 @@ struct Sent {
     aiming: bool,
     drawing: bool,
     baby: bool,
+    saddled: bool,
+    tamed: bool,
+    ridden: Option<u64>,
     peek: u8,
     beam: i32,
     converting: bool,
@@ -277,6 +287,11 @@ pub(super) struct Mob {
     /// Сколько тиков глаза под водой и сколько осталось превращаться.
     soaked_for: i32,
     converting: i32,
+    /// Седло, приручена ли лошадь и ее норов, кто в седле.
+    saddled: bool,
+    tamed: bool,
+    temper: i32,
+    pub(super) rider: Option<u64>,
     charged: bool,
     /// Железный голем, сложенный игроком.
     built: bool,
@@ -434,6 +449,9 @@ impl Mob {
                 baby: false,
                 charged: false,
                 converting: false,
+                saddled: false,
+                tamed: false,
+                ridden: None,
                 peek: 0,
                 beam: 0,
                 golem: golem::plain_flags(look),
@@ -462,6 +480,10 @@ impl Mob {
             love: 0,
             fed_by: None,
             courting: 0,
+            saddled: false,
+            tamed: false,
+            temper: 0,
+            rider: None,
             sheared: false,
             soaked_for: 0,
             converting: 0,
@@ -593,6 +615,17 @@ impl Mob {
         if kind.name == golem::SNOW {
             own.push(("Pumpkin", Tag::Byte(i8::from(!self.sheared))));
         }
+        if mount::horse(kind) {
+            own.push(("Tame", Tag::Byte(i8::from(self.tamed))));
+            own.push(("Temper", Tag::Int(self.temper)));
+        }
+        if self.saddled {
+            let saddle = Tag::Compound(vec![
+                ("id".into(), Tag::String("minecraft:saddle".into())),
+                ("count".into(), Tag::Int(1)),
+            ]);
+            own.push(("equipment", Tag::Compound(vec![("saddle".into(), saddle)])));
+        }
         if nature::soaks(kind) {
             let soaked = if self.soaked_for > 0 { self.soaked_for } else { -1 };
             let turning = if self.converting > 0 { self.converting } else { -1 };
@@ -669,6 +702,11 @@ impl Mob {
             wither.charge = number("Invul").unwrap_or(0).max(0);
         }
         mob.charged = number("powered") == Some(1);
+        mob.tamed = number("Tame") == Some(1);
+        mob.temper = number("Temper").unwrap_or(0).clamp(0, 100);
+        mob.saddled = record
+            .get("equipment")
+            .is_some_and(|e| e.get("saddle").is_some());
         mob.soaked_for = number("InWaterTime").unwrap_or(0).max(0);
         mob.converting = number("DrownedConversionTime").unwrap_or(0).max(0);
         mob.tags = stored::read_tags(record);
@@ -1049,7 +1087,9 @@ impl Game<'_> {
             return false;
         }
         self.ripen(id, mob, kind, service);
-        if mob.inert || kind.anchored() || asleep && !self.restless(id, mob, kind, service) {
+        if self.ride_tick(id, mob, kind) {
+            // всадник правит: место приходит его пакетами
+        } else if mob.inert || kind.anchored() || asleep && !self.restless(id, mob, kind, service) {
             mob.velocity = [0.0; 3];
             if !mob.inert && kind.name == ranged::SHULKER {
                 self.shulk(id, mob, kind);
@@ -1089,7 +1129,7 @@ impl Game<'_> {
                 self.drive(mob, kind, &wish);
             }
         }
-        if !seated && !asleep {
+        if !seated && !asleep && mob.rider.is_none() {
             self.crowd(id, mob, kind, service);
         }
         self.suffer(id, mob, kind, service);
@@ -2326,6 +2366,7 @@ impl Game<'_> {
                 self.drop_item(mob.position, [0.0, 0.2, 0.0], Stack::new(item, 1), 10);
             }
             self.drop_carried(mob);
+            self.drop_saddle(mob);
             // звезда Незера не из таблицы добычи
             if mob.wither.is_some()
                 && let Ok(star) = shared.registries.id("item", "minecraft:nether_star")
@@ -2466,6 +2507,12 @@ impl Game<'_> {
                 mob.sent.charged = mob.charged;
                 data.push(EntityData::Powered(mob.charged));
             }
+            let saddle_changed = mob.saddled != mob.sent.saddled;
+            mob.sent.saddled = mob.saddled;
+            if mob.tamed != mob.sent.tamed {
+                mob.sent.tamed = mob.tamed;
+                data.push(EntityData::HorseFlags(if mob.tamed { 2 } else { 0 }));
+            }
             if mob.brain.peek.min(100) != mob.sent.peek {
                 mob.sent.peek = mob.brain.peek.min(100);
                 data.push(EntityData::Peek(mob.sent.peek));
@@ -2576,6 +2623,24 @@ impl Game<'_> {
             if sipped {
                 let held = [(0, witch::held(shared, mob))];
                 updates.push(play::set_equipment(id, &held));
+            }
+            let saddle = shared
+                .item_table
+                .id("minecraft:saddle")
+                .filter(|_| mob.saddled)
+                .map(|item| Stack::new(item, 1).wire());
+            if saddle_changed {
+                updates.push(play::set_equipment(id, &[(SADDLE_SLOT, saddle.clone())]));
+            }
+            let riders: Vec<i32> = mob
+                .rider
+                .and_then(|r| self.players.get(&r))
+                .map(|p| p.entity_id)
+                .into_iter()
+                .collect();
+            if mob.rider != mob.sent.ridden {
+                mob.sent.ridden = mob.rider;
+                updates.push(play::set_passengers(id, &riders));
             }
             for viewer in mob.watchers.difference(&now) {
                 if let Some(other) = self.players.get(viewer) {
@@ -2702,6 +2767,12 @@ impl Game<'_> {
                 } else if mob.sent.drinking {
                     let held = [(0, witch::held(shared, mob))];
                     other.out.packet(play::set_equipment(id, &held));
+                }
+                if saddle.is_some() {
+                    other.out.packet(play::set_equipment(id, &[(SADDLE_SLOT, saddle.clone())]));
+                }
+                if !riders.is_empty() {
+                    other.out.packet(play::set_passengers(id, &riders));
                 }
                 if link != 0 {
                     other.out.packet(play::set_entity_link(id, link));

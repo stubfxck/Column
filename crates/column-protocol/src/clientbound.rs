@@ -1767,6 +1767,8 @@ pub mod play {
         Powered(bool),
         /// Зомби трясется: превращается в утопленника или кадавр в зомби.
         Converting(bool),
+        /// Флаги лошади: приручена (0x02).
+        HorseFlags(u8),
         /// Насколько приоткрыт шалкер, 0..100.
         Peek(u8),
         /// В кого упирается луч стража, номер сущности; 0 гасит.
@@ -1900,6 +1902,7 @@ pub mod play {
         const CREEPER_POWERED: u8 = 17;
         const ZOMBIE_CONVERTING: u8 = 18;
         const SHULKER_PEEK: u8 = 17;
+        const HORSE_FLAGS: u8 = 18;
         const GUARDIAN_TARGET: u8 = 17;
         const SHEEP_WOOL: u8 = 18;
         const CUBE_SIZE: u8 = 18;
@@ -2187,6 +2190,11 @@ pub mod play {
                     w.u8(11);
                     w.varint(INT);
                     w.varint(color);
+                }
+                EntityData::HorseFlags(flags) => {
+                    w.u8(HORSE_FLAGS);
+                    w.varint(BYTE);
+                    w.u8(flags);
                 }
                 EntityData::Peek(peek) => {
                     w.u8(SHULKER_PEEK);

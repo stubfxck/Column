@@ -20,6 +20,7 @@ mod dragon_path;
 mod dragon_phases;
 mod drops;
 mod effects;
+mod ender_eyes;
 mod entities;
 mod experience;
 mod falling;
@@ -38,6 +39,7 @@ mod orbs;
 mod playerdata;
 mod projectiles;
 mod rails;
+mod search;
 pub(crate) mod signs;
 mod sleeping;
 mod spawn;
@@ -381,6 +383,7 @@ pub struct Game<'a> {
     /// Драконы Края по номерам сущностей; за номером каждого идут номера его частей.
     dragons: BTreeMap<i32, Box<dragon::Dragon>>,
     clouds: clouds::Clouds,
+    ender_eyes: BTreeMap<i32, ender_eyes::Eye>,
     gateways: gateway::Gateways,
     fireballs: clouds::Fireballs,
     /// Бой с драконом: только в Краю.
@@ -484,6 +487,7 @@ impl<'a> Game<'a> {
             bolts: Default::default(),
             dragons: BTreeMap::new(),
             clouds: Default::default(),
+            ender_eyes: BTreeMap::new(),
             gateways: Default::default(),
             fireballs: Default::default(),
             fight: (dimension.id == Dimension::END.id).then(|| {
@@ -663,7 +667,6 @@ impl<'a> Game<'a> {
             self.applied_rules = rules;
         }
         if running {
-            self.game_time += 1;
             service.set_time(self.game_time);
             service.set_day_time(self.day_time());
         }
@@ -705,6 +708,7 @@ impl<'a> Game<'a> {
         self.tick_dragons(service);
         self.tick_fireballs(service);
         self.tick_clouds(service);
+        self.tick_ender_eyes();
         lap.mark("существа");
         if running {
             self.run_moving_blocks(service);

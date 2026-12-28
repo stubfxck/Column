@@ -21,3 +21,14 @@ pub mod stronghold;
 pub mod stronghold_place;
 pub mod toolkit;
 pub mod world;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+/// Прочитанное с диска, общее для всех генераторов измерения: у потоков нет нужды читать одно и то
+/// же каждому.
+#[derive(Default)]
+pub(crate) struct Parts {
+    pub(super) templates: Mutex<HashMap<String, Arc<crate::features::template::Template>>>,
+    pub(super) pools: Mutex<HashMap<String, Option<Arc<jigsaw::Pool>>>>,
+}

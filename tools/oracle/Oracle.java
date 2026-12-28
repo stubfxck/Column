@@ -751,6 +751,10 @@ public class Oracle {
          PlayerCheck.run(Path.of(System.getenv("PLAYER")));
          return;
       }
+      if ("maps".equals(System.getenv("ORACLE_ONLY"))) {
+         BlockFlagsDump.mapColors(Path.of(args[1], "map_colors.txt"));
+         return;
+      }
       if ("flags".equals(System.getenv("ORACLE_ONLY"))) {
          BlockFlagsDump.dump(Path.of(args[1], "block_flags.txt"));
          return;
@@ -798,6 +802,7 @@ public class Oracle {
       Files.writeString(dir.resolve("states.txt"), OUT.toString());
       OUT.setLength(0);
       if (args.length > 1) BlockFlagsDump.dump(Path.of(args[1], "block_flags.txt"));
+      if (args.length > 1) BlockFlagsDump.mapColors(Path.of(args[1], "map_colors.txt"));
       FeatureOracle.features(dir.resolve("features.skip"), (head, values) -> {
          List<Long> list = new ArrayList<>();
          for (long v : values) list.add(v);

@@ -55,6 +55,10 @@ pub enum Kind {
     ResourceOrTag {
         registry: String,
     },
+    /// То же без проверки: есть ли такие, решает команда.
+    ResourceOrTagKey {
+        registry: String,
+    },
     /// `DimensionArgument`: имя измерения, есть ли такое, решает команда.
     Dimension,
     /// `ScoreHolderArgument`: участники табло.
@@ -167,6 +171,14 @@ pub fn parse(kind: &Kind, r: &mut Reader, context: &Context) -> Parsed<Value> {
             Value::Text(if tag { format!("#{name}") } else { name })
         }
         Kind::Dimension | Kind::Location => Value::Text(r.identifier()?),
+        Kind::ResourceOrTagKey { .. } => {
+            let tag = r.peek() == Some('#');
+            if tag {
+                r.skip();
+            }
+            let name = r.identifier()?;
+            Value::Text(if tag { format!("#{name}") } else { name })
+        }
         &Kind::ScoreHolder { multiple } => Value::Holder(score_holder(r, context, multiple)?),
         Kind::Objective | Kind::Team => Value::Text(r.unquoted().to_string()),
         Kind::Criteria => {

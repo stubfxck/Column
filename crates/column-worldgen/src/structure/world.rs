@@ -13,18 +13,30 @@ use super::beardifier::{Adjustment, Beardifier};
 use super::generate::{Generator, Start, Structures};
 use super::piece::Piece;
 use super::place::{PlaceEnv, place_in_chunk};
-use super::placement::StructureSets;
+use super::placement::{Kind, StructureSets};
 use crate::biome_source::{ClimateSampler, MultiNoiseBiomes};
 use crate::climate::Searcher;
 use crate::data::{DataDir, Result};
 use crate::features::level::FeatureLevel;
 use crate::features::{FRandom, STRUCTURE_STEPS, StructurePass};
 use crate::noise_chunk::WorldNoise;
+use crate::search::{Effort, Found, first_match};
 
 /// Радиус поиска ссылок: самые дальние старты, чьи части могут достичь чанка (`createReferences`).
 const REFERENCE_RANGE: i32 = 8;
 /// Сторона окна ссылок в чанках.
 const WINDOW: usize = 2 * REFERENCE_RANGE as usize + 1;
+
+/// Клетки кольца решетки: по `x`, внутри по `z`.
+fn perimeter(ring: i32) -> impl Iterator<Item = (i32, i32)> + Send {
+    (-ring..=ring).flat_map(move |x| {
+        // внутри кольца нужны только два края
+        let step = if x.abs() == ring { 1 } else { 2 * ring };
+        (-ring..=ring)
+            .step_by(step.max(1) as usize)
+            .map(move |z| (x, z))
+    })
+}
 
 /// Старт и "живое" состояние его частей, меняющееся при размещении (см. `place`).
 pub struct StartEntry {
@@ -111,6 +123,119 @@ impl StructureWorld {
             adjustments,
             step_order,
         })
+    }
+
+    /// Ближайшая к `from` структура из `wanted`, `radius` это число колец решетки размещения.
+    /// Отдает точку метки и имя; порядок выбора как у `findNearestMapStructure`.
+    pub(crate) fn nearest<'g>(
+        &self,
+        generator: &(dyn Fn() -> Generator<'g> + Sync),
+        wanted: &[String],
+        from: (i32, i32, i32),
+        radius: i32,
+        effort: Effort,
+    ) -> Option<Found<String>> {
+        // наборы в порядке появления нужных структур
+        let mut scans: Vec<(usize, Vec<&String>)> = Vec::new();
+        for name in wanted {
+            for (index, set) in self.sets.sets.iter().enumerate() {
+                if !set.structures.iter().any(|e| &e.structure == name)
+                    || !self.structures.set_supported(set)
+                {
+                    continue;
+                }
+                match scans.iter_mut().find(|(i, _)| *i == index) {
+                    Some((_, names)) => names.push(name),
+                    None => scans.push((index, vec![name])),
+                }
+            }
+        }
+        let distance = |(x, y, z): (i32, i32, i32)| {
+            let square = |a: i32, b: i32| (f64::from(a) - f64::from(b)).powi(2);
+            square(x, from.0) + square(y, from.1) + square(z, from.2)
+        };
+        let found_at = |generator: &mut Generator,
+                        index: usize,
+                        names: &[&String],
+                        (cx, cz): (i32, i32)| {
+            if !self.sets.is_structure_chunk(index, cx, cz) {
+                return None;
+            }
+            let set = &self.sets.sets[index];
+            // сначала только нужные: там, где ни одна не подходит, жребий не тянется
+            let possible = |name: &&String| self.structures.possible(generator, name, cx, cz);
+            if set.structures.len() > 1 && !names.iter().any(possible) {
+                return None;
+            }
+            // постройки не собираются: ответу нужно только имя
+            let picked = self.structures.pick_for_set(generator, set, cx, cz)?;
+            let (x, y, z) = set.placement.locate_offset;
+            names
+                .iter()
+                .any(|name| *name == picked)
+                .then(|| (((cx << 4) + x, y, (cz << 4) + z), picked.to_string()))
+        };
+        let mut nearest: Option<Found<String>> = None;
+        let mut best = f64::MAX;
+        let mut consider = |found: Found<String>| {
+            if distance(found.0) < best {
+                best = distance(found.0);
+                nearest = Some(found);
+            }
+        };
+        let mut spread = Vec::new();
+        for (index, names) in &scans {
+            match self.sets.sets[*index].placement.kind {
+                Kind::ConcentricRings { .. } => {
+                    let mut ring = self
+                        .sets
+                        .ring_positions(*index)
+                        .unwrap_or_default()
+                        .to_vec();
+                    // от ближних к дальним, равные остаются в прежнем порядке
+                    ring.sort_by(|a, b| {
+                        let at = |(cx, cz): (i32, i32)| ((cx << 4) + 8, 32, (cz << 4) + 8);
+                        distance(at(*a)).total_cmp(&distance(at(*b)))
+                    });
+                    let found = first_match(ring.into_iter(), 1, effort, generator, |g, chunk| {
+                        found_at(g, *index, names, chunk)
+                    });
+                    found.into_iter().for_each(&mut consider);
+                }
+                Kind::RandomSpread { spacing, .. } => spread.push((*index, names, spacing)),
+            }
+        }
+        let (origin_x, origin_z) = (from.0 >> 4, from.2 >> 4);
+        let candidates = |index: usize, spacing: i32, ring: i32| {
+            perimeter(ring).filter_map(move |(x, z)| {
+                let sector = (origin_x + spacing * x, origin_z + spacing * z);
+                self.sets.candidate(index, sector.0, sector.1)
+            })
+        };
+        // один набор: первая находка по кольцам и есть ответ, потоки идут по всем кольцам разом
+        if let [(index, names, spacing)] = spread.as_slice() {
+            let all = (0..=radius).flat_map(|ring| candidates(*index, *spacing, ring));
+            let found = first_match(all, 1, effort, generator, |g, chunk| {
+                found_at(g, *index, names, chunk)
+            });
+            found.into_iter().for_each(&mut consider);
+            return nearest;
+        }
+        for ring in 0..=radius {
+            let mut any = false;
+            for &(index, names, spacing) in &spread {
+                let all = candidates(index, spacing, ring);
+                let found = first_match(all, 1, effort, generator, |g, chunk| {
+                    found_at(g, index, names, chunk)
+                });
+                any |= found.is_some();
+                found.into_iter().for_each(&mut consider);
+            }
+            if any || effort.cancel.load(Ordering::Relaxed) {
+                break;
+            }
+        }
+        nearest
     }
 
     /// Старты, созданные в чанке (`ChunkAccess.getAllStarts`): общий кэш всех потоков.

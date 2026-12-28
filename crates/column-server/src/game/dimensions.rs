@@ -16,11 +16,16 @@ use column_worldgen::nbt::Tag;
 use column_worldgen::service::{ChunkService, ChunkStore, serve_together};
 
 use super::commands::Spreading;
+use super::commands::queue::Queue;
+use super::commands::Waiting;
+use super::search::Searches;
 use super::tickrate::TickRate;
 use super::clock;
 use super::travel::Journey;
 use super::{AUTOSAVE_EVERY, Game, playerdata, spawn};
 use crate::connection::{Event, Joined};
+use crate::datapacks::Repository;
+use crate::functions::{Library, Schedule};
 use crate::profile::{self, Lap};
 use crate::rules::Rule;
 use crate::{Saved, Shared};
@@ -47,6 +52,16 @@ pub(super) struct Dimensions<'a, 's> {
     pub(super) spreading: Vec<Spreading>,
     /// Только что выполненная команда доложит об итоге позже.
     pub(super) deferred: bool,
+    /// Очередь команд и то, что они вызывают.
+    pub(super) queue: Queue,
+    pub(super) packs: Repository,
+    pub(super) library: Library,
+    pub(super) schedule: Schedule,
+    /// Функции перечитаны: на следующем тике идет тег `load`.
+    pub(super) reloaded: bool,
+    /// Долгие поиски по миру и команды, ждущие их ответа.
+    pub(super) searches: Searches,
+    pub(super) waiting: Vec<Waiting>,
 }
 
 impl Dimensions<'_, '_> {
@@ -295,6 +310,14 @@ impl Dimensions<'_, '_> {
                 clock::advance(clock);
             }
         }
+        if running {
+            // порядок ванили: функции тегов, ход времени, отложенные вызовы, сам мир
+            self.run_tick_functions();
+            for game in &mut self.games {
+                game.game_time += 1;
+            }
+            self.run_scheduled();
+        }
         let pace = (self.rate.rate(), self.rate.frozen(), self.rate.steps());
         for game in &mut self.games {
             game.clocks = self.clocks;
@@ -312,6 +335,7 @@ impl Dimensions<'_, '_> {
         lap.mark("измерения");
         self.follow_cameras();
         self.continue_spreading();
+        self.finish_searches();
         self.skip_night();
         self.settle();
         lap.mark("рассылка");
@@ -388,6 +412,7 @@ impl Dimensions<'_, '_> {
             }
             self.save_boards();
         }
+        self.save_schedule();
         for game in &mut self.games {
             if world {
                 game.save_points();
@@ -397,6 +422,37 @@ impl Dimensions<'_, '_> {
                 game.save_forced();
             }
             game.write_players();
+        }
+    }
+
+    /// Наборы данных мира, их функции и отложенные вызовы.
+    fn load_packs(&mut self) {
+        let dir = self.saved.map(|s| &s.dir);
+        let lists = dir.and_then(|dir| {
+            dir.data_packs()
+                .inspect_err(|e| eprintln!("порядок наборов данных не прочитан: {e}"))
+                .ok()
+        });
+        let (enabled, disabled) = lists.unwrap_or_default();
+        let world = self.shared.config.world_dir.clone();
+        self.packs = Repository::open(world, enabled, disabled);
+        self.load_library();
+        match dir.map(|dir| dir.world_data("scheduled_events")) {
+            Some(Ok(Some(data))) => self.schedule = Schedule::load(&data),
+            Some(Err(e)) => eprintln!("отложенные вызовы не прочитаны: {e}"),
+            _ => {}
+        }
+    }
+
+    /// Отложенные вызовы пишутся, когда менялись.
+    fn save_schedule(&mut self) {
+        if let Some(saved) = self.saved
+            && std::mem::take(&mut self.schedule.changed)
+            && let Err(e) = saved
+                .dir
+                .save_world_data("scheduled_events", self.schedule.save())
+        {
+            eprintln!("отложенные вызовы не сохранены: {e}");
         }
     }
 
@@ -425,6 +481,7 @@ impl Dimensions<'_, '_> {
     /// Дописывает то, что держится только в памяти тика; возвращает сведения о мире.
     fn close(&mut self) -> LevelInfo {
         self.save_boards();
+        self.save_schedule();
         for (game, service) in self.games.iter_mut().zip(self.services) {
             game.settle_falling(service);
             game.flush_furnaces(None, service);
@@ -465,33 +522,44 @@ pub fn run(
         (&end, store(2)),
     ];
     serve_together(shared.config.threads, lanes, |services| {
-        let [overworld, ..] = services;
-        let (x, y, z) = level
-            .spawn
-            .unwrap_or_else(|| spawn::initial(shared, overworld));
-        let mut games = std::array::from_fn(|at| {
-            let dimension = Dimension::ALL[at];
-            Game::new(shared, dimension, saved, &level, (x, y, z))
-        });
-        let (tuning_file, tuning) = tuning::Watched::open(shared.config.tuning_file.clone());
-        apply_tuning(&mut games, tuning);
-        if shared.config.tuning_file.is_some() {
-            println!("режим ядра: {}", tuning.mode.name());
-        }
-        let mut dimensions = Dimensions {
-            shared,
-            saved,
-            services,
-            games,
-            clocks: level.clocks,
-            journeys: Vec::new(),
-            stopping: false,
-            tuning_file,
-            rate: TickRate::default(),
-            spreading: Vec::new(),
-            deferred: false,
-        };
-        dimensions.run(events);
-        dimensions.close()
+        // поток поисков живет внутри: он занимает миры только пока идет тик-цикл
+        std::thread::scope(|scope| {
+            let [overworld, ..] = services;
+            let (x, y, z) = level
+                .spawn
+                .unwrap_or_else(|| spawn::initial(shared, overworld));
+            let mut games = std::array::from_fn(|at| {
+                let dimension = Dimension::ALL[at];
+                Game::new(shared, dimension, saved, &level, (x, y, z))
+            });
+            let (tuning_file, tuning) = tuning::Watched::open(shared.config.tuning_file.clone());
+            apply_tuning(&mut games, tuning);
+            if shared.config.tuning_file.is_some() {
+                println!("режим ядра: {}", tuning.mode.name());
+            }
+            let mut dimensions = Dimensions {
+                shared,
+                saved,
+                services,
+                games,
+                clocks: level.clocks,
+                journeys: Vec::new(),
+                stopping: false,
+                tuning_file,
+                rate: TickRate::default(),
+                spreading: Vec::new(),
+                deferred: false,
+                queue: Queue::default(),
+                packs: Repository::default(),
+                library: Library::default(),
+                schedule: Schedule::default(),
+                reloaded: false,
+                searches: Searches::start(scope, shared),
+                waiting: Vec::new(),
+            };
+            dimensions.load_packs();
+            dimensions.run(events);
+            dimensions.close()
+        })
     })
 }

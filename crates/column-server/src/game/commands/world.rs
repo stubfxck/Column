@@ -45,6 +45,7 @@ impl Dimensions<'_, '_> {
                 filter,
             } => self.fill_biome(source, [&from, &to], &biome, filter.as_deref()),
             WorldCommand::Spread(spread) => self.spread_players(source, spread),
+            WorldCommand::Locate(what) => self.locate(source, what),
         }
     }
 

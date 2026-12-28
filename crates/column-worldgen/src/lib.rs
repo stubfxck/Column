@@ -27,6 +27,7 @@ pub mod overworld_biomes;
 pub mod paged;
 pub mod pipeline;
 pub mod random;
+pub mod search;
 pub mod service;
 mod sha256;
 pub mod simplex;

@@ -6317,11 +6317,20 @@ impl Duel {
 
     /// То же с файлом настроек ядра.
     fn start_with(tuning_file: Option<std::path::PathBuf>) -> Option<Self> {
-        Self::start_seeing(tuning_file, VIEW)
+        Self::start_seeing(tuning_file, VIEW, None)
+    }
+
+    /// Сервер с миром на диске.
+    fn start_in(world_dir: std::path::PathBuf) -> Option<Self> {
+        Self::start_seeing(None, VIEW, Some(world_dir))
     }
 
     /// То же с дальностью прорисовки сервера: клиенты просят `VIEW`, пока не скажут иначе.
-    fn start_seeing(tuning_file: Option<std::path::PathBuf>, view_distance: i32) -> Option<Self> {
+    fn start_seeing(
+        tuning_file: Option<std::path::PathBuf>,
+        view_distance: i32,
+        world_dir: Option<std::path::PathBuf>,
+    ) -> Option<Self> {
         let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
         if !std::path::Path::new(data_dir).join("data").is_dir() {
             eprintln!("reference/vanilla-data не найден, тест пропущен");
@@ -6335,6 +6344,7 @@ impl Duel {
             simulation_distance: 2,
             random_tick_speed: Some(0),
             tuning_file,
+            world_dir,
             ..Config::default()
         })
         .unwrap();
@@ -6672,11 +6682,12 @@ fn area_commands() {
     command(bot, &format!("{area} minecraft:plains replace minecraft:desert"));
     assert_eq!(answer(bot, world, "commands.fillbiome.success.count("), filled);
 
-    let line = format!("spreadplayers {x} {z} 0 3 false @s");
+    // середина в стороне: иначе жребий мог бы вернуть на то же место
+    let line = format!("spreadplayers {} {z} 0 3 false @s", x + 4);
     done(bot, world, &line, "commands.spreadplayers.success.entities(1, ");
     play_until(bot, world, |w| {
         let [px, py, pz] = w.spawn;
-        w.spawn != at && py == at[1] && (px - at[0]).abs() <= 3.5 && (pz - at[2]).abs() <= 3.5
+        w.spawn != at && py == at[1] && (px - at[0] - 4.0).abs() <= 3.5 && (pz - at[2]).abs() <= 3.5
     });
     done(
         bot,
@@ -7244,6 +7255,8 @@ fn endermen_hate_stares_and_witches_throw_potions() {
         z + 8
     )));
     assert!(console.run("kill @e[type=enderman]"));
+    // эндермен мог ударить дважды, а недобитому ведьма кидает вред вместо яда
+    assert!(console.run("effect give Striker instant_health 1 5"));
 
     // помост по восемь блоков в стороны
     let line = format!("summon witch {} {} {}", at[0] + 7.0, at[1], at[2]);
@@ -8991,7 +9004,7 @@ fn a_summoned_ender_dragon_takes_less_damage_away_from_the_head() {
 #[test]
 fn the_end_fight_shows_a_boss_bar_and_opens_the_exit() {
     // дракон кружит в шестидесяти блоках от середины, ближней дальности мало
-    let Some(mut duel) = Duel::start_seeing(None, 8) else {
+    let Some(mut duel) = Duel::start_seeing(None, 8, None) else {
         return;
     };
     let blocks = concat!(
@@ -9049,7 +9062,7 @@ fn the_end_fight_shows_a_boss_bar_and_opens_the_exit() {
 /// Четыре кристалла на подиуме воскрешают дракона: шипы перестраиваются, полоса возвращается.
 #[test]
 fn four_crystals_bring_the_dragon_back() {
-    let Some(mut duel) = Duel::start_seeing(None, 8) else {
+    let Some(mut duel) = Duel::start_seeing(None, 8, None) else {
         return;
     };
     let blocks = concat!(
@@ -9528,7 +9541,7 @@ fn execute_and_data_commands() {
         bot,
         world,
         "data get block ~ ~3 ~ Items[0].count",
-        "commands.data.block.get(Items[0].count, ",
+        "commands.data.block.query(",
     );
     done(
         bot,
@@ -9572,7 +9585,7 @@ fn execute_and_data_commands() {
         bot,
         world,
         "execute store result score @s n run data get storage test:a x",
-        "commands.data.storage.get(test:a, ",
+        "commands.data.storage.query(test:a, 3)",
     );
     done(
         bot,
@@ -9632,5 +9645,324 @@ fn execute_and_data_commands() {
     );
     command(bot, "execute as Victim run say mine");
     answer(foe, seen, "chat.type.announcement(Victim, mine)");
+    duel.finish();
+}
+
+/// Функции из набора данных: `function`, `return`, `schedule`, макросы, теги, предел длины
+/// цепочки, `datapack` и `reload`.
+#[test]
+fn datapack_functions() {
+    let dir = std::env::temp_dir().join(format!("column-functions-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let pack = dir.join("datapacks/test");
+    let meta = r#"{"pack":{"description":"t","min_format":[107,1],"max_format":[107,1]}}"#;
+    let pair = r#"{"values":["test:one","test:ten",{"id":"test:no","required":false}]}"#;
+    let one = "# комментарий\nscoreboard players add #sum n \\\n    1\nreturn 1\n";
+    let ten = "return run scoreboard players add #sum n 10\nscoreboard players add #sum n 1000\n";
+    let files = [
+        ("pack.mcmeta", meta),
+        (
+            "data/minecraft/tags/function/load.json",
+            r#"{"values":["test:load"]}"#,
+        ),
+        (
+            "data/minecraft/tags/function/tick.json",
+            r#"{"values":["test:tick"]}"#,
+        ),
+        ("data/test/tags/function/pair.json", pair),
+        (
+            "data/test/function/load.mcfunction",
+            "scoreboard objectives add n dummy",
+        ),
+        (
+            "data/test/function/tick.mcfunction",
+            "scoreboard players add #ticks n 1",
+        ),
+        ("data/test/function/one.mcfunction", one),
+        ("data/test/function/ten.mcfunction", ten),
+        (
+            "data/test/function/add.mcfunction",
+            "$scoreboard players add #sum n $(value)",
+        ),
+        (
+            "data/test/function/loop.mcfunction",
+            "scoreboard players add #loop n 1\nfunction test:loop",
+        ),
+        ("data/test/function/ping.mcfunction", "say ping"),
+    ];
+    for (name, text) in files {
+        let path = pack.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let Some(mut duel) = Duel::start_in(dir.clone()) else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
+    let get = "commands.scoreboard.players.get.success";
+
+    // макрос: без доводов не собирается
+    done(
+        bot,
+        world,
+        "function test:add {value:5}",
+        "commands.function.scheduled.single(test:add)",
+    );
+    done(
+        bot,
+        world,
+        "scoreboard players get #sum n",
+        &format!("{get}(#sum, 5, "),
+    );
+    done(
+        bot,
+        world,
+        "function test:add",
+        "commands.function.instantiationFailure(test:add, ",
+    );
+    done(
+        bot,
+        world,
+        "data merge storage test:args {value:2}",
+        "commands.data.storage.modified(test:args)",
+    );
+    done(
+        bot,
+        world,
+        "function test:add with storage test:args",
+        "commands.function.scheduled.single(test:add)",
+    );
+    done(
+        bot,
+        world,
+        "scoreboard players get #sum n",
+        &format!("{get}(#sum, 7, "),
+    );
+
+    // тег из двух функций: итоги складываются, `return run` обрывает функцию
+    done(
+        bot,
+        world,
+        "execute store result score #r n run function #test:pair",
+        "commands.function.result(test:ten, 18)",
+    );
+    done(
+        bot,
+        world,
+        "scoreboard players get #r n",
+        &format!("{get}(#r, 19, "),
+    );
+    done(
+        bot,
+        world,
+        "execute if function test:one run say yes",
+        "chat.type.announcement(Striker, yes)",
+    );
+    done(
+        bot,
+        world,
+        "scoreboard players get #sum n",
+        &format!("{get}(#sum, 19, "),
+    );
+    done(
+        bot,
+        world,
+        "function test:missing",
+        "arguments.function.unknown(test:missing)",
+    );
+
+    // предел длины цепочки: вызов и 49 с половиной кругов по две команды
+    done(
+        bot,
+        world,
+        "gamerule max_command_sequence_length 100",
+        "commands.gamerule.set(",
+    );
+    done(
+        bot,
+        world,
+        "function test:loop",
+        "commands.function.scheduled.single(test:loop)",
+    );
+    done(
+        bot,
+        world,
+        "scoreboard players get #loop n",
+        &format!("{get}(#loop, 50, "),
+    );
+
+    // функции тика и отложенный вызов от имени сервера
+    done(
+        bot,
+        world,
+        "execute if score #ticks n matches 20..",
+        "commands.execute.conditional.pass",
+    );
+    done(
+        bot,
+        world,
+        "schedule function test:ping 10t",
+        "commands.schedule.created.function(test:ping, 10, ",
+    );
+    answer(bot, world, "chat.type.announcement(Server, ping)");
+    done(
+        bot,
+        world,
+        "schedule clear test:ping",
+        "commands.schedule.cleared.failure(test:ping)",
+    );
+
+    // наборы
+    done(
+        bot,
+        world,
+        "datapack list enabled",
+        "commands.datapack.list.enabled.success(2, ",
+    );
+    done(
+        bot,
+        world,
+        "datapack disable \"file/test\"",
+        "commands.datapack.modify.disable(",
+    );
+    done(
+        bot,
+        world,
+        "function test:one",
+        "arguments.function.unknown(test:one)",
+    );
+    done(
+        bot,
+        world,
+        "datapack enable \"file/test\"",
+        "commands.datapack.modify.enable(",
+    );
+    done(bot, world, "reload", "commands.reload.success");
+    done(
+        bot,
+        world,
+        "function test:one",
+        "commands.function.result(test:one, 1)",
+    );
+    done(
+        bot,
+        world,
+        "datapack create more \"ещё\"",
+        "commands.datapack.create.success(more)",
+    );
+    assert!(dir.join("datapacks/more/pack.mcmeta").is_file());
+    duel.finish();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `locate`: структуры, биомы и места для жителей.
+#[test]
+fn locate_finds_structures_biomes_and_places() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
+
+    command(bot, "locate biome #minecraft:is_forest");
+    let found = answer(bot, world, "commands.locate.biome.success(");
+    assert!(found.contains("#minecraft:is_forest (minecraft:"), "{found}");
+    command(bot, "locate structure #village");
+    let found = answer(bot, world, "commands.locate.structure.success(");
+    assert!(found.contains("#minecraft:village (minecraft:village_"), "{found}");
+    command(bot, "locate structure minecraft:stronghold");
+    let found = answer(bot, world, "commands.locate.structure.success(");
+    assert!(found.contains("chat.coordinates("), "{found}");
+    done(
+        bot,
+        world,
+        "locate structure nothing",
+        "commands.locate.structure.invalid(minecraft:nothing)",
+    );
+    done(
+        bot,
+        world,
+        "locate biome minecraft:the_void",
+        "commands.locate.biome.not_found(minecraft:the_void)",
+    );
+    done(
+        bot,
+        world,
+        "execute align xyz run setblock ~3 ~ ~ composter",
+        "commands.setblock.success(",
+    );
+    command(bot, "locate poi minecraft:farmer");
+    let found = answer(bot, world, "commands.locate.poi.success(minecraft:farmer, ");
+    assert!(found.ends_with(", 3)"), "{found}");
+    // под `execute store` итог нужен сразу: ищется на месте, расстояние попадает в счет
+    assert!(console.run("scoreboard objectives add far dummy"));
+    command(
+        bot,
+        "execute store result score @s far run locate structure #village",
+    );
+    let found = answer(bot, world, "commands.locate.structure.success(");
+    let distance = found.rsplit(", ").next().unwrap().trim_end_matches(')');
+    command(bot, "scoreboard players get @s far");
+    let got = answer(bot, world, "commands.scoreboard.players.get.success(");
+    assert!(got.contains(&format!("Striker, {distance}, ")), "{found} {got}");
+    duel.finish();
+}
+
+/// Брошенное око Края поднимается в сторону крепости, которую называет `locate`.
+#[test]
+fn an_ender_eye_flies_to_the_stronghold() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("op Striker"));
+    command(bot, "locate structure minecraft:stronghold");
+    let found = answer(bot, world, "commands.locate.structure.success(");
+    let place = found.split("chat.coordinates(").nth(1).unwrap();
+    let mut numbers = place.split([',', ')']).map(str::trim);
+    let x: f64 = numbers.next().unwrap().parse().unwrap();
+    let z: f64 = numbers.nth(1).unwrap().parse().unwrap();
+
+    assert!(console.run("give Striker ender_eye"));
+    play_until(bot, world, |w| holds(w, 36, "ender_eye", 1));
+    let eye = [at[0], at[1] + 1.62, at[2]];
+    // бросок в воздух: в рамку портала око бы не бросилось
+    use_at(bot, eye, [at[0], at[1] + 30.0, at[2] + 4.0], 1);
+    let flying = appeared(bot, world, "eye_of_ender");
+    play_until(bot, world, |w| w.inventory.get(36) == Some(&None));
+    let start = world.entities[&flying];
+    play_until(bot, world, |w| {
+        w.entities
+            .get(&flying)
+            .is_some_and(|p| (p[0] - start[0]).hypot(p[2] - start[2]) > 6.0)
+    });
+    let now = world.entities[&flying];
+    let went = [now[0] - start[0], now[2] - start[2]];
+    let aim = [x - start[0], z - start[2]];
+    let dot = went[0] * aim[0] + went[1] * aim[1];
+    let cosine = dot / went[0].hypot(went[1]) / aim[0].hypot(aim[1]);
+    assert!(cosine > 0.99, "{went:?} {aim:?}");
+    assert!(now[1] > start[1], "{start:?} {now:?}");
+    // четыре секунды спустя око лопается или падает предметом
+    play_until(bot, world, |w| !w.entities.contains_key(&flying));
     duel.finish();
 }

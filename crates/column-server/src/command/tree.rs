@@ -5,6 +5,7 @@ mod board;
 mod data;
 mod entity;
 mod execute;
+mod function;
 mod server;
 mod world;
 
@@ -418,6 +419,7 @@ fn commands() -> Vec<Spec> {
         world::clone_blocks(),
         entity::damage(),
         data::data(),
+        function::datapack(),
         literal("defaultgamemode")
             .requires(GAMEMASTERS)
             .then(argument("gamemode", Kind::GameMode).runs()),
@@ -430,6 +432,7 @@ fn commands() -> Vec<Spec> {
         fill(),
         world::fillbiome(),
         world::forceload(),
+        function::function(),
         literal("gamemode").requires(GAMEMASTERS).then(
             argument("gamemode", Kind::GameMode)
                 .runs()
@@ -448,16 +451,20 @@ fn commands() -> Vec<Spec> {
             .runs()
             .then(argument("targets", ENTITIES).runs()),
         literal("list").runs().then(literal("uuids").runs()),
+        world::locate(),
         literal("msg").then(player("targets").then(message("message"))),
         literal("tell").redirect("msg"),
         literal("w").redirect("msg"),
         entity::swing(),
         playsound(),
         server::random(),
+        function::reload(),
+        function::back(),
         entity::rotate(),
         literal("say")
             .requires(GAMEMASTERS)
             .then(message("message")),
+        function::schedule(),
         board::scoreboard(),
         literal("seed").requires(GAMEMASTERS).runs(),
         server::version(),
@@ -932,6 +939,10 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
             w.string(registry);
             "minecraft:resource_or_tag"
         }
+        Kind::ResourceOrTagKey { registry } => {
+            w.string(registry);
+            "minecraft:resource_or_tag_key"
+        }
         Kind::Dimension => "minecraft:dimension",
         &Kind::ScoreHolder { multiple } => {
             w.u8(u8::from(multiple));
@@ -981,7 +992,7 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
 }
 
 /// Все имена разборщиков, которые встречаются в дереве.
-pub const PARSERS: [&str; 43] = [
+pub const PARSERS: [&str; 44] = [
     "minecraft:nbt_tag",
     "minecraft:nbt_path",
     "minecraft:swizzle",
@@ -1000,6 +1011,7 @@ pub const PARSERS: [&str; 43] = [
     "minecraft:style",
     "minecraft:dimension",
     "minecraft:resource_or_tag",
+    "minecraft:resource_or_tag_key",
     "minecraft:vec2",
     "minecraft:column_pos",
     "brigadier:double",

@@ -3,6 +3,15 @@
 
 use column_nbt::Tag;
 
+/// Всплывающая подсказка и действие по щелчку, кроме ссылок.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Interact {
+    /// Предмет во всплывающей подсказке: имя и число.
+    ShowItem(String, i32),
+    /// Команда, которую щелчок подставляет в строку ввода, и подсказка при наведении.
+    Suggest(String, Text),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Text {
     pub content: Content,
@@ -11,8 +20,8 @@ pub struct Text {
     pub underlined: bool,
     /// Ссылка по щелчку и подсказка при наведении.
     pub link: Option<&'static Link>,
-    /// Предмет во всплывающей подсказке: имя и число.
-    pub item: Option<Box<(String, i32)>>,
+    /// Что еще происходит по щелчку и наведению. В ящике, чтобы текст оставался небольшим.
+    pub interact: Option<Box<Interact>>,
     /// Продолжения, наследуют оформление.
     pub extra: Vec<Text>,
 }
@@ -40,7 +49,7 @@ impl Text {
             italic: false,
             underlined: false,
             link: None,
-            item: None,
+            interact: None,
             extra: Vec::new(),
         }
     }
@@ -78,7 +87,12 @@ impl Text {
     }
 
     pub fn shows(mut self, item: impl Into<String>, count: i32) -> Self {
-        self.item = Some(Box::new((item.into(), count)));
+        self.interact = Some(Box::new(Interact::ShowItem(item.into(), count)));
+        self
+    }
+
+    pub fn suggests(mut self, command: impl Into<String>, hint: Text) -> Self {
+        self.interact = Some(Box::new(Interact::Suggest(command.into(), hint)));
         self
     }
 
@@ -89,7 +103,8 @@ impl Text {
 
     fn unstyled(&self) -> bool {
         let plain = self.color.is_none() && !self.italic && !self.underlined;
-        plain && self.link.is_none() && self.item.is_none() && self.extra.is_empty()
+        let inert = self.link.is_none() && self.interact.is_none();
+        plain && inert && self.extra.is_empty()
     }
 
     /// Строка без оформления идет строкой NBT, остальное составным тегом, как у ванили.
@@ -138,13 +153,28 @@ impl Text {
             fields.push(("click_event".into(), Tag::Compound(click)));
             fields.push(("hover_event".into(), Tag::Compound(hover)));
         }
-        if let Some((item, count)) = self.item.as_deref() {
-            let hover = vec![
-                ("action".into(), Tag::String("show_item".into())),
-                ("id".into(), Tag::String(item.clone())),
-                ("count".into(), Tag::Int(*count)),
-            ];
-            fields.push(("hover_event".into(), Tag::Compound(hover)));
+        match self.interact.as_deref() {
+            Some(Interact::ShowItem(item, count)) => {
+                let hover = vec![
+                    ("action".into(), Tag::String("show_item".into())),
+                    ("id".into(), Tag::String(item.clone())),
+                    ("count".into(), Tag::Int(*count)),
+                ];
+                fields.push(("hover_event".into(), Tag::Compound(hover)));
+            }
+            Some(Interact::Suggest(command, hint)) => {
+                let click = vec![
+                    ("action".into(), Tag::String("suggest_command".into())),
+                    ("command".into(), Tag::String(command.clone())),
+                ];
+                let hover = vec![
+                    ("action".into(), Tag::String("show_text".into())),
+                    ("value".into(), hint.compound()),
+                ];
+                fields.push(("click_event".into(), Tag::Compound(click)));
+                fields.push(("hover_event".into(), Tag::Compound(hover)));
+            }
+            None => {}
         }
         if !self.extra.is_empty() {
             let extra = self.extra.iter().map(Text::compound).collect();

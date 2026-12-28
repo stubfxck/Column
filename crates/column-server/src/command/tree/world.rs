@@ -170,3 +170,23 @@ pub(super) fn worldborder() -> Spec {
                 .then(literal("time").then(argument("time", Kind::Time { min: 0 }).runs())),
         )
 }
+
+pub(super) fn locate() -> Spec {
+    let either = |registry: &str| Kind::ResourceOrTag {
+        registry: registry.into(),
+    };
+    let structure = Kind::ResourceOrTagKey {
+        registry: "minecraft:worldgen/structure".into(),
+    };
+    literal("locate")
+        .requires(GAMEMASTERS)
+        .then(literal("structure").then(argument("structure", structure).runs()))
+        .then(
+            literal("biome")
+                .then(argument("biome", either("minecraft:worldgen/biome")).runs()),
+        )
+        .then(
+            literal("poi")
+                .then(argument("poi", either("minecraft:point_of_interest_type")).runs()),
+        )
+}

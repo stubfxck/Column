@@ -81,6 +81,12 @@ impl<'a> Generator<'a> {
         if let Some(t) = self.templates.borrow().get(id) {
             return t.clone();
         }
+        let shared = &self.world.parts.templates;
+        if let Some(t) = shared.lock().expect("шаблоны").get(id) {
+            let t = t.clone();
+            self.templates.borrow_mut().insert(id.to_string(), t.clone());
+            return t;
+        }
         // Отсутствующий в данных шаблон ванили равен пустому (`getOrCreate`).
         let t = if self.data.has_structure(id) {
             Template::load(self.data, self.blocks, id)
@@ -88,6 +94,12 @@ impl<'a> Generator<'a> {
         } else {
             Arc::new(Template::empty())
         };
+        let t = shared
+            .lock()
+            .expect("шаблоны")
+            .entry(id.to_string())
+            .or_insert(t)
+            .clone();
         self.templates
             .borrow_mut()
             .insert(id.to_string(), t.clone());
@@ -619,12 +631,16 @@ impl Structure {
     }
 
     /// `Structure.generate`: старт или `None` (недопустимый старт).
+    /// Подходит ли биом в точке постройки.
+    fn fits(&self, generator: &Generator, (x, y, z): (i32, i32, i32)) -> bool {
+        self.biomes
+            .contains(generator.noise_biome(x >> 2, y >> 2, z >> 2))
+    }
+
     pub fn generate(&self, generator: &Generator, chunk_x: i32, chunk_z: i32) -> Option<Start> {
         let mut ctx = GenContext::new(generator, chunk_x, chunk_z);
         let stub = self.find_generation_point(&mut ctx)?;
-        let (x, y, z) = stub.position;
-        let biome = generator.noise_biome(x >> 2, y >> 2, z >> 2);
-        if !self.biomes.contains(biome) {
+        if !self.fits(generator, stub.position) {
             return None;
         }
         let mut builder = PiecesBuilder::default();
@@ -698,6 +714,37 @@ impl Structures {
     }
 
     /// `ChunkGenerator.createStructures` для одного набора и структурного чанка.
+    /// Проходит ли структура проверку точки и биома в этом чанке (`findValidGenerationPoint`).
+    /// Прошедшей хватает для старта: части у такой постройки всегда найдутся.
+    pub(super) fn possible(
+        &self,
+        generator: &Generator,
+        id: &str,
+        chunk_x: i32,
+        chunk_z: i32,
+    ) -> bool {
+        let structure = &self.by_id[id];
+        let mut ctx = GenContext::new(generator, chunk_x, chunk_z);
+        structure
+            .find_generation_point(&mut ctx)
+            .is_some_and(|stub| structure.fits(generator, stub.position))
+    }
+
+    /// Какая структура набора начнется в чанке, без сборки ее частей.
+    pub(super) fn pick_for_set<'a>(
+        &self,
+        generator: &Generator,
+        set: &'a StructureSet,
+        chunk_x: i32,
+        chunk_z: i32,
+    ) -> Option<&'a str> {
+        weighted(generator.seed, set, chunk_x, chunk_z, |id| {
+            self.possible(generator, id, chunk_x, chunk_z)
+                .then_some(())
+        })
+        .map(|(id, ())| id)
+    }
+
     pub fn create_for_set(
         &self,
         generator: &Generator,
@@ -705,35 +752,47 @@ impl Structures {
         chunk_x: i32,
         chunk_z: i32,
     ) -> Option<Start> {
-        let try_generate = |entry: &super::placement::Entry| {
-            self.by_id[&entry.structure].generate(generator, chunk_x, chunk_z)
-        };
-        if set.structures.len() == 1 {
-            return try_generate(&set.structures[0]);
-        }
-        let mut options: Vec<&super::placement::Entry> = set.structures.iter().collect();
-        let mut random = WorldgenRandom::new(LegacyRandom::new(0));
-        random.set_large_feature_seed(generator.seed, chunk_x, chunk_z);
-        let mut total: i32 = options.iter().map(|o| o.weight).sum();
-        while !options.is_empty() {
-            let mut choice = random.next_int_bounded(total);
-            let mut index = 0;
-            for option in &options {
-                choice -= option.weight;
-                if choice < 0 {
-                    break;
-                }
-                index += 1;
-            }
-            let selected = options[index];
-            if let Some(start) = try_generate(selected) {
-                return Some(start);
-            }
-            options.remove(index);
-            total -= selected.weight;
-        }
-        None
+        weighted(generator.seed, set, chunk_x, chunk_z, |id| {
+            self.by_id[id].generate(generator, chunk_x, chunk_z)
+        })
+        .map(|(_, start)| start)
     }
+}
+
+/// Выбор структуры набора по весам (`ChunkGenerator.createStructures`): неудавшаяся выбывает, и
+/// жребий тянется снова.
+fn weighted<T>(
+    seed: i64,
+    set: &StructureSet,
+    chunk_x: i32,
+    chunk_z: i32,
+    mut attempt: impl FnMut(&str) -> Option<T>,
+) -> Option<(&str, T)> {
+    if let [only] = set.structures.as_slice() {
+        return attempt(&only.structure).map(|done| (only.structure.as_str(), done));
+    }
+    let mut options: Vec<&super::placement::Entry> = set.structures.iter().collect();
+    let mut random = WorldgenRandom::new(LegacyRandom::new(0));
+    random.set_large_feature_seed(seed, chunk_x, chunk_z);
+    let mut total: i32 = options.iter().map(|o| o.weight).sum();
+    while !options.is_empty() {
+        let mut choice = random.next_int_bounded(total);
+        let mut index = 0;
+        for option in &options {
+            choice -= option.weight;
+            if choice < 0 {
+                break;
+            }
+            index += 1;
+        }
+        let selected = options[index];
+        if let Some(done) = attempt(&selected.structure) {
+            return Some((selected.structure.as_str(), done));
+        }
+        options.remove(index);
+        total -= selected.weight;
+    }
+    None
 }
 
 /// `StrongholdStructure.generatePieces`: попытки повторяются, пока не найдется комната портала.

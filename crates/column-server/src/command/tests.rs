@@ -226,11 +226,15 @@ fn matches_the_vanilla_dispatcher() {
             return true;
         }
         if let Some(registry) = registry.strip_prefix('#') {
+            let registry = registry.trim_start_matches("minecraft:");
             return registries.tag(registry, name).is_some();
         }
         match registry {
             "item" => registries.id("item", name).is_ok(),
-            "minecraft:block" | "minecraft:item" | "minecraft:custom_stat" => {
+            "minecraft:block"
+            | "minecraft:item"
+            | "minecraft:custom_stat"
+            | "minecraft:point_of_interest_type" => {
                 let registry = registry.trim_start_matches("minecraft:");
                 registries.id(registry, name).is_ok()
             }

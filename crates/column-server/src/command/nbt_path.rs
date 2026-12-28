@@ -42,6 +42,12 @@ fn plain(c: char) -> bool {
     !matches!(c, ' ' | '"' | '\'' | '[' | ']' | '.' | '{' | '}')
 }
 
+fn overrun(r: &Reader) -> ParseError {
+    let end = r.cursor();
+    let text = format!("Index {end} out of bounds for length {end}");
+    ParseError::with("command.exception", vec![text.into()], end)
+}
+
 fn expect(r: &mut Reader, symbol: char) -> Result<(), ParseError> {
     if r.peek() != Some(symbol) {
         let args = vec![symbol.to_string().into()];
@@ -79,6 +85,8 @@ fn node(r: &mut Reader, first: bool) -> Result<Node, ParseError> {
                     r.skip();
                     Ok(Node::All)
                 }
+                // ваниль читает здесь за концом строки и падает с исключением Java
+                None => Err(overrun(r)),
                 _ => {
                     let index = r.int()?;
                     expect(r, ']')?;

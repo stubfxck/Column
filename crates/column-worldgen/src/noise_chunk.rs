@@ -265,6 +265,8 @@ pub struct WorldNoise {
     pub noises: Noises,
     pub settings: NoiseSettings,
     pub states: BlockStates,
+    /// Прочитанные шаблоны и пулы построек: их читают все генераторы этого измерения.
+    pub(crate) parts: crate::structure::Parts,
     aquifer_random: Factory,
     ore_random: Factory,
 }
@@ -300,6 +302,7 @@ impl WorldNoise {
             &settings.default_fluid,
         );
         Ok(Self {
+            parts: Default::default(),
             biome_store: crate::biome_source::BiomeStore::new(settings.min_y, settings.height),
             graph,
             router,

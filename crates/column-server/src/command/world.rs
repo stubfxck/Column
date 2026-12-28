@@ -18,6 +18,15 @@ pub enum WorldCommand {
         filter: Option<String>,
     },
     Spread(Spread),
+    Locate(Locate),
+}
+
+/// Что ищет `locate`: имя или `#тег`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Locate {
+    Structure(String),
+    Biome(String),
+    Poi(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -131,6 +140,13 @@ pub(super) fn build(name: &str, path: &[Step]) -> Command {
             biome: text(path, "biome").expect(ARGUMENT),
             filter: text(path, "filter"),
         },
+        "locate" => WorldCommand::Locate(match () {
+            () if has(path, "structure") => {
+                Locate::Structure(text(path, "structure").expect(ARGUMENT))
+            }
+            () if has(path, "biome") => Locate::Biome(text(path, "biome").expect(ARGUMENT)),
+            () => Locate::Poi(text(path, "poi").expect(ARGUMENT)),
+        }),
         "spreadplayers" => WorldCommand::Spread(Spread {
             center: at("center"),
             distance: float("spreadDistance"),

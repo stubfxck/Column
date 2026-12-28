@@ -29,6 +29,12 @@ mode=vanilla
 #arrow-lifetime=1200
 # На каком расстоянии одинаковые предметы сливаются.
 #item-merge-radius=0.5
+# Поиски (/locate): как далеко искать и сколько ядер им отдавать (0: половина).
+# Радиус биомов и мест в блоках, структур в ячейках их решетки.
+#locate-biome-radius=6400
+#locate-structure-radius=100
+#locate-poi-radius=256
+#locate-threads=0
 # Выключатели отдельных механик.
 #hoppers=true
 #fluid-flow=true
@@ -69,6 +75,11 @@ pub struct Tuning {
     pub fluid_flow: bool,
     pub falling_blocks: bool,
     pub leaf_decay: bool,
+    pub locate_biome_radius: i32,
+    pub locate_structure_radius: i32,
+    pub locate_poi_radius: i32,
+    /// 0 значит половину ядер.
+    pub locate_threads: usize,
 }
 
 impl Default for Tuning {
@@ -92,6 +103,10 @@ impl Tuning {
         fluid_flow: true,
         falling_blocks: true,
         leaf_decay: true,
+        locate_biome_radius: 6400,
+        locate_structure_radius: 100,
+        locate_poi_radius: 256,
+        locate_threads: 0,
     };
 
     pub const PERFORMANCE: Self = Self {
@@ -167,6 +182,10 @@ impl Tuning {
             "fluid-flow" => self.fluid_flow = flag()?,
             "falling-blocks" => self.falling_blocks = flag()?,
             "leaf-decay" => self.leaf_decay = flag()?,
+            "locate-biome-radius" => self.locate_biome_radius = whole(32, 200_000)? as i32,
+            "locate-structure-radius" => self.locate_structure_radius = whole(1, 1000)? as i32,
+            "locate-poi-radius" => self.locate_poi_radius = whole(1, 4096)? as i32,
+            "locate-threads" => self.locate_threads = whole(0, 256)? as usize,
             _ => return Err("такой настройки нет".into()),
         }
         Ok(())

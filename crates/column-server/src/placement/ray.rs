@@ -48,6 +48,18 @@ pub fn clip(
     walk(from, to, |pos| cell_hit(data, view, pos, from, to, sources))
 }
 
+/// Первый блок на взгляде, жидкости не в счет (`ClipContext.Fluid.NONE`).
+pub fn aimed(
+    data: &BlockData,
+    state_at: impl Fn(Pos) -> StateId,
+    from: [f64; 3],
+    to: [f64; 3],
+) -> Option<Pos> {
+    walk(from, to, |pos| {
+        clip_boxes(&data.outline.boxes(state_at(pos), pos), pos, from, to).map(|_| pos)
+    })
+}
+
 /// Точка, где взгляд впервые задевает контур блока или жидкость любой высоты
 /// (`ClipContext.Fluid.ANY`).
 pub fn sight(

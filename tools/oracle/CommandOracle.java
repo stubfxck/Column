@@ -44,9 +44,9 @@ import net.minecraft.world.flag.FeatureFlags;
 final class CommandOracle {
    /** Команды, которые умеет сервер, в порядке регистрации. */
    private static final List<String> COMMANDS = List.of(
-      "execute", "bossbar", "clear", "clone", "damage", "data", "defaultgamemode", "difficulty", "effect", "me", "enchant", "experience", "xp", "fill", "fillbiome", "forceload", "gamemode",
-      "gamerule", "give", "help", "kick", "kill", "list", "msg", "tell", "w", "swing", "playsound", "random", "rotate", "say",
-      "scoreboard", "seed", "version", "setblock", "spawnpoint", "setworldspawn", "spectate", "spreadplayers", "stopsound", "stopwatch", "summon", "tag", "team", "teammsg", "tm",
+      "execute", "bossbar", "clear", "clone", "damage", "data", "datapack", "defaultgamemode", "difficulty", "effect", "me", "enchant", "experience", "xp", "fill", "fillbiome", "forceload", "function", "gamemode",
+      "gamerule", "give", "help", "kick", "kill", "list", "locate", "msg", "tell", "w", "swing", "playsound", "random", "reload", "return", "rotate", "say",
+      "schedule", "scoreboard", "seed", "version", "setblock", "spawnpoint", "setworldspawn", "spectate", "spreadplayers", "stopsound", "stopwatch", "summon", "tag", "team", "teammsg", "tm",
       "teleport", "tp", "tellraw", "tick", "time", "title", "trigger", "weather", "worldborder", "ban-ip", "banlist", "ban", "deop", "op", "pardon", "pardon-ip",
       "save-all", "save-off", "save-on", "setidletimeout", "stop", "transfer", "whitelist");
 
@@ -170,6 +170,12 @@ final class CommandOracle {
       "0..5", "0", "-5", "-100..", "..100", "5..1", "1.5", "..", "a", "1.5..2.5", ".5..", "1..2..3", "1e3", "--1"
    };
    private static final String[] PREDICATES = {"nothing", "minecraft:nothing", "a/b", "{}"};
+   private static final String[] STRUCTURES = {
+      "village_plains", "minecraft:stronghold", "#village", "#minecraft:ocean_ruin", "nothing", "Bad", "a:b:c", "#"
+   };
+   private static final String[] PLACES = {
+      "armorer", "minecraft:bee_nest", "#village", "#minecraft:acquirable_job_site", "nothing", "Bad", "a:b:c"
+   };
    private static final String[] FUNCTIONS = {"a", "minecraft:a/b", "#a", "#minecraft:load", "Bad", "a:b:c", "#"};
 
    /** Битые записи SNBT: случайный подбор их почти не дает. */
@@ -255,7 +261,8 @@ final class CommandOracle {
          "setworldspawn 1 2 3", "list uuids", "difficulty easy", "gamerule keep_inventory",
          "gamerule minecraft:random_tick_speed", "help help", "gamemode creative", "gamemode spectator Steve",
          "execute run", "execute as Steve", "execute if block 1 2 3 stone", "execute store result score Steve a",
-         "data get entity Steve", "data modify storage a b set"));
+         "data get entity Steve", "data modify storage a b set", "function a", "return run", "schedule function a",
+         "datapack create a", "datapack enable a"));
       for (String command : asked) {
          var parsed = dispatcher.parse(command, source);
          if (parsed.getContext().getNodes().isEmpty()) {
@@ -343,7 +350,8 @@ final class CommandOracle {
                default -> RESOURCES;
             }));
             case "DimensionArgument" -> out.append(pick(random, DIMENSIONS));
-            case "ResourceOrTagArgument" -> out.append(pick(random, BIOMES));
+            case "ResourceOrTagArgument" -> out.append(pick(random, argument.getName().equals("poi") ? PLACES : BIOMES));
+            case "ResourceOrTagKeyArgument" -> out.append(pick(random, STRUCTURES));
             case "CompoundTagArgument" -> out.append(pick(random, COMPOUNDS));
             case "ComponentArgument" -> out.append(pick(random, COMPONENTS));
             case "IdentifierArgument" -> out.append(pick(random, LOCATIONS));
@@ -466,6 +474,9 @@ final class CommandOracle {
          return BlockStateParser.serialize(block.getState());
       }
       if (value instanceof net.minecraft.commands.arguments.ResourceOrTagArgument.Result<?> result) {
+         return result.asPrintable();
+      }
+      if (value instanceof net.minecraft.commands.arguments.ResourceOrTagKeyArgument.Result<?> result) {
          return result.asPrintable();
       }
       if (value instanceof Holder.Reference<?> holder) {

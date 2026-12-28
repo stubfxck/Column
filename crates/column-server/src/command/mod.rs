@@ -7,6 +7,7 @@ pub mod component;
 pub mod data;
 pub mod entity;
 pub mod execute;
+pub mod function;
 mod line;
 pub mod nbt_path;
 pub mod pretty;
@@ -230,6 +231,8 @@ pub enum Command {
     Board(board::BoardCommand),
     Execute(execute::Chain),
     Data(data::DataCommand),
+    Function(function::FunctionCommand),
+    Return(function::Return),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -784,7 +787,7 @@ fn build(tree: &Tree, path: &[Step]) -> Command {
             }
         }
         "damage" | "enchant" | "swing" | "rotate" | "spectate" => entity::build(name, path),
-        "clone" | "fillbiome" | "forceload" | "spreadplayers" | "tick" | "worldborder" => {
+        "clone" | "fillbiome" | "forceload" | "spreadplayers" | "locate" | "tick" | "worldborder" => {
             world::build(name, path)
         }
         "scoreboard" | "team" | "teammsg" | "tm" | "trigger" | "bossbar" => {
@@ -795,6 +798,11 @@ fn build(tree: &Tree, path: &[Step]) -> Command {
         }
         "execute" => Command::Execute(execute::build(tree, path)),
         "data" => Command::Data(data::build(path)),
+        "function" => Command::Function(function::function(path)),
+        "schedule" => Command::Function(function::schedule(path)),
+        "datapack" => Command::Function(function::datapack(path)),
+        "reload" => Command::Function(function::FunctionCommand::Reload),
+        "return" => Command::Return(function::back(tree, path)),
         _ => unreachable!("команда {name} есть в дереве"),
     }
 }

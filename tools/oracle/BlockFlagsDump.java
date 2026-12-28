@@ -200,6 +200,32 @@ final class BlockFlagsDump {
    }
 
    /** Топливо печей: `имя тиков`. Нужны теги датапака, поэтому реестры берутся настоящие. */
+   /**
+    * Цвета блоков на карте: `цвет цвет_сверху сколько` подряд идущих состояний. Второй цвет берется
+    * для верхнего блока колонки: у залитого без твердой верхней грани это цвет жидкости
+    * (`MapItem.getCorrectStateForFluidBlock`).
+    */
+   static void mapColors(Path file) throws IOException {
+      OracleWorld.boot();
+      var level = net.minecraft.world.level.EmptyBlockGetter.INSTANCE;
+      StringBuilder out = new StringBuilder();
+      String last = null;
+      int run = 0;
+      for (var state : Block.BLOCK_STATE_REGISTRY) {
+         var fluid = state.getFluidState();
+         var top = !fluid.isEmpty() && !state.isFaceSturdy(level, BlockPos.ZERO, Direction.UP) ? fluid.createLegacyBlock() : state;
+         String now = state.getMapColor(level, BlockPos.ZERO).id + " " + top.getMapColor(level, BlockPos.ZERO).id;
+         if (last != null && !last.equals(now)) {
+            out.append(last).append(' ').append(run).append('\n');
+            run = 0;
+         }
+         last = now;
+         run++;
+      }
+      out.append(last).append(' ').append(run).append('\n');
+      Files.writeString(file, out.toString());
+   }
+
    static void fuel(Path file) throws IOException {
       var values = net.minecraft.world.level.block.entity.FuelValues.vanillaBurnTimes(
             StructureOracle.registries(), net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS);

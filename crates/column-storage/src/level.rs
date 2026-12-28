@@ -310,6 +310,29 @@ impl WorldDir {
     }
 
     /// Сохраняемые данные всего мира (`SavedData` сервера): то, что лежит под `data`.
+    /// Включенные и выключенные наборы данных из `level.dat`.
+    pub fn data_packs(&self) -> Result<(Vec<String>, Vec<String>)> {
+        let level = self.read(LEVEL)?;
+        let packs = level
+            .as_ref()
+            .and_then(|root| root.get("Data")?.get("DataPacks"));
+        let list = |key: &str| -> Vec<String> {
+            let found = packs.and_then(|p| p.get(key)).and_then(Tag::as_list);
+            let names = found.unwrap_or_default().iter().filter_map(Tag::as_str);
+            names.map(str::to_string).collect()
+        };
+        Ok((list("Enabled"), list("Disabled")))
+    }
+
+    pub fn save_data_packs(&self, enabled: &[String], disabled: &[String]) -> Result<()> {
+        let level = self.read(LEVEL)?;
+        let mut data = fields(level.as_ref().and_then(|root| root.get("Data")));
+        let list = |names: &[String]| Tag::List(names.iter().map(|n| text(n)).collect());
+        let packs = compound(vec![("Enabled", list(enabled)), ("Disabled", list(disabled))]);
+        set(&mut data, "DataPacks", packs);
+        self.write(LEVEL, &compound(vec![("Data", Tag::Compound(data))]))
+    }
+
     pub fn world_data(&self, name: &str) -> Result<Option<Tag>> {
         self.namespace_data("minecraft", name)
     }

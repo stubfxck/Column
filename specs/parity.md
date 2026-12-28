@@ -6,19 +6,20 @@
 
 ## Команды
 
-Из 90 корневых команд выделенного сервера ванили есть 69.
+Из 90 корневых команд выделенного сервера ванили есть 75.
 
 - [x] `enchant`, `damage`, `swing`, `rotate`, `spectate`
 - [ ] `ride`
 - [x] `clone`, `fillbiome`, `forceload`, `spreadplayers`, `tick`, `worldborder`
-- [ ] `locate`, `place`
+- [ ] `place`
 - [ ] `clone`: поршни в движении и данные условия `filtered` (NBT блока)
 - [x] `data`
 - [ ] `loot`, `item`, `attribute`
 - [x] `execute` и условия в нем
-- [ ] `execute`: функции и предикаты (ждут наборов данных), связи `on` с транспортом и снарядами, предметы у мобов в `if items`
+- [ ] `execute`: предикаты (ждут их загрузки из наборов данных), связи `on` с транспортом и снарядами, предметы у мобов в `if items`
 - [x] `scoreboard`, `team`, `teammsg`, `tm`, `trigger`, `bossbar`
-- [ ] `function`, `schedule`, `return`, `datapack`, `reload`
+- [x] `function` с макросами, `schedule`, `return`, `datapack`, `reload`
+- [x] `locate`: постройки, биомы, точки интереса (в выгруженных чанках только порталы и громоотводы)
 - [ ] `advancement`, `recipe`
 - [x] `random`, `stopwatch`, `version`, `setidletimeout`, `transfer`
 - [ ] `particle`, `waypoint`, `dialog`
@@ -41,7 +42,7 @@
 - [x] Остановка, шаг и скорость тика
 - [ ] Остановленный мир: вагонетка с игроком должна ехать
 - [x] Постоянно загруженные чанки
-- [ ] Наборы данных: свои рецепты, добыча, метки, достижения, условия и функции из `datapacks`
+- [x] Наборы данных: функции и их теги из папки и zip, порядок наборов\n- [ ] Наборы данных: свои рецепты, добыча, метки, достижения, предикаты, генерация
 - [ ] Свой набор ресурсов сервера, значок сервера, ссылки сервера
 - [ ] Проверка учетных записей и шифрование (`online-mode=true`)
 - [ ] Подписи сообщений чата
@@ -89,7 +90,7 @@
 
 ## Сущности
 
-Нет ни поведения, ни своих данных: лодки всех пород проверить отдельно, `firework_rocket`, `eye_of_ender`, `evoker_fangs`, `shulker_bullet`, `llama_spit`, `wind_charge`, `breeze_wind_charge`, `ominous_item_spawner`, `marker`, `interaction`, `block_display`, `item_display`, `text_display`, `mannequin`.
+Нет ни поведения, ни своих данных: лодки всех пород проверить отдельно, `firework_rocket`, `evoker_fangs`, `shulker_bullet`, `llama_spit`, `wind_charge`, `breeze_wind_charge`, `ominous_item_spawner`, `marker`, `interaction`, `block_display`, `item_display`, `text_display`, `mannequin`.
 
 - [ ] Переход сущностей через порталы и врата Края
 - [ ] Команды видят и меняют данные любой сущности

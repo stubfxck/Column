@@ -1,12 +1,16 @@
 //! Исполнение `/execute`: подкоманды по очереди меняют того, от чьего имени идет остальное, и
 //! решают, сколько веток пойдет дальше.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
 use column_protocol::text::Text;
 use column_worldgen::nbt::Tag;
 
 use super::data::Holder;
+use super::queue::{FUNCTION_LEVEL, Pass, Task, wraps};
 use super::{Dimensions, Found, Other, Outcome, Source, containing, error, look, number, translate};
-use crate::command::args::Context;
 use crate::command::execute::{
     Chain, Comparison, Condition, Number, Relation, Stage, Store, Tail,
 };
@@ -92,12 +96,29 @@ impl Dimensions<'_, '_> {
         }
     }
 
-    pub(super) fn run_chain(&mut self, source: &Source, chain: Chain, context: &Context) {
+    /// Проходит подкоманды начиная с `from`; условие-функция откладывает остаток в очередь.
+    pub(super) fn run_stages(
+        &mut self,
+        chain: &Arc<Chain>,
+        from: usize,
+        mut sources: Vec<Source>,
+        origin: &Source,
+        mut forked: bool,
+    ) {
         let limit = self.shared.rules.get(Rule::MaxCommandForks).max(0) as usize;
-        let mut sources = vec![source.clone()];
-        let mut forked = source.forked;
-        for stage in &chain.stages {
+        let returning = self.queue.returning;
+        for (at, stage) in chain.stages.iter().enumerate().skip(from) {
             forked |= stage.forks();
+            if let Stage::Test {
+                expected,
+                condition: Condition::Function(name),
+            } = stage
+            {
+                let rest = (at + 1, forked, returning);
+                self.test_functions(chain, rest, sources, origin, (name, *expected));
+                return;
+            }
+            self.queue.quota -= 1;
             let mut next = Vec::new();
             for mut current in sources {
                 current.forked = forked;
@@ -106,7 +127,7 @@ impl Dimensions<'_, '_> {
                         if next.len() + more.len() >= limit {
                             let args = vec![number(limit)];
                             let message = translate("command.forkLimit", args);
-                            let mut origin = source.clone();
+                            let mut origin = origin.clone();
                             origin.forked = forked;
                             self.complain(&origin, message);
                             return;
@@ -123,21 +144,98 @@ impl Dimensions<'_, '_> {
             }
             sources = next;
         }
+        if returning {
+            // `return run` с обычной командой берет только первую ветку, без веток это неудача
+            if !matches!(&chain.tail, Tail::Run(command) if wraps(command)) {
+                sources.truncate(1);
+            }
+            if sources.is_empty() {
+                self.queue.next(Task::Fallthrough);
+            }
+        }
         for mut current in sources {
             current.forked = forked;
             match &chain.tail {
-                Tail::Run(command) => {
-                    self.run_command(&current, (**command).clone(), context);
-                }
+                Tail::Run(command) => self.queue.next(Task::Command {
+                    command: Arc::new((**command).clone()),
+                    source: Box::new(current),
+                    returning,
+                }),
                 Tail::Check {
                     expected,
                     condition,
                 } => {
+                    self.queue.quota -= 1;
                     let outcome = self.check(&current, *expected, condition);
+                    let (success, result) = match &outcome {
+                        Ok(result) => (true, *result),
+                        Err(_) => (false, 0),
+                    };
                     self.finish(&current, outcome);
+                    if returning {
+                        let frame = self.queue.frame();
+                        self.consume(&frame.returns, success, result);
+                    }
                 }
             }
         }
+    }
+
+    /// `if function`: каждая ветка выполняет функции в своем кадре и идет дальше по их итогу.
+    fn test_functions(
+        &mut self,
+        chain: &Arc<Chain>,
+        (from, forked, returning): (usize, bool, bool),
+        sources: Vec<Source>,
+        origin: &Source,
+        (name, expected): (&str, bool),
+    ) {
+        let functions = match self.library.find(name) {
+            Ok(functions) => functions,
+            Err(message) => {
+                self.complain(origin, message);
+                return;
+            }
+        };
+        if functions.is_empty() {
+            return;
+        }
+        let mut commands = Vec::with_capacity(functions.len());
+        for function in &functions {
+            match self.instantiate(function, None) {
+                Ok(ready) => commands.push(ready),
+                Err(message) => {
+                    self.complain(origin, message);
+                    return;
+                }
+            }
+        }
+        let passed = Rc::new(RefCell::new(Vec::new()));
+        for source in sources {
+            let mut inner = source.clone();
+            inner.silent = true;
+            inner.level = inner.level.max(FUNCTION_LEVEL);
+            inner.stores = Vec::new();
+            inner.forked = false;
+            let pass = Pass {
+                source,
+                expected,
+                passed: Rc::clone(&passed),
+            };
+            self.queue.next(Task::Isolated {
+                functions: commands.clone(),
+                source: Box::new(inner),
+                pass: Rc::new(pass),
+            });
+        }
+        self.queue.next(Task::Resume {
+            chain: Arc::clone(chain),
+            from,
+            sources: passed,
+            origin: Box::new(origin.clone()),
+            forked,
+            returning,
+        });
     }
 
     /// Во что превращается вызвавший после подкоманды.

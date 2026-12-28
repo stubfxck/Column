@@ -11,6 +11,7 @@ use serde_json::Value;
 use super::bbox::BoundingBox;
 use super::generate::{GenContext, Generator, Stub};
 use super::piece::{Piece, PieceData};
+use super::Parts;
 use crate::data::{DataDir, Result};
 use crate::features::level::Heightmap;
 use crate::features::template::{JigsawBlock, Rotation};
@@ -293,14 +294,25 @@ pub struct Pools {
 }
 
 impl Pools {
-    fn get(&self, data: &DataDir, id: &str) -> Option<Arc<Pool>> {
+    fn get(&self, shared: &Parts, data: &DataDir, id: &str) -> Option<Arc<Pool>> {
         if let Some(p) = self.cache.borrow().get(id) {
+            return p.clone();
+        }
+        if let Some(p) = shared.pools.lock().expect("пулы").get(id) {
+            self.cache.borrow_mut().insert(id.to_string(), p.clone());
             return p.clone();
         }
         // Отсутствующий пул у ванили дает только предупреждение в журнале; ошибка разбора остается ошибкой.
         let pool = data
             .has_worldgen("template_pool", id)
             .then(|| Arc::new(Pool::load(data, id).unwrap_or_else(|e| panic!("пул {id}: {e}"))));
+        let pool = shared
+            .pools
+            .lock()
+            .expect("пулы")
+            .entry(id.to_string())
+            .or_insert(pool)
+            .clone();
         self.cache.borrow_mut().insert(id.to_string(), pool.clone());
         pool
     }
@@ -700,7 +712,11 @@ impl Placer<'_> {
     fn pool(&self, name: &str) -> Option<Arc<Pool>> {
         self.generator
             .jigsaw_pools()
-            .get(self.generator.data(), self.resolve(name))
+            .get(
+                &self.generator.world.parts,
+                self.generator.data(),
+                self.resolve(name),
+            )
     }
 
     /// `Placer.tryPlacingChildren`.
@@ -937,7 +953,11 @@ pub fn find_generation_point(ctx: &mut GenContext, params: &Params) -> Option<St
     let center_rotation = Rotation::random(&mut ctx.random);
     let center_pool = generator
         .jigsaw_pools()
-        .get(generator.data(), &resolve(&params.start_pool))?;
+        .get(
+            &generator.world.parts,
+            generator.data(),
+            &resolve(&params.start_pool),
+        )?;
     let center_element = center_pool.random_template(&mut ctx.random);
     if matches!(*center_element, Element::Empty) {
         return None;

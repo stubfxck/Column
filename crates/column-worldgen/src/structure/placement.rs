@@ -332,6 +332,28 @@ impl StructureSets {
         }
     }
 
+    /// Чанк-кандидат решетки, в клетку которой попадает `(x, z)` (`getPotentialStructureChunk`).
+    pub(super) fn candidate(&self, set: usize, x: i32, z: i32) -> Option<(i32, i32)> {
+        let placement = &self.sets[set].placement;
+        let Kind::RandomSpread {
+            spacing,
+            separation,
+            spread,
+        } = &placement.kind
+        else {
+            return None;
+        };
+        Some(Placement::potential_chunk(
+            *spacing,
+            *separation,
+            *spread,
+            placement.salt,
+            self.level_seed,
+            x,
+            z,
+        ))
+    }
+
     pub fn ring_positions(&self, set: usize) -> Option<&[(i32, i32)]> {
         self.rings.get(&set).map(Vec::as_slice)
     }

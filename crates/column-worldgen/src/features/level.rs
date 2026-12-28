@@ -220,7 +220,13 @@ fn wanted(reg: &BlockRegistry, state: StateId) -> bool {
         | "minecraft:smithing_table"
         | "minecraft:smoker"
         | "minecraft:stonecutter"
-        | "minecraft:water_cauldron" => true,
+        | "minecraft:water_cauldron"
+        | "minecraft:bee_nest"
+        | "minecraft:beehive"
+        | "minecraft:lodestone"
+        | "minecraft:nether_portal"
+        | "minecraft:test_instance_block" => true,
+        name if name.ends_with("lightning_rod") => true,
         name => name.ends_with("_bed") && reg.property(state, "part") == Some("head"),
     }
 }

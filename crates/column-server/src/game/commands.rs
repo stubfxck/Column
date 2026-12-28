@@ -1,5 +1,6 @@
 //! Исполнение команд. Оно идет в общем цикле: командам видны все измерения сразу.
 
+use std::sync::Arc;
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::sync::atomic::Ordering;
@@ -47,10 +48,14 @@ mod board;
 mod data;
 mod entity;
 mod execute;
+mod function;
+mod locate;
+pub(super) mod queue;
 mod server;
 mod world;
 
 pub(super) use area::Spreading;
+pub(super) use locate::Waiting;
 
 /// Кто вызвал команду (`CommandSourceStack`).
 #[derive(Clone)]
@@ -74,6 +79,8 @@ pub(super) struct Source {
     eye: f64,
     /// Кто ждет итог (`execute store`).
     stores: Vec<execute::Sink>,
+    /// Внутри функции: ни ответов, ни ошибок.
+    silent: bool,
     /// Ветка `execute`: ее ошибки никому не показывают.
     forked: bool,
 }
@@ -243,6 +250,7 @@ impl Dimensions<'_, '_> {
             eye: player.eye_height(),
             stores: Vec::new(),
             forked: false,
+            silent: false,
         })
     }
 
@@ -267,6 +275,7 @@ impl Dimensions<'_, '_> {
             eye: 0.0,
             stores: Vec::new(),
             forked: false,
+            silent: false,
         }
     }
 
@@ -291,25 +300,14 @@ impl Dimensions<'_, '_> {
             resources: &resources,
         };
         match command::parse(&shared.commands, line, source.level, &context) {
-            Ok(command) => self.run_command(source, command, &context),
+            Ok(command) => self.drain(queue::Task::Command {
+                command: Arc::new(command),
+                source: Box::new(source.clone()),
+                returning: false,
+            }),
             Err(e) => {
                 for part in e.report(line) {
                     self.send(source, part);
-                }
-            }
-        }
-    }
-
-    /// Выполняет разобранную команду: ошибку показывает, итог отдает ждущим.
-    fn run_command(&mut self, source: &Source, command: Command, context: &Context) {
-        match command {
-            Command::Execute(chain) => self.run_chain(source, chain, context),
-            command => {
-                self.deferred = false;
-                let outcome = self.perform(source, command, context);
-                // отложенная команда доложит об итоге сама
-                if !std::mem::take(&mut self.deferred) {
-                    self.finish(source, outcome);
                 }
             }
         }
@@ -349,6 +347,9 @@ impl Dimensions<'_, '_> {
 
     /// Сообщение вызвавшему, что бы ни стояло в правилах: ошибки.
     fn send(&self, source: &Source, text: Text) {
+        if source.silent {
+            return;
+        }
         match source.viewer {
             Some(id) => {
                 let packet = play::system_chat(&text, false);
@@ -365,6 +366,9 @@ impl Dimensions<'_, '_> {
     /// Ответ об удачном действии, о нем узнают и другие операторы
     /// (`CommandSourceStack.sendSuccess`).
     fn report(&self, source: &Source, text: Text) {
+        if source.silent {
+            return;
+        }
         let admin = translate(
             "chat.type.admin",
             vec![self.source_name(source), text.clone()],
@@ -712,11 +716,9 @@ impl Dimensions<'_, '_> {
 
     fn perform(&mut self, source: &Source, command: Command, context: &Context) -> Outcome {
         match command {
-            // разбирается в `run`
-            Command::Execute(chain) => {
-                self.run_chain(source, chain, context);
-                Ok(0)
-            }
+            // эти две разбирает сама очередь
+            Command::Execute(_) | Command::Return(_) => unreachable!("разобрано очередью"),
+            Command::Function(command) => self.function_command(source, command),
             Command::Data(command) => self.data_command(source, command),
             Command::Help(asked) => self.help(source, asked.as_deref(), context),
             Command::DefaultGameMode(mode) => Ok(self.default_game_mode(source, mode)),
@@ -1187,7 +1189,7 @@ impl Dimensions<'_, '_> {
         };
         let key = format!("commands.clear.{verb}.{size}");
         self.report(source, translate(&key, vec![number(count), who]));
-        Ok(count as i32)
+        Ok(count)
     }
 
     fn experience(&mut self, source: &Source, targets: &Selector, action: XpAction) -> Outcome {

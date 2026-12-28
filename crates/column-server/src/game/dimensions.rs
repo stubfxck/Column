@@ -179,6 +179,7 @@ impl Dimensions<'_, '_> {
         }
         self.settle();
         self.run_commands();
+        self.run_command_blocks();
         self.run_rule_requests();
         self.respawn();
     }
@@ -333,6 +334,7 @@ impl Dimensions<'_, '_> {
         }
         self.tick_games();
         lap.mark("измерения");
+        self.run_command_blocks();
         self.follow_cameras();
         self.continue_spreading();
         self.finish_searches();

@@ -1125,6 +1125,8 @@ pub trait BlockView {
     fn prime_tnt(&mut self, _primed: Primed) {}
     /// Сработал раздатчик или выбрасыватель. Вне сервера в них ничего нет.
     fn dispense(&mut self, _pos: (i32, i32, i32)) {}
+    /// Командному блоку пора: `ticked` это его тик, иначе поменялся сосед. Вне сервера команд нет.
+    fn command_block(&mut self, _pos: (i32, i32, i32), _ticked: bool) {}
     /// Звук мира в клетке (`playSound` без исключенного игрока). Вне сервера его некому слушать.
     fn sound(&mut self, _sound: Sound) {}
     /// `Block.dropResources`: блок разрушен миром, а не игроком, и должен оставить добычу. Вызывать,

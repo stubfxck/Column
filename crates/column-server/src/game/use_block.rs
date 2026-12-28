@@ -97,6 +97,14 @@ impl Game<'_> {
                     .is_some_and(|s| shared.items.contains_key(&s.item))
             }
             "light" => hit.main && self.dim_light(id, hit, state, service),
+            "command_block" | "chain_command_block" | "repeating_command_block" => {
+                // без прав щелчок проходит дальше, как по обычному блоку
+                if !self.may_use_master_blocks(id) {
+                    return false;
+                }
+                self.open_command_block(id, hit.pos);
+                true
+            }
             block if block.ends_with("golem_statue") => {
                 self.pose_statue(hit, state, &grip, service)
             }
@@ -906,7 +914,7 @@ impl Game<'_> {
     }
 
     /// `canUseGameMasterBlocks`: творческий с правами оператора.
-    fn may_use_master_blocks(&self, id: u64) -> bool {
+    pub(super) fn may_use_master_blocks(&self, id: u64) -> bool {
         let player = self.players.get(&id);
         player.is_some_and(|p| p.creative() && self.permission(p.uuid) >= 2)
     }

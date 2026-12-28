@@ -92,8 +92,10 @@ impl Game<'_> {
         let Some(player) = self.players.get(&id) else {
             return;
         };
-        // в приключениях без разрешения на блок и в наблюдении мир не меняется
-        if player.game_mode != SURVIVAL {
+        // в приключениях без разрешения на блок и в наблюдении мир не меняется,
+        // блоки хозяина игры в выживании не поддаются
+        let name = self.shared.world.blocks.reg.name(self.block(pos));
+        if player.game_mode != SURVIVAL || super::actions::is_master_block(name) {
             return self.resend(id, pos);
         }
         let now = self.ticks;

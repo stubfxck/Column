@@ -35,7 +35,7 @@ fn with(data: &BlockData, state: StateId, property: &str, on: bool) -> StateId {
     set(data, state, property, bool_text(on))
 }
 
-fn powered_by(data: &BlockData, view: &impl BlockView, pos: Pos) -> bool {
+pub fn powered_by(data: &BlockData, view: &impl BlockView, pos: Pos) -> bool {
     signal::has_neighbor_signal(data, view, pos)
 }
 
@@ -374,6 +374,12 @@ fn analog_output(
         "furnace" | "blast_furnace" | "smoker" => fullness(data, view, &[pos], 3),
         "hopper" | "brewing_stand" => fullness(data, view, &[pos], 5),
         "dispenser" | "dropper" => fullness(data, view, &[pos], 9),
+        // сила это число удач последней команды
+        "command" => {
+            let nbt = view.entity_data(pos.0, pos.1, pos.2);
+            let success = nbt.as_deref().and_then(|n| n.get("SuccessCount"));
+            success.and_then(Tag::as_int).map_or(0, |v| v.clamp(0, 15) as u8)
+        }
         "crafter" => crafter_signal(view, pos),
         "decorated_pot" => pot_signal(data, view, pos),
         "jukebox" => record_signal(data, view, pos),
@@ -753,6 +759,8 @@ pub(super) fn neighbor_changed(
     random: &mut impl Random,
 ) {
     match kind(data, state) {
+        // питание и условия лежат в данных блока, их разбирает сервер
+        "command" => view.command_block(pos, false),
         "crafter" => {
             let signal = powered_by(data, view, pos);
             let triggered = is(data, state, "triggered");
@@ -1052,6 +1060,7 @@ pub(super) fn tick(
         "comparator" => refresh_comparator(data, view, pos, state, random),
         // выдает сервер: вещи лежат в данных блока
         "dispenser" | "dropper" => view.dispense(pos),
+        "command" => view.command_block(pos, true),
         // вещей в крафтере пока не бывает, выдавать нечего
         "crafter" => {}
         "big_dripleaf" => {

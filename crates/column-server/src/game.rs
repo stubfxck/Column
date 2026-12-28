@@ -431,6 +431,8 @@ pub struct Game<'a> {
     hoppers: hoppers::Hoppers,
     /// Раздатчики и выбрасыватели, сработавшие и еще не выдавшие.
     dispensing: Vec<Pos>,
+    /// Вести командным блокам: `true` это их тик, иначе поменялся сосед.
+    commanded: Vec<(Pos, bool)>,
     songs: holders::Songs,
     /// Маяки прогруженных чанков.
     beacons: BTreeMap<Pos, beacons::Beacon>,
@@ -556,6 +558,7 @@ impl<'a> Game<'a> {
             sign_editors: Default::default(),
             hoppers: Default::default(),
             dispensing: Vec::new(),
+            commanded: Vec::new(),
             songs: Default::default(),
             beacons: Default::default(),
             conduits: Default::default(),
@@ -1508,6 +1511,8 @@ impl<'a> Game<'a> {
             Play::SignUpdate(update) => self.sign_update(id, &update, service),
             Play::EditBook(_) if player.won || !player.vitals.alive() => {}
             Play::EditBook(edit) => self.edit_book(id, &edit),
+            Play::SetCommandBlock(_) if player.won || !player.vitals.alive() => {}
+            Play::SetCommandBlock(edit) => self.edit_command_block(id, edit, service),
             Play::SetBeacon { .. } if player.won || !player.vitals.alive() => {}
             Play::SetBeacon { primary, secondary } => {
                 self.set_beacon(id, primary, secondary, service);

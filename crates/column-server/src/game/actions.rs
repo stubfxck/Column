@@ -59,6 +59,20 @@ const MAX_BLOCK_TICKS: usize = 65_536;
 /// Колонка под осадки выпадает с шансом один из стольких на каждый проход случайных тиков.
 const PRECIPITATION_CHANCE: i32 = 48;
 
+/// `GameMasterBlock`: ставит и ломает их только оператор в творческом.
+pub(super) fn is_master_block(name: &str) -> bool {
+    matches!(
+        name,
+        "minecraft:command_block"
+            | "minecraft:chain_command_block"
+            | "minecraft:repeating_command_block"
+            | "minecraft:structure_block"
+            | "minecraft:jigsaw"
+            | "minecraft:test_block"
+            | "minecraft:test_instance_block"
+    )
+}
+
 pub(super) fn chunk_of_block(pos: Pos) -> ChunkPos {
     (pos.0 >> 4, pos.2 >> 4)
 }
@@ -266,6 +280,17 @@ impl Game<'_> {
         }
         // 0: начал копать (в творческом блок ломается сразу), 2: закончил.
         let breaking = action.action == 0 || action.action == 2;
+        let name = self.shared.world.blocks.reg.name(self.block(pos));
+        if breaking && is_master_block(name) && !self.may_use_master_blocks(id) {
+            self.resend(id, pos);
+            if let Some(player) = self.players.get(&id) {
+                player.out.packet(play::block_changed_ack(action.sequence));
+            }
+            return;
+        }
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
         if breaking
             && inside
             && player.teleport.is_none()
@@ -604,6 +629,11 @@ impl Game<'_> {
         let held = player.inventory[slot].as_ref().map(|s| s.item);
         let held = held.filter(|_| mode != ADVENTURE);
         let item = held.and_then(|item| self.shared.items.get(&item).copied());
+        // блоки хозяина игры ставит только оператор в творческом
+        let item = item.filter(|item| {
+            let name = self.shared.world.blocks.reg.name(item.block);
+            !is_master_block(name) || self.may_use_master_blocks(id)
+        });
         let holds = |name: &str| {
             let id = self.shared.registries.id("item", name);
             held.is_some_and(|item| id.is_ok_and(|id| id == item))
@@ -1226,6 +1256,7 @@ impl Game<'_> {
             self.world_sound(&sound, actor);
         }
         self.dispensing.extend(edited.dispensed);
+        self.commanded.extend(edited.commanded);
         for primed in edited.tnt {
             self.spawn_tnt(primed);
         }

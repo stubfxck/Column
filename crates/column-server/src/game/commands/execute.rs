@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI32, Ordering};
 
 use column_protocol::text::Text;
 use column_worldgen::nbt::Tag;
@@ -35,6 +36,8 @@ pub(super) struct Sink {
 
 #[derive(Clone)]
 enum Destination {
+    /// Счет удач командного блока (`SuccessCount`).
+    Count(Arc<AtomicI32>),
     /// Имя в табло и имя для показа.
     Score {
         owners: Vec<(String, Option<Tag>)>,
@@ -50,6 +53,16 @@ enum Destination {
         kind: Number,
         scale: f64,
     },
+}
+
+impl Sink {
+    /// Каждая удача прибавляет единицу.
+    pub(super) fn counter(count: Arc<AtomicI32>) -> Self {
+        Self {
+            result: false,
+            to: Destination::Count(count),
+        }
+    }
 }
 
 fn tag_of(kind: Number, value: i32, scale: f64) -> Tag {
@@ -486,6 +499,9 @@ impl Dimensions<'_, '_> {
                 i32::from(success)
             };
             match &sink.to {
+                Destination::Count(count) => {
+                    count.fetch_add(i32::from(success), Ordering::Relaxed);
+                }
                 Destination::Score { owners, objective } => {
                     let Ok(found) = self.objective(objective) else {
                         continue;

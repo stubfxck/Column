@@ -146,6 +146,17 @@ pub struct UseItemOn {
     pub sequence: i32,
 }
 
+/// Набранное в окне командного блока (`ServerboundSetCommandBlockPacket`).
+pub struct CommandBlockEdit {
+    pub position: (i32, i32, i32),
+    pub command: String,
+    /// 0 цепной, 1 повторяющий, 2 импульсный.
+    pub mode: i32,
+    pub track_output: bool,
+    pub conditional: bool,
+    pub automatic: bool,
+}
+
 /// Новый текст стороны таблички (`ServerboundSignUpdatePacket`).
 pub struct SignUpdate {
     pub position: (i32, i32, i32),
@@ -223,6 +234,7 @@ pub enum Play {
     UseItem(UseItem),
     /// Строки из окна правки таблички.
     SignUpdate(SignUpdate),
+    SetCommandBlock(CommandBlockEdit),
     /// Страницы книги с пером.
     EditBook(EditBook),
     /// Щелчок по рецепту в книге: выложить его в открытое окно.
@@ -410,6 +422,20 @@ pub fn play(packet: &[u8]) -> Result<Play> {
                 rules.push((r.string(32767)?, r.string(32767)?));
             }
             Play::SetGameRules(rules)
+        }
+        sb::SET_COMMAND_BLOCK => {
+            let position = r.position()?;
+            let command = r.string(32767)?;
+            let mode = r.varint()?;
+            let flags = r.u8()?;
+            Play::SetCommandBlock(CommandBlockEdit {
+                position,
+                command,
+                mode,
+                track_output: flags & 1 != 0,
+                conditional: flags & 2 != 0,
+                automatic: flags & 4 != 0,
+            })
         }
         sb::SIGN_UPDATE => Play::SignUpdate(SignUpdate {
             position: r.position()?,

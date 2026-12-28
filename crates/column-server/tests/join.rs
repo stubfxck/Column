@@ -11407,3 +11407,136 @@ fn blocks_answer_clicks() {
     duel.finish();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn set_command(bot: &mut Bot, (x, y, z): (i32, i32, i32), line: &str, mode: i32, flags: u8) {
+    let mut w = Writer::packet(ids::play_sb::SET_COMMAND_BLOCK);
+    w.position(x, y, z);
+    w.string(line);
+    w.varint(mode);
+    w.u8(flags);
+    bot.send(w);
+}
+
+#[test]
+fn command_blocks_run_chains_and_repeat() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    stand_at(bot, world.spawn);
+    assert!(console.run("op Striker"));
+    assert!(console.run("gamemode creative Striker"));
+    answer(bot, world, "gameMode.changed(gameMode.creative)");
+    let ask = |bot: &mut Bot, world: &mut World, line: &str, start: &str| {
+        command(bot, line);
+        answer(bot, world, start)
+    };
+    let passed = "commands.execute.conditional.pass";
+    // ряд командных блоков вдоль x, каждый со своей целью тремя блоками выше
+    let at = |step: i32| (x + 2 + step, y, z);
+    let above = |step: i32| format!("{} {} {z}", x + 2 + step, y + 3);
+    let setblock = |step: i32, block: &str| {
+        let (px, py, pz) = at(step);
+        assert!(console.run(&format!("setblock {px} {py} {pz} {block}")));
+    };
+    for step in 0..7 {
+        let block = match step {
+            0 => "command_block[facing=east]",
+            2 | 4 => "chain_command_block[facing=east,conditional=true]",
+            _ => "chain_command_block[facing=east]",
+        };
+        setblock(step, block);
+    }
+    let place = |step: i32, block: &str| format!("setblock {} {block}", above(step));
+    set_command(bot, at(0), &place(0, "stone"), 2, 1);
+    set_command(bot, at(1), &place(1, "dirt"), 0, 1 | 4);
+    set_command(bot, at(2), &place(2, "sand"), 0, 1 | 2 | 4);
+    // проваливается: выше потолка мира
+    set_command(bot, at(3), "setblock 0 -1000 0 stone", 0, 4);
+    set_command(bot, at(4), &place(4, "glass"), 0, 2 | 4);
+    set_command(bot, at(5), &place(5, "gravel"), 0, 4);
+    // этот не запитан и не всегда активен
+    set_command(bot, at(6), &place(6, "clay"), 0, 0);
+    for _ in 0..7 {
+        answer(bot, world, "advMode.setCommand.success");
+    }
+
+    // окно открывается данными блока
+    click_top(bot, at(0), 1);
+    play_until(bot, world, |w| {
+        let key = (at(0).0, at(0).1, at(0).2);
+        w.block_entities.get(&key).is_some_and(|(_, tag)| {
+            tag.get("Command").and_then(Tag::as_str) == Some(place(0, "stone").as_str())
+        })
+    });
+
+    let comparator = format!("{} {y} {}", at(0).0, z - 1);
+    let support = format!("setblock {} {} {} dirt", at(0).0, y - 1, z - 1);
+    assert!(console.run(&support));
+    let line = format!("setblock {comparator} comparator[facing=south]");
+    assert!(console.run(&line));
+    assert!(console.run(&format!("setblock {} {y} {} redstone_block", at(0).0, z + 1)));
+    for (step, block) in [(0, "stone"), (1, "dirt"), (2, "sand"), (5, "gravel")] {
+        let check = format!("execute if block {} {block}", above(step));
+        let started = Instant::now();
+        loop {
+            command(bot, &check);
+            let said = answer(bot, world, "commands.execute.conditional.");
+            if said.starts_with(passed) {
+                break;
+            }
+            assert!(started.elapsed() < Duration::from_secs(20), "{block}: {said}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    // условный после неудачного и ненастроенный на работу молчат
+    for step in [4, 6] {
+        let check = format!("execute if block {} air", above(step));
+        ask(bot, world, &check, passed);
+    }
+    let (px, py, pz) = at(0);
+    let data = format!("data get block {px} {py} {pz}");
+    let said = ask(bot, world, &data, "commands.data.block.query");
+    assert!(said.contains("SuccessCount: 1"), "{said}");
+    assert!(said.contains("powered: 1b"), "{said}");
+    assert!(said.contains("commands.setblock.success"), "{said}");
+
+    // компаратор за блоком читает число удач
+    let lit = format!("execute if block {comparator} comparator[powered=true]");
+    let started = Instant::now();
+    loop {
+        command(bot, &lit);
+        let said = answer(bot, world, "commands.execute.conditional.");
+        if said.starts_with(passed) {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "{said}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // повторяющий работает каждый тик, пока всегда активен
+    assert!(console.run("scoreboard objectives add n dummy"));
+    let loops = (x + 2, y, z + 4);
+    let line = format!("setblock {} {y} {} repeating_command_block", loops.0, loops.2);
+    assert!(console.run(&line));
+    set_command(bot, loops, "scoreboard players add #ticks n 1", 1, 4);
+    answer(bot, world, "advMode.setCommand.success");
+    let enough = "execute if score #ticks n matches 5..";
+    let started = Instant::now();
+    loop {
+        command(bot, enough);
+        let said = answer(bot, world, "commands.execute.conditional.");
+        if said.starts_with(passed) {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "{said}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    duel.finish();
+}

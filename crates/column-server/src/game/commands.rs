@@ -45,6 +45,7 @@ const EYE_HEIGHT: f64 = 1.62;
 mod advancement;
 mod announce;
 mod area;
+mod blocks;
 mod board;
 mod data;
 mod entity;
@@ -84,6 +85,8 @@ pub(super) struct Source {
     silent: bool,
     /// Ветка `execute`: ее ошибки никому не показывают.
     forked: bool,
+    /// Командный блок: ответы идут в его последний вывод.
+    block: Option<blocks::Record>,
 }
 
 impl Source {
@@ -252,6 +255,7 @@ impl Dimensions<'_, '_> {
             stores: Vec::new(),
             forked: false,
             silent: false,
+            block: None,
         })
     }
 
@@ -277,6 +281,7 @@ impl Dimensions<'_, '_> {
             stores: Vec::new(),
             forked: false,
             silent: false,
+            block: None,
         }
     }
 
@@ -341,7 +346,9 @@ impl Dimensions<'_, '_> {
 
     /// Ответ вызвавшему (`sendSuccess`): игроку не идет при выключенном `send_command_feedback`.
     fn tell(&self, source: &Source, text: Text) {
-        if source.viewer.is_none() || self.shared.rules.on(Rule::SendCommandFeedback) {
+        // консоли отвечают всегда, блоку и игроку по правилу
+        let console = source.viewer.is_none() && source.block.is_none();
+        if console || self.shared.rules.on(Rule::SendCommandFeedback) {
             self.send(source, text);
         }
     }
@@ -349,6 +356,10 @@ impl Dimensions<'_, '_> {
     /// Сообщение вызвавшему, что бы ни стояло в правилах: ошибки.
     fn send(&self, source: &Source, text: Text) {
         if source.silent {
+            return;
+        }
+        if let Some(record) = &source.block {
+            *record.lock().expect("вывод блока") = Some(text);
             return;
         }
         match source.viewer {
@@ -378,6 +389,9 @@ impl Dimensions<'_, '_> {
         .italic();
         self.tell(source, text);
         let rules = &self.shared.rules;
+        if source.block.is_some() && !rules.on(Rule::CommandBlockOutput) {
+            return;
+        }
         if rules.on(Rule::SendCommandFeedback) {
             let packet = play::system_chat(&admin, false);
             for game in &self.games {
@@ -388,7 +402,8 @@ impl Dimensions<'_, '_> {
                 }
             }
         }
-        if source.viewer.is_some() && rules.on(Rule::LogAdminCommands) {
+        let from_game = source.viewer.is_some() || source.block.is_some();
+        if from_game && rules.on(Rule::LogAdminCommands) {
             println!("{}", self.shared.language.render(&admin));
         }
     }

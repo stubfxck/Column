@@ -9,6 +9,7 @@ mod husbandry;
 mod nature;
 pub(in crate::game) mod leash;
 mod nether;
+mod ranged;
 pub(crate) mod swim;
 mod tame;
 mod villager;
@@ -126,6 +127,15 @@ struct Wish {
 
 #[derive(Default)]
 struct Brain {
+    /// Фантом: где кружил без цели, когда пикировать и где он на круге.
+    anchor: Option<[f64; 3]>,
+    swoop_in: i32,
+    diving: bool,
+    orbit: f64,
+    /// Шалкер: насколько открыт. Страж: сколько целится и кому показан луч.
+    peek: u8,
+    beam: i32,
+    lit_on: i32,
     /// Водный: куда плывет и сколько тиков без воды.
     course: Option<[f64; 3]>,
     dry: i32,
@@ -201,6 +211,8 @@ struct Sent {
     aiming: bool,
     drawing: bool,
     baby: bool,
+    peek: u8,
+    beam: i32,
     converting: bool,
     charged: bool,
     wool: u8,
@@ -422,6 +434,8 @@ impl Mob {
                 baby: false,
                 charged: false,
                 converting: false,
+                peek: 0,
+                beam: 0,
                 golem: golem::plain_flags(look),
                 wool: 0,
                 size: 1,
@@ -1037,9 +1051,16 @@ impl Game<'_> {
         self.ripen(id, mob, kind, service);
         if mob.inert || kind.anchored() || asleep && !self.restless(id, mob, kind, service) {
             mob.velocity = [0.0; 3];
+            if !mob.inert && kind.name == ranged::SHULKER {
+                self.shulk(id, mob, kind);
+            }
         } else if swim::swimmer(kind) && mob.riding.is_none() {
             self.mutter(mob, kind);
-            self.swim(id, mob, kind, service);
+            if !(ranged::guardian(kind) && self.beam(id, mob, kind, service)) {
+                self.swim(id, mob, kind, service);
+            }
+        } else if kind.name == ranged::PHANTOM && mob.riding.is_none() {
+            self.glide(id, mob, kind, service);
         } else if kind.ghast() && mob.riding.is_none() {
             self.float_ghast(id, mob, kind);
         } else {
@@ -1049,6 +1070,8 @@ impl Game<'_> {
                 self.blaze(id, mob, kind, service)
             } else if kind.enderman() {
                 self.ender(id, mob, kind, service)
+            } else if kind.name == ranged::BREEZE {
+                self.breeze(id, mob, kind)
             } else if kind.witch() {
                 self.witch(id, mob, kind)
             } else if golem::golem(kind) {
@@ -2442,6 +2465,14 @@ impl Game<'_> {
             if mob.charged != mob.sent.charged {
                 mob.sent.charged = mob.charged;
                 data.push(EntityData::Powered(mob.charged));
+            }
+            if mob.brain.peek.min(100) != mob.sent.peek {
+                mob.sent.peek = mob.brain.peek.min(100);
+                data.push(EntityData::Peek(mob.sent.peek));
+            }
+            if mob.brain.lit_on != mob.sent.beam {
+                mob.sent.beam = mob.brain.lit_on;
+                data.push(EntityData::Beam(mob.sent.beam));
             }
             let converting = mob.converting > 0;
             if converting != mob.sent.converting {

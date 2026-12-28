@@ -96,6 +96,10 @@ impl Stats {
         self.dirty.insert(key);
     }
 
+    pub(super) fn get(&self, key: (Kind, i32)) -> i32 {
+        self.values.get(&key).copied().unwrap_or(0)
+    }
+
     pub(super) fn reset(&mut self, key: (Kind, i32)) {
         self.values.insert(key, 0);
         self.dirty.insert(key);

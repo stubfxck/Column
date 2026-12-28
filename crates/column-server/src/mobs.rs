@@ -119,12 +119,9 @@ impl Kind {
         )
     }
 
-    /// Держится на месте: шалкер прирос к блоку, а стражи плавать пока не умеют.
+    /// Держится на месте: шалкер прирос к блоку.
     pub fn anchored(&self) -> bool {
-        matches!(
-            self.name.as_str(),
-            "minecraft:shulker" | "minecraft:guardian" | "minecraft:elder_guardian"
-        )
+        self.name == "minecraft:shulker"
     }
 
     /// Горит под солнцем.
@@ -182,7 +179,7 @@ pub(crate) struct Spawners {
 }
 
 /// Виды, чье движение сервер пока не умеет: прыгуны, летуны и водные.
-const UNABLE: [&str; 4] = ["happy_ghast", "strider", "phantom", "shulker"];
+const UNABLE: [&str; 2] = ["happy_ghast", "strider"];
 
 #[derive(Default)]
 pub(crate) struct Kinds {

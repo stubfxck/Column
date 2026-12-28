@@ -386,6 +386,8 @@ pub struct Game<'a> {
     trials: trial_spawners::Trials,
     /// Идет взрыв заряженного крипера: первый подходящий убитый теряет голову.
     beheading: bool,
+    /// Тики до следующей попытки появления фантомов.
+    phantom_wait: i32,
     shots: projectiles::Shots,
     rockets: flight::Rockets,
     hooks: fishing::Hooks,
@@ -516,6 +518,7 @@ impl<'a> Game<'a> {
             vaults: vaults::Vaults::new(),
             trials: trial_spawners::Trials::new(),
             beheading: false,
+            phantom_wait: 0,
             shots: projectiles::Shots::new(),
             rockets: Default::default(),
             hooks: fishing::Hooks::new(),
@@ -772,6 +775,7 @@ impl<'a> Game<'a> {
         if running {
             self.tick_fight(service);
             self.spawn_naturally();
+            self.spawn_phantoms();
             self.tick_spawners(service);
             self.tick_vaults(service);
             self.tick_trials(service);

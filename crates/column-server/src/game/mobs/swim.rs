@@ -18,7 +18,12 @@ pub(crate) fn swimmer(kind: &Kind) -> bool {
     fish(kind)
         || matches!(
             kind.name.as_str(),
-            "minecraft:squid" | "minecraft:glow_squid" | "minecraft:dolphin" | "minecraft:tadpole"
+            "minecraft:squid"
+                | "minecraft:glow_squid"
+                | "minecraft:dolphin"
+                | "minecraft:tadpole"
+                | "minecraft:guardian"
+                | "minecraft:elder_guardian"
         )
 }
 

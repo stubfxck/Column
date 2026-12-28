@@ -12506,3 +12506,49 @@ fn fish_swim_and_ride_in_buckets() {
     spot(bot, world, "minecraft:squid");
     duel.finish();
 }
+
+/// Фантом пикирует, пуля шалкера поднимает в воздух, страж жжет лучом, бриз бьет порывом.
+#[test]
+fn distant_foes_reach_the_player() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("difficulty normal"));
+    assert!(console.run("time set midnight"));
+    assert!(console.run("gamerule mob_drops false"));
+    let summon = |name: &str, dx: f64, dy: f64| {
+        let line = format!("summon {name} {} {} {}", at[0] + dx, at[1] + dy, at[2]);
+        assert!(console.run(&line));
+    };
+    let heal = |bot: &mut Bot, world: &mut World| {
+        assert!(console.run("kill @e[type=!player]"));
+        assert!(console.run("effect clear Striker"));
+        assert!(console.run("effect give Striker instant_health 1 4"));
+        move_to(bot, at);
+        play_until(bot, world, |w| w.health >= 20.0);
+    };
+
+    summon("phantom", 4.0, 8.0);
+    play_until(bot, world, |w| w.health < 20.0);
+    heal(bot, world);
+
+    summon("shulker", 6.0, 0.0);
+    let levitation = report_id("minecraft:mob_effect", "minecraft:levitation");
+    play_until(bot, world, |w| w.effects.keys().any(|k| k.1 == levitation));
+    heal(bot, world);
+
+    summon("guardian", 6.0, 0.0);
+    play_until(bot, world, |w| w.health < 20.0);
+    heal(bot, world);
+
+    summon("breeze", 7.0, 0.0);
+    play_until(bot, world, |w| w.health < 20.0);
+    duel.finish();
+}

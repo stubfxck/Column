@@ -63,10 +63,14 @@ pub(super) enum Flies {
     WindCharge,
     /// Череп иссушителя.
     WitherSkull,
+    /// Порыв бриза.
+    BreezeCharge,
+    /// Самонаводящаяся пуля шалкера.
+    ShulkerBullet,
 }
 
 impl Flies {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 15] = [
         Self::Arrow,
         Self::SpectralArrow,
         Self::Snowball,
@@ -80,6 +84,8 @@ impl Flies {
         Self::SmallFireball,
         Self::WindCharge,
         Self::WitherSkull,
+        Self::BreezeCharge,
+        Self::ShulkerBullet,
     ];
 
     pub(super) fn name(self) -> &'static str {
@@ -97,6 +103,8 @@ impl Flies {
             Self::SmallFireball => "minecraft:small_fireball",
             Self::WindCharge => "minecraft:wind_charge",
             Self::WitherSkull => "minecraft:wither_skull",
+            Self::BreezeCharge => "minecraft:breeze_wind_charge",
+            Self::ShulkerBullet => "minecraft:shulker_bullet",
         }
     }
 
@@ -115,7 +123,12 @@ impl Flies {
             }
             Self::Bottle => 0.07,
             Self::Snowball | Self::Egg | Self::Pearl => 0.03,
-            Self::Fireball | Self::SmallFireball | Self::WindCharge | Self::WitherSkull => 0.0,
+            Self::Fireball
+            | Self::SmallFireball
+            | Self::WindCharge
+            | Self::BreezeCharge
+            | Self::ShulkerBullet
+            | Self::WitherSkull => 0.0,
         }
     }
 
@@ -123,7 +136,11 @@ impl Flies {
     fn side(self) -> f64 {
         match self {
             Self::Fireball => 1.0,
-            Self::SmallFireball | Self::WindCharge | Self::WitherSkull => 0.3125,
+            Self::SmallFireball
+            | Self::WindCharge
+            | Self::BreezeCharge
+            | Self::ShulkerBullet
+            | Self::WitherSkull => 0.3125,
             _ if self.arrow() => 0.5,
             _ => 0.25,
         }
@@ -178,6 +195,16 @@ const SPREAD: f64 = 0.017_227_5;
 const PEARL_COOLDOWN: i32 = 20;
 /// Перезарядка заряда ветра (`use_cooldown` 0,5 секунды).
 const WIND_COOLDOWN: i32 = 10;
+/// Скорость пули шалкера, ее урон и длительность левитации.
+const BULLET_SPEED: f64 = 0.15;
+const BULLET_DAMAGE: f32 = 4.0;
+const BULLET_LIFT: i32 = 200;
+/// Порыв бриза шире и слабее.
+const BREEZE_RADIUS: f32 = 3.0;
+const BREEZE_GUST: Gust = Gust {
+    push: 0.9,
+    charge: false,
+};
 /// Радиус порыва и множитель толчка заряда, брошенного игроком.
 const WIND_RADIUS: f32 = 1.2;
 const THROWN_GUST: Gust = Gust {
@@ -217,6 +244,8 @@ pub(super) struct Shot {
     pub returning: bool,
     pub pickup: i8,
     pub stuck: bool,
+    /// Пуля шалкера: в кого летит.
+    chase: Option<u64>,
     /// Эффект стрелы особого скелета.
     curse: Option<(&'static str, i32)>,
     /// Разгон огненного шара и сила его взрыва.
@@ -347,6 +376,7 @@ impl Shot {
             shown_returning: false,
             pickup: NOBODY,
             stuck: false,
+            chase: None,
             curse: None,
             accel: 0.1,
             blast: 1,
@@ -681,6 +711,35 @@ impl Game<'_> {
         true
     }
 
+    /// Пуля шалкера, нацеленная на игрока; `true`, если вылетела.
+    pub(super) fn launch_bullet(&mut self, owner: u128, from: [f64; 3], target: u64) -> bool {
+        let uuid = self.new_uuid();
+        let mut shot = Shot::new(Flies::ShulkerBullet, uuid, from);
+        shot.owner = Some(owner);
+        shot.chase = Some(target);
+        shot.launch([0.0, BULLET_SPEED, 0.0]);
+        self.add_shot(shot);
+        true
+    }
+
+    fn bullet_hit(&mut self, shot: &Shot, target: Option<Target>, service: &ChunkService) {
+        let Some(Target::Player(victim)) = target else {
+            return;
+        };
+        let attacker = Attacker {
+            id: None,
+            entity: 0,
+            position: shot.position,
+        };
+        if self
+            .strike(victim, Cause::Mob, BULLET_DAMAGE, Some(attacker), service)
+            .is_some()
+            && let Some(effect) = self.shared.effects.id("minecraft:levitation")
+        {
+            self.add_effect(victim, Instance::new(effect, BULLET_LIFT, 0));
+        }
+    }
+
     /// Выстрел скелета в стоящего в `at` (`AbstractSkeleton.performRangedAttack`): чем выше
     /// сложность, тем кучнее.
     pub(super) fn arrow_from_mob(
@@ -915,7 +974,7 @@ impl Game<'_> {
             }
         }
         // заряд ветра пролетает сквозь кристаллы Края
-        let windy = shot.flies == Flies::WindCharge;
+        let windy = matches!(shot.flies, Flies::WindCharge | Flies::BreezeCharge);
         for (id, min, max) in self.crystals_around(low, high) {
             if !windy {
                 offer(Target::Crystal(id), min, max);
@@ -1341,9 +1400,18 @@ impl Game<'_> {
         shot.velocity[1] -= shot.flies.gravity();
         let data = &self.shared.world.blocks;
         let wet = data.has(self.block(cell(shot.position)), flag::WATER);
-        let windy = shot.flies == Flies::WindCharge;
-        // заряд ветра не тормозит ни в воздухе, ни в воде
-        let drag = match (windy, wet) {
+        let windy = matches!(shot.flies, Flies::WindCharge | Flies::BreezeCharge);
+        if let Some(target) = shot.chase
+            && let Some(at) = self.prey(target)
+        {
+            let d: [f64; 3] = std::array::from_fn(|a| at[a] + [0.0, 0.9, 0.0][a] - shot.position[a]);
+            let far = length(d).max(1.0e-5);
+            for a in 0..3 {
+                shot.velocity[a] += (d[a] / far * BULLET_SPEED - shot.velocity[a]) * 0.2;
+            }
+        }
+        // заряд ветра и пуля не тормозят ни в воздухе, ни в воде
+        let drag = match (windy || shot.flies == Flies::ShulkerBullet, wet) {
             (true, _) => 1.0,
             (false, true) => 0.8,
             (false, false) => 0.99,
@@ -1384,7 +1452,12 @@ impl Game<'_> {
                 let away = face.map_or([0.0; 3], |f| [f.0, f.1, f.2].map(|v| 0.25 * f64::from(v)));
                 let at = std::array::from_fn(|a| shot.position[a] + away[a]);
                 self.wind_hit(shot, target.map(|t| t.0), service);
-                self.wind_burst(at, WIND_RADIUS, THROWN_GUST, service);
+                let (radius, gust) = if shot.flies == Flies::BreezeCharge {
+                    (BREEZE_RADIUS, BREEZE_GUST)
+                } else {
+                    (WIND_RADIUS, THROWN_GUST)
+                };
+                self.wind_burst(at, radius, gust, service);
                 return false;
             }
             self.burst(id, shot, target.map(|t| t.0), from, service);
@@ -1449,6 +1522,8 @@ impl Game<'_> {
             Flies::Potion => self.splash(shot, target.is_some(), service),
             Flies::Lingering => self.shatter_lingering(shot),
             Flies::Arrow | Flies::SpectralArrow | Flies::Trident | Flies::WindCharge => {}
+            Flies::BreezeCharge => {}
+            Flies::ShulkerBullet => self.bullet_hit(shot, target, service),
             Flies::Fireball | Flies::SmallFireball | Flies::WitherSkull => {}
         }
     }

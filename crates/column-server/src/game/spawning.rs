@@ -14,6 +14,7 @@ use column_worldgen::service::ChunkPos;
 
 use super::grid::Placed;
 use super::mobs::swim;
+use super::stats;
 use super::survival::SPECTATOR;
 use super::{Game, chunk_of, ticking};
 use crate::mobs::{Kind, Spawn};
@@ -29,6 +30,9 @@ const CREATURE_PERIOD: i64 = 400;
 /// Стайка не больше этого (`getMaxSpawnClusterSize`).
 const CLUSTER: i32 = 4;
 const SEA_LEVEL: i32 = 63;
+const PHANTOM: &str = "minecraft:phantom";
+/// Трое суток без сна.
+const INSOMNIA: i32 = 72_000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Category {
@@ -198,6 +202,65 @@ impl Game<'_> {
                             counts[index] += 1;
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// `PhantomSpawner`: раз в одну-две минуты ночью над теми, кто трое суток не спал.
+    pub(super) fn spawn_phantoms(&mut self) {
+        let shared = self.shared;
+        let rules = &shared.rules;
+        if !rules.on(Rule::SpawnMobs)
+            || !rules.on(Rule::SpawnPhantoms)
+            || shared.difficulty() == 0
+            || self.dimension.index() != Dimension::OVERWORLD.index()
+        {
+            return;
+        }
+        self.phantom_wait -= 1;
+        if self.phantom_wait > 0 {
+            return;
+        }
+        self.phantom_wait += (60 + self.random.next_int_bounded(60)) * 20;
+        if self.sky_darken() < 5 {
+            return;
+        }
+        let (Some(kind), Ok(custom)) = (
+            shared.kinds.find(PHANTOM),
+            shared
+                .registries
+                .id("custom_stat", "minecraft:time_since_rest"),
+        ) else {
+            return;
+        };
+        let sleepless: Vec<[f64; 3]> = self
+            .players
+            .values()
+            .filter(|p| !p.won && p.game_mode != SPECTATOR)
+            .filter(|p| p.stats.get((stats::Kind::Custom, custom)) > INSOMNIA)
+            .map(|p| p.position)
+            .collect();
+        // эффективная сложность свежего мира
+        let effective = shared.difficulty() as f32 * 0.75;
+        for position in sleepless {
+            let cell = [0, 1, 2].map(|a| position[a].floor() as i32);
+            let at = (cell[0], cell[1], cell[2]);
+            if at.1 < SEA_LEVEL
+                || self.light_at(at).0 < 15
+                || effective <= self.random.next_float() * 3.0
+            {
+                continue;
+            }
+            let high = [
+                position[0] + f64::from(self.random.next_int_bounded(21) - 10),
+                position[1] + f64::from(20 + self.random.next_int_bounded(15)),
+                position[2] + f64::from(self.random.next_int_bounded(21) - 10),
+            ];
+            let count = 1 + self.random.next_int_bounded(i32::from(shared.difficulty()) + 1);
+            for _ in 0..count {
+                if self.room_for(0.9, 0.5, high) {
+                    self.spawn_mob(kind, high, false);
                 }
             }
         }

@@ -1767,6 +1767,10 @@ pub mod play {
         Powered(bool),
         /// Зомби трясется: превращается в утопленника или кадавр в зомби.
         Converting(bool),
+        /// Насколько приоткрыт шалкер, 0..100.
+        Peek(u8),
+        /// В кого упирается луч стража, номер сущности; 0 гасит.
+        Beam(i32),
         /// Цвет шерсти овцы и бит стрижки.
         Wool(u8),
         /// Изголовье кровати, в которой лежат.
@@ -1895,6 +1899,8 @@ pub mod play {
         const CREEPER_SWELL: u8 = 16;
         const CREEPER_POWERED: u8 = 17;
         const ZOMBIE_CONVERTING: u8 = 18;
+        const SHULKER_PEEK: u8 = 17;
+        const GUARDIAN_TARGET: u8 = 17;
         const SHEEP_WOOL: u8 = 18;
         const CUBE_SIZE: u8 = 18;
         const GHAST_CHARGING: u8 = 16;
@@ -2181,6 +2187,16 @@ pub mod play {
                     w.u8(11);
                     w.varint(INT);
                     w.varint(color);
+                }
+                EntityData::Peek(peek) => {
+                    w.u8(SHULKER_PEEK);
+                    w.varint(BYTE);
+                    w.u8(peek);
+                }
+                EntityData::Beam(target) => {
+                    w.u8(GUARDIAN_TARGET);
+                    w.varint(INT);
+                    w.varint(target);
                 }
                 EntityData::Converting(converting) => {
                     w.u8(ZOMBIE_CONVERTING);

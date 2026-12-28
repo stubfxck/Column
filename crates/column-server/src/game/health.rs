@@ -368,7 +368,7 @@ pub(super) struct Vitals {
     pub gear: super::entities::Gear,
     pub sprinting: bool,
     /// Что клиент знает о своих атрибутах: номер и добавки.
-    pub sent_attributes: Vec<(i32, Modifiers)>,
+    pub sent_attributes: Vec<(i32, f64, Modifiers)>,
     /// Доля времени горения (`burning_time`).
     pub burning: f64,
     /// Частицы эффектов и флаги невидимости и свечения: пересчитываются при смене эффектов.

@@ -182,6 +182,7 @@ impl Game<'_> {
                 operation: Operation::MultipliedTotal,
             });
         }
+        all.extend(player.attributes.modifiers.iter().cloned());
         let mut unique: Vec<Modifier> = Vec::with_capacity(all.len());
         for new in all {
             unique.retain(|m| m.attribute != new.attribute || m.key != new.key);
@@ -190,14 +191,29 @@ impl Game<'_> {
         unique
     }
 
+    /// Основа атрибута: заданная командой или обычная.
+    pub(super) fn attribute_base(&self, player: &Player, kind: i32) -> f64 {
+        let own = player.attributes.bases.get(&kind).copied();
+        let usual = || self.shared.effects.attribute(kind).map(|(_, a)| a.base);
+        own.or_else(usual).unwrap_or(0.0)
+    }
+
+    /// Добавки одного атрибута: имя, величина, действие.
+    pub(super) fn attribute_modifiers(&self, player: &Player, kind: i32) -> Vec<Modifier> {
+        let mut all = self.modifiers(player);
+        all.retain(|m| m.attribute == kind);
+        all
+    }
+
     /// Атрибут игрока со всеми добавками.
     pub(super) fn attribute(&self, player: &Player, name: &str) -> f64 {
         let Ok(kind) = self.shared.registries.id("attribute", name) else {
             return 0.0;
         };
-        let Some((_, attribute)) = self.shared.effects.attribute(kind) else {
+        let Some((_, mut attribute)) = self.shared.effects.attribute(kind) else {
             return 0.0;
         };
+        attribute.base = self.attribute_base(player, kind);
         let own: Vec<_> = self
             .modifiers(player)
             .iter()
@@ -221,14 +237,18 @@ impl Game<'_> {
         // атрибуты, которых добавки касаются сейчас или касались раньше
         let mut touched = std::mem::take(&mut vitals.touched);
         touched.extend(modifiers.iter().map(|m| m.attribute));
+        touched.extend(player.attributes.bases.keys().copied());
         touched.sort_unstable();
         touched.dedup();
 
         let mut changed = Vec::new();
         for &kind in &touched {
-            let Some((name, attribute)) = table.attribute(kind) else {
+            let Some((name, mut attribute)) = table.attribute(kind) else {
                 continue;
             };
+            if let Some(&base) = player.attributes.bases.get(&kind) {
+                attribute.base = base;
+            }
             let own = modifiers.iter().filter(|m| m.attribute == kind);
             let amounts: Vec<_> = own.clone().map(|m| (m.operation, m.amount)).collect();
             let value = effects::value(&attribute, &amounts);
@@ -252,13 +272,13 @@ impl Game<'_> {
                 .map(|m| (m.key.clone(), m.amount, m.operation as u8))
                 .collect();
             match vitals.sent_attributes.iter_mut().find(|a| a.0 == kind) {
-                Some(sent) if sent.1 == list => {}
+                Some(sent) if sent.1 == attribute.base && sent.2 == list => {}
                 Some(sent) => {
-                    sent.1 = list.clone();
+                    (sent.1, sent.2) = (attribute.base, list.clone());
                     changed.push((kind, attribute.base, list));
                 }
                 None => {
-                    vitals.sent_attributes.push((kind, list.clone()));
+                    vitals.sent_attributes.push((kind, attribute.base, list.clone()));
                     changed.push((kind, attribute.base, list));
                 }
             }

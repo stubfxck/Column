@@ -4,7 +4,7 @@
 use super::actions::{HOTBAR, OFFHAND};
 use super::sleeping::Respawn;
 use super::{Player, health, stored, survival};
-use crate::effects::{Effects, Instance};
+use crate::effects::{Commanded, Effects, Instance, Modifier, Operation};
 use crate::items::{Items, Stack};
 use column_storage::DATA_VERSION;
 use column_worldgen::dimension::Dimension;
@@ -81,6 +81,83 @@ pub(super) fn forget_on_death(player: &mut Player) {
     {
         fields.retain(|(name, _)| !LOST.contains(&name.as_str()));
     }
+}
+
+const OPERATIONS: [(&str, Operation); 3] = [
+    ("add_value", Operation::Add),
+    ("add_multiplied_base", Operation::MultipliedBase),
+    ("add_multiplied_total", Operation::MultipliedTotal),
+];
+
+/// Заданное командой `/attribute` из списка `attributes`.
+fn read_attributes(data: &Tag, effects: &Effects) -> Commanded {
+    let mut own = Commanded::default();
+    for entry in list(data, "attributes") {
+        let Some(kind) = entry
+            .get("id")
+            .and_then(Tag::as_str)
+            .and_then(|name| effects.attribute_id(name))
+        else {
+            continue;
+        };
+        let usual = effects.attribute(kind).map(|(_, a)| a.base);
+        if let Some(base) = number(entry, "base")
+            && Some(base) != usual
+        {
+            own.bases.insert(kind, base);
+        }
+        for modifier in list(entry, "modifiers") {
+            let key = modifier.get("id").and_then(Tag::as_str);
+            let amount = number(modifier, "amount");
+            let operation = modifier
+                .get("operation")
+                .and_then(Tag::as_str)
+                .and_then(|name| OPERATIONS.iter().find(|o| o.0 == name));
+            let (Some(key), Some(amount), Some(&(_, operation))) = (key, amount, operation) else {
+                continue;
+            };
+            own.modifiers.push(Modifier {
+                key: key.to_string(),
+                attribute: kind,
+                amount,
+                operation,
+            });
+        }
+    }
+    own
+}
+
+fn attribute_tags(own: &Commanded, effects: &Effects) -> Vec<Tag> {
+    let mut kinds: Vec<i32> = own.bases.keys().copied().collect();
+    kinds.extend(own.modifiers.iter().map(|m| m.attribute));
+    kinds.sort_unstable();
+    kinds.dedup();
+    kinds
+        .into_iter()
+        .filter_map(|kind| {
+            let (name, usual) = effects.attribute(kind)?;
+            let base = own.bases.get(&kind).copied().unwrap_or(usual.base);
+            let modifiers = own.modifiers.iter().filter(|m| m.attribute == kind);
+            let modifiers = modifiers
+                .map(|m| {
+                    let operation = OPERATIONS.iter().find(|o| o.1 == m.operation);
+                    compound([
+                        ("id", Tag::String(m.key.clone())),
+                        ("amount", Tag::Double(m.amount)),
+                        (
+                            "operation",
+                            Tag::String(operation.map_or("add_value", |o| o.0).to_string()),
+                        ),
+                    ])
+                })
+                .collect();
+            Some(compound([
+                ("id", Tag::String(name.to_string())),
+                ("base", Tag::Double(base)),
+                ("modifiers", Tag::List(modifiers)),
+            ]))
+        })
+        .collect()
 }
 
 /// `ServerPlayer.RespawnConfig` из файла.
@@ -162,6 +239,7 @@ pub(super) fn restore(player: &mut Player, data: &Tag, table: &Items, effects: &
     player.seen_credits = data.get("seenCredits").and_then(Tag::as_int) == Some(1);
     player.book.load(data);
     player.tags = stored::read_tags(data);
+    player.attributes = read_attributes(data, effects);
     player.respawn = respawn(data);
     player.death = last_death(data);
     player.sleep.counter = number(data, "SleepTimer").map_or(0, |t| t.clamp(0.0, 100.0) as u32);
@@ -326,6 +404,11 @@ pub(super) fn snapshot(
         .collect();
     if !held.is_empty() {
         fields.push(("active_effects".to_string(), Tag::List(held)));
+    }
+    fields.retain(|(name, _)| name != "attributes");
+    let attributes = attribute_tags(&player.attributes, effects);
+    if !attributes.is_empty() {
+        fields.push(("attributes".to_string(), Tag::List(attributes)));
     }
     fields.retain(|(name, _)| name != "Tags");
     if !player.tags.is_empty() {

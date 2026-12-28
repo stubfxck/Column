@@ -24,6 +24,35 @@ pub(super) fn damage() -> Spec {
         .then(argument("target", ENTITY).then(amount))
 }
 
+pub(super) fn attribute() -> Spec {
+    let double = || Kind::Double {
+        min: -f64::MAX,
+        max: f64::MAX,
+    };
+    let scale = || argument("scale", double()).runs();
+    let get = || literal("get").runs().then(scale());
+    let mut value = argument("value", double());
+    for operation in ["add_value", "add_multiplied_base", "add_multiplied_total"] {
+        value = value.then(literal(operation).runs());
+    }
+    let id = || argument("id", Kind::Location);
+    let modifier = literal("modifier")
+        .then(literal("add").then(id().then(value)))
+        .then(literal("remove").then(id().runs()))
+        .then(literal("value").then(literal("get").then(id().runs().then(scale()))));
+    let base = literal("base")
+        .then(literal("set").then(argument("value", double()).runs()))
+        .then(get())
+        .then(literal("reset").runs());
+    let attribute = argument("attribute", resource("minecraft:attribute"))
+        .then(get())
+        .then(base)
+        .then(modifier);
+    literal("attribute")
+        .requires(GAMEMASTERS)
+        .then(argument("target", ENTITY).then(attribute))
+}
+
 pub(super) fn enchant() -> Spec {
     let level = argument(
         "level",

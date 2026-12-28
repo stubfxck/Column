@@ -44,8 +44,8 @@ import net.minecraft.world.flag.FeatureFlags;
 final class CommandOracle {
    /** Команды, которые умеет сервер, в порядке регистрации. */
    private static final List<String> COMMANDS = List.of(
-      "advancement", "execute", "bossbar", "clear", "clone", "damage", "data", "datapack", "defaultgamemode", "difficulty", "effect", "me", "enchant", "experience", "xp", "fill", "fillbiome", "forceload", "function", "gamemode",
-      "gamerule", "give", "help", "kick", "kill", "list", "locate", "msg", "tell", "w", "swing", "playsound", "random", "reload", "recipe", "return", "rotate", "say",
+      "advancement", "attribute", "execute", "bossbar", "clear", "clone", "damage", "data", "datapack", "defaultgamemode", "difficulty", "effect", "me", "enchant", "experience", "xp", "fill", "fillbiome", "forceload", "function", "gamemode",
+      "gamerule", "give", "help", "kick", "kill", "list", "locate", "msg", "tell", "w", "swing", "particle", "playsound", "random", "reload", "recipe", "return", "rotate", "say",
       "schedule", "scoreboard", "seed", "version", "setblock", "spawnpoint", "setworldspawn", "spectate", "spreadplayers", "stopsound", "stopwatch", "summon", "tag", "team", "teammsg", "tm",
       "teleport", "tp", "tellraw", "tick", "time", "title", "trigger", "weather", "worldborder", "ban-ip", "banlist", "ban", "deop", "op", "pardon", "pardon-ip",
       "save-all", "save-off", "save-on", "setidletimeout", "stop", "transfer", "whitelist");
@@ -102,6 +102,14 @@ final class CommandOracle {
    };
    private static final String[] LOCATIONS = {
       "noon", "day", "night", "midnight", "minecraft:noon", "wake_up_from_sleep", "nothing", "a:b:c", "UP"
+   };
+   private static final String[] PARTICLES = {
+      "flame", "minecraft:flame", "heart", "dust{color:[1.0,0.0,0.0],scale:1.0}", "dust{color:16711680,scale:2.0f}",
+      "block{block_state:\"stone\"}", "block{block_state:{Name:\"minecraft:oak_log\",Properties:{axis:\"x\"}}}",
+      "entity_effect{color:[1.0,1.0,1.0,1.0]}", "shriek{delay:3}", "sculk_charge{roll:0.5f}", "nothing", "a:b:c", "Bad"
+   };
+   private static final String[] ATTRIBUTES = {
+      "max_health", "minecraft:movement_speed", "scale", "armor", "nothing", "Bad", "a:b:c"
    };
    private static final String[] DIMENSIONS = {
       "overworld", "minecraft:the_nether", "the_end", "minecraft:overworld", "nether", "a:b:c", "Nether", "a:b"
@@ -350,6 +358,7 @@ final class CommandOracle {
                case "damageType" -> DAMAGES;
                case "enchantment" -> ENCHANTMENTS;
                case "biome" -> BIOMES;
+               case "attribute" -> ATTRIBUTES;
                default -> RESOURCES;
             }));
             case "ResourceKeyArgument" -> out.append(pick(random, KEYS));
@@ -359,6 +368,7 @@ final class CommandOracle {
             case "CompoundTagArgument" -> out.append(pick(random, COMPOUNDS));
             case "ComponentArgument" -> out.append(pick(random, COMPONENTS));
             case "IdentifierArgument" -> out.append(pick(random, LOCATIONS));
+            case "ParticleArgument" -> out.append(pick(random, PARTICLES));
             case "BlockStateArgument", "BlockPredicateArgument" -> out.append(pick(random, BLOCKS));
             case "GameModeArgument" -> out.append(pick(random, MODES));
             case "ScoreHolderArgument" -> out.append(pick(random, HOLDERS));

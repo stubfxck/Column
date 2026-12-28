@@ -11540,3 +11540,74 @@ fn command_blocks_run_chains_and_repeat() {
     }
     duel.finish();
 }
+
+#[test]
+fn particle_and_attribute_commands() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    stand_at(bot, world.spawn);
+    assert!(console.run("op Striker"));
+    let ask = |bot: &mut Bot, world: &mut World, line: &str, start: &str| {
+        command(bot, line);
+        answer(bot, world, start)
+    };
+    let shown = "commands.particle.success";
+    for particle in [
+        "flame",
+        "dust{color:[1.0,0.0,0.0],scale:2.0}",
+        "dust_color_transition{from_color:255,to_color:65280,scale:0.5}",
+        "entity_effect{color:[0.0,1.0,0.0,1.0]}",
+        "block{block_state:{Name:\"minecraft:oak_log\",Properties:{axis:\"x\"}}}",
+        "item{item:\"minecraft:stick\"}",
+        "shriek{delay:5}",
+        "vibration{destination:{type:\"block\",pos:[1,64,1]},arrival_in_ticks:10}",
+        "trail{target:[0.0,64.0,0.0],color:255,duration:20}",
+    ] {
+        let line = format!("particle {particle} ~ ~1 ~ 0.2 0.2 0.2 0.0 4 force");
+        let said = ask(bot, world, &line, shown);
+        let name = particle.split('{').next().unwrap();
+        assert!(said.contains(name), "{said}");
+    }
+    let far = "particle flame 1000 64 1000";
+    ask(bot, world, far, "commands.particle.failed");
+
+    let health = report_id("minecraft:attribute", "minecraft:max_health");
+    let has = |world: &World, value: f64| {
+        let mut own = world.attributes.iter();
+        own.any(|(key, v)| key.1 == health && (v - value).abs() < 1.0e-6)
+    };
+    let set = "commands.attribute.base_value.set.success";
+    ask(bot, world, "attribute @s max_health base set 30", set);
+    play_until(bot, world, |w| has(w, 30.0));
+    let add = "commands.attribute.modifier.add.success";
+    let line = "attribute @s max_health modifier add test:more 0.5 add_multiplied_base";
+    ask(bot, world, line, add);
+    play_until(bot, world, |w| has(w, 45.0));
+    ask(
+        bot,
+        world,
+        line,
+        "commands.attribute.failed.modifier_already_present",
+    );
+    let got = "commands.attribute.value.get.success";
+    let said = ask(bot, world, "attribute @s max_health get", got);
+    assert!(said.ends_with("45.0)"), "{said}");
+    let got = "commands.attribute.modifier.value.get.success";
+    let line = "attribute @s max_health modifier value get test:more";
+    let said = ask(bot, world, line, got);
+    assert!(said.ends_with("0.5)"), "{said}");
+    let gone = "commands.attribute.modifier.remove.success";
+    ask(bot, world, "attribute @s max_health modifier remove test:more", gone);
+    play_until(bot, world, |w| has(w, 30.0));
+    let back = "commands.attribute.base_value.reset.success";
+    ask(bot, world, "attribute @s max_health base reset", back);
+    play_until(bot, world, |w| has(w, 20.0));
+    duel.finish();
+}

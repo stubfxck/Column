@@ -10,6 +10,7 @@ pub mod execute;
 pub mod function;
 mod line;
 pub mod nbt_path;
+pub mod particle;
 pub mod pretty;
 mod reader;
 pub mod selector;
@@ -80,6 +81,7 @@ pub enum Value {
     GameMode(u8),
     Bool(bool),
     Block(BlockInput),
+    Particle(particle::Particle),
     Filter(BlockFilter),
     Item(String),
     ItemFilter(ItemFilter),
@@ -101,6 +103,30 @@ pub enum Value {
     Seconds(Option<f64>, Option<f64>),
     /// Имя функции или тега функций с `#`.
     Function(String),
+}
+
+/// Что сделать с атрибутом.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AttributeAction {
+    Get {
+        scale: f64,
+    },
+    BaseGet {
+        scale: f64,
+    },
+    BaseSet(f64),
+    BaseReset,
+    Add {
+        id: String,
+        amount: f64,
+        /// 0 прибавка, 1 доля основы, 2 доля итога.
+        operation: u8,
+    },
+    Remove(String),
+    ModifierGet {
+        id: String,
+        scale: f64,
+    },
 }
 
 /// Действие `/whitelist`.
@@ -173,6 +199,20 @@ pub enum Command {
         volume: f32,
         pitch: f32,
         min_volume: f32,
+    },
+    Attribute {
+        target: Selector,
+        attribute: String,
+        action: AttributeAction,
+    },
+    Particle {
+        particle: particle::Particle,
+        pos: Option<Coords>,
+        delta: Option<Coords>,
+        speed: f32,
+        count: i32,
+        force: bool,
+        viewers: Option<Selector>,
     },
     /// Кому, какую дорожку и какой звук.
     StopSound(Selector, Option<u8>, Option<String>),
@@ -726,6 +766,24 @@ fn build(tree: &Tree, path: &[Step]) -> Command {
                 min_volume: level("minVolume", 0.0),
             }
         }
+        "attribute" => attribute_command(path),
+        "particle" => {
+            let Some(Value::Particle(particle)) = find(path, "name") else {
+                unreachable!("{ARGUMENT}");
+            };
+            Command::Particle {
+                particle: particle.clone(),
+                pos: coords(path, "pos"),
+                delta: coords(path, "delta"),
+                speed: match find(path, "speed") {
+                    Some(&Value::Float(v)) => v,
+                    _ => 0.0,
+                },
+                count: number(path, "count").unwrap_or(0),
+                force: has(path, "force"),
+                viewers: selector(path, "viewers"),
+            }
+        }
         "stopsound" => Command::StopSound(targets(), sound_source(path), text(path, "sound")),
         "me" => Command::Me(message(path, "action").expect(ARGUMENT)),
         "say" => Command::Say(message(path, "message").expect(ARGUMENT)),
@@ -851,6 +909,52 @@ fn build(tree: &Tree, path: &[Step]) -> Command {
         "reload" => Command::Function(function::FunctionCommand::Reload),
         "return" => Command::Return(function::back(tree, path)),
         _ => unreachable!("команда {name} есть в дереве"),
+    }
+}
+
+fn attribute_command(path: &[Step]) -> Command {
+    const ARGUMENT: &str = "довод есть в дереве";
+    let id = || text(path, "id").expect(ARGUMENT);
+    let scale = match find(path, "scale") {
+        Some(&Value::Double(v)) => v,
+        _ => 1.0,
+    };
+    let value = || match find(path, "value") {
+        Some(&Value::Double(v)) => v,
+        _ => unreachable!("{ARGUMENT}"),
+    };
+    let action = if has(path, "modifier") {
+        if has(path, "add") {
+            let operation = if has(path, "add_multiplied_base") {
+                1
+            } else if has(path, "add_multiplied_total") {
+                2
+            } else {
+                0
+            };
+            AttributeAction::Add {
+                id: id(),
+                amount: value(),
+                operation,
+            }
+        } else if has(path, "remove") {
+            AttributeAction::Remove(id())
+        } else {
+            AttributeAction::ModifierGet { id: id(), scale }
+        }
+    } else if has(path, "set") {
+        AttributeAction::BaseSet(value())
+    } else if has(path, "reset") {
+        AttributeAction::BaseReset
+    } else if has(path, "base") {
+        AttributeAction::BaseGet { scale }
+    } else {
+        AttributeAction::Get { scale }
+    };
+    Command::Attribute {
+        target: selector(path, "target").expect(ARGUMENT),
+        attribute: text(path, "attribute").expect(ARGUMENT),
+        action,
     }
 }
 

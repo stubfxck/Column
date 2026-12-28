@@ -170,6 +170,30 @@ fn title() -> Spec {
     )
 }
 
+fn particle() -> Spec {
+    let viewers = || argument("viewers", PLAYERS).runs();
+    let mode = |name| literal(name).runs().then(viewers());
+    let count = argument(
+        "count",
+        Kind::Int {
+            min: 0,
+            max: i32::MAX,
+        },
+    )
+    .runs()
+    .then(mode("force"))
+    .then(mode("normal"));
+    let speed = Kind::Float {
+        min: 0.0,
+        max: f32::MAX,
+    };
+    let delta = argument("delta", Kind::Offset).then(argument("speed", speed).then(count));
+    let pos = argument("pos", Kind::Vec3).runs().then(delta);
+    literal("particle")
+        .requires(GAMEMASTERS)
+        .then(argument("name", Kind::Particle).runs().then(pos))
+}
+
 fn playsound() -> Spec {
     let float = |name, max| argument(name, Kind::Float { min: 0.0, max }).runs();
     let mut sound = argument("sound", Kind::Location).runs();
@@ -460,6 +484,7 @@ fn commands() -> Vec<Spec> {
     };
     vec![
         advancement(),
+        entity::attribute(),
         execute::execute(),
         board::bossbar(),
         clear(),
@@ -503,6 +528,7 @@ fn commands() -> Vec<Spec> {
         literal("tell").redirect("msg"),
         literal("w").redirect("msg"),
         entity::swing(),
+        particle(),
         playsound(),
         server::random(),
         function::reload(),
@@ -1008,7 +1034,8 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
         Kind::TeamColor => "minecraft:team_color",
         Kind::Style => "minecraft:style",
         Kind::Location => "minecraft:resource_location",
-        Kind::Vec3 => "minecraft:vec3",
+        Kind::Vec3 | Kind::Offset => "minecraft:vec3",
+        Kind::Particle => "minecraft:particle",
         Kind::Vec2 => "minecraft:vec2",
         Kind::ColumnPos => "minecraft:column_pos",
         Kind::BlockPos => "minecraft:block_pos",
@@ -1044,7 +1071,8 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
 }
 
 /// Все имена разборщиков, которые встречаются в дереве.
-pub const PARSERS: [&str; 45] = [
+pub const PARSERS: [&str; 46] = [
+    "minecraft:particle",
     "minecraft:resource_key",
     "minecraft:nbt_tag",
     "minecraft:nbt_path",

@@ -714,8 +714,21 @@ pub mod play {
         speed: f32,
         count: i32,
     ) -> Vec<u8> {
+        level_particles_with(particle, &[], false, at, spread, speed, count)
+    }
+
+    /// То же с настройками частицы (`data`); `far` велит рисовать и тех, что далеко.
+    pub fn level_particles_with(
+        particle: i32,
+        data: &[u8],
+        far: bool,
+        at: [f64; 3],
+        spread: [f32; 3],
+        speed: f32,
+        count: i32,
+    ) -> Vec<u8> {
         let mut w = Writer::packet(id::LEVEL_PARTICLES);
-        w.bool(false);
+        w.bool(far);
         w.bool(false);
         for axis in at {
             w.f64(axis);
@@ -726,6 +739,7 @@ pub mod play {
         w.f32(speed);
         w.i32(count);
         w.varint(particle);
+        w.bytes(data);
         w.into_vec()
     }
 

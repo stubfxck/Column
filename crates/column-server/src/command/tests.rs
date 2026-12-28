@@ -150,6 +150,7 @@ fn value(data: &BlockData, step: &Step) -> Option<String> {
         | Value::Swizzle(_)
         | Value::Heightmap(_)
         | Value::Slots(_)
+        | Value::Particle(_)
         | Value::Seconds(..)
         | Value::Function(_) => "*".to_string(),
     })
@@ -234,6 +235,8 @@ fn matches_the_vanilla_dispatcher() {
             "minecraft:block"
             | "minecraft:item"
             | "minecraft:custom_stat"
+            | "minecraft:attribute"
+            | "minecraft:particle_type"
             | "minecraft:point_of_interest_type" => {
                 let registry = registry.trim_start_matches("minecraft:");
                 registries.id(registry, name).is_ok()

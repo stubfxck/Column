@@ -275,6 +275,8 @@ struct Player {
     death: Option<(&'static str, Pos)>,
     /// Метки `/tag`.
     tags: BTreeSet<String>,
+    /// Заданное командой `/attribute`.
+    attributes: crate::effects::Commanded,
     /// Номера карт в инвентаре на прошлом тике.
     maps: BTreeSet<i32>,
     /// Прочитанное из файла игрока при входе: поля, которых сервер не знает, уйдут обратно.
@@ -1206,6 +1208,7 @@ impl<'a> Game<'a> {
             respawn: None,
             death: None,
             tags: BTreeSet::new(),
+            attributes: Default::default(),
             maps: BTreeSet::new(),
             saved,
         };

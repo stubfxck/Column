@@ -15,6 +15,7 @@ use super::super::sleeping::Respawn;
 use super::super::survival::MODES;
 use super::{Found, Other, Outcome, Source, error, list, number, translate, wrap_degrees};
 use crate::command::component::unwrap;
+use crate::command::particle::{self, Particle};
 use crate::command::{Coord, Coords, SOUND_SOURCES, Selector, TagAction, TitleAction};
 
 /// Больше меток у одной сущности не бывает.
@@ -45,7 +46,73 @@ pub(super) struct Noise {
     pub min_volume: f32,
 }
 
+/// Частицы, как их заказала команда.
+pub(super) struct Burst {
+    pub particle: Particle,
+    pub pos: Option<Coords>,
+    pub delta: Option<Coords>,
+    pub speed: f32,
+    pub count: i32,
+    pub force: bool,
+    pub viewers: Option<Selector>,
+}
+
 impl Dimensions<'_, '_> {
+    /// `/particle`: видят только те из названных, кто в том же измерении и достаточно близко.
+    pub(super) fn particle(&mut self, source: &Source, burst: Burst) -> Outcome {
+        let here = source.game;
+        let viewers: Vec<u64> = match &burst.viewers {
+            Some(viewers) => {
+                let found = self.players(source, viewers)?;
+                let same = found.iter().filter(|f| f.game == here);
+                same.map(|f| f.id).collect()
+            }
+            None => self.games[here].players.keys().copied().collect(),
+        };
+        let at = burst.pos.map_or(source.position, |p| source.point(&p));
+        let spread = burst.delta.map_or([0.0; 3], |p| source.point(&p));
+        let shared = self.shared;
+        let items = |name: &str| shared.registries.id("item", name).ok();
+        let ids = particle::Ids {
+            blocks: &shared.world.blocks,
+            item: &items,
+        };
+        let name = &burst.particle.name;
+        let failed = || error("commands.particle.failed");
+        let kind = shared.registries.id("particle_type", name);
+        let kind = kind.map_err(|_| failed())?;
+        let data = particle::encode(&burst.particle, &ids).ok_or_else(failed)?;
+        let packet = play::level_particles_with(
+            kind,
+            &data,
+            burst.force,
+            at,
+            spread.map(|v| v as f32),
+            burst.speed,
+            burst.count,
+        );
+        let reach: f64 = if burst.force { 512.0 } else { 32.0 };
+        let mut shown = 0;
+        for id in viewers {
+            let Some(player) = self.games[here].players.get(&id) else {
+                continue;
+            };
+            let cell = player.position.map(|v| v.floor() + 0.5);
+            let far: f64 = (0..3).map(|i| (cell[i] - at[i]).powi(2)).sum();
+            if far < reach * reach {
+                player.out.packet(packet.clone());
+                shown += 1;
+            }
+        }
+        if shown == 0 {
+            return Err(failed());
+        }
+        let name = Text::literal(burst.particle.name);
+        let text = translate("commands.particle.success", vec![name]);
+        self.report(source, text);
+        Ok(shown)
+    }
+
     /// Вызвавший, если целей не назвали.
     fn or_self(&mut self, source: &Source, targets: Option<&Selector>) -> Result<Vec<Found>, Text> {
         match targets {

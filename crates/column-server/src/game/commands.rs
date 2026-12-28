@@ -45,6 +45,7 @@ const EYE_HEIGHT: f64 = 1.62;
 mod advancement;
 mod announce;
 mod area;
+mod attribute;
 mod blocks;
 mod board;
 mod data;
@@ -766,6 +767,31 @@ impl Dimensions<'_, '_> {
                     min_volume,
                 };
                 self.play_sound(source, noise)
+            }
+            Command::Attribute {
+                target,
+                attribute,
+                action,
+            } => self.attribute(source, &target, &attribute, action),
+            Command::Particle {
+                particle,
+                pos,
+                delta,
+                speed,
+                count,
+                force,
+                viewers,
+            } => {
+                let burst = announce::Burst {
+                    particle,
+                    pos,
+                    delta,
+                    speed,
+                    count,
+                    force,
+                    viewers,
+                };
+                self.particle(source, burst)
             }
             Command::StopSound(targets, channel, sound) => {
                 self.stop_sound(source, &targets, channel, sound)

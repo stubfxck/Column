@@ -227,6 +227,13 @@ pub struct Modifier {
     pub operation: Operation,
 }
 
+/// Заданное командой `/attribute`: свои основы и постоянные добавки. Переживает смерть.
+#[derive(Clone, Debug, Default)]
+pub struct Commanded {
+    pub bases: std::collections::BTreeMap<i32, f64>,
+    pub modifiers: Vec<Modifier>,
+}
+
 /// Атрибут игрока: сколько без добавок и в каких пределах.
 #[derive(Clone, Copy, Debug)]
 pub struct Attribute {
@@ -379,6 +386,12 @@ impl Effects {
 
     pub fn potion(&self, potion: i32) -> &[Instance] {
         self.potions.get(&potion).map_or(&[], Vec::as_slice)
+    }
+
+    /// Номер атрибута по имени.
+    pub fn attribute_id(&self, name: &str) -> Option<i32> {
+        let mut all = self.attributes.iter();
+        all.find(|(_, (n, _))| n == name).map(|(id, _)| *id)
     }
 
     pub fn attribute(&self, attribute: i32) -> Option<(&str, Attribute)> {

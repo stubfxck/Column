@@ -7,6 +7,7 @@ use column_worldgen::features::level::BlockData;
 
 use super::board::Holder;
 use super::nbt_path;
+use super::particle::{self, Particle};
 use super::reader::Reader;
 use super::selector;
 use super::{
@@ -83,6 +84,10 @@ pub enum Kind {
     Style,
     Location,
     Vec3,
+    /// `Vec3Argument` без поправки на середину клетки: разброс.
+    Offset,
+    /// `ParticleArgument`.
+    Particle,
     BlockPos,
     Rotation,
     Anchor,
@@ -228,6 +233,11 @@ pub fn parse(kind: &Kind, r: &mut Reader, context: &Context) -> Parsed<Value> {
         Kind::Bool => Value::Bool(boolean(r)?),
         &Kind::Int { min, max } => Value::Int(integer(r, min, max)?),
         Kind::Vec3 => Value::Coords(position(r)?),
+        Kind::Offset => Value::Coords(match r.peek() {
+            Some('^') => local(r)?,
+            _ => Coords::World(three(r, |r, _, _| coordinate(r, false))?),
+        }),
+        Kind::Particle => Value::Particle(particle(r, context)?),
         Kind::Vec2 => Value::Coords(flat(r, |r| coordinate(r, true))?),
         Kind::ColumnPos => Value::Coords(flat(r, integer_coordinate)?),
         Kind::BlockPos => Value::Coords(block_pos(r)?),
@@ -784,6 +794,31 @@ fn position(r: &mut Reader) -> Parsed<Coords> {
     }
     let values = three(r, |r, i, _| coordinate(r, i != 1))?;
     Ok(Coords::World(values))
+}
+
+/// `ParticleArgument`: имя и настройки в фигурных скобках.
+fn particle(r: &mut Reader, context: &Context) -> Parsed<Particle> {
+    let name = r.identifier()?;
+    if !(context.resources)("minecraft:particle_type", &name) {
+        let args = vec![name.into()];
+        return Err(ParseError::with("particle.notFound", args, r.cursor()));
+    }
+    let options = match r.peek() {
+        Some('{') => Some(super::snbt::compound(r)?),
+        _ => None,
+    };
+    let particle = Particle { name, options };
+    // номера предметов нужны только при отправке, здесь важно, что такие есть
+    let item = |name: &str| (context.resources)("minecraft:item", name).then_some(0);
+    let ids = particle::Ids {
+        blocks: context.data,
+        item: &item,
+    };
+    if particle::encode(&particle, &ids).is_none() {
+        let args = vec![particle.name.clone().into()];
+        return Err(ParseError::with("particle.invalidOptions", args, r.cursor()));
+    }
+    Ok(particle)
 }
 
 /// `BlockPosArgument`: клетка.

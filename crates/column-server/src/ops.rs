@@ -88,6 +88,10 @@ impl Ops {
             .any(|o| o.uuid == uuid && o.bypasses_player_limit)
     }
 
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.ops.iter().map(|op| op.name.as_str())
+    }
+
     pub fn contains(&self, uuid: u128) -> bool {
         self.ops.iter().any(|o| o.uuid == uuid)
     }

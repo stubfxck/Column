@@ -19,6 +19,8 @@ pub struct Timelines {
     timelines: FxHashMap<String, Timeline>,
     /// Отметки каждых часов: тик внутри суток и их длина.
     markers: [FxHashMap<String, (i64, Option<i64>)>; 2],
+    /// Отметки, которые предлагаются в командах (`show_in_commands`).
+    shown: [Vec<String>; 2],
 }
 
 impl Timelines {
@@ -40,6 +42,9 @@ impl Timelines {
             if let Some(markers) = json["time_markers"].as_object() {
                 for (marker, value) in markers {
                     let ticks = value.as_i64().or_else(|| value["ticks"].as_i64());
+                    if value["show_in_commands"].as_bool() == Some(true) {
+                        out.shown[clock].push(marker.clone());
+                    }
                     if let Some(ticks) = ticks {
                         out.markers[clock].insert(marker.clone(), (ticks, period));
                     }
@@ -49,6 +54,16 @@ impl Timelines {
                 .insert(format!("minecraft:{name}"), Timeline { clock, period });
         }
         Ok(out)
+    }
+
+    pub fn shown_markers(&self, clock: usize) -> &[String] {
+        &self.shown[clock]
+    }
+
+    /// Имена дорожек этих часов.
+    pub fn of_clock(&self, clock: usize) -> impl Iterator<Item = &str> {
+        let own = self.timelines.iter().filter(move |(_, t)| t.clock == clock);
+        own.map(|(name, _)| name.as_str())
     }
 
     pub fn get(&self, name: &str) -> Option<&Timeline> {

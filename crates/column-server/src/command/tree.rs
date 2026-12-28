@@ -18,6 +18,67 @@ use super::reader::Reader;
 use crate::game::health::DIFFICULTIES;
 use crate::rules::{self, RULES};
 
+/// Где ваниль велит клиенту спрашивать подсказки (`.suggests` в ее командах): чей подсказчик и
+/// пути узлов.
+const SUGGESTED: [(&str, &[&str]); 3] = [
+    ("minecraft:ask_server", &ASKED),
+    ("minecraft:summonable_entities", &["summon entity", "execute summon entity"]),
+    ("minecraft:available_sounds", &["playsound sound", "stopsound targets * sound", SOURCES]),
+];
+
+const SOURCES: &str = "stopsound targets master|music|record|weather|block|hostile|neutral|player\
+                       |ambient|voice|ui sound";
+
+const ASKED: [&str; 47] = [
+    "advancement grant|revoke targets only advancement criterion",
+    "attribute target attribute modifier remove id",
+    "attribute target attribute modifier value get id",
+    "bossbar remove|set|get id",
+    "data merge|get|remove storage target",
+    "data modify entity target targetPath insert index from|string storage source",
+    "data modify entity target targetPath prepend|append|set|merge from|string storage source",
+    "data modify block targetPos targetPath insert index from|string storage source",
+    "data modify block targetPos targetPath prepend|append|set|merge from|string storage source",
+    "data modify storage target",
+    "data modify storage target targetPath insert index from|string storage source",
+    "data modify storage target targetPath prepend|append|set|merge from|string storage source",
+    "datapack enable|disable name",
+    "datapack enable name after|before existing",
+    "deop|op|pardon targets",
+    "pardon-ip target",
+    "execute if|unless score target",
+    "execute if|unless score target targetObjective =|<|<=|>|>= source",
+    "execute if|unless function name",
+    "execute if|unless stopwatch id",
+    "execute if|unless data storage source",
+    "execute store result|success score targets",
+    "execute store result|success bossbar id",
+    "execute store result|success storage target",
+    "function name",
+    "function name with storage source",
+    "random value|roll range sequence",
+    "random reset sequence",
+    "schedule function function",
+    "schedule clear function",
+    "scoreboard players list|get target",
+    "scoreboard players set|add|remove|reset|enable|operation targets",
+    "scoreboard players enable targets objective",
+    "scoreboard players display name|numberformat targets",
+    "scoreboard players operation targets targetObjective operation source",
+    "stopwatch query|restart|remove id",
+    "tag targets remove name",
+    "team join team members",
+    "team leave members",
+    "tick rate rate",
+    "tick step|sprint time",
+    "time set timemarker",
+    "time query timeline",
+    "time of clock set timemarker",
+    "time of clock query timeline",
+    "trigger objective",
+    "whitelist add|remove targets",
+];
+
 /// Кто может пользоваться узлом (`Commands.LEVEL_*`).
 const EVERYONE: u8 = 0;
 const GAMEMASTERS: u8 = 2;
@@ -32,6 +93,8 @@ struct Spec {
     executable: bool,
     level: u8,
     redirect: Option<&'static str>,
+    /// Чьи подсказки просит клиент, если не те, что знает сам.
+    suggests: Option<&'static str>,
 }
 
 fn literal(name: &'static str) -> Spec {
@@ -42,6 +105,7 @@ fn literal(name: &'static str) -> Spec {
         executable: false,
         level: EVERYONE,
         redirect: None,
+        suggests: None,
     }
 }
 
@@ -601,6 +665,7 @@ struct Node {
     executable: bool,
     level: u8,
     redirect: Option<usize>,
+    suggests: Option<&'static str>,
 }
 
 impl Node {
@@ -621,6 +686,16 @@ pub struct Step {
     pub name: &'static str,
     pub value: Option<Value>,
     node: usize,
+    /// Где в строке лежит слово узла.
+    start: usize,
+    end: usize,
+}
+
+/// Место, где набирают: узел, чьи продолжения подсказывать, начало слова и разобранное до него.
+pub struct Cursor {
+    pub node: usize,
+    pub start: usize,
+    pub path: Vec<Step>,
 }
 
 /// Итог обхода дерева.
@@ -645,6 +720,7 @@ impl Tree {
             executable: false,
             level: EVERYONE,
             redirect: None,
+            suggests: None,
         };
         let mut tree = Self { nodes: vec![root] };
         let specs = commands();
@@ -660,7 +736,29 @@ impl Tree {
             };
         }
         tree.nodes[0].children = top;
+        for (provider, paths) in SUGGESTED {
+            for path in paths {
+                tree.mark(0, path, provider);
+            }
+        }
         tree
+    }
+
+    /// Ставит подсказчика всем узлам по пути; шаг пути может перечислять варианты через `|`.
+    fn mark(&mut self, node: usize, path: &str, provider: &'static str) {
+        let (step, rest) = match path.split_once(' ') {
+            Some((step, rest)) => (step, Some(rest)),
+            None => (path, None),
+        };
+        for child in self.nodes[node].children.clone() {
+            if !step.split('|').any(|name| name == self.nodes[child].name) {
+                continue;
+            }
+            match rest {
+                Some(rest) => self.mark(child, rest, provider),
+                None => self.nodes[child].suggests = Some(provider),
+            }
+        }
     }
 
     fn add(&mut self, spec: &Spec, jumps: &mut Vec<(usize, &'static str)>) -> usize {
@@ -672,6 +770,7 @@ impl Tree {
             executable: spec.executable,
             level: spec.level,
             redirect: None,
+            suggests: spec.suggests,
         });
         if let Some(to) = spec.redirect {
             jumps.push((index, to));
@@ -719,6 +818,7 @@ impl Tree {
                 let flags = kind
                     | if node.executable { 4 } else { 0 }
                     | if node.redirect.is_some() { 8 } else { 0 }
+                    | if node.suggests.is_some() { 16 } else { 0 }
                     | if node.level > 0 { 32 } else { 0 };
                 CommandNode {
                     flags,
@@ -729,6 +829,7 @@ impl Tree {
                         let (name, properties) = wire(k);
                         (parser(name), properties)
                     }),
+                    suggestions: node.suggests.map(str::to_string),
                 }
             })
             .collect();
@@ -783,6 +884,8 @@ impl Tree {
                 name: info.name,
                 value,
                 node: child,
+                start: r.cursor(),
+                end: reader.cursor(),
             });
             let remaining = reader.text().len() - reader.cursor();
             if remaining >= if info.redirect.is_none() { 2 } else { 1 } {
@@ -809,6 +912,46 @@ impl Tree {
                 cursor: r.cursor(),
                 errors,
             })
+    }
+
+    /// Что дописывают в конце строки (`CommandContextBuilder.findSuggestionContext`).
+    pub fn cursor(&self, input: &str, level: u8, context: &Context) -> Cursor {
+        let walk = self.walk(0, &Reader::new(input), &[], level, context);
+        let mut path = walk.path;
+        let (start, kept) = match path.last() {
+            Some(last) if last.end == input.len() => (last.start, path.len() - 1),
+            Some(last) => (last.end + 1, path.len()),
+            None => (0, 0),
+        };
+        path.truncate(kept);
+        let last = path.last().map_or(0, |s| s.node);
+        Cursor {
+            node: self.nodes[last].redirect.unwrap_or(last),
+            start: start.min(input.len()),
+            path,
+        }
+    }
+
+    /// Продолжения узла: имя, слово ли это и чей у него подсказчик.
+    pub fn continuations(
+        &self,
+        node: usize,
+        level: u8,
+    ) -> impl Iterator<Item = (&'static str, bool, Option<&'static str>)> {
+        self.usable(node, level).map(|child| {
+            let child = &self.nodes[child];
+            (child.name, child.kind.is_none(), child.suggests)
+        })
+    }
+
+    /// Самая внутренняя команда пути: после `execute run` идет уже другая.
+    pub fn innermost(&self, path: &[Step]) -> &'static str {
+        let top = &self.nodes[0].children;
+        let found = path.iter().rev().find(|s| top.contains(&s.node));
+        found.map_or("", |s| {
+            let node = &self.nodes[s.node];
+            node.redirect.map_or(node.name, |to| self.nodes[to].name)
+        })
     }
 
     /// Узлы команды с разобранными доводами.
@@ -866,7 +1009,9 @@ impl Tree {
         });
         let runs = if node.executable { "run" } else { "-" };
         let redirect = node.redirect.map_or("-", |to| self.nodes[to].name);
-        out.push(format!("tree\t{level}\t{path}\t{kind}\t{runs}\t{redirect}"));
+        let suggests = node.suggests.unwrap_or("-");
+        let line = format!("tree\t{level}\t{path}\t{kind}\t{runs}\t{redirect}\t{suggests}");
+        out.push(line);
         for child in self.usable(index, level) {
             let path = format!("{path} {}", self.nodes[child].name);
             self.dump_node(child, path, level, out);

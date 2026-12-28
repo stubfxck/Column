@@ -49,6 +49,11 @@ impl Sequences {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Имена уже заведенных последовательностей.
+    pub fn names(&self) -> Vec<String> {
+        self.state().named.keys().cloned().collect()
+    }
+
     /// Берет из последовательности `name`, заводя ее при первом обращении.
     pub fn draw<T>(
         &self,

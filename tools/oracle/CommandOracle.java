@@ -250,7 +250,11 @@ final class CommandOracle {
          type = BuiltInRegistries.COMMAND_ARGUMENT_TYPE.getKey(template.type()) + ":" + hex;
       }
       String redirect = node.getRedirect() == null ? "-" : node.getRedirect().getName();
-      line("tree", String.valueOf(level), path, type, node.getCommand() == null ? "-" : "run", redirect);
+      String suggests = "-";
+      if (node instanceof ArgumentCommandNode<?, ?> argument && argument.getCustomSuggestions() != null) {
+         suggests = net.minecraft.commands.synchronization.SuggestionProviders.getName(argument.getCustomSuggestions()).toString();
+      }
+      line("tree", String.valueOf(level), path, type, node.getCommand() == null ? "-" : "run", redirect, suggests);
       for (CommandNode<CommandSourceStack> child : node.getChildren()) {
          tree(child, path + " " + child.getName(), level, source);
       }

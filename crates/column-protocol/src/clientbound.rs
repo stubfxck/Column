@@ -964,6 +964,30 @@ pub mod play {
         pub name: Option<String>,
         /// Номер разборщика в реестре `command_argument_type` и его настройки.
         pub parser: Option<(i32, Vec<u8>)>,
+        /// Чьи подсказки спрашивать (`minecraft:ask_server` и другие).
+        pub suggestions: Option<String>,
+    }
+
+    /// Ответ на запрос подсказок: что заменить в строке (в единицах UTF-16) и чем.
+    pub fn command_suggestions(
+        transaction: i32,
+        start: i32,
+        length: i32,
+        entries: &[(String, Option<Tag>)],
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(id::COMMAND_SUGGESTIONS);
+        w.varint(transaction);
+        w.varint(start);
+        w.varint(length);
+        w.varint(entries.len() as i32);
+        for (text, tooltip) in entries {
+            w.string(text);
+            w.bool(tooltip.is_some());
+            if let Some(tooltip) = tooltip {
+                w.nbt(tooltip);
+            }
+        }
+        w.into_vec()
     }
 
     /// Дерево команд с корнем в узле `root`.
@@ -985,6 +1009,9 @@ pub mod play {
             if let Some((parser, properties)) = &node.parser {
                 w.varint(*parser);
                 w.bytes(properties);
+            }
+            if let Some(suggestions) = &node.suggestions {
+                w.string(suggestions);
             }
         }
         w.varint(root);

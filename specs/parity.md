@@ -35,7 +35,7 @@
 - [x] Селекторы: `scores`, `team`
 - [ ] Селекторы: `nbt`, `advancements`, `predicate`
 - [ ] Компоненты предметов в `give` и `clear`, данные блоков в `setblock` и `fill`
-- [ ] Подсказки по Tab (`command_suggestion`)
+- [x] Подсказки по Tab (`command_suggestion`) для всех доводов, где ваниль спрашивает сервер
 
 ## Системы
 

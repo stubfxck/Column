@@ -179,6 +179,7 @@ impl Dimensions<'_, '_> {
         }
         self.settle();
         self.run_commands();
+        self.run_suggestions();
         self.run_command_blocks();
         self.run_rule_requests();
         self.respawn();

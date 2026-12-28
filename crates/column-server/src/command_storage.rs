@@ -32,6 +32,13 @@ impl CommandStorage {
     }
 
     /// Запись `id` вида `пространство:путь`; чего нет, то пустое.
+    /// Имена всех записей прочитанных пространств.
+    pub fn ids(&self) -> impl Iterator<Item = String> {
+        self.spaces.iter().flat_map(|(space, s)| {
+            s.contents.keys().map(move |path| format!("{space}:{path}"))
+        })
+    }
+
     pub fn get(&mut self, id: &str, load: impl FnOnce(&str) -> Option<Tag>) -> Tag {
         let (space, path) = id.split_once(':').unwrap_or(("minecraft", id));
         let found = self.space(space, load).contents.get(path).cloned();

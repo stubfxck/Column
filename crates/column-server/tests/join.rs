@@ -347,6 +347,8 @@ struct World {
     closed: Vec<i32>,
     /// Руки, книги в которых сервер велел открыть.
     books: Vec<i32>,
+    /// Последние подсказки: номер запроса, что заменить (начало и длина) и слова.
+    suggested: Option<(i32, i32, i32, Vec<String>)>,
     /// Тела пакетов достижений и открывшихся рецептов.
     advances: Vec<Vec<u8>>,
     unlocked: Vec<Vec<u8>>,
@@ -764,6 +766,21 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 }
             }
             cb::OPEN_BOOK => world.books.push(r.varint().unwrap()),
+            cb::COMMAND_SUGGESTIONS => {
+                let [transaction, start, length] = [(); 3].map(|()| r.varint().unwrap());
+                let words = (0..r.varint().unwrap())
+                    .map(|_| {
+                        let word = r.string(32767).unwrap().to_string();
+                        if r.bool().unwrap() {
+                            let rest = &body[body.len() - r.remaining()..];
+                            let skipped = column_nbt::network_len(rest).unwrap();
+                            r.take(skipped).unwrap();
+                        }
+                        word
+                    })
+                    .collect();
+                world.suggested = Some((transaction, start, length, words));
+            }
             cb::UPDATE_ADVANCEMENTS => world.advances.push(body.clone()),
             cb::RECIPE_BOOK_ADD => world.unlocked.push(body.clone()),
             cb::PLACE_GHOST_RECIPE => world.ghosts += 1,
@@ -1116,6 +1133,7 @@ fn read_map(r: &mut Reader, maps: &mut BTreeMap<i32, Sheet>) {
 
 fn new_world() -> World {
     World {
+        suggested: None,
         offers: Vec::new(),
         merchant: (0, 0),
         kinds: BTreeMap::new(),
@@ -11771,5 +11789,67 @@ fn loot_command_gives_what_tables_roll() {
     ask(bot, world, &line, "commands.drop.no_loot_table.block");
     let line = format!("loot insert {ore} mine {stone}");
     ask(bot, world, &line, "commands.item.target.not_a_container");
+    duel.finish();
+}
+
+#[test]
+fn tab_asks_the_server_for_suggestions() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("op Striker"));
+    assert!(console.run("bossbar add test:bar \"Bar\""));
+    assert!(console.run("scoreboard objectives add poll trigger"));
+    assert!(console.run("scoreboard players enable Striker poll"));
+    assert!(console.run("tag Striker add marked"));
+    let mut transaction = 0;
+    let mut ask = |bot: &mut Bot, world: &mut World, line: &str| {
+        transaction += 1;
+        let mut w = Writer::packet(ids::play_sb::COMMAND_SUGGESTION);
+        w.varint(transaction);
+        w.string(line);
+        bot.send(w);
+        let expected = transaction;
+        play_until(bot, world, |w| {
+            w.suggested.as_ref().is_some_and(|s| s.0 == expected)
+        });
+        let (_, start, length, words) = world.suggested.take().unwrap();
+        (start, length, words)
+    };
+    let has = |words: &[String], word: &str| words.iter().any(|w| w == word);
+
+    let (start, length, words) = ask(bot, world, "/bossbar remove ");
+    assert_eq!((start, length), (16, 0));
+    assert_eq!(words, ["test:bar"]);
+    let (start, length, words) = ask(bot, world, "/bossbar remove ba");
+    assert_eq!((start, length), (16, 2));
+    assert_eq!(words, ["test:bar"]);
+    let (_, _, words) = ask(bot, world, "/bossbar remove other");
+    assert!(words.is_empty(), "{words:?}");
+    let (start, _, words) = ask(bot, world, "/execute as @s run scoreboard players set ");
+    assert_eq!(start, 42);
+    assert!(has(&words, "Striker") && has(&words, "@a"), "{words:?}");
+    let (start, length, words) = ask(bot, world, "/scoreboard players get Str");
+    assert_eq!((start, length), (24, 3));
+    assert_eq!(words, ["Striker"]);
+    let (_, _, words) = ask(bot, world, "/trigger ");
+    assert_eq!(words, ["poll"]);
+    let (_, _, words) = ask(bot, world, "/tag @s remove ");
+    assert_eq!(words, ["marked"]);
+    let line = "/advancement grant @s only minecraft:story/mine_stone ";
+    let (_, _, words) = ask(bot, world, line);
+    assert_eq!(words, ["get_stone"]);
+    let (_, _, words) = ask(bot, world, "/time set ");
+    assert!(has(&words, "minecraft:noon"), "{words:?}");
+    let (_, _, words) = ask(bot, world, "/deop ");
+    assert!(has(&words, "Striker"), "{words:?}");
+    let (_, _, words) = ask(bot, world, "/tick rate ");
+    assert_eq!(words, ["20"]);
     duel.finish();
 }

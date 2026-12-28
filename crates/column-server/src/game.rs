@@ -458,6 +458,8 @@ pub struct Game<'a> {
     notices: Vec<(teams::Audience, Vec<u8>)>,
     /// Команды игроков, исполняет их общий цикл: они касаются всех измерений.
     commands: Vec<(u64, String)>,
+    /// Запросы подсказок: игрок, номер запроса и строка.
+    suggests: Vec<(u64, i32, String)>,
     /// Запросы окна правил игры: кто и что просит изменить; пустой список это просьба прислать.
     rule_requests: Vec<(u64, Vec<(String, String)>)>,
     /// Правила блоков, уже отданные службе чанков.
@@ -575,6 +577,7 @@ impl<'a> Game<'a> {
             outgoing: Vec::new(),
             notices: Vec::new(),
             commands: Vec::new(),
+            suggests: Vec::new(),
             rule_requests: Vec::new(),
             applied_rules: BlockRules::default(),
             respawns: Vec::new(),
@@ -1485,6 +1488,7 @@ impl<'a> Game<'a> {
                 self.announce(&Text::translate("chat.type.text", args));
             }
             Play::Command(command) => self.commands.push((id, command)),
+            Play::Suggest(transaction, line) => self.suggests.push((id, transaction, line)),
             // правила общие для измерений, ими занимается общий цикл
             Play::GameRuleValues => self.rule_requests.push((id, Vec::new())),
             Play::SetGameRules(rules) if !rules.is_empty() => {

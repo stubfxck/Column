@@ -251,6 +251,11 @@ impl Schedule {
         Tag::Compound(vec![("events".into(), Tag::List(events.collect()))])
     }
 
+    /// Имена отложенных вызовов, по разу.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.events.values().map(String::as_str)
+    }
+
     /// Без `append` прежние вызовы с этим именем пропадают.
     pub fn add(&mut self, id: &str, time: i64, append: bool) {
         if !append {

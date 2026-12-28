@@ -54,6 +54,7 @@ mod execute;
 mod function;
 mod item;
 mod loot;
+mod suggest;
 mod locate;
 pub(super) mod queue;
 mod server;

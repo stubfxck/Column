@@ -49,6 +49,8 @@ const DESIGN_BUG: Link = Link {
 };
 /// Событие сущности: смерть.
 const DEATH_EVENT: u8 = 3;
+/// Вспышка тотема бессмертия у всех, кто видит спасенного.
+const TOTEM_EVENT: u8 = 35;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Cause {
@@ -722,12 +724,51 @@ impl Game<'_> {
             if let Some(attacker) = attacker {
                 self.repel(id, attacker.position, parried <= 0.0);
             }
+        }
+        // спасенный тотемом не кричит и не умирает
+        let saved = dead && !cause.bypasses_invulnerability() && self.cheat_death(id);
+        if fresh && !saved {
             self.cry(id, cause, dead);
         }
-        if dead {
+        if dead && !saved {
             self.die(id, cause);
         }
         landed.then_some(fresh)
+    }
+
+    /// `checkTotemDeathProtection`: тотем в любой руке тратится вместо жизни.
+    fn cheat_death(&mut self, id: u64) -> bool {
+        let shared = self.shared;
+        let Some(player) = self.players.get_mut(&id) else {
+            return false;
+        };
+        let hands = [HOTBAR + player.held, super::actions::OFFHAND];
+        let found = hands.into_iter().find_map(|slot| {
+            let item = player.inventory[slot].as_ref()?.item;
+            shared
+                .item_table
+                .protection(item)
+                .map(|list| (slot, list))
+        });
+        let Some((slot, list)) = found else {
+            return false;
+        };
+        player.vitals.health = 1.0;
+        let entity = player.entity_id;
+        // тратится и в творческом
+        let stack = player.inventory[slot].take();
+        player.inventory[slot] = stack.filter(|s| s.count > 1).map(|mut s| {
+            s.count -= 1;
+            s
+        });
+        self.send_inventory(id);
+        self.apply_consumes(id, list);
+        let packet = play::entity_event(entity, TOTEM_EVENT);
+        if let Some(player) = self.players.get(&id) {
+            player.out.packet(packet.clone());
+        }
+        self.send_to_watchers(id, &packet);
+        true
     }
 
     /// `actuallyHurt`: броня и зачарования смягчают удар, остаток отнимает здоровье.
@@ -1332,6 +1373,10 @@ impl Game<'_> {
         if !(meal.food.is_none() || meal.always || hungry) || !player.vitals.alive() {
             return false;
         }
+        // пока идет перезарядка, щелчок пропадает
+        if player.combat.cooling(stack.item) {
+            return true;
+        }
         let eating = Eating {
             slot,
             item: stack.item,
@@ -1377,6 +1422,13 @@ impl Game<'_> {
         let creative = player.game_mode == CREATIVE;
         if let Some(stack) = player.inventory[eating.slot].clone() {
             self.consumed(id, &stack, service);
+        }
+        if meal.cooldown > 0
+            && let Some(player) = self.players.get_mut(&id)
+        {
+            player.combat.cool(eating.item, meal.cooldown);
+            let group = self.shared.item_table.name(eating.item);
+            player.out.packet(play::cooldown(group, meal.cooldown));
         }
         if creative {
             return;

@@ -711,12 +711,15 @@ impl Game<'_> {
 
     /// Задевает ли коробка со стороной `2 * half` вокруг точки чью-нибудь коллизию.
     fn touches(&self, point: [f64; 3], half: f64) -> bool {
+        self.obstructed(point.map(|v| v - half), point.map(|v| v + half))
+    }
+
+    /// Задевает ли коробка чью-нибудь коллизию; заборы и стены выше своей клетки.
+    pub(super) fn obstructed(&self, min: [f64; 3], max: [f64; 3]) -> bool {
         let data = &self.shared.world.blocks;
-        let min = point.map(|v| v - half);
-        let max = point.map(|v| v + half);
         let (low, high) = (cell(min), cell(max));
         (low.0..=high.0).any(|x| {
-            (low.1..=high.1).any(|y| {
+            (low.1 - 1..=high.1).any(|y| {
                 (low.2..=high.2).any(|z| {
                     let origin = [f64::from(x), f64::from(y), f64::from(z)];
                     let state = self.block((x, y, z));

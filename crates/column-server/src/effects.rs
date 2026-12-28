@@ -395,11 +395,25 @@ pub enum Consume {
     Apply(Vec<Instance>, f32),
     Remove(Vec<i32>),
     ClearAll,
+    /// Переносит в случайное место в пределах такого поперечника (плод хоруса).
+    Teleport(f32),
 }
 
-/// Разбирает компонент `consumable` предмета; звук и перенос сюда не входят.
+/// Разбирает компонент `consumable` предмета; звуки сюда не входят.
 pub fn consumes(components: &Value, registries: &Registries) -> Vec<Consume> {
-    let list = components["minecraft:consumable"]["on_consume_effects"].as_array();
+    listed(
+        &components["minecraft:consumable"]["on_consume_effects"],
+        registries,
+    )
+}
+
+/// Что делает предмет, спасающий от смерти (`death_protection`), если он такой.
+pub fn protection(components: &Value, registries: &Registries) -> Option<Vec<Consume>> {
+    let found = components.get("minecraft:death_protection")?;
+    Some(listed(&found["death_effects"], registries))
+}
+
+fn listed(list: &Value, registries: &Registries) -> Vec<Consume> {
     let id = |name: &Value| registries.id("mob_effect", name.as_str()?).ok();
     let one = |entry: &Value| {
         Some(match entry["type"].as_str()? {
@@ -422,10 +436,17 @@ pub fn consumes(components: &Value, registries: &Registries) -> Vec<Consume> {
                 Consume::Remove(many.unwrap_or_else(|| id(gone).into_iter().collect()))
             }
             "minecraft:clear_all_effects" => Consume::ClearAll,
+            "minecraft:teleport_randomly" => {
+                Consume::Teleport(entry["diameter"].as_f64().unwrap_or(16.0) as f32)
+            }
             _ => return None,
         })
     };
-    list.into_iter().flatten().filter_map(one).collect()
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(one)
+        .collect()
 }
 
 #[cfg(test)]

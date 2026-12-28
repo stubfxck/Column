@@ -6459,6 +6459,76 @@ impl Duel {
     }
 }
 
+/// Тотем тратится вместо жизни, но не спасает от `kill`; плод хоруса переносит и перезаряжается.
+#[test]
+fn totems_save_and_chorus_fruit_teleports() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        foe,
+        seen,
+        foe_id,
+        console,
+        ..
+    } = &mut duel;
+    let victim = *foe_id;
+    let regeneration = report_id("minecraft:mob_effect", "minecraft:regeneration");
+
+    // пока сервер не получил отметку о загрузке, урон не проходит
+    command(foe, "me ready");
+    answer(foe, seen, "chat.type.emote");
+    assert!(console.run("give Victim totem_of_undying"));
+    assert!(console.run("damage Victim 100"));
+    play_until(foe, seen, |w| w.statuses.contains(&(victim, 35)));
+    // регенерация лечит уже на первом тике
+    play_until(foe, seen, |w| w.health > 0.0 && w.health <= 2.0);
+    play_until(foe, seen, |w| {
+        w.effects.contains_key(&(victim, regeneration))
+    });
+    assert!(seen.deaths.is_empty());
+
+    let [x, y, z] = seen.spawn.map(|v| v.floor() as i32);
+    let slab = |low: i32, high: i32, block: &str| {
+        format!(
+            "fill {} {low} {} {} {high} {} {block}",
+            x - 9,
+            z - 9,
+            x + 9,
+            z + 9
+        )
+    };
+    assert!(console.run(&slab(y - 10, y - 1, "stone")));
+    assert!(console.run(&slab(y, y + 10, "air")));
+    assert!(console.run("give Victim chorus_fruit 2"));
+    let before = seen.spawn;
+    let mut w = Writer::packet(ids::play_sb::USE_ITEM);
+    w.varint(0);
+    w.varint(1);
+    w.f32(0.0);
+    w.f32(0.0);
+    foe.send(w);
+    play_until(foe, seen, |w| {
+        w.statuses.contains(&(victim, 46)) && w.spawn != before
+    });
+    let [px, py, pz] = seen.spawn;
+    assert!((px - before[0]).abs() <= 8.0 && (pz - before[2]).abs() <= 8.0);
+    assert!(py >= f64::from(y) && py < f64::from(y) + 9.0, "{py}");
+    play_until(foe, seen, |w| {
+        w.cooldowns
+            .contains(&("minecraft:chorus_fruit".to_string(), 20))
+    });
+
+    assert!(console.run("clear Victim"));
+    assert!(console.run("give Victim totem_of_undying"));
+    assert!(console.run("kill Victim"));
+    play_until(foe, seen, |w| !w.deaths.is_empty());
+    let saved = seen.statuses.iter().filter(|&&s| s == (victim, 35));
+    assert_eq!(saved.count(), 1);
+
+    duel.finish();
+}
+
 /// `damage`, `enchant`, `swing`, `rotate`, `spectate`, `random`, `stopwatch`, `version`,
 /// `setidletimeout` и `transfer`.
 #[test]

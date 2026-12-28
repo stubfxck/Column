@@ -43,6 +43,8 @@ pub struct Items {
     meals: Vec<Option<Meal>>,
     /// Что делают съеденные и выпитые предметы.
     consumes: FxHashMap<i32, Vec<Consume>>,
+    /// Что делают предметы, спасающие от смерти.
+    protections: FxHashMap<i32, Vec<Consume>>,
     /// Добавки атрибутов от самого предмета.
     modifiers: FxHashMap<i32, Vec<Worn>>,
     weapons: FxHashMap<i32, Weapon>,
@@ -73,6 +75,8 @@ pub struct Meal {
     pub ticks: i32,
     /// Что остается в руке: миска, пузырек.
     pub remainder: Option<i32>,
+    /// Перезарядка после употребления в тиках (`use_cooldown`); ноль, если ее нет.
+    pub cooldown: i32,
 }
 
 /// Оружие и инструменты (компонент `weapon`).
@@ -318,6 +322,7 @@ impl Items {
         let mut equips = Vec::with_capacity(names.len());
         let mut songs = Vec::new();
         let mut consumes = FxHashMap::default();
+        let mut protections = FxHashMap::default();
         let mut modifiers = FxHashMap::default();
         let mut weapons = FxHashMap::default();
         let mut shields = FxHashMap::default();
@@ -341,6 +346,9 @@ impl Items {
             let found = effects::consumes(components, registries);
             if !found.is_empty() {
                 consumes.insert(id, found);
+            }
+            if let Some(found) = effects::protection(components, registries) {
+                protections.insert(id, found);
             }
             let own = equipment::of_item(components, registries);
             if !own.is_empty() {
@@ -433,6 +441,7 @@ impl Items {
             max_damage,
             meals,
             consumes,
+            protections,
             modifiers,
             weapons,
             shields,
@@ -559,6 +568,11 @@ impl Items {
 
     pub fn consumes(&self, item: i32) -> &[Consume] {
         self.consumes.get(&item).map_or(&[], Vec::as_slice)
+    }
+
+    /// Что делает предмет в руке вместо смерти хозяина.
+    pub fn protection(&self, item: i32) -> Option<&[Consume]> {
+        self.protections.get(&item).map(Vec::as_slice)
     }
 
     /// Чем отбиваются (компонент `blocks_attacks`).
@@ -959,6 +973,10 @@ fn meal(components: &Value, ids: &FxHashMap<String, i32>) -> Option<Meal> {
         always: food.is_some_and(|f| f["can_always_eat"].as_bool() == Some(true)),
         ticks: (seconds as f32 * 20.0) as i32,
         remainder: remainder.and_then(|name| ids.get(name).copied()),
+        cooldown: (components["minecraft:use_cooldown"]["seconds"]
+            .as_f64()
+            .unwrap_or(0.0)
+            * 20.0) as i32,
     })
 }
 

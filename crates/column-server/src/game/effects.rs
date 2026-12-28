@@ -9,6 +9,7 @@ use crate::items::Stack;
 use column_protocol::clientbound::play;
 use column_protocol::clientbound::play::EntityData;
 use column_protocol::wire::Reader;
+use column_worldgen::features::level::flag;
 use column_worldgen::random::Random;
 use column_worldgen::service::ChunkService;
 
@@ -23,6 +24,8 @@ const AMBIENT_ALPHA: i32 = 38;
 /// Биты общих флагов сущности.
 const INVISIBLE: u8 = 0x20;
 const GLOWING: u8 = 0x40;
+/// Частицы переноса вокруг того, кто съел плод хоруса.
+const TELEPORT_PARTICLES: u8 = 46;
 /// Эффект зловещего пузырька длится сто минут.
 const OMEN_TICKS: i32 = 120_000;
 
@@ -439,7 +442,25 @@ impl Game<'_> {
     /// Что делает дожеванное или допитое, кроме сытости.
     pub(super) fn consumed(&mut self, id: u64, stack: &Stack, service: &ChunkService) {
         let shared = self.shared;
-        for consume in shared.item_table.consumes(stack.item) {
+        self.apply_consumes(id, shared.item_table.consumes(stack.item));
+        for effect in self.potion_effects(stack) {
+            self.imbibe(id, effect, service);
+        }
+        for effect in self.stew_effects(stack) {
+            self.add_effect(id, effect);
+        }
+        if let Some(amplifier) = self.omen_amplifier(stack)
+            && let Some(omen) = shared.effects.id("minecraft:bad_omen")
+        {
+            let mut effect = Instance::new(omen, OMEN_TICKS, amplifier);
+            effect.visible = false;
+            self.add_effect(id, effect);
+        }
+    }
+
+    /// Действия съеденного или спасающего от смерти (`ConsumeEffect`).
+    pub(super) fn apply_consumes(&mut self, id: u64, list: &[Consume]) {
+        for consume in list {
             match consume {
                 Consume::Apply(list, chance) => {
                     if self.random.next_float() >= *chance {
@@ -457,21 +478,81 @@ impl Game<'_> {
                 Consume::ClearAll => {
                     self.clear_effects(id);
                 }
+                Consume::Teleport(diameter) => {
+                    self.chorus_jump(id, *diameter);
+                }
             }
         }
-        for effect in self.potion_effects(stack) {
-            self.imbibe(id, effect, service);
+    }
+
+    /// `TeleportRandomlyConsumeEffect`: шестнадцать попыток встать на твердое неподалеку.
+    fn chorus_jump(&mut self, id: u64, diameter: f32) {
+        let (min_y, top) = (self.dimension.vert.min_y, self.dimension.logical_height);
+        let highest = f64::from(min_y + top - 1);
+        self.unseat(id);
+        for _ in 0..16 {
+            let Some(player) = self.players.get(&id) else {
+                return;
+            };
+            let [x, y, z] = player.position;
+            let (width, height) = player.size();
+            let rotation = player.rotation;
+            let spread = f64::from(diameter);
+            let mut step = || (self.random.next_double() - 0.5) * spread;
+            let target = [
+                x + step(),
+                (y + step()).clamp(f64::from(min_y), highest),
+                z + step(),
+            ];
+            let Some(target) = self.jump_target(target, width, height) else {
+                continue;
+            };
+            self.teleport(id, target, rotation);
+            if let Some(player) = self.players.get(&id) {
+                let packet = play::entity_event(player.entity_id, TELEPORT_PARTICLES);
+                player.out.packet(packet.clone());
+                self.send_to_watchers(id, &packet);
+            }
+            let sound = "minecraft:item.chorus_fruit.teleport";
+            self.sound_at(target, sound, 1.0, 1.0, None);
+            break;
         }
-        for effect in self.stew_effects(stack) {
-            self.add_effect(id, effect);
+    }
+
+    /// Куда встанет перенесенный наугад (`randomTeleport`): опускается до опоры и проверяет,
+    /// что там свободно и сухо. Только в загруженных чанках.
+    fn jump_target(&self, mut at: [f64; 3], width: f64, height: f64) -> Option<[f64; 3]> {
+        let data = &self.shared.world.blocks;
+        let cell = |v: f64| v.floor() as i32;
+        let (x, z) = (cell(at[0]), cell(at[2]));
+        self.slots.get(&(x >> 4, z >> 4))?.chunk.as_ref()?;
+        let mut y = cell(at[1]);
+        loop {
+            if y <= self.dimension.vert.min_y {
+                return None;
+            }
+            if data.has(self.block((x, y - 1, z)), flag::BLOCKS_MOTION) {
+                break;
+            }
+            at[1] -= 1.0;
+            y -= 1;
         }
-        if let Some(amplifier) = self.omen_amplifier(stack)
-            && let Some(omen) = shared.effects.id("minecraft:bad_omen")
-        {
-            let mut effect = Instance::new(omen, OMEN_TICKS, amplifier);
-            effect.visible = false;
-            self.add_effect(id, effect);
+        let half = width / 2.0;
+        let min = [at[0] - half, at[1], at[2] - half];
+        let max = [at[0] + half, at[1] + height, at[2] + half];
+        let center = self.border.center();
+        let edge = self.border.size() / 2.0;
+        let outside = [(0, center[0]), (2, center[1])]
+            .into_iter()
+            .any(|(a, middle)| min[a] < middle - edge || max[a] > middle + edge);
+        if outside || self.obstructed(min, max) {
+            return None;
         }
+        let span = |a: usize| cell(min[a])..max[a].ceil() as i32;
+        let wet = span(0).any(|x| {
+            span(1).any(|y| span(2).any(|z| data.has(self.block((x, y, z)), flag::FLUID)))
+        });
+        (!wet).then_some(at)
     }
 
     /// Цвет брызг зелья: среднее цветов видимых эффектов, у зелий без них цвет воды.

@@ -6,6 +6,7 @@ use column_worldgen::features::level::BlockView;
 use column_worldgen::random::Random;
 use column_worldgen::service::ChunkService;
 
+use crate::advancements::{Event, Subject};
 use super::{Mob, cell, squared, tame};
 use crate::game::Game;
 use crate::game::actions::{HOTBAR, OFFHAND, chunk_of_block, eye_position};
@@ -137,6 +138,7 @@ impl Game<'_> {
         };
         if mob.growth == 0 && mob.love <= 0 {
             mob.love = LOVE;
+            mob.fed_by = Some(id);
             let watchers = mob.watchers.clone();
             self.send_to_all(&watchers, &play::entity_event(entity, HEARTS));
         } else if mob.growth < 0 {
@@ -146,12 +148,25 @@ impl Game<'_> {
         } else {
             return;
         }
+        self.interacted(id, slot, entity);
         self.consume(id, slot);
+    }
+
+    /// Предмет в руке пригодился на существе.
+    fn interacted(&mut self, id: u64, slot: usize, entity: i32) {
+        let held = self.players.get(&id).and_then(|p| p.inventory[slot].as_ref());
+        if let Some(item) = held.map(|s| s.item)
+            && let Some(seen) = self.seen_mob(entity)
+        {
+            let subject = seen.subject();
+            self.achieve(id, Event::Interacted { item, subject });
+        }
     }
 
     /// Одна-три шерсти цвета овцы.
     fn shear(&mut self, id: u64, slot: usize, entity: i32) {
         self.shear_wool(entity);
+        self.interacted(id, slot, entity);
         self.wear(id, slot, 1);
     }
 
@@ -298,6 +313,7 @@ impl Game<'_> {
         partner.growth = REST;
         partner.love = 0;
         partner.courting = 0;
+        let feeder = partner.fed_by.take().or(mob.fed_by.take());
         let inherited = partner.color;
         let (mate_pet, mate_variant) = (partner.pet, partner.variant.clone());
         mob.growth = REST;
@@ -313,6 +329,14 @@ impl Game<'_> {
         } else {
             mate_variant
         };
+        if let Some(feeder) = feeder {
+            let subject = Subject {
+                variant: variant.as_deref(),
+                baby: true,
+                ..Subject::of(&kind.name)
+            };
+            self.achieve(feeder, Event::Bred(subject));
+        }
         if let Some(index) = self.shared.kinds.find(&kind.name) {
             self.newborn(index, mob.position, color, pet, variant);
         }

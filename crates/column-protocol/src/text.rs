@@ -10,6 +10,8 @@ pub enum Interact {
     ShowItem(String, i32),
     /// Команда, которую щелчок подставляет в строку ввода, и подсказка при наведении.
     Suggest(String, Text),
+    /// Только подсказка при наведении.
+    Hint(Text),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -96,6 +98,12 @@ impl Text {
         self
     }
 
+    /// Подсказка при наведении.
+    pub fn hinted(mut self, hint: Text) -> Self {
+        self.interact = Some(Box::new(Interact::Hint(hint)));
+        self
+    }
+
     pub fn append(mut self, next: Text) -> Self {
         self.extra.push(next);
         self
@@ -172,6 +180,13 @@ impl Text {
                     ("value".into(), hint.compound()),
                 ];
                 fields.push(("click_event".into(), Tag::Compound(click)));
+                fields.push(("hover_event".into(), Tag::Compound(hover)));
+            }
+            Some(Interact::Hint(hint)) => {
+                let hover = vec![
+                    ("action".into(), Tag::String("show_text".into())),
+                    ("value".into(), hint.compound()),
+                ];
                 fields.push(("hover_event".into(), Tag::Compound(hover)));
             }
             None => {}

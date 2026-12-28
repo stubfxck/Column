@@ -42,6 +42,7 @@ type Outcome = Result<i32, Text>;
 /// Высота глаз стоящего игрока над ногами.
 const EYE_HEIGHT: f64 = 1.62;
 
+mod advancement;
 mod announce;
 mod area;
 mod board;
@@ -795,6 +796,21 @@ impl Dimensions<'_, '_> {
             Command::EffectClear(targets, effect) => {
                 self.take_effects(source, targets, effect.as_deref())
             }
+            Command::Advancement {
+                targets,
+                grant,
+                mode,
+                name,
+                criterion,
+            } => {
+                let asked = (name.as_deref(), criterion.as_deref());
+                self.advancement(source, &targets, grant, mode, asked)
+            }
+            Command::Recipe {
+                targets,
+                give,
+                recipe,
+            } => self.recipe(source, &targets, give, recipe.as_deref()),
             Command::Give(targets, item, count) => self.give(source, &targets, &item, count),
             Command::Clear(targets, filter, limit) => {
                 self.clear(source, targets.as_ref(), &filter, limit)

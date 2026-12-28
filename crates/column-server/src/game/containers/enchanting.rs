@@ -3,6 +3,7 @@
 use column_protocol::clientbound::play;
 use column_worldgen::random::Random;
 
+use crate::advancements::Event;
 use super::{Game, Screen, send_changes};
 use crate::enchanting::{self, Offer};
 use crate::menu::PLAYER_SLOTS;
@@ -106,6 +107,10 @@ impl Game<'_> {
         };
         player.xp.add_levels(-spent);
         player.xp.reseed(seed);
+        self.achieve(id, Event::Enchanted);
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
         let Some(window) = &mut player.window else {
             return;
         };

@@ -8,6 +8,7 @@ use column_worldgen::fluid::Fluid;
 use column_worldgen::random::Random;
 use column_worldgen::service::ChunkService;
 
+use crate::advancements::Event;
 use super::mobs::CREDIT;
 use super::Game;
 use super::actions::HOTBAR;
@@ -336,6 +337,8 @@ pub(super) struct Vitals {
     pub foe: Option<Foe>,
     /// Ник ударившего игрока и тик удара: кому засчитать убийство (`lastHurtByPlayer`).
     pub credit: Option<(String, i64)>,
+    /// Сущность, что ударила последней, и когда.
+    struck: Option<(i32, i64)>,
     /// Что уже записано в табло о здоровье, еде, воздухе, броне и опыте.
     pub scored: Option<[i32; 6]>,
     pub eating: Option<Eating>,
@@ -402,6 +405,7 @@ impl Default for Vitals {
             hit_at: 0,
             foe: None,
             credit: None,
+            struck: None,
             scored: None,
             eating: None,
             loading: LOADING,
@@ -683,6 +687,11 @@ impl Game<'_> {
         }
         // урон будит
         self.wake(id, true, service);
+        if let Some(attacker) = attacker
+            && let Some(player) = self.players.get_mut(&id)
+        {
+            player.vitals.struck = Some((attacker.entity, self.game_time));
+        }
         let by = attacker.and_then(|a| a.id).and_then(|by| self.players.get(&by));
         if let Some(by) = by.map(|p| p.name.clone())
             && let Some(player) = self.players.get_mut(&id)
@@ -754,6 +763,7 @@ impl Game<'_> {
         let Some((slot, list)) = found else {
             return false;
         };
+        let totem = player.inventory[slot].as_ref().map_or(0, |s| s.item);
         player.vitals.health = 1.0;
         let entity = player.entity_id;
         // тратится и в творческом
@@ -769,6 +779,7 @@ impl Game<'_> {
             player.out.packet(packet.clone());
         }
         self.send_to_watchers(id, &packet);
+        self.achieve(id, Event::UsedTotem(totem));
         true
     }
 
@@ -958,6 +969,13 @@ impl Game<'_> {
             .filter(|(_, at)| now - at <= CREDIT)
             .map(|(by, _)| by.clone());
         self.score_death(&name, killer.as_deref());
+        let struck = self.players.get(&id).and_then(|p| p.vitals.struck);
+        if let Some(seen) = struck
+            .filter(|(_, at)| now - at <= CREDIT)
+            .and_then(|(entity, _)| self.seen_mob(entity))
+        {
+            self.achieve(id, Event::KilledBy(seen.subject()));
+        }
         self.report_vitals(id);
     }
 

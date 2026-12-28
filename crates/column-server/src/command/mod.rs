@@ -140,6 +140,21 @@ pub enum XpAction {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     DefaultGameMode(u8),
+    /// `/advancement`: выдать или забрать.
+    Advancement {
+        targets: Selector,
+        grant: bool,
+        mode: AdvancementMode,
+        /// Нет только у `everything`.
+        name: Option<String>,
+        criterion: Option<String>,
+    },
+    /// `/recipe`; без имени это все рецепты.
+    Recipe {
+        targets: Selector,
+        give: bool,
+        recipe: Option<String>,
+    },
     /// Включить или выключить сохранение по расписанию.
     AutoSave(bool),
     SpawnPoint {
@@ -551,6 +566,18 @@ pub fn selector_from(input: &str, context: &Context) -> Option<Selector> {
     }
 }
 
+/// Что вместе с названным достижением затрагивает `/advancement`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdvancementMode {
+    Only,
+    /// С потомками.
+    From,
+    /// С предками.
+    Until,
+    Through,
+    Everything,
+}
+
 /// Команда по пройденным узлам. Дерево гарантирует, что нужные доводы на месте.
 fn build(tree: &Tree, path: &[Step]) -> Command {
     const ARGUMENT: &str = "довод есть в дереве";
@@ -558,6 +585,26 @@ fn build(tree: &Tree, path: &[Step]) -> Command {
     let targets = || selector(path, "targets").expect(ARGUMENT);
     match name {
         "help" => Command::Help(text(path, "command")),
+        "advancement" => Command::Advancement {
+            targets: targets(),
+            grant: has(path, "grant"),
+            mode: [
+                ("only", AdvancementMode::Only),
+                ("from", AdvancementMode::From),
+                ("until", AdvancementMode::Until),
+                ("through", AdvancementMode::Through),
+            ]
+            .into_iter()
+            .find(|m| has(path, m.0))
+            .map_or(AdvancementMode::Everything, |m| m.1),
+            name: text(path, "advancement"),
+            criterion: text(path, "criterion"),
+        },
+        "recipe" => Command::Recipe {
+            targets: targets(),
+            give: has(path, "give"),
+            recipe: text(path, "recipe"),
+        },
         "list" => Command::List {
             uuids: has(path, "uuids"),
         },

@@ -53,6 +53,8 @@ const BUILTIN_PLAIN: &[&str] = &[
     "menu",
     "mob_effect",
     "particle_type",
+    "recipe_book_category",
+    "recipe_display",
     "slot_display",
     "sound_event",
     "villager_profession",

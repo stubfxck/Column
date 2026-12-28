@@ -6,6 +6,7 @@
 mod enchanting;
 
 use super::actions::{HOTBAR, OFFHAND, chunk_of_block};
+use crate::advancements::Event;
 use super::holders::{Holder, write_single};
 use super::survival::SPECTATOR;
 use super::{Game, Outbox, Player};
@@ -19,6 +20,7 @@ use crate::menu::{Cut, Drag, Input, Layout, Menu, PLAYER_SLOTS, Weave};
 use crate::merchant::{self, Market, Trading};
 use crate::placement::{self, Pos};
 use crate::recipes::Rulebook;
+use crate::rules::Rule;
 use crate::stations::{self, Forge, Stations};
 use column_protocol::clientbound::play;
 use column_protocol::serverbound::{Claim, ContainerClick};
@@ -27,6 +29,7 @@ use column_worldgen::features::level::{BlockView, flag};
 use column_worldgen::nbt::Tag;
 use column_worldgen::random::Random;
 use column_worldgen::service::{ChunkService, EditView};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// Первая ячейка основной части инвентаря в номерах `InventoryMenu`: она и полоска под ней идут в
@@ -213,7 +216,92 @@ pub(super) struct Window {
     known_carried: Option<Option<Stack>>,
 }
 
+/// Что выйдет из окна, если щелчок заберет итог.
+struct Making {
+    recipe: String,
+    /// Ячейки сырья и то, что в них лежало.
+    inputs: std::ops::Range<usize>,
+    grid: Vec<Option<Stack>>,
+}
+
+impl Game<'_> {
+    /// При `doLimitedCrafting` крафтить можно только открытые рецепты.
+    fn unlocked_recipes(&self, id: u64) -> Option<BTreeSet<String>> {
+        if !self.shared.rules.on(Rule::LimitedCrafting) {
+            return None;
+        }
+        self.players.get(&id).map(|p| p.book.known().clone())
+    }
+
+    /// Щелчок по ячейке итога: каким рецептом она заполнена.
+    fn about_to_craft(&self, screen: &Screen, slot: i32, slots: &[Option<Stack>]) -> Option<Making> {
+        let recipes = &self.shared.recipes;
+        let (items, loot) = (&self.shared.item_table, &self.shared.loot);
+        let (result, inputs) = match screen {
+            Screen::Own => (0, 1..5),
+            Screen::Table { .. } => (0, 1..10),
+            Screen::Stonecutter { .. } => (1, 0..1),
+            Screen::Smithing { .. } => (3, 0..3),
+            _ => return None,
+        };
+        if usize::try_from(slot) != Ok(result) || slots.get(result)?.is_none() {
+            return None;
+        }
+        let grid = slots.get(inputs.clone())?;
+        let recipe = match screen {
+            Screen::Own => recipes.matching(grid, 2, items, loot),
+            Screen::Table { .. } => recipes.matching(grid, 3, items, loot),
+            Screen::Stonecutter { cut, .. } => recipes.cut_name(grid[0].as_ref()?, cut.selected),
+            _ => recipes.smith_name(grid),
+        }?;
+        Some(Making {
+            recipe: recipe.to_string(),
+            inputs,
+            grid: grid.to_vec(),
+        })
+    }
+
+    /// Итог забран: рецепт открывается в книге и засчитывается достижениям.
+    fn crafted(&mut self, id: u64, made: Making) {
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        let now = self.shown(player, player.window.as_ref().map_or(&player.own, |w| w).screen());
+        let changed = now.is_some_and(|now| now.get(made.inputs.clone()) != Some(&made.grid[..]));
+        if !changed {
+            return;
+        }
+        let grid: Vec<i32> = made.grid.iter().flatten().map(|s| s.item).collect();
+        self.award_recipes(id, std::slice::from_ref(&made.recipe));
+        self.achieve(
+            id,
+            Event::Crafted {
+                recipe: &made.recipe,
+                grid: &grid,
+            },
+        );
+    }
+}
+
+impl Window {
+    pub(super) fn screen(&self) -> &Screen {
+        &self.screen
+    }
+
+    pub(super) fn screen_mut(&mut self) -> &mut Screen {
+        &mut self.screen
+    }
+}
+
 impl Player {
+    /// Что показывает окно с этим номером, если оно открыто у игрока.
+    pub(super) fn open_screen(&self, number: i32) -> Option<&Screen> {
+        match &self.window {
+            Some(window) => (window.id == number).then_some(&window.screen),
+            None => (number == 0).then_some(&self.own.screen),
+        }
+    }
+
     /// Номер открытого окна маяка и место самого маяка.
     pub(super) fn beacon_window(&self) -> Option<(i32, Pos)> {
         match &self.window {
@@ -316,14 +404,24 @@ fn send_changes(
 
 /// `Inventory.add`: сначала в неполные стопки, потом в пустые ячейки. Возвращает, сколько не влезло.
 pub(super) fn add_to_inventory(table: &Items, player: &mut Player, stack: &Stack) -> i32 {
-    let order = std::iter::once(HOTBAR + player.held)
+    add_to_slots(table, &mut player.inventory, player.held, stack)
+}
+
+/// То же самое для отдельного набора ячеек инвентаря с выбранной ячейкой пояса `held`.
+pub(super) fn add_to_slots(
+    table: &Items,
+    inventory: &mut [Option<Stack>],
+    held: usize,
+    stack: &Stack,
+) -> i32 {
+    let order = std::iter::once(HOTBAR + held)
         .chain([OFFHAND])
         .chain(HOTBAR..HOTBAR + 9)
         .chain(MAIN..HOTBAR);
     let limit = table.max_stack(stack).min(99);
     let mut left = stack.count;
     for slot in order.clone() {
-        if let Some(held) = player.inventory[slot].as_mut()
+        if let Some(held) = inventory[slot].as_mut()
             && held.same(stack)
             && held.count < limit
         {
@@ -333,9 +431,9 @@ pub(super) fn add_to_inventory(table: &Items, player: &mut Player, stack: &Stack
         }
     }
     for slot in order.skip(2) {
-        if left > 0 && player.inventory[slot].is_none() {
+        if left > 0 && inventory[slot].is_none() {
             let moved = left.min(limit);
-            player.inventory[slot] = Some(Stack {
+            inventory[slot] = Some(Stack {
                 count: moved,
                 ..stack.clone()
             });
@@ -837,16 +935,20 @@ impl Game<'_> {
     }
 
     /// `unpackLootTable`: добыча постройки раскладывается при первом открытии.
-    pub(super) fn unpack_loot(&mut self, pos: Pos, size: usize, service: &ChunkService) {
+    /// Возвращает таблицу, по которой разложена добыча.
+    pub(super) fn unpack_loot(
+        &mut self,
+        pos: Pos,
+        size: usize,
+        service: &ChunkService,
+    ) -> Option<String> {
         let pending = self
             .slots
             .get(&chunk_of_block(pos))
             .and_then(|s| s.chunk.as_ref())
             .and_then(|c| c.full.chunk.loot.get(&pos));
         let shared = self.shared;
-        if !pending.is_some_and(|(table, _)| shared.loot.has(table)) {
-            return;
-        }
+        let table = pending.map(|p| p.0.clone()).filter(|t| shared.loot.has(t))?;
         let fresh = self.random.next_long();
         let explore = self.explorer([pos.0, pos.1, pos.2].map(f64::from));
         let random = &mut self.random;
@@ -876,9 +978,9 @@ impl Game<'_> {
             }
             placement::contents_changed(&shared.world.blocks, view, pos, random);
         });
-        if let Some(((), edited)) = result {
-            self.publish(edited);
-        }
+        let ((), edited) = result?;
+        self.publish(edited);
+        Some(table)
     }
 
     /// Заголовок окна: свое имя хранилища или имя по виду.
@@ -1128,7 +1230,9 @@ impl Game<'_> {
         }
         self.close_window(id, service);
         for &p in &blocks {
-            self.unpack_loot(p, storage.size(), service);
+            if let Some(table) = self.unpack_loot(p, storage.size(), service) {
+                self.achieve(id, Event::Loot(&table));
+            }
         }
         let player = &self.players[&id];
         let Some(items) = self.contents(player, storage, &blocks) else {
@@ -1376,6 +1480,7 @@ impl Game<'_> {
                 maps: &self.shared.maps,
                 dir: self.saved.map(|s| &s.dir),
             }),
+            unlocked: None,
         };
         let Some(player) = self.players.get_mut(&id) else {
             return;
@@ -1535,6 +1640,7 @@ impl Game<'_> {
                 maps: &self.shared.maps,
                 dir: self.saved.map(|s| &s.dir),
             }),
+            unlocked: None,
         };
         let (result, now) = rules.forge(&slots[..2], creative);
         slots[2] = result;
@@ -1784,7 +1890,7 @@ impl Game<'_> {
     }
 
     /// Досылает инвентарь и открытое окно после правки мимо щелчков.
-    fn sync_inventory(&mut self, id: u64) {
+    pub(super) fn sync_inventory(&mut self, id: u64) {
         self.send_inventory(id);
         let Some(player) = self.players.get(&id) else {
             return;
@@ -1877,12 +1983,13 @@ impl Game<'_> {
             take(&mut player.inventory[slot]);
         }
         take(&mut player.carried);
-        player.inventory[0] = self.shared.recipes.craft(
-            &player.inventory[1..5],
-            2,
-            &self.shared.item_table,
-            &self.shared.loot,
-        );
+        let (recipes, items) = (&self.shared.recipes, &self.shared.item_table);
+        let grid = &player.inventory[1..5];
+        let locked = self.shared.rules.on(Rule::LimitedCrafting)
+            && recipes.locked(grid, 2, items, &self.shared.loot, player.book.known());
+        player.inventory[0] = (!locked)
+            .then(|| recipes.craft(grid, 2, items, &self.shared.loot))
+            .flatten();
         self.sync_inventory(id);
         found
     }
@@ -1980,7 +2087,9 @@ impl Game<'_> {
             _ => None,
         };
         let before = slots.clone();
+        let made = self.about_to_craft(&window.screen, i32::from(click.slot), &before);
         let number = window.screen.number();
+        let unlocked = self.unlocked_recipes(id);
         let rules = Rulebook {
             items: &self.shared.item_table,
             loot: &self.shared.loot,
@@ -1994,6 +2103,7 @@ impl Game<'_> {
                 maps: &self.shared.maps,
                 dir: self.saved.map(|s| &s.dir),
             }),
+            unlocked: unlocked.as_ref(),
         };
         let Some(player) = self.players.get_mut(&id) else {
             return;
@@ -2045,6 +2155,10 @@ impl Game<'_> {
         let traded = market
             .map(|m| (m.trades, m.done))
             .filter(|m| !m.1.is_empty());
+        let bought = traded.is_some();
+        // из стойки забрали бутылку с зельем
+        let brewed = matches!(window.screen, Screen::Brewing { .. })
+            && (0..brewing::SLOTS.min(3)).any(|i| before[i].is_some() && slots[i].is_none());
         let mut recount = false;
         let changed_storage = match &mut window.screen {
             Screen::Lectern { .. } => None,
@@ -2225,6 +2339,15 @@ impl Game<'_> {
         if let Some((storage, blocks, items)) = changed_storage {
             self.store_contents(storage, &blocks, &items, service);
         }
+        if let Some(made) = made {
+            self.crafted(id, made);
+        }
+        if brewed {
+            self.achieve(id, Event::Brewed);
+        }
+        if bought {
+            self.achieve(id, Event::Traded);
+        }
         if let Some((pos, items, taken)) = changed_furnace {
             let mut used = Vec::new();
             if let Some(live) = self.furnaces.get_mut(&pos) {
@@ -2233,6 +2356,8 @@ impl Game<'_> {
                     used = std::mem::take(&mut live.furnace.used);
                 }
             }
+            let names: Vec<String> = used.iter().map(|u| u.0.clone()).collect();
+            self.award_recipes(id, &names);
             if let Some(at) = self.players.get(&id).map(|p| p.position) {
                 self.furnace_reward(&used, at);
             }

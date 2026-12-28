@@ -518,6 +518,99 @@ pub mod play {
         w.into_vec()
     }
 
+    /// Рецепты, открывшиеся в книге: запись (`RecipeDisplayEntry`) и флаги (1 всплывающее
+    /// окошко, 2 подсветка). `replace` заменяет всю книгу.
+    pub fn recipe_book_add(entries: &[(Vec<u8>, u8)], replace: bool) -> Vec<u8> {
+        let mut w = Writer::packet(id::RECIPE_BOOK_ADD);
+        w.varint(entries.len() as i32);
+        for (entry, flags) in entries {
+            w.bytes(entry);
+            w.u8(*flags);
+        }
+        w.bool(replace);
+        w.into_vec()
+    }
+
+    pub fn recipe_book_remove(recipes: &[i32]) -> Vec<u8> {
+        let mut w = Writer::packet(id::RECIPE_BOOK_REMOVE);
+        w.varint(recipes.len() as i32);
+        for &recipe in recipes {
+            w.varint(recipe);
+        }
+        w.into_vec()
+    }
+
+    /// Открыта ли книга и включен ли отбор: верстак, печь, доменная печь, коптильня.
+    pub fn recipe_book_settings(books: &[(bool, bool); 4]) -> Vec<u8> {
+        let mut w = Writer::packet(id::RECIPE_BOOK_SETTINGS);
+        for &(open, filtering) in books {
+            w.bool(open);
+            w.bool(filtering);
+        }
+        w.into_vec()
+    }
+
+    /// Призрак рецепта на сетке: выложить нечем.
+    pub fn place_ghost_recipe(window: i32, display: &[u8]) -> Vec<u8> {
+        let mut w = Writer::packet(id::PLACE_GHOST_RECIPE);
+        w.varint(window);
+        w.bytes(display);
+        w.into_vec()
+    }
+
+    pub fn select_advancements_tab(tab: Option<&str>) -> Vec<u8> {
+        let mut w = Writer::packet(id::SELECT_ADVANCEMENTS_TAB);
+        match tab {
+            Some(tab) => {
+                w.bool(true);
+                w.string(tab);
+            }
+            None => w.bool(false),
+        }
+        w.into_vec()
+    }
+
+    /// Прогресс достижения: критерии и когда они засчитаны, миллисекунды эпохи.
+    pub type Progress<'a> = (&'a str, Vec<(&'a str, Option<i64>)>);
+
+    /// Новые достижения (`AdvancementHolder` готовыми байтами), пропавшие и прогресс.
+    pub fn update_advancements(
+        reset: bool,
+        added: &[Vec<u8>],
+        removed: &[&str],
+        progress: &[Progress],
+        show: bool,
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(id::UPDATE_ADVANCEMENTS);
+        w.bool(reset);
+        w.varint(added.len() as i32);
+        for holder in added {
+            w.bytes(holder);
+        }
+        w.varint(removed.len() as i32);
+        for name in removed {
+            w.string(name);
+        }
+        w.varint(progress.len() as i32);
+        for (name, criteria) in progress {
+            w.string(name);
+            w.varint(criteria.len() as i32);
+            for (criterion, obtained) in criteria {
+                w.string(criterion);
+                match obtained {
+                    Some(at) => {
+                        w.bool(true);
+                        w.i64(*at);
+                    }
+                    None => w.bool(false),
+                }
+            }
+        }
+        // показывать ли всплывающие окошки о новых
+        w.bool(show);
+        w.into_vec()
+    }
+
     pub fn set_health(health: f32, food: i32, saturation: f32) -> Vec<u8> {
         let mut w = Writer::packet(id::SET_HEALTH);
         w.f32(health);

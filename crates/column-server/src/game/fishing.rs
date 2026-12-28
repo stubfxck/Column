@@ -6,6 +6,7 @@ use column_protocol::clientbound::play::{self, EntityData};
 use column_worldgen::features::level::flag;
 use column_worldgen::random::Random;
 
+use crate::advancements::Event;
 use super::actions::{HOTBAR, OFFHAND, eye_position};
 use super::containers::SEEN;
 use super::projectiles::enters;
@@ -559,6 +560,7 @@ impl Game<'_> {
                     way[1] * 0.1 + distance.sqrt() * 0.08,
                     way[2] * 0.1,
                 ];
+                self.achieve(id, Event::Fished(stack.item));
                 self.drop_item(hook.position, velocity, stack, 0);
                 let points = 1 + self.random.next_int_bounded(6);
                 self.award([owner[0], owner[1] + 0.5, owner[2] + 0.5], points);

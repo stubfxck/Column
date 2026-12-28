@@ -44,8 +44,8 @@ import net.minecraft.world.flag.FeatureFlags;
 final class CommandOracle {
    /** Команды, которые умеет сервер, в порядке регистрации. */
    private static final List<String> COMMANDS = List.of(
-      "execute", "bossbar", "clear", "clone", "damage", "data", "datapack", "defaultgamemode", "difficulty", "effect", "me", "enchant", "experience", "xp", "fill", "fillbiome", "forceload", "function", "gamemode",
-      "gamerule", "give", "help", "kick", "kill", "list", "locate", "msg", "tell", "w", "swing", "playsound", "random", "reload", "return", "rotate", "say",
+      "advancement", "execute", "bossbar", "clear", "clone", "damage", "data", "datapack", "defaultgamemode", "difficulty", "effect", "me", "enchant", "experience", "xp", "fill", "fillbiome", "forceload", "function", "gamemode",
+      "gamerule", "give", "help", "kick", "kill", "list", "locate", "msg", "tell", "w", "swing", "playsound", "random", "reload", "recipe", "return", "rotate", "say",
       "schedule", "scoreboard", "seed", "version", "setblock", "spawnpoint", "setworldspawn", "spectate", "spreadplayers", "stopsound", "stopwatch", "summon", "tag", "team", "teammsg", "tm",
       "teleport", "tp", "tellraw", "tick", "time", "title", "trigger", "weather", "worldborder", "ban-ip", "banlist", "ban", "deop", "op", "pardon", "pardon-ip",
       "save-all", "save-off", "save-on", "setidletimeout", "stop", "transfer", "whitelist");
@@ -74,6 +74,9 @@ final class CommandOracle {
    private static final String[] RESOURCES = {
       "minecraft:overworld", "overworld", "the_end", "minecraft:the_end", "nether", "minecraft:day",
       "day", "moon", "early_game", "villager_schedule", "Bad", "a:b:c", ":x", "noon"
+   };
+   private static final String[] KEYS = {
+      "story/root", "minecraft:story/mine_stone", "oak_planks", "minecraft:stick", "nothing", "Bad", "a:b:c", "*", "a:b"
    };
    private static final String[] EFFECTS = {
       "speed", "minecraft:speed", "poison", "instant_health", "minecraft:instant_damage", "nothing", "Bad", "a:b:c",
@@ -349,6 +352,7 @@ final class CommandOracle {
                case "biome" -> BIOMES;
                default -> RESOURCES;
             }));
+            case "ResourceKeyArgument" -> out.append(pick(random, KEYS));
             case "DimensionArgument" -> out.append(pick(random, DIMENSIONS));
             case "ResourceOrTagArgument" -> out.append(pick(random, argument.getName().equals("poi") ? PLACES : BIOMES));
             case "ResourceOrTagKeyArgument" -> out.append(pick(random, STRUCTURES));
@@ -481,6 +485,9 @@ final class CommandOracle {
       }
       if (value instanceof Holder.Reference<?> holder) {
          return holder.key().identifier().toString();
+      }
+      if (value instanceof net.minecraft.resources.ResourceKey<?> key) {
+         return key.identifier().toString();
       }
       if (value instanceof net.minecraft.resources.Identifier identifier) {
          return identifier.toString();

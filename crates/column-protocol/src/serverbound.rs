@@ -223,6 +223,23 @@ pub enum Play {
     SignUpdate(SignUpdate),
     /// Страницы книги с пером.
     EditBook(EditBook),
+    /// Щелчок по рецепту в книге: выложить его в открытое окно.
+    PlaceRecipe {
+        window: i32,
+        recipe: i32,
+        /// С шифтом: сколько получится.
+        all: bool,
+    },
+    /// Книгу рецептов открыли, закрыли или переключили отбор.
+    RecipeBookSettings {
+        book: i32,
+        open: bool,
+        filtering: bool,
+    },
+    /// Игрок посмотрел на новый рецепт в книге.
+    RecipeSeen(i32),
+    /// Открытая вкладка достижений; `None`, когда окно закрыли.
+    SeenAdvancements(Option<String>),
     /// Эффекты, выбранные в окне маяка (`ServerboundSetBeaconPacket`).
     SetBeacon {
         primary: Option<i32>,
@@ -401,6 +418,21 @@ pub fn play(packet: &[u8]) -> Result<Play> {
                 r.string(384)?,
             ],
         }),
+        sb::PLACE_RECIPE => Play::PlaceRecipe {
+            window: r.varint()?,
+            recipe: r.varint()?,
+            all: r.bool()?,
+        },
+        sb::RECIPE_BOOK_CHANGE_SETTINGS => Play::RecipeBookSettings {
+            book: r.varint()?,
+            open: r.bool()?,
+            filtering: r.bool()?,
+        },
+        sb::RECIPE_BOOK_SEEN_RECIPE => Play::RecipeSeen(r.varint()?),
+        sb::SEEN_ADVANCEMENTS => match r.varint()? {
+            0 => Play::SeenAdvancements(Some(r.string(32767)?.to_string())),
+            _ => Play::SeenAdvancements(None),
+        },
         sb::SET_BEACON => {
             let mut chosen = || {
                 Ok::<_, String>(match r.bool()? {

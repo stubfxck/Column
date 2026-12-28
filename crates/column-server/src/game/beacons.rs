@@ -6,6 +6,7 @@ use column_protocol::clientbound::play;
 use column_worldgen::nbt::Tag;
 use column_worldgen::service::ChunkService;
 
+use crate::advancements::Event;
 use super::Game;
 use super::actions::chunk_of_block;
 use super::containers::BLOCKS_SOURCE;
@@ -79,6 +80,9 @@ impl Game<'_> {
             if let Some(sound) = sound {
                 self.sound_from(center, sound, BLOCKS_SOURCE, 1.0, 1.0, None);
             }
+            if before == 0 && levels > 0 {
+                self.built_beacon(pos, levels);
+            }
             if levels > 0 {
                 self.shine(pos, levels);
                 self.sound_from(
@@ -93,6 +97,21 @@ impl Game<'_> {
             if levels != before {
                 self.send_beacon_data();
             }
+        }
+    }
+
+    /// Маяк загорелся: это засчитывается тем, кто рядом.
+    fn built_beacon(&mut self, pos: Pos, levels: i32) {
+        let low = [pos.0 - 10, pos.1 - 9, pos.2 - 10].map(f64::from);
+        let high = [pos.0 + 10, pos.1 + 5, pos.2 + 10].map(f64::from);
+        let near: Vec<u64> = self
+            .players
+            .iter()
+            .filter(|(_, p)| (0..3).all(|a| p.position[a] >= low[a] && p.position[a] <= high[a]))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in near {
+            self.achieve(id, Event::Beacon(levels));
         }
     }
 

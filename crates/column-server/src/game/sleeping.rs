@@ -9,6 +9,7 @@ use column_worldgen::fluid::Fluid;
 use column_worldgen::random::Random;
 use column_worldgen::service::ChunkService;
 
+use crate::advancements::Event;
 use super::actions::{HOTBAR, OFFHAND, chunk_of_block};
 
 use super::containers::BLOCKS_SOURCE;
@@ -227,6 +228,7 @@ impl Game<'_> {
         player.vitals.eating = None;
         player.vitals.fall = 0.0;
         self.tell_pose(id);
+        self.achieve(id, Event::Slept);
     }
 
     fn set_respawn(&mut self, id: u64, respawn: Respawn) {

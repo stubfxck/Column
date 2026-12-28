@@ -2,6 +2,7 @@
 //! состояние измерения принадлежит его [`Game`].
 
 mod actions;
+mod advancements;
 mod beacons;
 mod boats;
 mod brush;
@@ -50,6 +51,7 @@ mod orbs;
 mod playerdata;
 mod projectiles;
 mod rails;
+mod recipebook;
 mod search;
 pub(crate) mod signs;
 mod sleeping;
@@ -256,6 +258,9 @@ struct Player {
     /// Клиент показывает титры после Края: игрока в мире нет, пока он не вернется.
     won: bool,
     seen_credits: bool,
+    /// Достижения и открытые рецепты.
+    advances: advancements::Progress,
+    book: recipebook::RecipeBook,
     /// Номер сущности, чьими глазами смотрит наблюдатель.
     camera: Option<i32>,
     /// Когда игрок в последний раз что-то делал: по этому считается простой.
@@ -773,6 +778,8 @@ impl<'a> Game<'a> {
         lap.mark("сон");
         self.tick_maps();
         lap.mark("карты");
+        self.tick_advancements();
+        lap.mark("достижения");
         self.send_furnace_data();
         self.send_stand_data();
         self.check_windows(service);
@@ -1182,6 +1189,8 @@ impl<'a> Game<'a> {
             travelling: false,
             won: false,
             seen_credits: false,
+            advances: Default::default(),
+            book: Default::default(),
             camera: None,
             active: Instant::now(),
             sleep: Default::default(),
@@ -1246,6 +1255,8 @@ impl<'a> Game<'a> {
         out.packet(play::set_chunk_cache_center(center.0, center.1));
 
         self.players.insert(joined.id, player);
+        self.send_recipe_book(joined.id);
+        self.load_advancements(joined.id);
         self.send_inventory(joined.id);
         self.resend_effects(joined.id);
         self.focus_changed = true;
@@ -1275,6 +1286,7 @@ impl<'a> Game<'a> {
         if let Err(e) = saved.dir.save_player(uuid, &data) {
             eprintln!("данные игрока не сохранены: {e}");
         }
+        self.save_advancements(id);
     }
 
     /// Записывает всех игроков измерения.
@@ -1491,6 +1503,22 @@ impl<'a> Game<'a> {
             Play::SetBeacon { primary, secondary } => {
                 self.set_beacon(id, primary, secondary, service);
             }
+            Play::PlaceRecipe {
+                window,
+                recipe,
+                all,
+            } => {
+                if !player.won && player.vitals.alive() {
+                    self.place_recipe(id, window, recipe, all, service);
+                }
+            }
+            Play::RecipeBookSettings {
+                book,
+                open,
+                filtering,
+            } => self.book_settings(id, book, open, filtering),
+            Play::RecipeSeen(recipe) => self.recipe_seen(id, recipe),
+            Play::SeenAdvancements(tab) => self.select_tab(id, tab.as_deref()),
             Play::RenameItem(name) => self.rename_item(id, &name),
             Play::SelectTrade(index) => self.select_trade(id, index),
             Play::UseItem(used) => self.use_item(id, used, service),

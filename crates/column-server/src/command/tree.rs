@@ -278,6 +278,52 @@ fn gamerule() -> Spec {
     command
 }
 
+fn advancement() -> Spec {
+    let target = || {
+        argument(
+            "advancement",
+            Kind::ResourceKey {
+                registry: "minecraft:advancement",
+            },
+        )
+        .runs()
+    };
+    let action = |name| {
+        let only = target().then(argument("criterion", Kind::Greedy).runs());
+        let targets = argument("targets", PLAYERS)
+            .then(literal("only").then(only))
+            .then(literal("from").then(target()))
+            .then(literal("until").then(target()))
+            .then(literal("through").then(target()))
+            .then(literal("everything").runs());
+        literal(name).then(targets)
+    };
+    literal("advancement")
+        .requires(GAMEMASTERS)
+        .then(action("grant"))
+        .then(action("revoke"))
+}
+
+fn recipe() -> Spec {
+    let action = |name| {
+        let one = argument(
+            "recipe",
+            Kind::ResourceKey {
+                registry: "minecraft:recipe",
+            },
+        )
+        .runs();
+        let targets = argument("targets", PLAYERS)
+            .then(one)
+            .then(literal("*").runs());
+        literal(name).then(targets)
+    };
+    literal("recipe")
+        .requires(GAMEMASTERS)
+        .then(action("give"))
+        .then(action("take"))
+}
+
 fn difficulty() -> Spec {
     let mut command = literal("difficulty").requires(GAMEMASTERS).runs();
     for name in DIFFICULTIES {
@@ -413,6 +459,7 @@ fn commands() -> Vec<Spec> {
             .then(argument("pos", Kind::BlockPos).then(block))
     };
     vec![
+        advancement(),
         execute::execute(),
         board::bossbar(),
         clear(),
@@ -459,6 +506,7 @@ fn commands() -> Vec<Spec> {
         playsound(),
         server::random(),
         function::reload(),
+        recipe(),
         function::back(),
         entity::rotate(),
         literal("say")
@@ -935,6 +983,10 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
             w.string(registry);
             "minecraft:resource"
         }
+        Kind::ResourceKey { registry } => {
+            w.string(registry);
+            "minecraft:resource_key"
+        }
         Kind::ResourceOrTag { registry } => {
             w.string(registry);
             "minecraft:resource_or_tag"
@@ -992,7 +1044,8 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
 }
 
 /// Все имена разборщиков, которые встречаются в дереве.
-pub const PARSERS: [&str; 44] = [
+pub const PARSERS: [&str; 45] = [
+    "minecraft:resource_key",
     "minecraft:nbt_tag",
     "minecraft:nbt_path",
     "minecraft:swizzle",

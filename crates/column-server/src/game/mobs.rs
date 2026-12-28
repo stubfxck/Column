@@ -20,6 +20,7 @@ use column_worldgen::nbt::Tag;
 use column_worldgen::random::Random;
 use column_worldgen::service::ChunkService;
 
+use crate::advancements::{Event, Subject};
 use super::actions;
 use super::boats::is_boat;
 use super::clouds::CLOUD;
@@ -242,6 +243,8 @@ pub(super) struct Mob {
     growth: i32,
     /// Сколько тиков еще ищет пару.
     love: i32,
+    /// Кто накормил перед поиском пары.
+    fed_by: Option<u64>,
     courting: i32,
     sheared: bool,
     /// Крипер после удара молнии.
@@ -273,6 +276,23 @@ impl Placed for Mob {
 }
 
 pub(super) type Mobs = Grid<Mob>;
+
+/// Что достижениям известно о существе.
+pub(super) struct Seen {
+    kind: String,
+    variant: Option<String>,
+    baby: bool,
+}
+
+impl Seen {
+    pub(super) fn subject(&self) -> Subject<'_> {
+        Subject {
+            kind: &self.kind,
+            variant: self.variant.as_deref(),
+            baby: self.baby,
+        }
+    }
+}
 
 fn squared(a: [f64; 3], b: [f64; 3]) -> f64 {
     (0..3).map(|i| (a[i] - b[i]).powi(2)).sum()
@@ -385,6 +405,7 @@ impl Mob {
             color: 0,
             growth: 0,
             love: 0,
+            fed_by: None,
             courting: 0,
             sheared: false,
             charged: false,
@@ -1837,6 +1858,16 @@ impl Game<'_> {
             .map(|mob| mob.title(self.shared.kinds.get(mob.kind)))
     }
 
+    /// Вид, окрас и возраст существа для достижений.
+    pub(super) fn seen_mob(&self, id: i32) -> Option<Seen> {
+        let mob = self.mobs.get(&id)?;
+        Some(Seen {
+            kind: self.shared.kinds.get(mob.kind).name.clone(),
+            variant: mob.variant.clone(),
+            baby: mob.growth < 0,
+        })
+    }
+
     pub(super) fn mob_kind_name(&self, id: i32) -> Option<&str> {
         self.mobs
             .get(&id)
@@ -2067,6 +2098,12 @@ impl Game<'_> {
         self.mourn(mob, kind, blow.player);
         if let Some(player) = credited {
             self.score_kill(player, mob.uuid);
+            let subject = Subject {
+                kind: &kind.name,
+                variant: mob.variant.as_deref(),
+                baby: mob.growth < 0,
+            };
+            self.achieve(player, Event::Killed(subject));
         }
         if shared.rules.on(Rule::MobDrops) {
             self.drop_carried(mob);

@@ -1,6 +1,7 @@
 //! Эффекты игроков: наложение и снятие, тик, атрибуты и то, что видит клиент
 //! (`LivingEntity.addEffect`, `tickEffects`, `updateInvisibilityStatus`).
 
+use crate::advancements::Event;
 use super::entities::{gear, gear_slots};
 use super::health::Cause;
 use super::{Game, Player};
@@ -442,6 +443,7 @@ impl Game<'_> {
     /// Что делает дожеванное или допитое, кроме сытости.
     pub(super) fn consumed(&mut self, id: u64, stack: &Stack, service: &ChunkService) {
         let shared = self.shared;
+        self.achieve(id, Event::Consumed(stack.item));
         self.apply_consumes(id, shared.item_table.consumes(stack.item));
         for effect in self.potion_effects(stack) {
             self.imbibe(id, effect, service);

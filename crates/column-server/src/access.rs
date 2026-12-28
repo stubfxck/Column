@@ -331,7 +331,7 @@ fn clock(at: i64) -> String {
 }
 
 /// Дата в файле (`BanListEntry.DATE_FORMAT`).
-fn format_date(at: i64) -> String {
+pub(crate) fn format_date(at: i64) -> String {
     format!("{} +0000", clock(at))
 }
 
@@ -341,7 +341,7 @@ fn format_date_shown(at: i64) -> String {
     format!("{} at {} UTC", &clock[..10], &clock[11..])
 }
 
-fn parse_date(text: &str) -> Option<i64> {
+pub(crate) fn parse_date(text: &str) -> Option<i64> {
     let mut parts = text.split(' ');
     let number = |v: Option<&str>| v?.parse::<i64>().ok();
     let mut date = parts.next()?.split('-');

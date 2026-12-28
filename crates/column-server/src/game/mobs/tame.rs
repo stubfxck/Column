@@ -6,6 +6,7 @@ use column_worldgen::nbt::Tag;
 use column_worldgen::random::Random;
 use column_worldgen::service::ChunkService;
 
+use crate::advancements::Event;
 use super::{Blow, COOLDOWN, MELEE, Mob, Wish, cell, facing, squared, turn};
 use crate::game::Game;
 use crate::game::actions::{HOTBAR, OFFHAND};
@@ -185,6 +186,9 @@ impl Game<'_> {
             let watchers = mob.watchers.clone();
             let event = if tamed { TAMED } else { REFUSED };
             self.send_to_all(&watchers, &play::entity_event(entity, event));
+            if tamed && let Some(seen) = self.seen_mob(entity) {
+                self.achieve(id, Event::Tamed(seen.subject()));
+            }
             return true;
         };
         let mine = owner == uuid;

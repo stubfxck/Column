@@ -110,7 +110,7 @@ impl Journey {
     }
 }
 
-fn block_of(position: [f64; 3]) -> Pos {
+pub(super) fn block_of(position: [f64; 3]) -> Pos {
     let [x, y, z] = position.map(|v| v.floor() as i32);
     (x, y, z)
 }

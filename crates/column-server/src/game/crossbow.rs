@@ -2,6 +2,7 @@
 
 use column_worldgen::random::Random;
 
+use crate::advancements::Event;
 use super::Game;
 use super::actions::{OFFHAND, eye_position};
 use super::combat::Drawing;
@@ -214,6 +215,7 @@ impl Game<'_> {
         shared.item_table.set_charged(weapon, &[]);
         let weapon = weapon.clone();
         self.send_inventory(id);
+        self.achieve(id, Event::ShotCrossbow(weapon.item));
         let multishot = self.level_of(&weapon, "minecraft:multishot").clamp(0, 8);
         let pierce = self.level_of(&weapon, "minecraft:piercing").clamp(0, 127);
         let count = projectiles.len();

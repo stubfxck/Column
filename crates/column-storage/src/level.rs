@@ -392,6 +392,32 @@ impl WorldDir {
         self.write(&name, data)
     }
 
+    /// Достижения игрока как они лежат в файле (`players/advancements/<uuid>.json`).
+    pub fn advancements(&self, uuid: u128) -> Result<Option<String>> {
+        let path = self.advancements_file(uuid);
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+
+    pub fn save_advancements(&self, uuid: u128, text: &str) -> Result<()> {
+        let path = self.advancements_file(uuid);
+        let fail = |e: std::io::Error| format!("{}: {e}", path.display());
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(fail)?;
+        }
+        let temp = path.with_extension("tmp");
+        std::fs::write(&temp, text).map_err(fail)?;
+        std::fs::rename(&temp, &path).map_err(fail)
+    }
+
+    fn advancements_file(&self, uuid: u128) -> PathBuf {
+        let name = format!("players/advancements/{}.json", hyphenated(uuid));
+        self.root.join(name)
+    }
+
     /// `None` для нового мира.
     pub fn level(&self) -> Result<Option<LevelInfo>> {
         let Some(settings) = self.read(SETTINGS)? else {

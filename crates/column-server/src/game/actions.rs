@@ -16,6 +16,7 @@ use column_worldgen::features::survival::DIRECTIONS;
 use column_worldgen::random::{Random, XoroshiroRandom};
 use column_worldgen::service::{ChunkPos, ChunkService, EditView, Edited, RandomCells};
 
+use crate::advancements::Event;
 use super::containers::{BLOCKS_SOURCE, add_to_inventory};
 use super::signs;
 use super::survival::{ADVENTURE, CREATIVE, SPECTATOR};
@@ -342,6 +343,10 @@ impl Game<'_> {
                 0 => self.players.get(&id).map(|p| HOTBAR + p.held),
                 _ => Some(OFFHAND),
             };
+            let held = slot.and_then(|s| {
+                let stack = self.players.get(&id)?.inventory[s].as_ref()?;
+                Some(stack.item)
+            });
             let used = opened
                 || signed
                 || valid && slot.is_some_and(|s| self.use_campfire(id, pos, s, service))
@@ -350,6 +355,9 @@ impl Game<'_> {
                 || valid && slot.is_some_and(|s| self.mark_banner(id, s, pos))
                 || valid && slot.is_some_and(|s| self.use_compass(id, s, pos))
                 || valid && slot.is_some_and(|s| self.start_brushing(id, s));
+            if used && !opened && let Some(item) = held {
+                self.used_on_block(id, item, pos);
+            }
             // рамки, картины и стойки ставятся сущностями, а не блоками
             let placed = valid
                 && !used
@@ -502,6 +510,7 @@ impl Game<'_> {
             Some(Poured::Filled(name)) => {
                 if let Ok(filled) = registries.id("item", name) {
                     self.fill_bucket(id, slot, filled);
+                    self.achieve(id, Event::FilledBucket(filled));
                 }
             }
             Some(Poured::Emptied) => self.empty_bucket(id, slot),
@@ -731,7 +740,19 @@ impl Game<'_> {
                 })
             });
             let sign = sign.map(|&(pos, _)| pos);
+            let changed = !edited.blocks.is_empty();
             self.publish_by(edited, Some(id));
+            // предмет берется до расхода: после него в руке может быть пусто
+            if (changed || spent.is_some())
+                && let Some(held) = self.players.get(&id).and_then(|p| p.inventory[slot].as_ref())
+            {
+                let item = held.item;
+                self.used_on_block(id, item, click.position);
+            }
+            if let Some(pos) = put {
+                let reg = &self.shared.world.blocks.reg;
+                self.achieve(id, Event::Placed(reg.name(self.block(pos))));
+            }
             if let Some((pos, stack)) = put.zip(carried) {
                 self.apply_item_data(pos, &stack, service);
             }
@@ -762,6 +783,13 @@ impl Game<'_> {
                 None => {}
             }
         }
+    }
+
+    /// Предмет пригодился на блоке (`ITEM_USED_ON_BLOCK`).
+    fn used_on_block(&mut self, id: u64, item: i32, pos: Pos) {
+        let reg = &self.shared.world.blocks.reg;
+        let block = reg.name(self.block(pos));
+        self.achieve(id, Event::UsedOnBlock { item, block });
     }
 
     /// Что за инструмент по блокам этот предмет.

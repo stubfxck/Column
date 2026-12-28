@@ -22,6 +22,10 @@ type Parsed<T> = Result<T, ParseError>;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
     Greedy,
+    /// `ResourceKeyArgument`: имя записи реестра, которого у клиента может не быть.
+    ResourceKey {
+        registry: &'static str,
+    },
     /// `StringArgumentType.word`.
     Word,
     /// `StringArgumentType.string`: слово или строка в кавычках.
@@ -139,6 +143,8 @@ pub fn parse(kind: &Kind, r: &mut Reader, context: &Context) -> Parsed<Value> {
         Kind::GameProfile => Value::Selector(game_profile(r, context)?),
         &Kind::Time { min } => Value::Int(ticks(r, min)?),
         &Kind::Float { min, max } => Value::Float(float(r, min, max)?),
+        // есть ли такая запись, выясняется при выполнении
+        Kind::ResourceKey { .. } => Value::Text(r.identifier()?),
         Kind::Resource { registry } => {
             let name = r.identifier()?;
             if !(context.resources)(registry, &name) {

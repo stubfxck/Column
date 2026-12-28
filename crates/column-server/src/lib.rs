@@ -2,6 +2,7 @@
 //! мир, отдает его вокруг игроков и хранит на диске.
 
 mod access;
+mod advancements;
 mod block_data;
 mod bossbar;
 mod brewing;
@@ -194,6 +195,7 @@ struct Shared {
     loot: Loot,
     mining: Mining,
     recipes: Recipes,
+    advancements: advancements::Advancements,
     effects: effects::Effects,
     enchants: equipment::Enchants,
     /// Типы урона по полным именам.
@@ -393,6 +395,8 @@ impl Server {
         let loot = Loot::load(&world.data, &registries, &item_table)?;
         let mining = Mining::load(&world.data, &item_table)?;
         let recipes = Recipes::load(&world.data, &item_table, &registries)?;
+        let advancements =
+            advancements::Advancements::load(&world.data, &item_table, &registries)?;
         let effects = effects::Effects::load(&world.data, &registries)?;
         let enchants = equipment::Enchants::load(&world.data, &registries)?;
         let damage_types = damage::load(&world.data, &registries)?;
@@ -443,6 +447,7 @@ impl Server {
                 loot,
                 mining,
                 recipes,
+                advancements,
                 effects,
                 enchants,
                 damage_types,

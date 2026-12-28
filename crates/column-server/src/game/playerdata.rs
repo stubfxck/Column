@@ -160,6 +160,7 @@ pub(super) fn restore(player: &mut Player, data: &Tag, table: &Items, effects: &
     let held = data.get("SelectedItemSlot").and_then(Tag::as_int);
     player.held = held.map_or(0, |h| h.clamp(0, 8) as usize);
     player.seen_credits = data.get("seenCredits").and_then(Tag::as_int) == Some(1);
+    player.book.load(data);
     player.tags = stored::read_tags(data);
     player.respawn = respawn(data);
     player.death = last_death(data);
@@ -307,6 +308,7 @@ pub(super) fn snapshot(
         ("foodExhaustionLevel", Tag::Float(vitals.exhaustion)),
         ("playerGameType", Tag::Int(i32::from(player.game_mode))),
         ("seenCredits", Tag::Byte(i8::from(player.seen_credits))),
+        ("recipeBook", player.book.save()),
         ("SelectedItemSlot", Tag::Int(player.held as i32)),
         ("Inventory", inventory),
         ("EnderItems", ender),

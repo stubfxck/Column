@@ -9,6 +9,7 @@ use column_worldgen::nbt::Tag;
 use column_worldgen::random::Random;
 use column_worldgen::service::ChunkService;
 
+use crate::advancements::Event;
 use super::Game;
 use super::actions::{chunk_of_block, eye_position};
 use super::combat::Drawing;
@@ -121,13 +122,13 @@ impl Game<'_> {
         let at = [hit.pos.0, hit.pos.1, hit.pos.2].map(|v| f64::from(v) + 0.5);
         let name = sound.unwrap_or("minecraft:item.brush.brushing.generic");
         self.sound_from(at, name, BLOCKS_SOURCE, 1.0, 1.0, Some(id));
-        if sound.is_some() && self.dust(hit.pos, hit.face, service) {
+        if sound.is_some() && self.dust(id, hit.pos, hit.face, service) {
             self.wear(id, drawn.slot, 1);
         }
     }
 
     /// Один мазок по подозрительному блоку; `true`, когда блок очищен до конца.
-    fn dust(&mut self, pos: Pos, face: Pos, service: &ChunkService) -> bool {
+    fn dust(&mut self, id: u64, pos: Pos, face: Pos, service: &ChunkService) -> bool {
         let now = self.game_time;
         let entry = self.brushed.entry(pos).or_default();
         entry.face.get_or_insert(face);
@@ -139,7 +140,10 @@ impl Game<'_> {
         let before = completion(entry.count);
         entry.count += 1;
         let (count, face) = (entry.count, entry.face.unwrap_or(face));
-        let found = self.unearth(pos, service);
+        let (found, table) = self.unearth(pos, service);
+        if let Some(table) = table {
+            self.achieve(id, Event::Loot(&table));
+        }
         if count >= NEEDED {
             self.brushed.remove(&pos);
             self.finish_brushing(pos, face, found, service);
@@ -153,14 +157,14 @@ impl Game<'_> {
     }
 
     /// Находка блока: при первом мазке бросается по таблице постройки и остается в данных блока.
-    fn unearth(&mut self, pos: Pos, service: &ChunkService) -> Option<Stack> {
+    fn unearth(&mut self, pos: Pos, service: &ChunkService) -> (Option<Stack>, Option<String>) {
         let shared = self.shared;
         let fresh = self.random.next_long();
         let result = service.edit(chunk_of_block(pos), |view| {
             let nbt = view.block_entity(pos);
             let Some((table, seed)) = view.take_loot(pos) else {
-                let item = nbt.as_deref()?.get("item")?;
-                return shared.item_table.read(item).map(|e| e.1);
+                let item = nbt.as_deref().and_then(|n| n.get("item"));
+                return (item.and_then(|i| shared.item_table.read(i)).map(|e| e.1), None);
             };
             let seed = if seed == 0 { fresh } else { seed };
             let biome = view.block_biome(pos.0, pos.1, pos.2).to_string();
@@ -175,9 +179,11 @@ impl Game<'_> {
                 .map(|stack| ("item".to_string(), items.write(0, stack)))
                 .collect();
             view.set_block_entity(pos, Arc::new(Tag::Compound(fields)));
-            found
+            (found, Some(table))
         });
-        let (found, edited) = result?;
+        let Some((found, edited)) = result else {
+            return (None, None);
+        };
         self.publish(edited);
         found
     }

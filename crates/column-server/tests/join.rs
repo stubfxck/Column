@@ -347,6 +347,12 @@ struct World {
     closed: Vec<i32>,
     /// Руки, книги в которых сервер велел открыть.
     books: Vec<i32>,
+    /// Тела пакетов достижений и открывшихся рецептов.
+    advances: Vec<Vec<u8>>,
+    unlocked: Vec<Vec<u8>>,
+    /// Призраки рецептов и переключения вкладки достижений.
+    ghosts: usize,
+    tabs: usize,
     /// События блоков: место, действие и значение.
     block_events: Vec<((i32, i32, i32), u8, u8)>,
     /// Номера услышанных звуков.
@@ -756,6 +762,10 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                 }
             }
             cb::OPEN_BOOK => world.books.push(r.varint().unwrap()),
+            cb::UPDATE_ADVANCEMENTS => world.advances.push(body.clone()),
+            cb::RECIPE_BOOK_ADD => world.unlocked.push(body.clone()),
+            cb::PLACE_GHOST_RECIPE => world.ghosts += 1,
+            cb::SELECT_ADVANCEMENTS_TAB => world.tabs += 1,
             cb::OPEN_SCREEN => {
                 let id = r.varint().unwrap();
                 world.screen = Some((id, r.varint().unwrap()));
@@ -1157,6 +1167,10 @@ fn new_world() -> World {
         time: 0,
         closed: Vec::new(),
         books: Vec::new(),
+        advances: Vec::new(),
+        unlocked: Vec::new(),
+        ghosts: 0,
+        tabs: 0,
         block_events: Vec::new(),
         sounds: Vec::new(),
         shown: Vec::new(),
@@ -11031,4 +11045,126 @@ fn maps_take_banners_frames_and_grow_on_tables() {
     interact(bot, frame);
     play_until(bot, world, |w| w.inventory[44].is_none() && marked(w, 2, 1));
     duel.finish();
+}
+
+/// Упоминается ли имя в теле пакета.
+fn mentions(body: &[u8], name: &str) -> bool {
+    body.windows(name.len()).any(|w| w == name.as_bytes())
+}
+
+/// Щелчок по рецепту в книге.
+fn place_recipe(bot: &mut Bot, recipe: i32, all: bool) {
+    let mut w = Writer::packet(ids::play_sb::PLACE_RECIPE);
+    w.varint(0);
+    w.varint(recipe);
+    w.bool(all);
+    bot.send(w);
+}
+
+/// Бревна открывают рецепт досок, верстак дает достижение; книга выкладывает рецепт на сетку.
+#[test]
+fn recipes_unlock_and_advancements_are_granted() {
+    let dir = std::env::temp_dir().join(format!("column-advancements-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let Some(mut duel) = Duel::start_in(dir.clone()) else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    command(bot, "me ready");
+    answer(bot, world, "chat.type.emote");
+
+    let log = report_id("minecraft:item", "minecraft:oak_log");
+    let planks = report_id("minecraft:item", "minecraft:oak_planks");
+    assert!(console.run("give Striker oak_log 2"));
+    play_until(bot, world, |w| {
+        !w.unlocked.is_empty() && w.inventory.iter().flatten().any(|s| s.0 == log)
+    });
+
+    // корень дерева в чат не объявляется
+    assert!(console.run("give Striker crafting_table"));
+    play_until(bot, world, |w| {
+        w.advances
+            .iter()
+            .any(|a| mentions(a, "minecraft:story/root"))
+    });
+    assert!(console.run("give Striker cobblestone"));
+    let line = answer(bot, world, "chat.type.advancement.task");
+    assert!(
+        line.contains("advancements.story.mine_stone.title"),
+        "{line}"
+    );
+
+    // вкладка дерева запоминается
+    let mut w = Writer::packet(ids::play_sb::SEEN_ADVANCEMENTS);
+    w.varint(0);
+    w.string("minecraft:story/root");
+    bot.send(w);
+    play_until(bot, world, |w| w.tabs == 1);
+
+    // остается один открытый рецепт: номер его записи известен клиенту
+    assert!(console.run("recipe take Striker *"));
+    world.unlocked.clear();
+    assert!(console.run("recipe give Striker oak_planks"));
+    play_until(bot, world, |w| !w.unlocked.is_empty());
+    let mut r = Reader::new(&world.unlocked[0]);
+    assert_eq!(r.varint().unwrap(), 1, "записей в пакете");
+    let recipe = r.varint().unwrap();
+
+    place_recipe(bot, recipe, false);
+    play_until(bot, world, |w| {
+        w.inventory[1] == Some((log, 1)) && w.inventory[0] == Some((planks, 4))
+    });
+    place_recipe(bot, recipe, true);
+    play_until(bot, world, |w| w.inventory[1] == Some((log, 2)));
+    send_click(bot, (0, world.own_state), 0, 0, 1);
+    play_until(bot, world, |w| {
+        let made = w.inventory[9..45].iter().flatten();
+        w.inventory[1].is_none() && made.filter(|s| s.0 == planks).map(|s| s.1).sum::<i32>() == 8
+    });
+    // выложить больше нечем
+    place_recipe(bot, recipe, false);
+    play_until(bot, world, |w| w.ghosts == 1);
+
+    assert!(console.run("advancement revoke Striker only minecraft:story/mine_stone"));
+    assert!(console.run("advancement grant Striker only minecraft:story/mine_stone"));
+    answer(bot, world, "chat.type.advancement.task");
+    assert!(console.run("advancement grant Striker everything"));
+    play_until(bot, world, |w| {
+        w.advances
+            .iter()
+            .any(|a| mentions(a, "minecraft:end/levitate"))
+    });
+
+    // по правилу игры неоткрытое не крафтится; пояс начинается с ячейки 36
+    assert!(console.run("recipe take Striker *"));
+    assert!(console.run("gamerule minecraft:limited_crafting true"));
+    assert!(console.run("clear Striker"));
+    assert!(console.run("give Striker oak_log"));
+    play_until(bot, world, |w| w.inventory[36] == Some((log, 1)));
+    send_click(bot, (0, world.own_state), 1, 0, 2);
+    play_until(bot, world, |w| w.inventory[1] == Some((log, 1)));
+    assert_eq!(world.inventory[0], None);
+    assert!(console.run("recipe give Striker oak_planks"));
+    send_click(bot, (0, world.own_state), 1, 0, 2);
+    play_until(bot, world, |w| w.inventory[1].is_none());
+    send_click(bot, (0, world.own_state), 1, 0, 2);
+    play_until(bot, world, |w| w.inventory[0] == Some((planks, 4)));
+
+    duel.finish();
+    let read = |folder: &str| {
+        let mut files = std::fs::read_dir(dir.join(folder)).unwrap();
+        files.find_map(|f| {
+            let path = f.unwrap().path();
+            let text = std::fs::read_to_string(&path).ok()?;
+            text.contains("minecraft:story/root").then_some(text)
+        })
+    };
+    let saved = read("players/advancements").expect("файл достижений");
+    assert!(saved.contains("\"crafting_table\""), "{saved}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

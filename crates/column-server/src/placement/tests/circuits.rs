@@ -339,6 +339,7 @@ fn circuits_match_vanilla() {
                     let click = Click {
                         pos: at,
                         face: UP,
+                        inside: false,
                         cursor: [0.5; 3],
                         yaw: 0.0,
                         pitch: 0.0,

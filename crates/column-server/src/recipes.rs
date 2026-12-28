@@ -4,8 +4,10 @@
 //! Рецепты перебираются в порядке имен, как в ванили, первый подошедший дает итог. Из особых
 //! рецептов есть починка сложением и покраска, остальные пока пропускаются.
 
+use crate::fireworks::{Explosion, Fireworks, SHAPES};
 use crate::brewing::{self, Mixes};
 use crate::furnace::Cooker;
+use crate::game::books;
 use crate::items::{Items, Stack};
 use crate::language::Language;
 use crate::loot::Loot;
@@ -22,23 +24,23 @@ use serde_json::Value;
 use std::sync::Arc;
 
 /// `DyeColor.textureDiffuseColor` по именам красителей.
-const DYE_COLORS: [(&str, u32); 16] = [
-    ("white", 0x00F9_FFFE),
-    ("orange", 0x00F9_801D),
-    ("magenta", 0x00C7_4EBD),
-    ("light_blue", 0x003A_B3DA),
-    ("yellow", 0x00FE_D83D),
-    ("lime", 0x0080_C71F),
-    ("pink", 0x00F3_8BAA),
-    ("gray", 0x0047_4F52),
-    ("light_gray", 0x009D_9D97),
-    ("cyan", 0x0016_9C9C),
-    ("purple", 0x0089_32B8),
-    ("blue", 0x003C_44AA),
-    ("brown", 0x0083_5432),
-    ("green", 0x005E_7C16),
-    ("red", 0x00B0_2E26),
-    ("black", 0x001D_1D21),
+const DYE_COLORS: [(&str, u32, i32); 16] = [
+    ("white", 0x00F9_FFFE, 15_790_320),
+    ("orange", 0x00F9_801D, 15_435_844),
+    ("magenta", 0x00C7_4EBD, 12_801_229),
+    ("light_blue", 0x003A_B3DA, 6_719_955),
+    ("yellow", 0x00FE_D83D, 14_602_026),
+    ("lime", 0x0080_C71F, 4_312_372),
+    ("pink", 0x00F3_8BAA, 14_188_952),
+    ("gray", 0x0047_4F52, 4_408_131),
+    ("light_gray", 0x009D_9D97, 11_250_603),
+    ("cyan", 0x0016_9C9C, 2_651_799),
+    ("purple", 0x0089_32B8, 8_073_150),
+    ("blue", 0x003C_44AA, 2_437_522),
+    ("brown", 0x0083_5432, 5_320_730),
+    ("green", 0x005E_7C16, 3_887_386),
+    ("red", 0x00B0_2E26, 11_743_532),
+    ("black", 0x001D_1D21, 1_973_019),
 ];
 /// Длительность эффекта подозрительного рагу, когда в данных ее нет.
 const STEW_TICKS: i32 = 160;
@@ -85,6 +87,35 @@ enum Recipe {
     },
     /// Две изношенные одинаковые вещи складываются в одну.
     Repair,
+    /// Ракета: бумага, от одного до трех порохов и любые звездочки.
+    Rocket {
+        shell: Ingredient,
+        fuel: Ingredient,
+        star: Ingredient,
+        result: Stack,
+    },
+    /// Звездочка: порох, красители и по желанию форма, след и мерцание.
+    Star {
+        /// Что какую форму дает.
+        shapes: Vec<(usize, Ingredient)>,
+        trail: Ingredient,
+        twinkle: Ingredient,
+        fuel: Ingredient,
+        dye: Ingredient,
+        result: Stack,
+    },
+    /// Цвета угасания на готовой звездочке.
+    Fade {
+        star: Ingredient,
+        dye: Ingredient,
+        result: Stack,
+    },
+    /// Подписанная книга переписывается в книги с пером.
+    Clone {
+        source: Ingredient,
+        material: Ingredient,
+        result: Stack,
+    },
 }
 
 /// Занятая часть сетки.
@@ -167,7 +198,8 @@ pub struct Recipes {
     /// Что остается в клетке вместо израсходованного предмета.
     remainders: Vec<(i32, i32)>,
     /// Цвет красителя по номеру предмета.
-    dyes: Vec<(i32, u32)>,
+    /// Краситель, цвет ткани от него и цвет взрыва фейерверка.
+    dyes: Vec<(i32, u32, i32)>,
     dyed_color_type: i32,
     post_processing_type: i32,
     enchantments_type: i32,
@@ -380,6 +412,39 @@ impl Parser<'_> {
                 result: self.result(&json["result"])?,
             },
             "minecraft:crafting_special_repairitem" => Recipe::Repair,
+            "minecraft:crafting_special_firework_rocket" => Recipe::Rocket {
+                shell: self.ingredient(&json["shell"])?,
+                fuel: self.ingredient(&json["fuel"])?,
+                star: self.ingredient(&json["star"])?,
+                result: self.result(&json["result"])?,
+            },
+            "minecraft:crafting_special_firework_star" => Recipe::Star {
+                shapes: json["shapes"]
+                    .as_object()
+                    .ok_or("формы звездочки не объектом")?
+                    .iter()
+                    .map(|(name, item)| {
+                        let shape = SHAPES.iter().position(|s| s == name);
+                        let shape = shape.ok_or_else(|| format!("форма взрыва {name}"))?;
+                        Ok((shape, self.ingredient(item)?))
+                    })
+                    .collect::<Result<_, String>>()?,
+                trail: self.ingredient(&json["trail"])?,
+                twinkle: self.ingredient(&json["twinkle"])?,
+                fuel: self.ingredient(&json["fuel"])?,
+                dye: self.ingredient(&json["dye"])?,
+                result: self.result(&json["result"])?,
+            },
+            "minecraft:crafting_special_firework_star_fade" => Recipe::Fade {
+                star: self.ingredient(&json["target"])?,
+                dye: self.ingredient(&json["dye"])?,
+                result: self.result(&json["result"])?,
+            },
+            "minecraft:crafting_special_bookcloning" => Recipe::Clone {
+                source: self.ingredient(&json["source"])?,
+                material: self.ingredient(&json["material"])?,
+                result: self.result(&json["result"])?,
+            },
             "minecraft:crafting_special_mapextending" => Recipe::MapExtending {
                 map: self.ingredient(&json["map"])?,
                 material: self.ingredient(&json["material"])?,
@@ -623,7 +688,7 @@ impl Recipes {
                 .collect::<Result<_, String>>()?,
             dyes: DYE_COLORS
                 .iter()
-                .map(|(color, rgb)| Ok((id(&format!("{color}_dye"))?, *rgb)))
+                .map(|(color, cloth, spark)| Ok((id(&format!("{color}_dye"))?, *cloth, *spark)))
                 .collect::<Result<_, String>>()?,
             dyed_color_type: kind("minecraft:dyed_color")?,
             post_processing_type: kind("minecraft:map_post_processing")?,
@@ -639,6 +704,12 @@ impl Recipes {
                     .collect()
             },
         })
+    }
+
+    /// Цвет взрыва от красителя.
+    fn spark(&self, stack: &Stack) -> Option<i32> {
+        let found = self.dyes.iter().find(|d| d.0 == stack.item);
+        found.map(|d| d.2)
     }
 
     /// Во что это жарится на костре.
@@ -828,6 +899,112 @@ impl Recipes {
                 Some(made)
             }
             Recipe::Repair => self.repair(&input.stacks, items, loot),
+            Recipe::Rocket {
+                shell,
+                fuel,
+                star,
+                result,
+            } => {
+                let (mut shells, mut flight) = (0, 0);
+                let mut explosions = Vec::new();
+                for &stack in &input.stacks {
+                    if shell.test(stack) {
+                        shells += 1;
+                    } else if fuel.test(stack) {
+                        flight += 1;
+                    } else if star.test(stack) {
+                        explosions.extend(items.explosion(stack));
+                    } else {
+                        return None;
+                    }
+                }
+                (shells == 1 && (1..=3).contains(&flight)).then(|| {
+                    let mut made = result.clone();
+                    // один порох без взрывов и есть обычная начинка: лишний компонент
+                    // помешал бы складываться с такими же
+                    if flight > 1 || !explosions.is_empty() {
+                        items.set_fireworks(&mut made, &Fireworks { flight, explosions });
+                    }
+                    made
+                })
+            }
+            Recipe::Star {
+                shapes,
+                trail,
+                twinkle,
+                fuel,
+                dye,
+                result,
+            } => {
+                let mut burst = Explosion::default();
+                let (mut fuels, mut shaped) = (0, false);
+                for &stack in &input.stacks {
+                    if twinkle.test(stack) {
+                        if std::mem::replace(&mut burst.twinkle, true) {
+                            return None;
+                        }
+                    } else if trail.test(stack) {
+                        if std::mem::replace(&mut burst.trail, true) {
+                            return None;
+                        }
+                    } else if fuel.test(stack) {
+                        fuels += 1;
+                    } else if let Some(color) = self.spark(stack).filter(|_| dye.test(stack)) {
+                        burst.colors.push(color);
+                    } else {
+                        let shape = shapes.iter().find(|s| s.1.test(stack))?;
+                        if std::mem::replace(&mut shaped, true) {
+                            return None;
+                        }
+                        burst.shape = shape.0;
+                    }
+                }
+                (fuels == 1 && !burst.colors.is_empty()).then(|| {
+                    let mut made = result.clone();
+                    items.set_explosion(&mut made, &burst);
+                    made
+                })
+            }
+            Recipe::Fade { star, dye, result } => {
+                let mut found = None;
+                let mut fade = Vec::new();
+                for &stack in &input.stacks {
+                    if let Some(color) = self.spark(stack).filter(|_| dye.test(stack)) {
+                        fade.push(color);
+                    } else if !star.test(stack) || found.replace(stack).is_some() {
+                        return None;
+                    }
+                }
+                let found = found.filter(|_| !fade.is_empty())?;
+                let mut made = remade(result, found, result.count);
+                let mut burst = items.explosion(found).unwrap_or_default();
+                burst.fade = fade;
+                items.set_explosion(&mut made, &burst);
+                Some(made)
+            }
+            Recipe::Clone {
+                source,
+                material,
+                result,
+            } => {
+                let mut original = None;
+                let mut copies = 0;
+                for &stack in &input.stacks {
+                    if source.test(stack) {
+                        let fresh = books::generation(items, stack).is_some_and(|g| g <= 1);
+                        if !fresh || original.replace(stack).is_some() {
+                            return None;
+                        }
+                    } else if material.test(stack) {
+                        copies += 1;
+                    } else {
+                        return None;
+                    }
+                }
+                let mut made = remade(result, original.filter(|_| copies > 0)?, copies);
+                books::advance(items, &mut made)?;
+                Some(made)
+            }
             Recipe::MapExtending {
                 map,
                 material,
@@ -1006,8 +1183,16 @@ impl Rules for Rulebook<'_> {
         }
     }
 
-    fn remainder(&self, item: i32) -> Option<Stack> {
-        self.recipes.remainder(item)
+    fn remainder(&self, used: &Stack) -> Option<Stack> {
+        // переписанная книга остается в сетке
+        if books::generation(self.items, used).is_some()
+            && self.items.name(used.item) == "minecraft:written_book"
+        {
+            let mut kept = used.clone();
+            kept.count = 1;
+            return Some(kept);
+        }
+        self.recipes.remainder(used.item)
     }
 
     fn cooks(&self, cooker: Cooker, stack: &Stack) -> bool {
@@ -1054,6 +1239,17 @@ impl Rules for Rulebook<'_> {
 
     fn affords(&self, cost: i32) -> bool {
         self.levels >= cost
+    }
+
+    fn pays_beacon(&self, stack: &Stack) -> bool {
+        matches!(
+            self.items.name(stack.item),
+            "minecraft:netherite_ingot"
+                | "minecraft:emerald"
+                | "minecraft:diamond"
+                | "minecraft:gold_ingot"
+                | "minecraft:iron_ingot"
+        )
     }
 
     fn lapis(&self, stack: &Stack) -> bool {

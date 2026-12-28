@@ -404,6 +404,7 @@ fn clicks_match_vanilla() {
         let click = Click {
             pos,
             face: DIRECTIONS[number(face) as usize],
+            inside: false,
             cursor: [real(hx), real(hy), real(hz)],
             yaw: real(yaw),
             pitch: real(pitch),

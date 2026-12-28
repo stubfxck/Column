@@ -297,6 +297,33 @@ fn comparator_input(data: &BlockData, view: &impl BlockView, pos: Pos, state: St
 
 /// `getAnalogOutputSignal` блоков, чей уровень записан в их состоянии или блок-сущности;
 /// `ahead` направление от компаратора к блоку.
+/// Кафедра: чем дальше пролистана книга, тем сильнее (`getRedstoneSignal`).
+fn lectern_signal(data: &BlockData, view: &impl BlockView, pos: Pos, state: StateId) -> u8 {
+    if !is(data, state, "has_book") {
+        return 0;
+    }
+    let nbt = view.entity_data(pos.0, pos.1, pos.2);
+    let number = |name: &str| nbt.as_ref().and_then(|n| n.get(name).and_then(Tag::as_int));
+    // у книги из чужого мира своего счетчика страниц нет
+    let listed = || {
+        let components = nbt.as_ref()?.get("Book")?.get("components")?;
+        let content = components
+            .get("minecraft:written_book_content")
+            .or_else(|| components.get("minecraft:writable_book_content"))?;
+        match content.get("pages") {
+            Some(Tag::List(pages)) => Some(pages.len() as i32),
+            _ => None,
+        }
+    };
+    let pages = number(crate::game::books::PAGE_COUNT).or_else(listed).unwrap_or(0);
+    let turned = if pages > 1 {
+        number("Page").unwrap_or(0) as f32 / (pages - 1) as f32
+    } else {
+        1.0
+    };
+    (turned * 14.0).floor().clamp(0.0, 14.0) as u8 + 1
+}
+
 fn analog_output(
     data: &BlockData,
     view: &impl BlockView,
@@ -350,6 +377,7 @@ fn analog_output(
         "crafter" => crafter_signal(view, pos),
         "decorated_pot" => pot_signal(data, view, pos),
         "jukebox" => record_signal(data, view, pos),
+        "lectern" => lectern_signal(data, view, pos, state),
         "chiseled_book_shelf" => view
             .entity_data(pos.0, pos.1, pos.2)
             .and_then(|tag| tag.get("last_interacted_slot").and_then(Tag::as_int))

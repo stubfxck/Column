@@ -102,6 +102,20 @@ fn respawn(data: &Tag) -> Option<Respawn> {
     })
 }
 
+/// `LastDeathLocation` из файла.
+fn last_death(data: &Tag) -> Option<(&'static str, (i32, i32, i32))> {
+    let entry = data.get("LastDeathLocation")?;
+    let name = entry.get("dimension")?.as_str()?;
+    let Some(Tag::IntArray(pos)) = entry.get("pos") else {
+        return None;
+    };
+    let &[x, y, z] = &pos[..] else {
+        return None;
+    };
+    let dimension = Dimension::ALL.iter().find(|d| d.id == name)?;
+    Some((dimension.id, (x, y, z)))
+}
+
 /// Переносит сохраненное в только что созданного игрока.
 pub(super) fn restore(player: &mut Player, data: &Tag, table: &Items, effects: &Effects) {
     if let Some(position) = numbers::<3>(data, "Pos") {
@@ -148,6 +162,7 @@ pub(super) fn restore(player: &mut Player, data: &Tag, table: &Items, effects: &
     player.seen_credits = data.get("seenCredits").and_then(Tag::as_int) == Some(1);
     player.tags = stored::read_tags(data);
     player.respawn = respawn(data);
+    player.death = last_death(data);
     player.sleep.counter = number(data, "SleepTimer").map_or(0, |t| t.clamp(0.0, 100.0) as u32);
     player.portal_cooldown = data
         .get("PortalCooldown")
@@ -313,6 +328,14 @@ pub(super) fn snapshot(
     fields.retain(|(name, _)| name != "Tags");
     if !player.tags.is_empty() {
         fields.push(("Tags".to_string(), stored::tag_list(&player.tags)));
+    }
+    fields.retain(|(name, _)| name != "LastDeathLocation");
+    if let Some((dimension, (x, y, z))) = player.death {
+        let entry = vec![
+            ("dimension", Tag::String(dimension.to_string())),
+            ("pos", Tag::IntArray(vec![x, y, z])),
+        ];
+        fields.push(("LastDeathLocation".to_string(), compound(entry)));
     }
     fields.retain(|(name, _)| name != "respawn");
     if let Some(point) = player.respawn {

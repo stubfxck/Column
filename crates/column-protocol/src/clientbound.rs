@@ -155,6 +155,8 @@ pub mod play {
         pub previous_game_mode: i8,
         pub debug: bool,
         pub flat: bool,
+        /// Где игрок в последний раз умер: измерение и блок (на него смотрит компас возврата).
+        pub death: Option<(&'a str, (i32, i32, i32))>,
         pub portal_cooldown: i32,
         pub sea_level: i32,
     }
@@ -182,7 +184,11 @@ pub mod play {
         w.i8(s.previous_game_mode);
         w.bool(s.debug);
         w.bool(s.flat);
-        w.bool(false); // место смерти
+        w.bool(s.death.is_some());
+        if let Some((dimension, (x, y, z))) = s.death {
+            w.string(dimension);
+            w.position(x, y, z);
+        }
         w.varint(s.portal_cooldown);
         w.varint(s.sea_level);
     }
@@ -433,6 +439,13 @@ pub mod play {
         let mut w = Writer::packet(id::OPEN_SIGN_EDITOR);
         w.position(position.0, position.1, position.2);
         w.bool(front);
+        w.into_vec()
+    }
+
+    /// Открыть подписанную книгу из руки: 0 основная, 1 вторая.
+    pub fn open_book(hand: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::OPEN_BOOK);
+        w.varint(hand);
         w.into_vec()
     }
 
@@ -1635,6 +1648,10 @@ pub mod play {
         MobFlags(u8),
         /// Фаза дракона Края.
         DragonPhase(i32),
+        /// К кому прицеплена ракета.
+        RocketRider(Option<i32>),
+        /// Ракета выпущена под углом, а не вверх.
+        RocketAngled(bool),
         /// Радиус облака эффектов.
         CloudRadius(f32),
         /// Облако еще не действует.
@@ -1666,6 +1683,7 @@ pub mod play {
         const BLOCK_POS: i32 = 10;
         const OPTIONAL_BLOCK_POS: i32 = 11;
         const POSE: i32 = 20;
+        const OPTIONAL_UNSIGNED_INT: i32 = 19;
         const HUMANOID_ARM: i32 = 42;
         // номера полей из `SynchedEntityData`, проверяются `PacketCheck`
         const CREEPER_SWELL: u8 = 16;
@@ -1685,6 +1703,16 @@ pub mod play {
         w.varint(entity_id);
         for value in values {
             match *value {
+                EntityData::RocketRider(rider) => {
+                    w.u8(9);
+                    w.varint(OPTIONAL_UNSIGNED_INT);
+                    w.varint(rider.map_or(0, |id| id + 1));
+                }
+                EntityData::RocketAngled(angled) => {
+                    w.u8(10);
+                    w.varint(BOOLEAN);
+                    w.bool(angled);
+                }
                 EntityData::DragonPhase(phase) => {
                     w.u8(16);
                     w.varint(INT);

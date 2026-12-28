@@ -54,6 +54,15 @@ pub struct Goods {
     /// Сигнал компаратора пластинок по имени предмета.
     pub record_signals: HashMap<String, u8>,
     pub bone_meal: i32,
+    /// Козьи рога по имени инструмента.
+    pub horns: HashMap<String, Horn>,
+}
+
+/// Инструмент рога: что звучит, как далеко слышно и сколько тиков рог остывает.
+pub struct Horn {
+    pub sound: String,
+    pub range: f32,
+    pub ticks: i32,
 }
 
 impl Goods {
@@ -94,7 +103,23 @@ impl Goods {
             let ticks = (seconds as f32 * 20.0).ceil() as i64;
             records.insert(item, Record { song, ticks });
         }
+        let mut horns = HashMap::new();
+        for (name, _) in registries.entries("instrument") {
+            let file = name.trim_start_matches("minecraft:");
+            let path = data
+                .root()
+                .join(format!("data/minecraft/instrument/{file}.json"));
+            let text = std::fs::read_to_string(&path).map_err(|e| format!("{file}: {e}"))?;
+            let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+            let horn = Horn {
+                sound: json["sound_event"].as_str().unwrap_or_default().to_string(),
+                range: json["range"].as_f64().unwrap_or(0.0) as f32,
+                ticks: (json["use_duration"].as_f64().unwrap_or(0.0) as f32 * 20.0).floor() as i32,
+            };
+            horns.insert(name.to_string(), horn);
+        }
         Ok(Self {
+            horns,
             ingredients,
             brew_fuel: tag("minecraft:brewing_fuel")?,
             bottles: [

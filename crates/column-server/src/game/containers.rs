@@ -37,7 +37,7 @@ pub(super) const BLOCKS_SOURCE: i32 = 4;
 /// Звуки хранилищ слышны за 16 блоков, событие крышки видно за 64.
 const HEARD: f64 = 16.0;
 /// Категория звуков игроков.
-const PLAYERS_SOURCE: i32 = 7;
+pub(super) const PLAYERS_SOURCE: i32 = 7;
 pub(super) const SEEN: f64 = 64.0;
 /// Событие мира при работе кузнечного стола.
 const SMITHING_USED: i32 = 1044;
@@ -97,6 +97,13 @@ pub(super) enum Screen {
     Storage { storage: Storage, blocks: Vec<Pos> },
     /// Груз вагонетки или лодки по номеру сущности.
     Cargo { entity: i32 },
+    /// Книга на кафедре: одна ячейка, своих вещей у игрока в окне нет.
+    Lectern { pos: [Pos; 1] },
+    /// Маяк: ячейка платы за выбор эффектов.
+    Beacon {
+        pos: [Pos; 1],
+        slots: [Option<Stack>; 1],
+    },
     /// Печь и числа ее полосок, известные клиенту.
     Furnace {
         pos: [Pos; 1],
@@ -187,6 +194,7 @@ impl Screen {
             | Self::Cartography { slots, .. } => &mut slots[..2],
             Self::Merchant { slots, .. } => &mut slots[..2],
             Self::Enchanting { slots, .. } => &mut slots[..],
+            Self::Beacon { slots, .. } => &mut slots[..],
             _ => return Vec::new(),
         };
         inputs.iter_mut().filter_map(Option::take).collect()
@@ -203,6 +211,20 @@ pub(super) struct Window {
     /// Что клиент, насколько известно, видит в слотах. `None`: неизвестно, прислать заново.
     known: Vec<Option<Option<Stack>>>,
     known_carried: Option<Option<Stack>>,
+}
+
+impl Player {
+    /// Номер открытого окна маяка и место самого маяка.
+    pub(super) fn beacon_window(&self) -> Option<(i32, Pos)> {
+        match &self.window {
+            Some(Window {
+                id,
+                screen: Screen::Beacon { pos, .. },
+                ..
+            }) => Some((*id, pos[0])),
+            _ => None,
+        }
+    }
 }
 
 impl Window {
@@ -234,6 +256,8 @@ impl Window {
             | Screen::Grindstone { pos, .. }
             | Screen::Cartography { pos, .. }
             | Screen::Enchanting { pos, .. }
+            | Screen::Lectern { pos }
+            | Screen::Beacon { pos, .. }
             | Screen::Anvil { pos, .. } => pos,
             Screen::Storage { blocks, .. } => blocks,
         }
@@ -502,6 +526,7 @@ impl Game<'_> {
             | Screen::Anvil { slots, .. }
             | Screen::Cartography { slots, .. } => slots.iter().chain(main).cloned().collect(),
             Screen::Enchanting { slots, .. } => slots.iter().chain(main).cloned().collect(),
+            Screen::Beacon { slots, .. } => slots.iter().chain(main).cloned().collect(),
             Screen::Merchant { slots, .. } => slots.iter().chain(main).cloned().collect(),
             Screen::Storage { storage, blocks } => {
                 let mut slots = self.contents(player, *storage, blocks)?;
@@ -517,11 +542,84 @@ impl Game<'_> {
                 let found = self.furnace_state(pos[0])?;
                 found.items.iter().chain(main).cloned().collect()
             }
+            Screen::Lectern { pos } => vec![Some(self.lectern_book(pos[0])?)],
             Screen::Brewing { pos, .. } => {
                 let found = self.stand_state(pos[0])?;
                 found.items.iter().chain(main).cloned().collect()
             }
         })
+    }
+
+    /// `PaymentSlot.remove(1)`: забирает плату из окна маяка. `false`, если платить нечем.
+    pub(super) fn take_payment(&mut self, id: u64) -> bool {
+        let Some(player) = self.players.get_mut(&id) else {
+            return false;
+        };
+        let Some(Window {
+            screen: Screen::Beacon { slots, .. },
+            known,
+            ..
+        }) = &mut player.window
+        else {
+            return false;
+        };
+        let Some(stack) = &mut slots[0] else {
+            return false;
+        };
+        stack.count -= 1;
+        if stack.count <= 0 {
+            slots[0] = None;
+        }
+        // клиент должен увидеть новую ячейку
+        if let Some(slot) = known.first_mut() {
+            *slot = None;
+        }
+        self.sync_inventory(id);
+        true
+    }
+
+    /// Окно книги на кафедре (`LecternMenu`): книга и номер открытой страницы.
+    pub(super) fn open_lectern_window(&mut self, id: u64, pos: Pos) {
+        let title = self
+            .block_entity_at(pos)
+            .flatten()
+            .and_then(|nbt| nbt.get("CustomName").cloned())
+            .unwrap_or_else(|| Text::translate("container.lectern", Vec::new()).tag());
+        let menu = self.shared.registries.id("menu", "minecraft:lectern");
+        let menu = menu.unwrap_or(0);
+        let page = self.lectern_page(pos);
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        player.windows = player.windows % 100 + 1;
+        let mut window = Window::new(player.windows, Screen::Lectern { pos: [pos] });
+        player
+            .out
+            .packet(play::open_screen(window.id, menu, &title));
+        let player = &self.players[&id];
+        let Some(slots) = self.shown(player, &window.screen) else {
+            return;
+        };
+        send_all(&mut window, &player.out, &player.carried, slots);
+        player
+            .out
+            .packet(play::container_set_data(window.id, 0, page as i16));
+        if let Some(player) = self.players.get_mut(&id) {
+            player.window = Some(window);
+        }
+    }
+
+    /// Новая страница видна всем, кто смотрит в эту кафедру.
+    pub(super) fn send_lectern_page(&self, pos: Pos, page: i32) {
+        for player in self.players.values() {
+            if let Some(window) = &player.window
+                && matches!(&window.screen, Screen::Lectern { pos: [at] } if *at == pos)
+            {
+                player
+                    .out
+                    .packet(play::container_set_data(window.id, 0, page as i16));
+            }
+        }
     }
 
     /// Щелчок по печи. `true`, если он потрачен на нее.
@@ -1168,6 +1266,15 @@ impl Game<'_> {
                 },
                 2,
             ),
+            "beacon" => (
+                "minecraft:beacon",
+                "container.beacon",
+                Screen::Beacon {
+                    pos: [pos],
+                    slots: Default::default(),
+                },
+                1,
+            ),
             kind if ANVILS.contains(&kind) => (
                 "minecraft:anvil",
                 "container.repair",
@@ -1185,7 +1292,7 @@ impl Game<'_> {
             return false;
         }
         self.close_window(id, service);
-        let own_name = matches!(screen, Screen::Enchanting { .. })
+        let own_name = matches!(screen, Screen::Enchanting { .. } | Screen::Beacon { .. })
             .then(|| self.custom_name(pos))
             .flatten();
         let title = own_name.unwrap_or_else(|| Text::translate(title, Vec::new()).tag());
@@ -1206,11 +1313,15 @@ impl Game<'_> {
         // зачарований шлет свои десять сам
         if !matches!(
             window.screen,
-            Screen::Grindstone { .. } | Screen::Cartography { .. } | Screen::Enchanting { .. }
+            Screen::Grindstone { .. }
+                | Screen::Cartography { .. }
+                | Screen::Enchanting { .. }
+                | Screen::Beacon { .. }
         ) {
             player.out.packet(play::container_set_data(window.id, 0, 0));
         }
         player.window = Some(window);
+        self.send_beacon_data();
         self.offer_table(id);
         true
     }
@@ -1223,7 +1334,25 @@ impl Game<'_> {
     }
 
     /// Кнопка окна: выбор рецепта камнереза или узора ткацкого станка.
-    pub(super) fn container_button(&mut self, id: u64, container: i32, button: i32) {
+    pub(super) fn container_button(
+        &mut self,
+        id: u64,
+        container: i32,
+        button: i32,
+        service: &ChunkService,
+    ) {
+        let lectern = self.players.get(&id).and_then(|p| match &p.window {
+            Some(Window {
+                id: open,
+                screen: Screen::Lectern { pos },
+                ..
+            }) if *open == container && p.game_mode != SPECTATOR => Some(pos[0]),
+            _ => None,
+        });
+        if let Some(pos) = lectern {
+            self.lectern_button(id, pos, button, service);
+            return;
+        }
         let table = self.players.get(&id).is_some_and(|p| {
             p.game_mode != SPECTATOR
                 && p.window.as_ref().is_some_and(|w| {
@@ -1805,6 +1934,14 @@ impl Game<'_> {
             }
             return;
         };
+        if matches!(window.screen, Screen::Lectern { .. }) {
+            // из книги на кафедре щелчками ничего не взять
+            send_all(&mut window, &player.out, &player.carried, slots);
+            if let Some(player) = self.players.get_mut(&id) {
+                player.window = Some(window);
+            }
+            return;
+        }
         let (layout, shulker) = match &window.screen {
             Screen::Own => (Layout::Inventory, false),
             Screen::Table { .. } => (Layout::Table, false),
@@ -1821,8 +1958,10 @@ impl Game<'_> {
             Screen::Grindstone { .. } => (Layout::Grindstone, false),
             Screen::Cartography { .. } => (Layout::Cartography, false),
             Screen::Enchanting { .. } => (Layout::Enchanting, false),
+            Screen::Beacon { .. } => (Layout::Beacon, false),
             Screen::Anvil { forge, .. } => (Layout::Anvil(*forge), false),
             Screen::Merchant { .. } => (Layout::Merchant, false),
+            Screen::Lectern { .. } => return,
         };
         let mut market = match &window.screen {
             Screen::Merchant {
@@ -1908,6 +2047,7 @@ impl Game<'_> {
             .filter(|m| !m.1.is_empty());
         let mut recount = false;
         let changed_storage = match &mut window.screen {
+            Screen::Lectern { .. } => None,
             Screen::Merchant { slots: kept, .. } => {
                 let (own, main) = slots.split_at(kept.len());
                 player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(main);
@@ -1984,6 +2124,12 @@ impl Game<'_> {
                 player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(main);
                 // предложение пересчитывается, только когда задеты слоты стола
                 recount = kept[..] != own[..];
+                kept.clone_from_slice(own);
+                None
+            }
+            Screen::Beacon { slots: kept, .. } => {
+                let (own, main) = slots.split_at(kept.len());
+                player.inventory[MAIN..MAIN + PLAYER_SLOTS].clone_from_slice(main);
                 kept.clone_from_slice(own);
                 None
             }
@@ -2186,7 +2332,9 @@ impl Game<'_> {
                     Screen::Grindstone { .. } => kind == "grindstone",
                     Screen::Cartography { .. } => kind == "cartography_table",
                     Screen::Enchanting { .. } => kind == "enchantment_table",
+                    Screen::Beacon { .. } => kind == "beacon",
                     Screen::Anvil { .. } => ANVILS.contains(&kind),
+                    Screen::Lectern { .. } => self.lectern_book(pos).is_some(),
                     _ => kind == "crafting_table",
                 };
                 same && distance_to_block(eye, pos) < REACH

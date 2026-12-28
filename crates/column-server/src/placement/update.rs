@@ -16,7 +16,7 @@ use super::portal;
 use super::rail;
 use super::redstone;
 use super::state::leaf_distance;
-use super::tick::{is_water_source, scaffolding_distance, wet};
+use super::tick::{frosted_around, is_water_source, scaffolding_distance, thaw, wet};
 use super::{
     DOWN, EAST, NORTH, Pos, SOUTH, UP, WEST, at, attached_side, bool_text, emptied, facing,
     fall_delay, flagged, get, holds, kind, multiface_holds, offset, opposite, same_block, set,
@@ -464,6 +464,12 @@ fn neighbor_changed(
 ) {
     let state = at(view, pos);
     match kind(data, state) {
+        "frosted_ice" => {
+            // ледяной корке без соседей держаться не за что
+            if kind(data, source) == "frosted_ice" && frosted_around(data, view, pos) < 2 {
+                thaw(data, view, pos, random);
+            }
+        }
         "liquid" => fluid::liquid_changed(data, view, pos, state, random),
         "sponge" => fluid::absorb(data, view, pos, random),
         "rail" | "powered_rail" | "detector_rail" => {
@@ -668,6 +674,10 @@ fn on_place(
             schedule(data, view, state, pos, 8);
         }
         "scaffolding" => schedule(data, view, state, pos, 1),
+        "frosted_ice" if new_block => {
+            let wait = 60 + random.next_int_bounded(61);
+            schedule(data, view, state, pos, wait);
+        }
         "fire" | "soul_fire" => fire::placed(data, view, pos, new_block, state, random),
         "coral" | "coral_plant" | "coral_fan" | "coral_wall_fan"
             if !wet(data, view, state, pos) =>
@@ -1028,7 +1038,7 @@ fn growing(
     }
 }
 
-pub(super) fn schedule(
+pub(crate) fn schedule(
     data: &BlockData,
     view: &mut impl BlockView,
     state: StateId,

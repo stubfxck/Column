@@ -621,6 +621,7 @@ impl Game<'_> {
         let allowed = match cause {
             _ if cause.is_drowning() => rules.on(Rule::DrowningDamage),
             _ if cause.is_fall() => rules.on(Rule::FallDamage),
+            Cause::Campfire | Cause::HotFloor if self.cool_soles(id) => false,
             _ if cause.is_fire() => rules.on(Rule::FireDamage),
             _ => true,
         };
@@ -886,6 +887,8 @@ impl Game<'_> {
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
+        let block = player.position.map(|v| v.floor() as i32);
+        player.death = Some((self.dimension.id, (block[0], block[1], block[2])));
         player.vitals.dead = Some(0);
         player.vitals.health = 0.0;
         player.vitals.fire = -FIRE_GRACE;
@@ -1053,6 +1056,7 @@ impl Game<'_> {
             self.border_damage(id, service);
             self.combat_tick(id);
             self.crossbow_tick(id);
+            self.brush_tick(id, service);
             self.spin_tick(id, service);
             self.charge_tick(id, service);
             self.watch_gear(id);
@@ -1220,6 +1224,15 @@ impl Game<'_> {
         was_on_ground: bool,
         service: &ChunkService,
     ) {
+        self.glide_into_wall(id, from, service);
+        let cell = |at: [f64; 3]| at.map(|v| v.floor() as i32);
+        if self
+            .players
+            .get(&id)
+            .is_some_and(|p| cell(p.position) != cell(from))
+        {
+            self.frost_walk(id, service);
+        }
         let around = self.surroundings(id);
         let under_water = self.players.get(&id).is_some_and(|p| self.eyes_in_water(p));
         let lift = self.players.get(&id).map(|p| {
@@ -1274,6 +1287,10 @@ impl Game<'_> {
         }
         if dy < 0.0 && !floating {
             vitals.fall -= dy;
+        }
+        // пологий полет не копит высоту (`checkFallDistanceAccumulation`)
+        if player.gliding && dy > -0.5 && vitals.fall > 1.0 {
+            vitals.fall = 1.0;
         }
         if around.lava {
             vitals.fall *= 0.5;

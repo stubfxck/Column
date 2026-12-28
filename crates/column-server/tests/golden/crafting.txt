@@ -1498,3 +1498,378 @@
 2 | 0=light_gray_dye,1 1=magenta_dye,1 2=leather_leggings,1 3=pink_dye,1 | leather_leggings,1,c13073578 |
 2 | 1=oak_planks,2 2=oak_planks,1 3=honey_bottle,1 | - |
 3 | 0=gray_dye,1 2=gray_dye,1 3=gray_dye,1 6=blue_shulker_box,1 7=gray_dye,1 | - |
+3 | | - |
+3 | 1=firework_star,1,x2.4791898+6233881.4812783.1.0 | - |
+3 | 0=red_dye,1 3=firework_star,1,x1.1877143+14046605..0.1 5=cyan_dye,1 | firework_star,1,x1.1877143+14046605.11743532+2651799.0.1 |
+3 | 0=gunpowder,1 4=paper,1 5=firework_star,1,x3.9826189+7009730..1.1 7=firework_star,1,x4.15145695+6587464..0.1 | firework_rocket,3,f1:3.9826189+7009730..1.1;4.15145695+6587464..0.1 |
+3 | 1=stick,1 2=gunpowder,1 3=diamond,1 5=orange_dye,1 7=purple_dye,1 | - |
+3 | 5=stick,1 6=firework_star,1,x3.805042+3033773..1.0 7=yellow_dye,1 8=purple_dye,1 | - |
+3 | 0=gunpowder,1 5=paper,1 8=gunpowder,1 | firework_rocket,3,f2: |
+2 | 0=gunpowder,1 1=gunpowder,1 2=paper,1 3=gunpowder,1 | firework_rocket,3,f3: |
+3 | 3=firework_star,1 7=firework_star,1 | - |
+3 | 1=firework_star,1,x0.8451347..1.1 8=gray_dye,1 | firework_star,1,x0.8451347.4408131.1.1 |
+3 | 1=gray_dye,1 4=purple_dye,1 5=stick,1 8=firework_star,1,x2...1.0 | - |
+3 | 3=green_dye,1 7=cyan_dye,1 | - |
+3 | 2=gunpowder,1 3=paper,1 4=gunpowder,1 5=stick,1 7=firework_star,1,x1..8772373.0.1 | - |
+2 | 0=gunpowder,1 1=fire_charge,1 2=pink_dye,1 3=orange_dye,1 | firework_star,1,x1.14188952+15435844..0.0 |
+3 | 0=blue_dye,1 3=orange_dye,1 8=firework_star,1,x1.11988404+8581606..1.1 | firework_star,1,x1.11988404+8581606.2437522+15435844.1.1 |
+3 | 2=gunpowder,1 5=firework_star,1,x2.6708122..0.0 7=firework_star,1,x2.9328630..1.0 8=paper,1 | firework_rocket,3,f1:2.6708122..0.0;2.9328630..1.0 |
+3 | 0=gunpowder,1 2=fire_charge,1 3=glowstone_dust,1 | - |
+3 | 0=diamond,1 1=yellow_dye,1 2=red_dye,1 4=gunpowder,1 | firework_star,1,x0.14602026+11743532..1.0 |
+2 | 0=white_dye,1 2=firework_star,1,x4.2857493.3766637.1.0 | firework_star,1,x4.2857493.15790320.1.0 |
+3 | 0=purple_dye,1 2=green_dye,1 5=firework_star,1 6=brown_dye,1 | firework_star,1,x0..8073150+3887386+5320730.0.0 |
+2 | 0=gunpowder,1 1=gunpowder,1 2=paper,1 3=gunpowder,1 | firework_rocket,3,f3: |
+2 | 0=gunpowder,1 1=gunpowder,1 2=white_dye,1 3=light_gray_dye,1 | - |
+3 | 2=firework_star,1,x3...0.1 4=black_dye,1 | firework_star,1,x3..1973019.0.1 |
+3 | 6=firework_star,1,x1...0.0 | - |
+3 | 0=gunpowder,1 1=paper,1 3=firework_star,1,x2...0.1 4=gunpowder,1 5=firework_star,1 6=stick,1 7=gunpowder,1 8=gunpowder,1 | - |
+3 | 1=black_dye,1 5=magenta_dye,1 6=glowstone_dust,1 7=gunpowder,1 8=gray_dye,1 | firework_star,1,x0.1973019+12801229+4408131..0.1 |
+3 | 1=firework_star,1,x1.13763614+10724422..0.1 2=cyan_dye,1 8=yellow_dye,1 | firework_star,1,x1.13763614+10724422.2651799+14602026.0.1 |
+3 | 4=firework_star,1,x2.10889637+11590030.12732122.0.0 6=orange_dye,1 | firework_star,1,x2.10889637+11590030.15435844.0.0 |
+3 | 4=paper,1 5=gunpowder,1 6=firework_star,1,x4.10684689+6950560..1.0 7=gunpowder,1 | firework_rocket,3,f2:4.10684689+6950560..1.0 |
+3 | 3=firework_star,1,x4.2789786+7124852..0.0 4=paper,1 5=firework_star,1,x1.14031785+2835171.12495851.1.1 6=gunpowder,1 | firework_rocket,3,f1:4.2789786+7124852..0.0;1.14031785+2835171.12495851.1.1 |
+2 | 0=gray_dye,1 2=brown_dye,1 3=firework_star,1,x0..6816811.0.1 | firework_star,1,x0..4408131+5320730.0.1 |
+3 | 1=gunpowder,1 2=gunpowder,1 5=gunpowder,1 6=paper,1 8=gunpowder,1 | - |
+3 | 8=red_dye,1 | - |
+3 | 2=blue_dye,1 | - |
+3 | 0=gunpowder,1 1=firework_star,1,x1.4290460..0.0 2=firework_star,1,x2.11244597.3073548.1.0 3=gunpowder,1 7=gunpowder,1 | - |
+3 | 0=glowstone_dust,1 | - |
+2 | 3=firework_star,1 | - |
+3 | 0=light_blue_dye,1 2=gunpowder,1 3=glowstone_dust,1 4=diamond,1 7=fire_charge,1 | firework_star,1,x1.6719955..1.1 |
+3 | 1=light_gray_dye,1 2=orange_dye,1 5=firework_star,1 | firework_star,1,x0..11250603+15435844.0.0 |
+2 | 0=gunpowder,1 1=gunpowder,1 2=firework_star,1,x4..14582520.0.1 3=gunpowder,1 | - |
+3 | 1=diamond,1 2=gunpowder,1 3=light_blue_dye,1 4=creeper_head,1 5=yellow_dye,1 7=red_dye,1 | firework_star,1,x3.6719955+14602026+11743532..1.0 |
+2 | 0=purple_dye,1 2=gunpowder,1 3=diamond,1 | firework_star,1,x0.8073150..1.0 |
+3 | 1=paper,1 2=gunpowder,1 7=paper,1 | - |
+3 | 0=firework_star,1,x4..13449081.0.0 2=paper,1 3=gunpowder,1 6=gunpowder,1 7=gunpowder,1 8=gunpowder,1 | - |
+2 | 0=gunpowder,1 1=blue_dye,1 2=skeleton_skull,1 3=brown_dye,1 | firework_star,1,x3.2437522+5320730..0.0 |
+2 | 1=firework_star,1,x0.2546181.12133329.1.0 2=magenta_dye,1 | firework_star,1,x0.2546181.12801229.1.0 |
+2 | 1=glowstone_dust,1 2=gunpowder,1 | - |
+3 | 3=firework_star,1,x2.6676943+10040919..1.0 | - |
+3 | 0=creeper_head,1 1=gunpowder,1 3=purple_dye,1 4=glowstone_dust,1 | firework_star,1,x3.8073150..0.1 |
+3 | 0=gunpowder,1 1=gunpowder,1 3=gunpowder,1 5=paper,1 6=stick,1 7=gunpowder,1 8=firework_star,1,x3.8231695+10899484.13207837.1.1 | - |
+3 | | - |
+3 | 1=cyan_dye,1 2=lime_dye,1 3=firework_star,1,x0...1.0 7=yellow_dye,1 8=firework_star,1,x2.11650426..0.1 | - |
+2 | 0=glowstone_dust,1 1=skeleton_skull,1 2=diamond,1 3=pink_dye,1 | - |
+3 | 2=gunpowder,1 4=pink_dye,1 5=gold_nugget,1 8=glowstone_dust,1 | firework_star,1,x2.14188952..0.1 |
+3 | 0=gunpowder,1 1=purple_dye,1 2=light_blue_dye,1 4=gray_dye,1 8=skeleton_skull,1 | firework_star,1,x3.8073150+6719955+4408131..0.0 |
+3 | 2=firework_star,1,x2.8526251..0.0 3=yellow_dye,1 5=brown_dye,1 7=magenta_dye,1 | firework_star,1,x2.8526251.14602026+5320730+12801229.0.0 |
+3 | 0=gunpowder,1 3=gunpowder,1 6=paper,1 | firework_rocket,3,f2: |
+3 | 1=gunpowder,1 | - |
+2 | 0=gunpowder,1 1=lime_dye,1 2=black_dye,1 3=lime_dye,1 | firework_star,1,x0.4312372+1973019+4312372..0.0 |
+2 | 2=firework_star,1,x3.13358671+3756741..1.1 3=paper,1 | - |
+3 | 2=gunpowder,1 4=gunpowder,1 5=gunpowder,1 6=paper,1 7=gunpowder,1 | - |
+3 | 0=gray_dye,1 3=brown_dye,1 5=firework_star,1 7=firework_star,1,x0...0.1 | - |
+3 | 0=gunpowder,1 3=gunpowder,1 | - |
+3 | 1=glowstone_dust,1 2=gunpowder,1 3=skeleton_skull,1 4=diamond,1 7=blue_dye,1 8=magenta_dye,1 | firework_star,1,x3.2437522+12801229..1.1 |
+3 | 1=firework_star,1,x1..11963933.0.0 6=orange_dye,1 8=lime_dye,1 | firework_star,1,x1..15435844+4312372.0.0 |
+2 | 0=magenta_dye,1 1=gray_dye,1 2=red_dye,1 3=firework_star,1,x1...1.0 | firework_star,1,x1..12801229+4408131+11743532.1.0 |
+2 | 0=paper,1 1=gunpowder,1 2=gunpowder,1 3=gunpowder,1 | firework_rocket,3,f3: |
+3 | 0=gunpowder,1 4=orange_dye,1 6=diamond,1 | firework_star,1,x0.15435844..1.0 |
+2 | 2=gunpowder,1 3=glowstone_dust,1 | - |
+3 | 2=lime_dye,1 8=white_dye,1 | - |
+3 | 2=firework_star,1,x4.1689289..1.1 3=pink_dye,1 7=lime_dye,1 | firework_star,1,x4.1689289.14188952+4312372.1.1 |
+3 | 0=green_dye,1 2=diamond,1 3=gold_nugget,1 8=gunpowder,1 | firework_star,1,x2.3887386..1.0 |
+3 | 3=fire_charge,1 4=feather,1 5=gunpowder,1 | - |
+3 | 1=firework_star,1,x2.9833269..0.0 2=paper,1 3=gunpowder,1 4=gunpowder,1 6=gunpowder,1 7=gunpowder,1 8=firework_star,1,x0.10633765..0.0 | - |
+3 | 3=orange_dye,1 4=magenta_dye,1 8=cyan_dye,1 | - |
+2 | 1=firework_star,1,x4.16612010.1269870.1.0 2=paper,1 | - |
+3 | 0=gunpowder,1 4=firework_star,1,x2.12579003..0.0 5=firework_star,1,x4.13634124+13987300..1.1 | - |
+3 | 2=firework_star,1 | - |
+3 | 3=brown_dye,1 | - |
+3 | 0=gunpowder,1 1=paper,1 3=gunpowder,1 5=gunpowder,1 8=gunpowder,1 | - |
+3 | 1=glowstone_dust,1 2=gunpowder,1 3=cyan_dye,1 4=gold_nugget,1 5=brown_dye,1 6=pink_dye,1 7=diamond,1 | firework_star,1,x2.2651799+5320730+14188952..1.1 |
+3 | 2=orange_dye,1 5=firework_star,1,x2.5236093.6909785.0.1 7=pink_dye,1 | firework_star,1,x2.5236093.15435844+14188952.0.1 |
+3 | 4=firework_star,1 | - |
+3 | 2=stick,1 3=lime_dye,1 6=firework_star,1,x1.6694032..1.1 8=light_blue_dye,1 | - |
+3 | 0=gunpowder,1 5=paper,1 | firework_rocket,3 |
+3 | 5=magenta_dye,1 6=gunpowder,1 7=red_dye,1 | firework_star,1,x0.12801229+11743532..0.0 |
+3 | 3=firework_star,1,x4.6763652..1.1 | - |
+3 | 0=gunpowder,1 1=gunpowder,1 5=gunpowder,1 7=paper,1 8=gunpowder,1 | - |
+3 | 0=paper,1 1=firework_star,1,x1.15749525+6170293..0.1 2=gunpowder,1 3=gunpowder,1 4=gunpowder,1 6=firework_star,1,x1.15688062+9716282..1.0 7=gunpowder,1 | - |
+2 | 1=firework_star,1,x0...1.1 2=magenta_dye,1 3=brown_dye,1 | firework_star,1,x0..12801229+5320730.1.1 |
+2 | 0=stick,1 2=firework_star,1,x3..1006385.1.1 | - |
+3 | 2=gold_nugget,1 6=gunpowder,1 | - |
+2 | 0=gunpowder,1 1=gunpowder,1 2=gunpowder,1 3=paper,1 | firework_rocket,3,f3: |
+3 | 2=firework_star,1 4=light_gray_dye,1 5=brown_dye,1 6=light_blue_dye,1 | firework_star,1,x0..11250603+5320730+6719955.0.0 |
+3 | 1=firework_star,1,x4...1.0 5=magenta_dye,1 8=pink_dye,1 | firework_star,1,x4..12801229+14188952.1.0 |
+3 | 0=gold_nugget,1 1=lime_dye,1 2=glowstone_dust,1 3=gunpowder,1 4=glowstone_dust,1 5=pink_dye,1 6=diamond,1 8=purple_dye,1 | - |
+3 | 7=gold_nugget,1 | - |
+3 | 1=stick,1 6=firework_star,1 | - |
+2 | 0=paper,1 3=gunpowder,1 | firework_rocket,3 |
+3 | 1=gray_dye,1 2=gunpowder,1 4=creeper_head,1 5=glowstone_dust,1 6=black_dye,1 7=diamond,1 8=stick,1 | - |
+2 | 0=firework_star,1,x4...0.1 1=blue_dye,1 2=cyan_dye,1 3=green_dye,1 | firework_star,1,x4..2437522+2651799+3887386.0.1 |
+3 | 3=yellow_dye,1 4=brown_dye,1 5=gunpowder,1 6=gold_nugget,1 7=light_gray_dye,1 | firework_star,1,x2.14602026+5320730+11250603..0.0 |
+3 | 1=firework_star,1,x2...1.1 6=lime_dye,1 | firework_star,1,x2..4312372.1.1 |
+3 | 1=paper,1 4=firework_star,1,x2..11686404.1.1 6=firework_star,1,x2.284584..0.1 | - |
+3 | 2=gunpowder,1 3=diamond,1 4=diamond,1 5=red_dye,1 6=glowstone_dust,1 | - |
+3 | 2=blue_dye,1 7=purple_dye,1 8=green_dye,1 | - |
+2 | 0=stick,1 | - |
+3 | 0=paper,1 2=gunpowder,1 4=stick,1 | - |
+3 | 0=fire_charge,1 1=gunpowder,1 3=diamond,1 8=diamond,1 | - |
+3 | 2=gray_dye,1 | - |
+3 | 0=red_dye,1 1=purple_dye,1 4=gunpowder,1 8=red_dye,1 | firework_star,1,x0.11743532+8073150+11743532..0.0 |
+3 | 1=firework_star,1,x2..5216654.0.0 3=paper,1 | - |
+3 | 1=firework_star,1,x1.9885885.16737786.1.0 5=gunpowder,1 6=gunpowder,1 | - |
+2 | 0=fire_charge,1 1=gunpowder,1 2=gray_dye,1 3=diamond,1 | firework_star,1,x1.4408131..1.0 |
+3 | 1=glowstone_dust,1 2=orange_dye,1 3=fire_charge,1 4=lime_dye,1 6=gunpowder,1 7=skeleton_skull,1 | - |
+3 | 0=lime_dye,1 1=light_gray_dye,1 3=stick,1 8=firework_star,1,x0...0.1 | - |
+2 | 0=paper,1 1=gunpowder,1 2=gunpowder,1 3=gunpowder,1 | firework_rocket,3,f3: |
+3 | 0=gunpowder,1 3=magenta_dye,1 6=purple_dye,1 7=green_dye,1 | firework_star,1,x0.12801229+8073150+3887386..0.0 |
+3 | 2=magenta_dye,1 3=gunpowder,1 5=green_dye,1 | firework_star,1,x0.12801229+3887386..0.0 |
+3 | 1=gunpowder,1 4=gunpowder,1 7=paper,1 | firework_rocket,3,f2: |
+3 | 5=paper,1 | - |
+3 | 5=firework_star,1 | - |
+3 | 0=firework_star,1,x0.706686+14884625.13068461.1.0 3=gunpowder,1 6=gunpowder,1 7=firework_star,1 8=paper,1 | firework_rocket,3,f2:0.706686+14884625.13068461.1.0 |
+3 | 1=brown_dye,1 6=glowstone_dust,1 8=gunpowder,1 | firework_star,1,x0.5320730..0.1 |
+3 | 0=diamond,1 5=gunpowder,1 6=brown_dye,1 8=glowstone_dust,1 | firework_star,1,x0.5320730..1.1 |
+3 | 2=red_dye,1 3=stick,1 8=firework_star,1,x2.9938983+8461614..1.1 | - |
+3 | 3=firework_star,1 6=paper,1 | - |
+3 | 0=white_dye,1 3=glowstone_dust,1 4=stick,1 5=diamond,1 7=gunpowder,1 | - |
+2 | 3=firework_star,1 | - |
+2 | 0=gray_dye,1 1=creeper_head,1 2=gunpowder,1 3=diamond,1 | firework_star,1,x3.4408131..1.0 |
+3 | 2=gunpowder,1 7=firework_star,1 8=paper,1 | firework_rocket,3 |
+3 | 1=gunpowder,1 5=paper,1 | firework_rocket,3 |
+3 | 2=firework_star,1,x3.14662268+5884113.16662744.1.1 3=black_dye,1 8=yellow_dye,1 | firework_star,1,x3.14662268+5884113.1973019+14602026.1.1 |
+3 | | - |
+3 | 2=gunpowder,1 3=lime_dye,1 4=glowstone_dust,1 5=diamond,1 7=creeper_head,1 8=black_dye,1 | firework_star,1,x3.4312372+1973019..1.1 |
+2 | 0=paper,1 2=firework_star,1 3=firework_star,1,x1..4405583.0.0 | - |
+3 | 0=glowstone_dust,1 1=gunpowder,1 2=gunpowder,1 4=lime_dye,1 6=light_gray_dye,1 8=glowstone_dust,1 | - |
+2 | 1=gunpowder,1 2=gold_nugget,1 3=glowstone_dust,1 | - |
+3 | 1=light_blue_dye,1 3=firework_star,1,x0.6989297+379438.14687016.1.1 6=light_gray_dye,1 | firework_star,1,x0.6989297+379438.6719955+11250603.1.1 |
+3 | 2=firework_star,1 7=gunpowder,1 8=paper,1 | firework_rocket,3 |
+2 | 0=yellow_dye,1 3=gunpowder,1 | firework_star,1,x0.14602026..0.0 |
+3 | 1=glowstone_dust,1 2=pink_dye,1 3=brown_dye,1 5=gunpowder,1 6=cyan_dye,1 7=fire_charge,1 | firework_star,1,x1.14188952+5320730+2651799..0.1 |
+2 | 0=paper,1 1=firework_star,1,x2.10312228..1.0 2=gunpowder,1 3=gunpowder,1 | firework_rocket,3,f2:2.10312228..1.0 |
+3 | 0=gunpowder,1 2=gunpowder,1 4=gunpowder,1 6=paper,1 7=gunpowder,1 | - |
+3 | 0=diamond,1 1=glowstone_dust,1 2=gold_nugget,1 4=gunpowder,1 6=diamond,1 7=glowstone_dust,1 | - |
+3 | 1=yellow_dye,1 3=stick,1 5=cyan_dye,1 6=magenta_dye,1 8=firework_star,1,x2.1314692.16142068.1.0 | - |
+3 | 4=firework_star,1,x4.11050653..1.0 5=paper,1 | - |
+3 | 1=firework_star,1,x1...0.1 8=white_dye,1 | firework_star,1,x1..15790320.0.1 |
+2 | 2=firework_star,1,x3.1465655+2265246.15955706.1.0 3=firework_star,1,x3..4397840.1.1 | - |
+2 | 0=firework_star,1 1=paper,1 3=gunpowder,1 | firework_rocket,3 |
+2 | 0=brown_dye,1 1=gunpowder,1 2=gunpowder,1 3=light_gray_dye,1 | - |
+3 | 0=gunpowder,1 1=gunpowder,1 2=paper,1 5=gunpowder,1 6=firework_star,1 | firework_rocket,3,f3: |
+3 | 1=red_dye,1 2=skeleton_skull,1 3=light_blue_dye,1 8=gunpowder,1 | firework_star,1,x3.11743532+6719955..0.0 |
+3 | 3=yellow_dye,1 4=gunpowder,1 6=blue_dye,1 7=diamond,1 | firework_star,1,x0.14602026+2437522..1.0 |
+3 | 0=gunpowder,1 1=gunpowder,1 2=gunpowder,1 3=firework_star,1,x3.16515614.13708290.1.0 5=paper,1 | firework_rocket,3,f3:3.16515614.13708290.1.0 |
+3 | 1=gunpowder,1 3=paper,1 4=gunpowder,1 | firework_rocket,3,f2: |
+2 | 0=gunpowder,1 1=green_dye,1 2=diamond,1 3=gunpowder,1 | - |
+3 | 3=diamond,1 6=gunpowder,1 7=purple_dye,1 | firework_star,1,x0.8073150..1.0 |
+2 | 0=paper,1 1=gunpowder,1 2=gunpowder,1 3=gunpowder,1 | firework_rocket,3,f3: |
+3 | 3=gunpowder,1 4=gunpowder,1 6=paper,1 7=gunpowder,1 8=gunpowder,1 | - |
+3 | 1=gunpowder,1 2=paper,1 3=gunpowder,1 4=firework_star,1,x3.6104654+6707218.7461674.1.1 5=stick,1 6=gunpowder,1 8=firework_star,1 | - |
+3 | 4=firework_star,1,x3...0.0 5=red_dye,1 7=firework_star,1,x0..16223290.0.0 | - |
+3 | 1=firework_star,1 5=light_gray_dye,1 7=blue_dye,1 8=red_dye,1 | firework_star,1,x0..11250603+2437522+11743532.0.0 |
+3 | 0=gray_dye,1 2=firework_star,1 7=blue_dye,1 8=white_dye,1 | firework_star,1,x0..4408131+2437522+15790320.0.0 |
+2 | 0=gunpowder,1 1=light_gray_dye,1 2=creeper_head,1 3=red_dye,1 | firework_star,1,x3.11250603+11743532..0.0 |
+3 | 1=gunpowder,1 3=diamond,1 6=diamond,1 | - |
+2 | 0=lime_dye,1 1=purple_dye,1 2=firework_star,1,x4..13655898.1.1 3=green_dye,1 | firework_star,1,x4..4312372+8073150+3887386.1.1 |
+2 | 0=gunpowder,1 1=paper,1 2=firework_star,1,x1...0.0 3=gunpowder,1 | firework_rocket,3,f2:1...0.0 |
+3 | 0=glowstone_dust,1 1=creeper_head,1 3=diamond,1 4=gunpowder,1 5=orange_dye,1 6=pink_dye,1 7=gold_nugget,1 | - |
+3 | 0=gunpowder,1 3=creeper_head,1 | - |
+3 | 0=glowstone_dust,1 | - |
+3 | 0=white_dye,1 1=firework_star,1,x3.7041797.8458675.0.0 3=green_dye,1 6=orange_dye,1 | firework_star,1,x3.7041797.15790320+3887386+15435844.0.0 |
+3 | 0=glowstone_dust,1 4=gold_nugget,1 5=red_dye,1 8=gunpowder,1 | firework_star,1,x2.11743532..0.1 |
+3 | 8=paper,1 | - |
+3 | 1=firework_star,1,x3.8505266+12651508..1.0 | - |
+3 | 0=firework_star,1,x4...1.1 3=orange_dye,1 4=pink_dye,1 | firework_star,1,x4..15435844+14188952.1.1 |
+2 | 2=paper,1 | - |
+2 | 0=firework_star,1 1=paper,1 2=gunpowder,1 3=gunpowder,1 | firework_rocket,3,f2: |
+3 | 5=firework_star,1,x4.7236675.703197.0.0 | - |
+3 | 1=light_blue_dye,1 3=purple_dye,1 5=black_dye,1 8=firework_star,1 | firework_star,1,x0..6719955+8073150+1973019.0.0 |
+3 | 0=gunpowder,1 2=gunpowder,1 3=paper,1 5=firework_star,1,x3...1.0 7=gunpowder,1 | firework_rocket,3,f3:3...1.0 |
+3 | 0=firework_star,1,x2.4068363..0.1 | - |
+2 | 0=gunpowder,1 1=gunpowder,1 2=gunpowder,1 3=paper,1 | firework_rocket,3,f3: |
+2 | 0=purple_dye,1 1=red_dye,1 2=red_dye,1 3=gunpowder,1 | firework_star,1,x0.8073150+11743532+11743532..0.0 |
+2 | 0=gunpowder,1 1=gunpowder,1 2=paper,1 3=gunpowder,1 | firework_rocket,3,f3: |
+3 | 1=firework_star,1,x3...1.0 8=brown_dye,1 | firework_star,1,x3..5320730.1.0 |
+3 | 3=yellow_dye,1 6=gray_dye,1 8=firework_star,1 | firework_star,1,x0..14602026+4408131.0.0 |
+3 | 0=firework_star,1,x3.15668117..1.1 1=paper,1 2=gunpowder,1 8=gunpowder,1 | firework_rocket,3,f2:3.15668117..1.1 |
+2 | 0=light_gray_dye,1 1=blue_dye,1 2=diamond,1 3=gunpowder,1 | firework_star,1,x0.11250603+2437522..1.0 |
+3 | 2=firework_star,1,x2.15013821+6448146..1.1 6=black_dye,1 8=brown_dye,1 | firework_star,1,x2.15013821+6448146.1973019+5320730.1.1 |
+3 | 3=firework_star,1 | - |
+3 | 0=light_gray_dye,1 1=fire_charge,1 2=diamond,1 7=gunpowder,1 | firework_star,1,x1.11250603..1.0 |
+3 | 3=glowstone_dust,1 5=white_dye,1 6=red_dye,1 7=glowstone_dust,1 | - |
+3 | 2=green_dye,1 | - |
+2 | 3=firework_star,1 | - |
+3 | 2=gunpowder,1 3=firework_star,1,x2...0.1 4=gunpowder,1 6=paper,1 8=gunpowder,1 | firework_rocket,3,f3:2...0.1 |
+2 | 0=firework_star,1,x4.5885193.9295279.1.1 3=firework_star,1,x2.2341741+6229183.108259.0.1 | - |
+3 | 3=pink_dye,1 6=purple_dye,1 7=stick,1 8=firework_star,1,x1..5842248.0.1 | - |
+2 | 0=firework_star,1,x0.4737648.13826380.1.1 2=pink_dye,1 | firework_star,1,x0.4737648.14188952.1.1 |
+2 | 1=paper,1 2=gunpowder,1 3=firework_star,1,x4.13929054..1.1 | firework_rocket,3,f1:4.13929054..1.1 |
+3 | 2=brown_dye,1 3=skeleton_skull,1 4=diamond,1 6=gunpowder,1 7=orange_dye,1 8=brown_dye,1 | firework_star,1,x3.5320730+15435844+5320730..1.0 |
+3 | 0=blue_dye,1 5=black_dye,1 7=firework_star,1,x4.627464..0.1 | firework_star,1,x4.627464.2437522+1973019.0.1 |
+3 | 4=cyan_dye,1 5=firework_star,1,x1.3469057+4966521..1.1 | firework_star,1,x1.3469057+4966521.2651799.1.1 |
+3 | 7=firework_star,1 | - |
+3 | 0=gunpowder,1 1=gunpowder,1 3=firework_star,1,x3.11341744+7544949..1.1 5=gunpowder,1 7=paper,1 8=gunpowder,1 | - |
+3 | 1=gunpowder,1 4=creeper_head,1 5=glowstone_dust,1 6=diamond,1 7=glowstone_dust,1 | - |
+3 | 1=firework_star,1,x0.11115363..1.1 2=lime_dye,1 6=light_gray_dye,1 7=white_dye,1 | firework_star,1,x0.11115363.4312372+11250603+15790320.1.1 |
+3 | 1=firework_star,1 4=firework_star,1,x0...0.1 5=orange_dye,1 8=black_dye,1 | - |
+2 | 0=light_gray_dye,1 3=feather,1 | - |
+3 | 1=gunpowder,1 5=white_dye,1 6=magenta_dye,1 7=pink_dye,1 | firework_star,1,x0.15790320+12801229+14188952..0.0 |
+3 | 5=gunpowder,1 | - |
+3 | 4=blue_dye,1 6=cyan_dye,1 8=firework_star,1 | firework_star,1,x0..2437522+2651799.0.0 |
+3 | 0=firework_star,1,x4.16165256+12696672.12258270.1.0 1=gunpowder,1 5=paper,1 6=firework_star,1 | firework_rocket,3,f1:4.16165256+12696672.12258270.1.0 |
+3 | 0=gunpowder,1 3=paper,1 4=gunpowder,1 5=firework_star,1 6=gunpowder,1 | firework_rocket,3,f3: |
+3 | 1=firework_star,1,x4.11330194+6190626.814737.1.1 7=cyan_dye,1 | firework_star,1,x4.11330194+6190626.2651799.1.1 |
+3 | 0=firework_star,1,x2.16117907.6277896.1.1 1=gunpowder,1 2=gunpowder,1 3=paper,1 4=firework_star,1 5=gunpowder,1 6=gunpowder,1 7=paper,1 | - |
+3 | 5=glowstone_dust,1 6=creeper_head,1 8=light_gray_dye,1 | - |
+3 | 1=red_dye,1 4=white_dye,1 6=firework_star,1,x0..15076857.1.1 7=white_dye,1 | firework_star,1,x0..11743532+15790320+15790320.1.1 |
+3 | 0=gunpowder,1 1=firework_star,1 2=gunpowder,1 3=paper,1 4=gunpowder,1 | firework_rocket,3,f3: |
+2 | 0=blue_dye,1 1=blue_dye,1 2=gunpowder,1 3=purple_dye,1 | firework_star,1,x0.2437522+2437522+8073150..0.0 |
+2 | 0=paper,1 | - |
+3 | 3=diamond,1 5=gunpowder,1 7=gunpowder,1 8=glowstone_dust,1 | - |
+2 | 0=lime_dye,1 2=firework_star,1 | firework_star,1,x0..4312372.0.0 |
+3 | 0=gunpowder,1 | - |
+3 | 0=gunpowder,1 1=paper,1 5=firework_star,1,x1.6495765+15582463..0.1 7=firework_star,1,x2.3799438.2339307.0.0 | firework_rocket,3,f1:1.6495765+15582463..0.1;2.3799438.2339307.0.0 |
+3 | 0=gunpowder,1 2=diamond,1 3=glowstone_dust,1 4=gray_dye,1 5=light_gray_dye,1 7=green_dye,1 | firework_star,1,x0.4408131+11250603+3887386..1.1 |
+2 | 0=green_dye,1 1=orange_dye,1 2=brown_dye,1 3=firework_star,1 | firework_star,1,x0..3887386+15435844+5320730.0.0 |
+3 | 1=firework_star,1,x0.8865303+15756459.3455869.0.1 6=gunpowder,1 | - |
+2 | 0=gunpowder,1 1=paper,1 2=gunpowder,1 3=firework_star,1,x4...1.0 | firework_rocket,3,f2:4...1.0 |
+3 | 1=gunpowder,1 4=black_dye,1 5=orange_dye,1 6=diamond,1 8=yellow_dye,1 | firework_star,1,x0.1973019+15435844+14602026..1.0 |
+3 | 0=stick,1 3=glowstone_dust,1 6=gunpowder,1 | - |
+3 | 2=firework_star,1,x4..14235752.0.0 3=firework_star,1 5=paper,1 6=gunpowder,1 | firework_rocket,3,f1:4..14235752.0.0 |
+3 | 1=gunpowder,1 2=firework_star,1,x3.4733312+2118053.14607887.1.1 4=gunpowder,1 5=firework_star,1,x0.15370718+2383801.10798257.1.0 6=gunpowder,1 | - |
+3 | 0=light_blue_dye,1 2=green_dye,1 3=fire_charge,1 7=gunpowder,1 | firework_star,1,x1.6719955+3887386..0.0 |
+3 | 0=orange_dye,1 2=red_dye,1 5=yellow_dye,1 8=gunpowder,1 | firework_star,1,x0.15435844+11743532+14602026..0.0 |
+2 | 1=gunpowder,1 2=paper,1 3=gunpowder,1 | firework_rocket,3,f2: |
+3 | 0=gunpowder,1 2=gunpowder,1 4=paper,1 | firework_rocket,3,f2: |
+3 | 1=gold_nugget,1 2=diamond,1 4=black_dye,1 6=gunpowder,1 8=purple_dye,1 | firework_star,1,x2.1973019+8073150..1.0 |
+3 | 0=pink_dye,1 2=magenta_dye,1 | - |
+3 | 0=gunpowder,1 3=paper,1 5=gunpowder,1 6=gunpowder,1 7=stick,1 | - |
+3 | 0=paper,1 1=paper,1 2=gunpowder,1 3=gunpowder,1 6=gunpowder,1 | - |
+3 | 0=glowstone_dust,1 1=gunpowder,1 3=fire_charge,1 5=diamond,1 6=gunpowder,1 7=diamond,1 | - |
+3 | 3=paper,1 4=stick,1 | - |
+2 | 1=paper,1 2=gunpowder,1 3=gunpowder,1 | firework_rocket,3,f2: |
+3 | 1=pink_dye,1 3=red_dye,1 5=firework_star,1,x3.4915861.11645514.0.0 | firework_star,1,x3.4915861.14188952+11743532.0.0 |
+3 | 0=firework_star,1,x0.2041884.3354787.0.1 4=stick,1 | - |
+3 | 1=firework_star,1,x0.323688+1894139.16706419.1.0 2=gunpowder,1 3=gunpowder,1 5=firework_star,1,x4.12002993+8592345.5035041.1.0 8=paper,1 | firework_rocket,3,f2:0.323688+1894139.16706419.1.0;4.12002993+8592345.5035041.1.0 |
+3 | 1=brown_dye,1 4=diamond,1 7=gunpowder,1 | firework_star,1,x0.5320730..1.0 |
+3 | 1=light_blue_dye,1 3=gunpowder,1 6=light_gray_dye,1 | firework_star,1,x0.6719955+11250603..0.0 |
+3 | 1=light_blue_dye,1 2=gunpowder,1 3=diamond,1 5=stick,1 7=fire_charge,1 | - |
+3 | 4=firework_star,1,x1..10229866.1.1 5=paper,1 8=firework_star,1,x0.8600569.478842.0.1 | - |
+3 | 8=paper,1 | - |
+3 | 0=skeleton_skull,1 2=gunpowder,1 3=purple_dye,1 7=diamond,1 | firework_star,1,x3.8073150..1.0 |
+2 | 0=lime_dye,1 1=firework_star,1,x4..12889300.0.0 2=lime_dye,1 3=blue_dye,1 | firework_star,1,x4..4312372+4312372+2437522.0.0 |
+3 | 2=gunpowder,1 4=firework_star,1 5=paper,1 6=gunpowder,1 8=gunpowder,1 | firework_rocket,3,f3: |
+3 | 0=paper,1 8=gunpowder,1 | firework_rocket,3 |
+3 | 0=yellow_dye,1 1=stick,1 2=orange_dye,1 5=cyan_dye,1 6=firework_star,1,x1.2778313..1.0 | - |
+3 | 0=gunpowder,1 1=firework_star,1,x2.15936157.12354685.0.0 3=paper,1 5=gunpowder,1 7=gunpowder,1 | firework_rocket,3,f3:2.15936157.12354685.0.0 |
+3 | 5=firework_star,1,x1..5059203.0.1 | - |
+2 | 0=gray_dye,1 1=red_dye,1 2=firework_star,1,x2..5924811.1.1 3=yellow_dye,1 | firework_star,1,x2..4408131+11743532+14602026.1.1 |
+2 | 0=gunpowder,1 2=paper,1 3=firework_star,1,x0...0.0 | firework_rocket,3,f1:0...0.0 |
+3 | 1=fire_charge,1 2=pink_dye,1 3=gunpowder,1 5=glowstone_dust,1 | firework_star,1,x1.14188952..0.1 |
+3 | 0=firework_star,1,x3..2830939.1.1 4=stick,1 | - |
+2 | 0=stick,1 1=firework_star,1,x1.1327515..0.0 2=black_dye,1 3=gray_dye,1 | - |
+3 | 1=paper,1 2=firework_star,1,x1.5988758+10707894..0.0 4=gunpowder,1 | firework_rocket,3,f1:1.5988758+10707894..0.0 |
+3 | 0=diamond,1 1=gunpowder,1 2=gold_nugget,1 3=white_dye,1 4=orange_dye,1 5=glowstone_dust,1 6=gunpowder,1 7=glowstone_dust,1 8=brown_dye,1 | - |
+3 | 2=gold_nugget,1 5=glowstone_dust,1 | - |
+3 | 2=pink_dye,1 5=firework_star,1,x3.1475845+956357..0.1 6=blue_dye,1 7=white_dye,1 8=firework_star,1,x0.2731747..1.1 | - |
+3 | 0=firework_star,1,x3.14250336+13640532..1.1 4=gunpowder,1 5=paper,1 7=firework_star,1,x4.10501136+3653940..0.0 8=gunpowder,1 | firework_rocket,3,f2:3.14250336+13640532..1.1;4.10501136+3653940..0.0 |
+3 | 0=brown_dye,1 1=glowstone_dust,1 2=blue_dye,1 5=blue_dye,1 7=gunpowder,1 | firework_star,1,x0.5320730+2437522+2437522..0.1 |
+2 | 3=firework_star,1 | - |
+3 | 1=firework_star,1,x4...0.1 7=pink_dye,1 | firework_star,1,x4..14188952.0.1 |
+3 | 6=cyan_dye,1 7=firework_star,1 | firework_star,1,x0..2651799.0.0 |
+3 | 0=creeper_head,1 1=diamond,1 2=glowstone_dust,1 3=glowstone_dust,1 7=green_dye,1 8=gunpowder,1 | - |
+2 | 0=gunpowder,1 1=gunpowder,1 | - |
+2 | 0=light_gray_dye,1 1=blue_dye,1 2=firework_star,1 3=firework_star,1,x2.7576782..0.1 | - |
+3 | 0=glowstone_dust,1 2=glowstone_dust,1 8=gunpowder,1 | - |
+3 | 4=firework_star,1,x3...0.1 8=blue_dye,1 | firework_star,1,x3..2437522.0.1 |
+2 | 0=firework_star,1 1=gunpowder,1 2=gunpowder,1 3=paper,1 | firework_rocket,3,f2: |
+3 | 0=paper,1 2=gunpowder,1 3=gunpowder,1 7=gunpowder,1 | firework_rocket,3,f3: |
+2 | 1=firework_star,1,x3...1.0 2=light_blue_dye,1 | firework_star,1,x3..6719955.1.0 |
+3 | 3=stick,1 6=firework_star,1,x2..9782801.1.0 | - |
+3 | 1=white_dye,1 2=pink_dye,1 4=pink_dye,1 5=firework_star,1,x0.12672001..1.0 8=firework_star,1,x3.12177189.14838846.0.0 | - |
+3 | 2=gunpowder,1 6=cyan_dye,1 | firework_star,1,x0.2651799..0.0 |
+3 | 1=pink_dye,1 3=gunpowder,1 5=pink_dye,1 8=diamond,1 | firework_star,1,x0.14188952+14188952..1.0 |
+3 | 2=cyan_dye,1 3=firework_star,1,x0.11029695+7953029.3401731.1.0 7=lime_dye,1 | firework_star,1,x0.11029695+7953029.2651799+4312372.1.0 |
+3 | 4=firework_star,1,x1...1.0 | - |
+3 | 1=firework_star,1,x4.7913785+4278126..0.1 4=light_blue_dye,1 6=orange_dye,1 | firework_star,1,x4.7913785+4278126.6719955+15435844.0.1 |
+3 | 2=glowstone_dust,1 5=gray_dye,1 6=gunpowder,1 | firework_star,1,x0.4408131..0.1 |
+3 | 0=glowstone_dust,1 2=diamond,1 4=diamond,1 5=skeleton_skull,1 6=yellow_dye,1 8=gunpowder,1 | - |
+3 | 0=firework_star,1,x2.2272499+16436629.5590755.0.0 3=orange_dye,1 6=light_blue_dye,1 7=pink_dye,1 | firework_star,1,x2.2272499+16436629.15435844+6719955+14188952.0.0 |
+3 | 0=firework_star,1 1=paper,1 2=gunpowder,1 | firework_rocket,3 |
+2 | 0=lime_dye,1 1=firework_star,1 3=cyan_dye,1 | firework_star,1,x0..4312372+2651799.0.0 |
+3 | 5=red_dye,1 | - |
+2 | 0=gunpowder,1 1=diamond,1 2=diamond,1 3=glowstone_dust,1 | - |
+3 | 3=firework_star,1,x2...0.1 | - |
+3 | 6=paper,1 | - |
+2 | 0=paper,1 1=gunpowder,1 2=gunpowder,1 3=gunpowder,1 | firework_rocket,3,f3: |
+3 | 0=white_dye,1 2=lime_dye,1 3=cyan_dye,1 8=stick,1 | - |
+3 | 4=firework_star,1,x2.16366148..0.0 5=orange_dye,1 6=blue_dye,1 | firework_star,1,x2.16366148.15435844+2437522.0.0 |
+3 | 2=gunpowder,1 4=paper,1 5=gunpowder,1 6=firework_star,1 7=firework_star,1,x0...0.0 8=gunpowder,1 | firework_rocket,3,f3:0...0.0 |
+3 | 0=light_gray_dye,1 1=glowstone_dust,1 2=gunpowder,1 3=skeleton_skull,1 5=diamond,1 6=cyan_dye,1 7=fire_charge,1 | - |
+3 | 1=diamond,1 3=magenta_dye,1 4=pink_dye,1 6=glowstone_dust,1 7=gunpowder,1 8=fire_charge,1 | firework_star,1,x1.12801229+14188952..1.1 |
+3 | 2=diamond,1 5=creeper_head,1 6=gunpowder,1 | - |
+3 | 2=firework_star,1,x3.11658469..1.0 6=cyan_dye,1 | firework_star,1,x3.11658469.2651799.1.0 |
+3 | 1=firework_star,1,x0.6538230+11317476.15791080.1.0 2=paper,1 7=paper,1 | - |
+3 | 3=gunpowder,1 4=gunpowder,1 6=firework_star,1,x1...0.0 7=paper,1 | firework_rocket,3,f2:1...0.0 |
+3 | 0=black_dye,1 1=gunpowder,1 5=pink_dye,1 7=glowstone_dust,1 8=orange_dye,1 | firework_star,1,x0.1973019+14188952+15435844..0.1 |
+3 | 2=firework_star,1,x3..2800053.1.1 6=firework_star,1,x0.4383143+5936646.6208765.0.0 | - |
+3 | 1=firework_star,1,x1.941718.14853574.1.0 3=paper,1 5=gunpowder,1 6=firework_star,1 7=gunpowder,1 8=gunpowder,1 | firework_rocket,3,f3:1.941718.14853574.1.0 |
+3 | 5=paper,1 7=firework_star,1 | - |
+3 | 3=glowstone_dust,1 4=gray_dye,1 6=gunpowder,1 7=diamond,1 | firework_star,1,x0.4408131..1.1 |
+3 | 0=gunpowder,1 1=diamond,1 3=lime_dye,1 4=pink_dye,1 6=diamond,1 7=glowstone_dust,1 8=creeper_head,1 | - |
+3 | 0=yellow_dye,1 2=firework_star,1 4=lime_dye,1 7=firework_star,1,x0..1332294.1.1 8=magenta_dye,1 | - |
+3 | 0=paper,1 2=gunpowder,1 3=gunpowder,1 | firework_rocket,3,f2: |
+3 | 1=magenta_dye,1 3=gunpowder,1 4=stick,1 | - |
+3 | 6=purple_dye,1 | - |
+3 | 1=gunpowder,1 2=gunpowder,1 3=paper,1 6=gunpowder,1 8=gunpowder,1 | - |
+3 | 0=yellow_dye,1 8=firework_star,1,x3.7644948+1102848..0.0 | firework_star,1,x3.7644948+1102848.14602026.0.0 |
+3 | 0=gunpowder,1 1=paper,1 2=gunpowder,1 7=gunpowder,1 | firework_rocket,3,f3: |
+3 | 0=glowstone_dust,1 1=diamond,1 | - |
+2 | 0=gunpowder,1 1=cyan_dye,1 2=cyan_dye,1 3=orange_dye,1 | firework_star,1,x0.2651799+2651799+15435844..0.0 |
+3 | 4=firework_star,1,x4.6376357.16220462.0.0 | - |
+2 | 0=gunpowder,1 1=gunpowder,1 2=gunpowder,1 3=gunpowder,1 | - |
+3 | 1=glowstone_dust,1 3=gunpowder,1 5=gray_dye,1 6=red_dye,1 | firework_star,1,x0.4408131+11743532..0.1 |
+2 | 0=firework_star,1,x1..13136286.1.1 1=red_dye,1 2=red_dye,1 3=blue_dye,1 | firework_star,1,x1..11743532+11743532+2437522.1.1 |
+2 | 0=firework_star,1,x1.5779753+7598259..1.1 1=paper,1 2=gunpowder,1 3=firework_star,1,x1..6166564.0.0 | firework_rocket,3,f1:1.5779753+7598259..1.1;1..6166564.0.0 |
+3 | 0=paper,1 2=gunpowder,1 3=gunpowder,1 4=firework_star,1 5=paper,1 6=firework_star,1,x1.9926143.10634880.1.0 7=gunpowder,1 | - |
+3 | 1=pink_dye,1 7=gunpowder,1 | firework_star,1,x0.14188952..0.0 |
+2 | 1=pink_dye,1 2=lime_dye,1 3=light_gray_dye,1 | - |
+3 | 3=firework_star,1,x0.12793408+12878583..1.1 | - |
+3 | 2=firework_star,1,x4.8121284+3825653..0.0 3=firework_star,1,x0..11009762.1.1 6=green_dye,1 7=black_dye,1 8=orange_dye,1 | - |
+3 | 2=diamond,1 5=red_dye,1 7=gunpowder,1 8=glowstone_dust,1 | firework_star,1,x0.11743532..1.1 |
+3 | 2=firework_star,1,x2.14153503+11676702..0.1 3=orange_dye,1 6=red_dye,1 | firework_star,1,x2.14153503+11676702.15435844+11743532.0.1 |
+3 | 2=paper,1 | - |
+3 | 1=stick,1 4=glowstone_dust,1 6=diamond,1 7=gray_dye,1 8=diamond,1 | - |
+2 | 0=creeper_head,1 1=diamond,1 2=gunpowder,1 3=diamond,1 | - |
+3 | 1=paper,1 4=gunpowder,1 5=gunpowder,1 6=firework_star,1,x3..4539456.0.1 | firework_rocket,3,f2:3..4539456.0.1 |
+3 | 1=gunpowder,1 2=firework_star,1,x1.11477924+16739993.9568915.1.1 3=gunpowder,1 5=gunpowder,1 7=paper,1 8=gunpowder,1 | - |
+3 | 3=firework_star,1,x0.13338253+1902552.12732326.1.0 6=pink_dye,1 | firework_star,1,x0.13338253+1902552.14188952.1.0 |
+3 | 0=diamond,1 2=gunpowder,1 4=gold_nugget,1 5=glowstone_dust,1 6=glowstone_dust,1 | - |
+3 | 1=firework_star,1,x4.2225719+8424266.11484531.0.0 5=firework_star,1,x4.16002811+9964809..1.1 | - |
+3 | 1=red_dye,1 2=firework_star,1,x3.3877330.12566428.1.1 3=light_gray_dye,1 | firework_star,1,x3.3877330.11743532+11250603.1.1 |
+2 | 0=orange_dye,1 1=cyan_dye,1 2=gunpowder,1 3=feather,1 | firework_star,1,x4.15435844+2651799..0.0 |
+3 | 0=orange_dye,1 1=orange_dye,1 2=diamond,1 3=glowstone_dust,1 5=diamond,1 6=blue_dye,1 7=glowstone_dust,1 | - |
+3 | 8=firework_star,1,x1.7487548+6211703.6099693.1.0 | - |
+3 | 3=paper,1 6=firework_star,1,x2...1.0 8=firework_star,1,x4.1129434.12878766.1.0 | - |
+3 | 0=creeper_head,1 1=skeleton_skull,1 2=gunpowder,1 4=yellow_dye,1 6=orange_dye,1 7=glowstone_dust,1 | - |
+3 | 0=skeleton_skull,1 1=yellow_dye,1 3=light_gray_dye,1 5=gunpowder,1 7=glowstone_dust,1 | firework_star,1,x3.14602026+11250603..0.1 |
+2 | 2=lime_dye,1 3=light_gray_dye,1 | - |
+3 | 0=firework_star,1,x3.10255044.7913302.1.0 1=purple_dye,1 | firework_star,1,x3.10255044.8073150.1.0 |
+3 | 3=diamond,1 4=glowstone_dust,1 7=feather,1 | - |
+3 | 0=glowstone_dust,1 1=gunpowder,1 2=gray_dye,1 4=diamond,1 | firework_star,1,x0.4408131..1.1 |
+2 | 0=firework_star,1,x1.13865262..1.1 1=light_gray_dye,1 2=light_blue_dye,1 3=brown_dye,1 | firework_star,1,x1.13865262.11250603+6719955+5320730.1.1 |
+3 | 0=gunpowder,1 1=gunpowder,1 3=gunpowder,1 5=gunpowder,1 6=paper,1 8=firework_star,1,x3.10129437+14918179..0.0 | - |
+3 | 2=gunpowder,1 4=gunpowder,1 5=paper,1 6=gunpowder,1 7=gunpowder,1 | - |
+3 | 4=gunpowder,1 7=diamond,1 8=fire_charge,1 | - |
+2 | 0=firework_star,1 2=black_dye,1 3=gray_dye,1 | firework_star,1,x0..1973019+4408131.0.0 |
+3 | 2=firework_star,1 3=green_dye,1 7=purple_dye,1 | firework_star,1,x0..3887386+8073150.0.0 |
+3 | 6=paper,1 | - |
+3 | 0=light_gray_dye,1 1=diamond,1 2=glowstone_dust,1 4=diamond,1 5=gunpowder,1 6=red_dye,1 7=fire_charge,1 8=gunpowder,1 | - |
+3 | 5=yellow_dye,1 7=firework_star,1 | firework_star,1,x0..14602026.0.0 |
+3 | 3=orange_dye,1 5=gunpowder,1 6=fire_charge,1 | firework_star,1,x1.15435844..0.0 |
+3 | 0=gray_dye,1 2=gunpowder,1 4=brown_dye,1 6=orange_dye,1 | firework_star,1,x0.4408131+5320730+15435844..0.0 |
+2 | 0=light_gray_dye,1 1=firework_star,1,x1..4305309.0.0 2=light_gray_dye,1 3=yellow_dye,1 | firework_star,1,x1..11250603+11250603+14602026.0.0 |
+3 | 2=firework_star,1,x0.550846.6392517.0.0 3=firework_star,1,x1.11755419+13570291..0.0 4=gunpowder,1 6=paper,1 7=gunpowder,1 | firework_rocket,3,f2:0.550846.6392517.0.0;1.11755419+13570291..0.0 |
+3 | 0=feather,1 3=gunpowder,1 7=creeper_head,1 | - |
+2 | 0=gunpowder,1 1=gunpowder,1 2=gunpowder,1 3=paper,1 | firework_rocket,3,f3: |
+3 | 0=orange_dye,1 7=diamond,1 | - |
+3 | 2=firework_star,1 6=magenta_dye,1 | firework_star,1,x0..12801229.0.0 |
+3 | 0=paper,1 6=firework_star,1,x1...0.1 8=firework_star,1,x0.16008802..1.1 | - |
+3 | 1=orange_dye,1 3=gold_nugget,1 4=gunpowder,1 6=orange_dye,1 7=glowstone_dust,1 | firework_star,1,x2.15435844+15435844..0.1 |
+3 | 2=gunpowder,1 5=glowstone_dust,1 7=green_dye,1 | firework_star,1,x0.3887386..0.1 |
+3 | 0=gunpowder,1 2=gunpowder,1 3=paper,1 4=firework_star,1,x1...1.0 6=gunpowder,1 7=firework_star,1,x3...1.0 | firework_rocket,3,f3:1...1.0;3...1.0 |
+2 | 0=paper,1 1=gunpowder,1 2=gunpowder,1 3=gunpowder,1 | firework_rocket,3,f3: |

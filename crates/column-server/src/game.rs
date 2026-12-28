@@ -2,7 +2,10 @@
 //! состояние измерения принадлежит его [`Game`].
 
 mod actions;
+mod beacons;
 mod boats;
+mod brush;
+pub(crate) mod books;
 mod campfires;
 mod cargo;
 mod carts;
@@ -10,6 +13,8 @@ mod charges;
 mod clock;
 mod clouds;
 mod combat;
+mod compass;
+mod conduits;
 mod commands;
 mod containers;
 mod crossbow;
@@ -27,14 +32,18 @@ mod experience;
 mod falling;
 mod fight;
 mod fishing;
+mod flight;
+mod frost;
 mod forced;
 mod furnaces;
 pub(crate) mod gateway;
 mod grid;
 pub(crate) mod health;
 mod holders;
+mod horns;
 mod hoppers;
 mod lightning;
+mod mace;
 mod maps;
 mod mobs;
 mod orbs;
@@ -221,6 +230,12 @@ struct Player {
     riding: Option<i32>,
     sprinting: bool,
     flying: bool,
+    /// Планирует на крыльях, и сколько тиков уже.
+    gliding: bool,
+    glide: u32,
+    /// Скорость по горизонтали в прошлом движении и уперся ли клиент в стену сейчас.
+    speed: f64,
+    bumped: bool,
     on_ground: bool,
     game_mode: u8,
     digging: survival::Digging,
@@ -248,6 +263,8 @@ struct Player {
     /// Сон в кровати и своя точка возрождения.
     sleep: sleeping::Sleep,
     respawn: Option<sleeping::Respawn>,
+    /// Где умер в последний раз.
+    death: Option<(&'static str, Pos)>,
     /// Метки `/tag`.
     tags: BTreeSet<String>,
     /// Номера карт в инвентаре на прошлом тике.
@@ -347,6 +364,7 @@ pub struct Game<'a> {
     campfires: FxHashMap<Pos, campfires::Live>,
     spawners: spawners::Cages,
     shots: projectiles::Shots,
+    rockets: flight::Rockets,
     hooks: fishing::Hooks,
     knots: mobs::leash::Knots,
     /// Настройки ядра: чем оно отступает от ванили.
@@ -406,6 +424,11 @@ pub struct Game<'a> {
     /// Раздатчики и выбрасыватели, сработавшие и еще не выдавшие.
     dispensing: Vec<Pos>,
     songs: holders::Songs,
+    /// Маяки прогруженных чанков.
+    beacons: BTreeMap<Pos, beacons::Beacon>,
+    conduits: BTreeMap<Pos, conduits::Conduit>,
+    /// Подозрительные блоки, которые сейчас чистят.
+    brushed: BTreeMap<Pos, brush::Dusting>,
     /// Файлы сущностей; без сохраняемого мира их нет.
     stored: Option<stored::Stored>,
     meter: Meter,
@@ -462,6 +485,7 @@ impl<'a> Game<'a> {
             campfires: FxHashMap::default(),
             spawners: spawners::Cages::default(),
             shots: projectiles::Shots::new(),
+            rockets: Default::default(),
             hooks: fishing::Hooks::new(),
             knots: mobs::leash::Knots::new(),
             tuning: crate::tuning::Tuning::VANILLA,
@@ -525,6 +549,9 @@ impl<'a> Game<'a> {
             hoppers: Default::default(),
             dispensing: Vec::new(),
             songs: Default::default(),
+            beacons: Default::default(),
+            conduits: Default::default(),
+            brushed: Default::default(),
             stored: saved.map(|saved| stored::Stored::new(saved.dir.entity_dir(dimension))),
             meter: Meter::default(),
             focus_changed: false,
@@ -712,6 +739,12 @@ impl<'a> Game<'a> {
         }
         self.tick_mobs(service);
         self.tick_shots(service);
+        self.tick_gliding();
+        self.tick_rockets(service);
+        self.tick_compasses();
+        self.tick_beacons();
+        self.tick_brushed(service);
+        self.tick_conduits(service);
         self.tick_hooks();
         self.tick_gateways(service);
         self.tick_decor(service);
@@ -826,6 +859,8 @@ impl<'a> Game<'a> {
             self.flush_stands(Some(&gone), service);
             self.forget_hoppers(&gone);
             self.forget_songs(&gone);
+            self.forget_beacons(&gone);
+            self.forget_conduits(&gone);
             self.flush_campfires(Some(&gone), service);
             self.flush_spawners(Some(&gone), service);
             self.unload_entities(&gone);
@@ -849,6 +884,8 @@ impl<'a> Game<'a> {
         self.wake_stands(pos);
         self.wake_hoppers(pos);
         self.wake_songs(pos);
+        self.wake_beacons(pos);
+        self.wake_conduits(pos);
         self.wake_campfires(pos);
         self.wake_spawners(pos);
         self.wake_entities(pos);
@@ -1052,7 +1089,7 @@ impl<'a> Game<'a> {
         }
     }
 
-    fn spawn_info(&self, mode: u8) -> play::SpawnInfo<'static> {
+    fn spawn_info(&self, mode: u8, death: Option<(&'static str, Pos)>) -> play::SpawnInfo<'static> {
         play::SpawnInfo {
             dimension_type: self
                 .shared
@@ -1065,6 +1102,7 @@ impl<'a> Game<'a> {
             previous_game_mode: -1,
             debug: false,
             flat: false,
+            death,
             portal_cooldown: 0,
             sea_level: self.shared.world.generation(self.dimension).sea_level,
         }
@@ -1121,6 +1159,10 @@ impl<'a> Game<'a> {
             riding: None,
             sprinting: false,
             flying: mode == survival::SPECTATOR,
+            gliding: false,
+            glide: 0,
+            speed: 0.0,
+            bumped: false,
             on_ground: false,
             game_mode: mode,
             digging: survival::Digging::default(),
@@ -1144,6 +1186,7 @@ impl<'a> Game<'a> {
             active: Instant::now(),
             sleep: Default::default(),
             respawn: None,
+            death: None,
             tags: BTreeSet::new(),
             maps: BTreeSet::new(),
             saved,
@@ -1172,7 +1215,7 @@ impl<'a> Game<'a> {
             reduced_debug_info: self.shared.rules.on(Rule::ReducedDebugInfo),
             show_death_screen: !self.shared.rules.on(Rule::ImmediateRespawn),
             limited_crafting: self.shared.rules.on(Rule::LimitedCrafting),
-            spawn: self.spawn_info(mode),
+            spawn: self.spawn_info(mode, player.death),
             online_mode: false,
             enforces_secure_chat: false,
         }));
@@ -1365,6 +1408,7 @@ impl<'a> Game<'a> {
                 }
                 let (from, was_on_ground) = (player.position, player.on_ground);
                 player.on_ground = flags & 1 != 0;
+                player.bumped = flags & 2 != 0;
                 if let Some(rotation) = rotation
                     && rotation.0.is_finite()
                     && rotation.1.is_finite()
@@ -1434,13 +1478,19 @@ impl<'a> Game<'a> {
                 if player.won || !player.vitals.alive() => {}
             Play::ContainerClick(click) => self.container_click(id, click, service),
             Play::ContainerButton { container, button } => {
-                self.container_button(id, container, button);
+                self.container_button(id, container, button, service);
             }
             Play::ContainerClose(window) => self.close_window_by(id, window, service),
             Play::Action(action) => self.dig(id, action, service),
             Play::UseItemOn(click) => self.use_item_on(id, click, service),
             Play::SignUpdate(_) if player.won || !player.vitals.alive() => {}
             Play::SignUpdate(update) => self.sign_update(id, &update, service),
+            Play::EditBook(_) if player.won || !player.vitals.alive() => {}
+            Play::EditBook(edit) => self.edit_book(id, &edit),
+            Play::SetBeacon { .. } if player.won || !player.vitals.alive() => {}
+            Play::SetBeacon { primary, secondary } => {
+                self.set_beacon(id, primary, secondary, service);
+            }
             Play::RenameItem(name) => self.rename_item(id, &name),
             Play::SelectTrade(index) => self.select_trade(id, index),
             Play::UseItem(used) => self.use_item(id, used, service),
@@ -1488,6 +1538,7 @@ impl<'a> Game<'a> {
                 }
             }
             Play::PlayerCommand(2) => player.sprinting = false,
+            Play::PlayerCommand(6) => self.start_gliding(id),
             // Летать можно в творческом, а наблюдатель всегда летит.
             Play::Abilities { flying } => {
                 player.flying =

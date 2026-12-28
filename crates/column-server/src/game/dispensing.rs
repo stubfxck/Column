@@ -9,6 +9,7 @@ use super::Game;
 use super::actions::chunk_of_block;
 use super::boats::is_boat;
 use super::containers::Storage;
+use super::flight::Launch;
 use super::projectiles::{ANYONE, Flies, Shot};
 use super::survival::SPECTATOR;
 use crate::items::Stack;
@@ -19,6 +20,7 @@ const CLICK: i32 = 1000;
 const FAIL: i32 = 1001;
 const LAUNCH: i32 = 1002;
 const FIRE_CHARGE: i32 = 1018;
+const ROCKET: i32 = 1004;
 const SMOKE: i32 = 2000;
 /// Частицы костной муки.
 const BONE_MEAL_USED: i32 = 1505;
@@ -237,6 +239,14 @@ impl Game<'_> {
             "minecraft:fire_charge" => {
                 self.fire_charge(pos, facing);
                 Done::spent(stack, FIRE_CHARGE)
+            }
+            "minecraft:firework_rocket" => {
+                let way = step(facing);
+                let from = center(pos);
+                let at = std::array::from_fn(|a| from[a] + 0.500_01 * way[a]);
+                let velocity = way.map(|v| self.random.triangle(v, SPREAD) * 0.5);
+                self.launch_rocket(one(&stack), at, 0, Launch::Aimed(velocity));
+                Done::spent(stack, ROCKET)
             }
             "minecraft:tnt" => {
                 if !self.shared.rules.on(crate::rules::Rule::TntExplodes) {

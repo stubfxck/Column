@@ -478,6 +478,11 @@ impl Game<'_> {
         let critical = full && self.can_crit(id);
         let sweep = full && !critical && !rush && self.sweeps(id);
         let mut damage = base * (0.2 + scale * scale * 0.8);
+        let smash = self.smash_fall(id, stack.as_ref());
+        if let Some(fallen) = smash {
+            let density = enchantments.iter().find(|e| e.0 == "minecraft:density");
+            damage += super::mace::bonus(fallen, density.map_or(0, |e| e.1));
+        }
         if critical {
             damage *= 1.5;
         }
@@ -529,6 +534,9 @@ impl Game<'_> {
                 None => {
                     self.attack_mob(id, entity, &swing, &foe, sweep, critical, service);
                 }
+            }
+            if let Some(fallen) = smash {
+                self.smash(id, entity, feet, fallen);
             }
             if let Some(weapon) = weapon {
                 self.wear(id, slot, weapon.wear);
@@ -609,6 +617,9 @@ impl Game<'_> {
             self.animate_hit(id, entity, MAGIC_CRITICAL);
         }
         self.after_hit(id, victim, &swing.enchantments, service);
+        if let Some(fallen) = smash {
+            self.smash(id, entity, feet, fallen);
+        }
         if let Some(weapon) = weapon {
             self.wear(id, slot, weapon.wear);
         }

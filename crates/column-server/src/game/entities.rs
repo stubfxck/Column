@@ -21,7 +21,9 @@ const TOLERANCE: f64 = 7.629_394_5e-6;
 const ON_FIRE: u8 = 0x01;
 const CROUCHING: u8 = 0x02;
 const SPRINTING: u8 = 0x08;
+const GLIDING: u8 = 0x80;
 const POSE_STANDING: i32 = 0;
+const POSE_GLIDING: i32 = 1;
 const POSE_SLEEPING: i32 = 2;
 const POSE_SPINNING: i32 = 4;
 const POSE_CROUCHING: i32 = 5;
@@ -98,6 +100,9 @@ pub(super) fn flags(player: &Player) -> u8 {
     if player.sprinting {
         flags |= SPRINTING;
     }
+    if player.gliding {
+        flags |= GLIDING;
+    }
     flags | player.vitals.aura
 }
 
@@ -131,6 +136,8 @@ fn hand(player: &Player) -> u8 {
 pub(super) fn pose(player: &Player) -> i32 {
     if player.lying() {
         POSE_SLEEPING
+    } else if player.gliding {
+        POSE_GLIDING
     } else if player.combat.spin.is_some() {
         POSE_SPINNING
     } else if player.crouching() {
@@ -329,6 +336,8 @@ impl Player {
     pub(super) fn size(&self) -> (f64, f64) {
         let (width, height): (f32, f32) = if self.lying() {
             (0.2, 0.2)
+        } else if self.gliding {
+            (0.6, 0.6)
         } else if self.crouching() {
             (0.6, 1.5)
         } else {
@@ -340,6 +349,8 @@ impl Player {
     pub(super) fn eye_height(&self) -> f64 {
         if self.lying() {
             0.2
+        } else if self.gliding {
+            0.4
         } else if self.crouching() {
             1.27
         } else {

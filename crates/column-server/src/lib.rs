@@ -17,6 +17,7 @@ mod datapacks;
 mod effects;
 mod enchanting;
 mod equipment;
+mod fireworks;
 mod functions;
 mod furnace;
 mod game;

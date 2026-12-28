@@ -106,6 +106,79 @@ fn scaffolding(
 }
 
 /// Тик остальных блоков. Возвращает состояние блока, который он разрушил.
+/// Сколько соседей тоже лед от ледохода.
+pub(super) fn frosted_around(data: &BlockData, view: &impl BlockView, pos: Pos) -> usize {
+    DIRECTIONS
+        .iter()
+        .filter(|&&d| kind(data, at(view, offset(pos, d))) == "frosted_ice")
+        .count()
+}
+
+/// Лед от ледохода тает в воду.
+pub(super) fn thaw(data: &BlockData, view: &mut impl BlockView, pos: Pos, random: &mut impl Random) {
+    if let Some(water) = data.reg.default_state("minecraft:water") {
+        replace(data, view, pos, water, random);
+    }
+}
+
+/// `FrostedIceBlock.slightlyMelt`: на ступень ближе к воде. `true`, если растаял.
+fn melt_a_bit(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    state: StateId,
+    random: &mut impl Random,
+) -> bool {
+    let age = get(data, state, "age").and_then(|a| a.parse::<u8>().ok());
+    match age {
+        Some(age) if age < 3 => {
+            let older = set(data, state, "age", &(age + 1).to_string());
+            replace_quietly(data, view, pos, older, random);
+            false
+        }
+        _ => {
+            thaw(data, view, pos, random);
+            true
+        }
+    }
+}
+
+/// `FrostedIceBlock.tick`: на свету лед подтаивает, а растаяв, торопит соседей.
+fn frosted_ice(
+    data: &BlockData,
+    view: &mut impl BlockView,
+    pos: Pos,
+    state: StateId,
+    random: &mut impl Random,
+) {
+    let age = get(data, state, "age").and_then(|a| a.parse::<i32>().ok());
+    let dark = 11 - age.unwrap_or(0) - i32::from(data.light().dampening(state));
+    let block = data.reg.block_index_of(state);
+    let tries = random.next_int_bounded(3) == 0 || frosted_around(data, view, pos) < 4;
+    if tries
+        && i32::from(view.brightness(pos.0, pos.1, pos.2)) > dark
+        && melt_a_bit(data, view, pos, state, random)
+    {
+        for d in DIRECTIONS {
+            let side = offset(pos, d);
+            let there = at(view, side);
+            if kind(data, there) == "frosted_ice"
+                && !melt_a_bit(data, view, side, there, random)
+            {
+                stay_frozen(view, side, block, random);
+            }
+        }
+        return;
+    }
+    stay_frozen(view, pos, block, random);
+}
+
+/// Следующий раз лед проверится через секунду или две.
+fn stay_frozen(view: &mut impl BlockView, pos: Pos, block: u32, random: &mut impl Random) {
+    let wait = 20 + random.next_int_bounded(21);
+    view.schedule_block_tick(pos.0, pos.1, pos.2, block, wait);
+}
+
 fn run(
     data: &BlockData,
     view: &mut impl BlockView,
@@ -113,6 +186,10 @@ fn run(
     state: StateId,
     random: &mut impl Random,
 ) -> Option<StateId> {
+    if kind(data, state) == "frosted_ice" {
+        frosted_ice(data, view, pos, state, random);
+        return None;
+    }
     match kind(data, state) {
         "bamboo_stalk"
         | "big_dripleaf_stem"
@@ -208,6 +285,11 @@ fn run(
         "farmland" => {
             if !survives(data, view, state, pos) {
                 replace(data, view, pos, dirt(data), random);
+            }
+        }
+        "lectern" => {
+            if get(data, state, "powered") == Some("true") {
+                replace(data, view, pos, set(data, state, "powered", "false"), random);
             }
         }
         "composter" => {

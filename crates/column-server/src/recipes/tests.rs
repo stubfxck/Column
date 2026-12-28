@@ -1,3 +1,4 @@
+use crate::fireworks::{Explosion, Fireworks};
 use super::*;
 use crate::brewing::Stand;
 use crate::campfire::Campfire;
@@ -49,6 +50,16 @@ impl Vanilla {
             let (mark, value) = extra.split_at(1);
             match mark {
                 "d" => self.items.set_damage(&mut stack, value.parse().unwrap()),
+                "x" => self.items.set_explosion(&mut stack, &explosion(value)),
+                "f" => {
+                    let (flight, stars) = value.split_once(':').unwrap();
+                    let stars = stars.split(';').filter(|s| !s.is_empty());
+                    let fireworks = Fireworks {
+                        flight: flight.parse().unwrap(),
+                        explosions: stars.map(explosion).collect(),
+                    };
+                    self.items.set_fireworks(&mut stack, &fireworks);
+                }
                 "c" => {
                     let color: i32 = value.parse().unwrap();
                     set_component(
@@ -186,6 +197,15 @@ impl Vanilla {
             let mut number = || r.varint().unwrap();
             match self.name_of("data_component_type", *kind).as_str() {
                 "damage" => extra.push(format!("d{}", number())),
+                "firework_explosion" => {
+                    let burst = Explosion::read(&mut Reader::new(value)).unwrap();
+                    extra.push(format!("x{}", written(&burst)));
+                }
+                "fireworks" => {
+                    let fireworks = Fireworks::read(&mut Reader::new(value)).unwrap();
+                    let stars: Vec<String> = fireworks.explosions.iter().map(written).collect();
+                    extra.push(format!("f{}:{}", fireworks.flight, stars.join(";")));
+                }
                 "dyed_color" => {
                     let color = i32::from_be_bytes(value.as_slice().try_into().unwrap());
                     extra.push(format!("c{color}"));
@@ -255,6 +275,37 @@ impl Vanilla {
         let (at, value) = entry.split_once('=').unwrap();
         (at.parse().unwrap(), value)
     }
+}
+
+/// `форма.цвета.угасание.след.мерцание`, цвета через плюс.
+fn explosion(text: &str) -> Explosion {
+    let parts: Vec<&str> = text.split('.').collect();
+    let colors = |list: &str| {
+        let list = list.split('+').filter(|c| !c.is_empty());
+        list.map(|c| c.parse().unwrap()).collect()
+    };
+    Explosion {
+        shape: parts[0].parse().unwrap(),
+        colors: colors(parts[1]),
+        fade: colors(parts[2]),
+        trail: parts[3] == "1",
+        twinkle: parts[4] == "1",
+    }
+}
+
+fn written(burst: &Explosion) -> String {
+    let colors = |list: &[i32]| {
+        let list: Vec<String> = list.iter().map(i32::to_string).collect();
+        list.join("+")
+    };
+    format!(
+        "{}.{}.{}.{}.{}",
+        burst.shape,
+        colors(&burst.colors),
+        colors(&burst.fade),
+        u8::from(burst.trail),
+        u8::from(burst.twinkle)
+    )
 }
 
 #[test]
@@ -970,4 +1021,34 @@ fn furnace_clicks_match_vanilla() {
         failures.len(),
         failures[..failures.len().min(8)].join("\n")
     );
+}
+
+/// Подписанная книга переписывается в книги с пером, копию копии уже не переписать.
+#[test]
+fn signed_books_are_copied_twice_at_most() {
+    let Some(game) = Vanilla::load() else {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    };
+    let id = |name: &str| game.items.id(name).expect("такого предмета нет");
+    let quill = || Some(Stack::new(id("minecraft:writable_book"), 1));
+    let mut book = Stack::new(id("minecraft:written_book"), 1);
+    crate::game::books::Book {
+        title: "Дневник".into(),
+        author: "Victim".into(),
+        generation: 0,
+        pages: vec![Tag::String("Раз".into())],
+    }
+    .put(&game.items, &mut book);
+    let copy = |book: &Stack| {
+        let grid = [Some(book.clone()), quill(), quill(), None];
+        game.recipes.craft(&grid, 2, &game.items, &game.loot)
+    };
+    let first = copy(&book).expect("оригинал не переписался");
+    assert_eq!((first.item, first.count), (book.item, 2));
+    assert_eq!(crate::game::books::generation(&game.items, &first), Some(1));
+    assert_eq!(crate::game::books::page_count(&game.items, &first), 1);
+    let second = copy(&first).expect("копия не переписалась");
+    assert_eq!(crate::game::books::generation(&game.items, &second), Some(2));
+    assert!(copy(&second).is_none());
 }

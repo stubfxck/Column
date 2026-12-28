@@ -345,6 +345,8 @@ struct World {
     time: i64,
     /// Закрытые сервером окна.
     closed: Vec<i32>,
+    /// Руки, книги в которых сервер велел открыть.
+    books: Vec<i32>,
     /// События блоков: место, действие и значение.
     block_events: Vec<((i32, i32, i32), u8, u8)>,
     /// Номера услышанных звуков.
@@ -711,7 +713,7 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                             }
                             kind
                         }
-                        15 | 20 | 42 => r.varint().unwrap(),
+                        15 | 19 | 20 | 42 => r.varint().unwrap(),
                         // житель: край, ремесло и ступень
                         18 => {
                             r.varint().unwrap();
@@ -753,6 +755,7 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                     world.attributes.insert((id, attribute), value);
                 }
             }
+            cb::OPEN_BOOK => world.books.push(r.varint().unwrap()),
             cb::OPEN_SCREEN => {
                 let id = r.varint().unwrap();
                 world.screen = Some((id, r.varint().unwrap()));
@@ -1153,6 +1156,7 @@ fn new_world() -> World {
         first_slot: Vec::new(),
         time: 0,
         closed: Vec::new(),
+        books: Vec::new(),
         block_events: Vec::new(),
         sounds: Vec::new(),
         shown: Vec::new(),
@@ -1268,6 +1272,36 @@ fn read_worn(r: &mut Reader) -> (Option<(i32, i32)>, i32) {
             // номер карты
             46 => {
                 r.varint().unwrap();
+            }
+            // страницы книги с пером
+            54 => {
+                for _ in 0..r.varint().unwrap() {
+                    r.string(1024).unwrap();
+                    assert!(!r.bool().unwrap());
+                }
+            }
+            // подписанная книга: название, автор, поколение, страницы, признак разбора
+            55 => {
+                r.string(32).unwrap();
+                assert!(!r.bool().unwrap());
+                r.string(64).unwrap();
+                r.varint().unwrap();
+                for _ in 0..r.varint().unwrap() {
+                    let mut rest = r.take(r.remaining()).unwrap();
+                    let len = column_nbt::network_len(rest).unwrap();
+                    rest = &rest[len..];
+                    *r = Reader::new(rest);
+                    assert!(!r.bool().unwrap());
+                }
+                r.bool().unwrap();
+            }
+            // компас с магнетита: цель, если есть, и признак слежения
+            67 => {
+                if r.bool().unwrap() {
+                    r.string(256).unwrap();
+                    r.position().unwrap();
+                }
+                r.bool().unwrap();
             }
             // незнакомое молча не пропускается: за ним съехали бы все следующие ячейки
             kind => panic!("бот не разбирает компонент {kind}"),
@@ -6680,6 +6714,421 @@ fn dispensers_and_droppers_hand_out_their_items() {
     let left = ask(bot, world, &held, "commands.data.block.query");
     assert!(left.contains("minecraft:damage"), "{left}");
 
+    duel.finish();
+}
+
+/// Книгу с пером правят и подписывают, подписанная открывается у клиента, кафедра держит
+/// ее, листает страницы и отдает обратно.
+#[test]
+fn books_are_signed_shelved_and_read_on_a_lectern() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        foe, seen, console, ..
+    } = &mut duel;
+    command(foe, "me ready");
+    answer(foe, seen, "chat.type.emote");
+    let quill = report_id("minecraft:item", "minecraft:writable_book");
+    let written = report_id("minecraft:item", "minecraft:written_book");
+    let menu = report_id("minecraft:menu", "minecraft:lectern");
+    assert!(console.run("give Victim writable_book"));
+    play_until(foe, seen, |w| {
+        w.inventory.get(36) == Some(&Some((quill, 1)))
+    });
+    let edit = |bot: &mut Bot, title: Option<&str>| {
+        let mut w = Writer::packet(ids::play_sb::EDIT_BOOK);
+        w.varint(0);
+        w.varint(3);
+        for page in ["Раз", "Два", "Три"] {
+            w.string(page);
+        }
+        w.bool(title.is_some());
+        if let Some(title) = title {
+            w.string(title);
+        }
+        bot.send(w);
+    };
+    edit(foe, None);
+    edit(foe, Some("Дневник"));
+    play_until(foe, seen, |w| {
+        w.inventory.get(36) == Some(&Some((written, 1)))
+    });
+    let mut w = Writer::packet(ids::play_sb::USE_ITEM);
+    w.varint(0);
+    w.varint(1);
+    w.f32(0.0);
+    w.f32(0.0);
+    foe.send(w);
+    play_until(foe, seen, |w| w.books == [0]);
+
+    let [x, y, z] = seen.spawn.map(|v| v.floor() as i32);
+    let lectern = (x + 2, y, z);
+    assert!(console.run(&format!("setblock {} {y} {z} lectern", lectern.0)));
+    play_until(foe, seen, |w| w.blocks.contains_key(&lectern));
+    click_top(foe, lectern, 2);
+    play_until(foe, seen, |w| w.inventory.get(36) == Some(&None));
+    click_top(foe, lectern, 3);
+    play_until(foe, seen, |w| {
+        w.screen.is_some_and(|s| s.1 == menu) && w.window == [Some((written, 1))]
+    });
+    let container = seen.screen.map_or(0, |s| s.0);
+    let press = |bot: &mut Bot, button: i32| {
+        let mut w = Writer::packet(ids::play_sb::CONTAINER_BUTTON_CLICK);
+        w.varint(container);
+        w.varint(button);
+        bot.send(w);
+    };
+    press(foe, 2);
+    play_until(foe, seen, |w| w.bars[0] == 1);
+    press(foe, 102);
+    play_until(foe, seen, |w| w.bars[0] == 2);
+    // дальше последней страницы не пролистать
+    press(foe, 2);
+    press(foe, 1);
+    play_until(foe, seen, |w| w.bars[0] == 1);
+    press(foe, 3);
+    play_until(foe, seen, |w| {
+        w.inventory.get(36) == Some(&Some((written, 1))) && w.closed.contains(&container)
+    });
+
+    // книга уходит в ячейку резной полки под прицелом и возвращается пустой рукой
+    let shelf = (x - 2, y, z);
+    assert!(console.run(&format!(
+        "setblock {} {y} {z} chiseled_bookshelf[facing=east]",
+        shelf.0
+    )));
+    play_until(foe, seen, |w| w.blocks.contains_key(&shelf));
+    let empty = seen.blocks[&shelf];
+    let poke = |bot: &mut Bot, sequence: i32| {
+        let mut w = Writer::packet(ids::play_sb::USE_ITEM_ON);
+        w.varint(0);
+        w.position(shelf.0, shelf.1, shelf.2);
+        w.varint(5);
+        w.f32(1.0);
+        w.f32(0.25);
+        w.f32(0.5);
+        w.bool(false);
+        w.bool(false);
+        w.varint(sequence);
+        bot.send(w);
+    };
+    poke(foe, 4);
+    play_until(foe, seen, |w| {
+        w.inventory.get(36) == Some(&None) && w.blocks[&shelf] != empty
+    });
+    poke(foe, 5);
+    play_until(foe, seen, |w| {
+        w.inventory.get(36) == Some(&Some((written, 1))) && w.blocks[&shelf] == empty
+    });
+
+    // козий рог после гудка остывает семь секунд
+    let horn = report_id("minecraft:item", "minecraft:goat_horn");
+    assert!(console.run("clear Victim"));
+    assert!(console.run("give Victim goat_horn"));
+    play_until(foe, seen, |w| w.inventory.get(36) == Some(&Some((horn, 1))));
+    let mut w = Writer::packet(ids::play_sb::USE_ITEM);
+    w.varint(0);
+    w.varint(6);
+    w.f32(0.0);
+    w.f32(0.0);
+    foe.send(w);
+    play_until(foe, seen, |w| {
+        w.cooldowns.contains(&("minecraft:goat_horn".to_string(), 140))
+    });
+    duel.finish();
+}
+
+/// Компас запоминает магнетит и забывает его, когда тот сломан, кувшинка ложится на воду,
+/// маяк и проводник раздают эффекты.
+#[test]
+fn compasses_lilies_and_beacons_work() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        foe,
+        seen,
+        foe_id,
+        console,
+        ..
+    } = &mut duel;
+    command(foe, "me ready");
+    answer(foe, seen, "chat.type.emote");
+    let compass = report_id("minecraft:item", "minecraft:compass");
+    let [x, y, z] = seen.spawn.map(|v| v.floor() as i32);
+    let stone = (x + 2, y, z);
+    assert!(console.run(&format!("setblock {} {y} {z} lodestone", stone.0)));
+    assert!(console.run("give Victim compass"));
+    play_until(foe, seen, |w| {
+        w.blocks.contains_key(&stone) && w.inventory.get(36) == Some(&Some((compass, 1)))
+    });
+    click_top(foe, stone, 2);
+    command(foe, "me locked");
+    answer(foe, seen, "chat.type.emote");
+    // данные предмета смотрит оператор
+    assert!(console.run("op Striker"));
+    let mut held = || {
+        command(bot, "data get entity Victim SelectedItem");
+        answer(bot, world, "commands.data.entity.query")
+    };
+    let locked = held();
+    assert!(locked.contains("lodestone_tracker") && locked.contains("target"), "{locked}");
+    assert!(console.run(&format!("setblock {} {y} {z} air", stone.0)));
+    let started = Instant::now();
+    loop {
+        let found = held();
+        if !found.contains("target") {
+            assert!(found.contains("lodestone_tracker"), "{found}");
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "{found}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // вода под ногами впереди: кувшинка встает над ней
+    let lily = report_id("minecraft:item", "minecraft:lily_pad");
+    let water = (x + 2, y - 1, z);
+    assert!(console.run(&format!("setblock {} {} {z} water", water.0, water.1)));
+    assert!(console.run("clear Victim"));
+    assert!(console.run("give Victim lily_pad"));
+    play_until(foe, seen, |w| {
+        w.blocks.contains_key(&water) && w.inventory.get(36) == Some(&Some((lily, 1)))
+    });
+    let eye = [seen.spawn[0], seen.spawn[1] + 1.62, seen.spawn[2]];
+    let target = [f64::from(water.0) + 0.5, f64::from(y) - 0.2, f64::from(z) + 0.5];
+    use_at(foe, eye, target, 3);
+    play_until(foe, seen, |w| {
+        w.inventory.get(36) == Some(&None) && w.blocks.contains_key(&(water.0, y, z))
+    });
+    // маяк на железной ступени раздает выбранный эффект за слиток
+    let victim = *foe_id;
+    let beacon = (x, y + 1, z + 3);
+    let lamp = report_id("minecraft:menu", "minecraft:beacon");
+    let ingot = report_id("minecraft:item", "minecraft:iron_ingot");
+    let speed = report_id("minecraft:mob_effect", "minecraft:speed");
+    assert!(console.run(&format!(
+        "fill {} {y} {} {} {y} {} iron_block",
+        beacon.0 - 1,
+        beacon.2 - 1,
+        beacon.0 + 1,
+        beacon.2 + 1
+    )));
+    assert!(console.run(&format!("setblock {x} {} {} beacon", beacon.1, beacon.2)));
+    // лучу нужно чистое небо, а спавн стоит на склоне
+    assert!(console.run(&format!(
+        "fill {x} {} {} {x} {} {} air",
+        beacon.1 + 1,
+        beacon.2,
+        beacon.1 + 120,
+        beacon.2
+    )));
+    assert!(console.run("clear Victim"));
+    assert!(console.run("give Victim iron_ingot"));
+    play_until(foe, seen, |w| {
+        w.blocks.contains_key(&beacon) && w.inventory.get(36) == Some(&Some((ingot, 1)))
+    });
+    click_top(foe, beacon, 4);
+    play_until(foe, seen, |w| w.screen.is_some_and(|s| s.1 == lamp));
+    // пирамиду маяк замечает раз в четыре секунды
+    play_until(foe, seen, |w| w.bars[0] == 1);
+    let window = seen.screen.map_or(0, |s| s.0);
+    // слиток из пояса щелчком уходит в ячейку платы
+    send_click(foe, (window, seen.window_state), 28, 0, 1);
+    let mut w = Writer::packet(ids::play_sb::SET_BEACON);
+    w.bool(true);
+    w.varint(speed);
+    w.bool(false);
+    foe.send(w);
+    play_until(foe, seen, |w| {
+        i32::from(w.bars[1]) == speed + 1 && w.effects.contains_key(&(victim, speed))
+    });
+    // кисть за десять мазков очищает подозрительный песок
+    let dig = (x - 2, y, z);
+    let brush = report_id("minecraft:item", "minecraft:brush");
+    assert!(console.run(&format!("setblock {} {y} {z} suspicious_sand", dig.0)));
+    assert!(console.run("clear Victim"));
+    assert!(console.run("give Victim brush"));
+    play_until(foe, seen, |w| {
+        w.blocks.contains_key(&dig) && w.inventory.get(36) == Some(&Some((brush, 1)))
+    });
+    let covered = seen.blocks[&dig];
+    // взгляд в середину верхней грани
+    let [px, py, pz] = seen.spawn;
+    let [dx, dy, dz] = [
+        f64::from(dig.0) + 0.5 - px,
+        f64::from(y + 1) - (py + 1.62),
+        f64::from(z) + 0.5 - pz,
+    ];
+    let mut w = Writer::packet(ids::play_sb::MOVE_PLAYER_ROT);
+    w.f32((-dx).atan2(dz).to_degrees() as f32);
+    w.f32(-dy.atan2(dx.hypot(dz)).to_degrees() as f32);
+    w.u8(1);
+    foe.send(w);
+    click_top(foe, dig, 5);
+    // три степени запыленности идут подряд, за ними уже обычный песок
+    play_until(foe, seen, |w| {
+        !(covered..=covered + 3).contains(&w.blocks[&dig])
+    });
+    // ледоход: ботинки надеваются щелчком, вода на ходу встает льдом, а магма не жжет
+    let boots = report_id("minecraft:item", "minecraft:diamond_boots");
+    assert!(console.run("clear Victim"));
+    assert!(console.run("give Victim diamond_boots"));
+    assert!(console.run("enchant Victim frost_walker"));
+    play_until(foe, seen, |w| w.inventory.get(36) == Some(&Some((boots, 1))));
+    let [px, py, pz] = seen.spawn;
+    use_at(foe, [px, py + 1.62, pz], [px, py + 5.0, pz + 0.1], 6);
+    play_until(foe, seen, |w| w.inventory.get(8) == Some(&Some((boots, 1))));
+    assert!(console.run(&format!(
+        "fill {} {} {} {} {} {} stone",
+        x - 1,
+        y - 2,
+        z - 3,
+        x + 1,
+        y - 1,
+        z - 1
+    )));
+    assert!(console.run(&format!("fill {x} {y} {} {x} {} {} air", z - 2, y + 1, z - 1)));
+    let pool = (x, y - 1, z - 2);
+    set_block_at(console, pool, "water");
+    set_block_at(console, (x, y - 1, z - 1), "magma_block");
+    let ice = block_states("minecraft:frosted_ice", "age", "0")[0];
+    let mut w = Writer::packet(ids::play_sb::MOVE_PLAYER_POS);
+    for v in [f64::from(x) + 0.5, f64::from(y), f64::from(z) - 0.5] {
+        w.f64(v);
+    }
+    w.u8(1);
+    foe.send(w);
+    play_until(foe, seen, |w| w.blocks.get(&pool) == Some(&ice));
+    std::thread::sleep(Duration::from_millis(500));
+    command(foe, "me cool");
+    answer(foe, seen, "chat.type.emote");
+    assert_eq!(seen.health, 20.0, "ледоход не спасает от магмы");
+    // полная рамка в воде дает мокрому силу проводника
+    let (cx, cy, cz) = (x + 8, y + 8, z);
+    let power = report_id("minecraft:mob_effect", "minecraft:conduit_power");
+    assert!(console.run(&format!(
+        "fill {} {} {} {} {} {} water",
+        cx - 2,
+        cy - 2,
+        cz - 2,
+        cx + 2,
+        cy + 2,
+        cz + 2
+    )));
+    for [a, b, c, d] in [[-2, -2, 2, -2], [-2, 2, 2, 2], [-2, -1, -2, 1], [2, -1, 2, 1]] {
+        assert!(console.run(&format!(
+            "fill {} {cy} {} {} {cy} {} prismarine",
+            cx + a,
+            cz + b,
+            cx + c,
+            cz + d
+        )));
+    }
+    assert!(console.run(&format!("setblock {cx} {cy} {cz} conduit")));
+    let (tx, tz) = (f64::from(cx) + 0.5, f64::from(cz) + 0.5);
+    assert!(console.run(&format!("tp Victim {tx} {} {tz}", cy + 1)));
+    play_until(foe, seen, |w| w.effects.contains_key(&(victim, power)));
+    duel.finish();
+}
+
+/// Элитры надеваются щелчком, пологий полет не копит падение, удар о стену ранит, ракета
+/// несет игрока и взрывается.
+#[test]
+fn elytra_and_rockets_fly() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        world,
+        foe,
+        seen,
+        foe_id,
+        console,
+        ..
+    } = &mut duel;
+    command(foe, "me ready");
+    answer(foe, seen, "chat.type.emote");
+    let victim = *foe_id;
+    let y = world.spawn[1].floor();
+    let [x, z] = [world.spawn[0].floor() + 0.5, world.spawn[2].floor() + 0.5];
+    let top = y + 60.0;
+    let use_hand = |bot: &mut Bot| {
+        let mut w = Writer::packet(ids::play_sb::USE_ITEM);
+        w.varint(0);
+        w.varint(1);
+        w.f32(0.0);
+        w.f32(0.0);
+        bot.send(w);
+    };
+    let jump = |bot: &mut Bot| {
+        let mut w = Writer::packet(ids::play_sb::PLAYER_COMMAND);
+        w.varint(victim);
+        w.varint(6);
+        w.varint(0);
+        bot.send(w);
+    };
+    let fly = |bot: &mut Bot, at: [f64; 3], flags: u8| {
+        let mut w = Writer::packet(ids::play_sb::MOVE_PLAYER_POS);
+        for v in at {
+            w.f64(v);
+        }
+        w.u8(flags);
+        bot.send(w);
+    };
+    let lift = |console: &column_server::Console, bot: &mut Bot, seen: &mut World| {
+        // место от прошлого переноса не должно сойти за новое
+        seen.spawn = [0.0; 3];
+        assert!(console.run(&format!("tp Victim {x} {top} {z}")));
+        play_until(bot, seen, |w| (w.spawn[1] - top).abs() < 0.1);
+        // настоящий клиент после переноса присылает, где он теперь и что под ним пусто
+        fly(bot, [x, top, z], 0);
+        jump(bot);
+        play_until(bot, seen, |w| {
+            w.data.get(&(victim, 0)).is_some_and(|f| f & 0x80 != 0)
+        });
+    };
+    let ground = |w: &World| w.data.get(&(victim, 0)).is_some_and(|f| f & 0x80 == 0);
+
+    assert!(seen.health == 20.0);
+    assert!(console.run("give Victim elytra"));
+    play_until(foe, seen, |w| {
+        w.inventory.get(36).is_some_and(Option::is_some)
+    });
+    use_hand(foe);
+    play_until(foe, seen, |w| {
+        w.inventory.get(6).is_some_and(Option::is_some)
+    });
+
+    // пологий спуск с шестидесяти блоков и посадка без урона
+    lift(console, foe, seen);
+    for step in 1..150 {
+        fly(foe, [x, top - f64::from(step) * 0.4, z], 0);
+    }
+    fly(foe, [x, y, z], 1);
+    play_until(foe, seen, ground);
+    command(foe, "me landed");
+    answer(foe, seen, "chat.type.emote");
+    assert_eq!(seen.health, 20.0);
+
+    // разогнаться и упереться в стену
+    lift(console, foe, seen);
+    fly(foe, [x + 1.0, top, z], 0);
+    fly(foe, [x + 1.0, top, z], 2);
+    play_until(foe, seen, |w| (w.health - 13.0).abs() < 0.01);
+
+    let rocket = report_id("minecraft:entity_type", "minecraft:firework_rocket");
+    assert!(console.run("give Victim firework_rocket 3"));
+    play_until(foe, seen, |w| {
+        w.inventory.get(36).is_some_and(Option::is_some)
+    });
+    use_hand(foe);
+    play_until(foe, seen, |w| w.kinds.values().any(|&k| k == rocket));
+    let (&id, _) = seen.kinds.iter().find(|k| *k.1 == rocket).unwrap();
+    play_until(foe, seen, |w| w.data.get(&(id, 9)) == Some(&(victim + 1)));
+    play_until(foe, seen, |w| w.statuses.contains(&(id, 17)));
     duel.finish();
 }
 

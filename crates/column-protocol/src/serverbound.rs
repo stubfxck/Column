@@ -153,6 +153,14 @@ pub struct SignUpdate {
     pub lines: [String; 4],
 }
 
+/// Правка книги с пером или ее подписание (`ServerboundEditBookPacket`).
+pub struct EditBook {
+    pub slot: i32,
+    pub pages: Vec<String>,
+    /// Название есть только при подписании.
+    pub title: Option<String>,
+}
+
 /// Щелчок предметом (`ServerboundUseItemPacket`): что под взглядом, решает сервер.
 pub struct UseItem {
     /// 0: основная рука, 1: вторая.
@@ -213,6 +221,13 @@ pub enum Play {
     UseItem(UseItem),
     /// Строки из окна правки таблички.
     SignUpdate(SignUpdate),
+    /// Страницы книги с пером.
+    EditBook(EditBook),
+    /// Эффекты, выбранные в окне маяка (`ServerboundSetBeaconPacket`).
+    SetBeacon {
+        primary: Option<i32>,
+        secondary: Option<i32>,
+    },
     /// Имя из поля наковальни.
     RenameItem(String),
     /// Выбранная строка списка сделок.
@@ -386,6 +401,35 @@ pub fn play(packet: &[u8]) -> Result<Play> {
                 r.string(384)?,
             ],
         }),
+        sb::SET_BEACON => {
+            let mut chosen = || {
+                Ok::<_, String>(match r.bool()? {
+                    true => Some(r.varint()?),
+                    false => None,
+                })
+            };
+            Play::SetBeacon {
+                primary: chosen()?,
+                secondary: chosen()?,
+            }
+        }
+        sb::EDIT_BOOK => {
+            let slot = r.varint()?;
+            let count = r.varint()?;
+            // в книге не бывает больше сотни страниц
+            if !(0..=100).contains(&count) {
+                return Ok(Play::Other(sb::EDIT_BOOK));
+            }
+            let mut pages = Vec::new();
+            for _ in 0..count {
+                pages.push(r.string(1024)?.to_string());
+            }
+            let title = match r.bool()? {
+                true => Some(r.string(32)?.to_string()),
+                false => None,
+            };
+            Play::EditBook(EditBook { slot, pages, title })
+        }
         sb::RENAME_ITEM => Play::RenameItem(r.string(32767)?.to_string()),
         sb::SELECT_TRADE => Play::SelectTrade(r.varint()?),
         sb::PLAYER_ACTION => Play::Action(PlayerAction {

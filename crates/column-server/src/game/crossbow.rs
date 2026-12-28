@@ -1,16 +1,19 @@
-//! Арбалет (`CrossbowItem`): натяжение, заряжание и выстрел веером.
-//!
-//! Фейерверками арбалет не заряжается: самих фейерверков на сервере нет.
+//! Арбалет (`CrossbowItem`): натяжение, заряжание и выстрел веером стрел или фейерверков.
 
 use column_worldgen::random::Random;
 
 use super::Game;
-use super::actions::eye_position;
+use super::actions::{OFFHAND, eye_position};
 use super::combat::Drawing;
+use super::flight::Launch;
 use super::projectiles::{ANYONE, CREATIVE_ONLY, Flies, Shot};
 use crate::items::Stack;
 
 const NAME: &str = "minecraft:crossbow";
+const ROCKET: &str = "minecraft:firework_rocket";
+/// Скорость фейерверка из арбалета и износ за него.
+const ROCKET_POWER: f64 = 1.6;
+const ROCKET_WEAR: i32 = 3;
 /// Натяжение без чар, секунды.
 const CHARGE_SECONDS: f32 = 1.25;
 /// Скорость стрелы из арбалета.
@@ -68,6 +71,15 @@ impl Game<'_> {
         found.iter().find(|e| e.0 == name).map_or(0, |e| e.1)
     }
 
+    /// Чем зарядить: фейерверк берется только из второй руки, стрелы откуда угодно.
+    fn crossbow_ammo(&self, id: u64) -> Option<usize> {
+        let offhand = self.players.get(&id)?.inventory[OFFHAND].as_ref();
+        if offhand.is_some_and(|s| self.shared.item_table.name(s.item) == ROCKET) {
+            return Some(OFFHAND);
+        }
+        self.ammo_slot(id)
+    }
+
     /// Правая кнопка с арбалетом: `true`, если в этой ячейке арбалет.
     pub(super) fn use_crossbow(&mut self, id: u64, slot: usize) -> bool {
         let Some(player) = self.players.get(&id) else {
@@ -87,7 +99,7 @@ impl Game<'_> {
             self.fire_crossbow(id, slot);
             return true;
         }
-        let loaded = self.ammo_slot(id).is_some();
+        let loaded = self.crossbow_ammo(id).is_some();
         if let Some(player) = self.players.get_mut(&id)
             && (loaded || player.creative())
         {
@@ -140,7 +152,7 @@ impl Game<'_> {
 
     /// `tryLoadProjectiles`: берет стрелу из инвентаря. Лишние стрелы тройного выстрела даровые.
     fn load_crossbow(&mut self, id: u64, slot: usize) {
-        let ammo = self.ammo_slot(id);
+        let ammo = self.crossbow_ammo(id);
         let shared = self.shared;
         let Some(player) = self.players.get(&id) else {
             return;
@@ -228,22 +240,31 @@ impl Game<'_> {
                 (v / size + noise) * POWER
             });
             let name = shared.item_table.name(projectile.item);
+            let rocket = name == ROCKET;
             let flies = if name == "minecraft:spectral_arrow" {
                 Flies::SpectralArrow
             } else {
                 Flies::Arrow
             };
             let intangible = shared.item_table.take_intangible(&mut projectile);
-            let mut shot = Shot::new(flies, uuid, [x, y - 0.1, z]);
-            shot.launch(velocity);
-            shot.owner = Some(owner);
-            shot.item = Some(projectile);
-            shot.pickup = if intangible { CREATIVE_ONLY } else { ANYONE };
-            shot.critical = true;
-            shot.pierce = pierce;
-            shot.crossbow = true;
-            self.add_shot(shot);
-            self.wear(id, slot, 1);
+            if rocket {
+                let entity = player.entity_id;
+                let velocity = velocity.map(|v| v / POWER * ROCKET_POWER);
+                let way = Launch::Aimed(velocity);
+                self.launch_rocket(projectile, [x, y - 0.15, z], entity, way);
+                self.wear(id, slot, ROCKET_WEAR);
+            } else {
+                let mut shot = Shot::new(flies, uuid, [x, y - 0.1, z]);
+                shot.launch(velocity);
+                shot.owner = Some(owner);
+                shot.item = Some(projectile);
+                shot.pickup = if intangible { CREATIVE_ONLY } else { ANYONE };
+                shot.critical = true;
+                shot.pierce = pierce;
+                shot.crossbow = true;
+                self.add_shot(shot);
+                self.wear(id, slot, 1);
+            }
             let pitch = match index {
                 0 => 1.0,
                 _ => {

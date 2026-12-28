@@ -315,7 +315,9 @@ impl Game<'_> {
             .item_table
             .block_fields(self.kind_at(pos), stack);
         let fields: Vec<_> = fields.into_iter().map(|(n, v)| (n, Some(v))).collect();
-        if fields.is_empty() {
+        // маяк и проводник без своих данных после перезагрузки чанка не нашлись бы
+        let ticking = matches!(self.kind_at(pos), "beacon" | "conduit");
+        if fields.is_empty() && !ticking {
             return;
         }
         let result = service.edit(chunk_of_block(pos), |view| set_fields(view, pos, fields));

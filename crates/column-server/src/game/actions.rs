@@ -22,7 +22,7 @@ use super::survival::{ADVENTURE, CREATIVE, SPECTATOR};
 use super::{Game, Player, near, ticking};
 use crate::chunk::CachedChunk;
 use crate::items::{Items, Stack};
-use crate::placement::{self, Bucket, Effect, Eyes, Pos, Poured, Ticked, Tool, Tooled};
+use crate::placement::{self, Bucket, Effect, Eyes, Pos, Poured, Ticked, Tool, Tooled, ray};
 use crate::profile;
 use crate::rules::Rule;
 
@@ -171,6 +171,18 @@ fn pick(
     }
 }
 
+/// Точка щелчка по грани, отодвинутая от нее наружу.
+fn clicked_point(click: &UseItemOn) -> [f64; 3] {
+    let pos = click.position;
+    let face = usize::try_from(click.face).ok();
+    let face = face.and_then(|f| DIRECTIONS.get(f).copied()).unwrap_or_default();
+    let pos = [pos.0, pos.1, pos.2];
+    let face = [face.0, face.1, face.2];
+    std::array::from_fn(|a| {
+        f64::from(pos[a]) + f64::from(click.cursor[a]) + f64::from(face[a]) * 0.15
+    })
+}
+
 impl Game<'_> {
     /// Колесико по блоку; в творческом с Ctrl предмет берет и данные блока.
     pub(super) fn pick_block(&mut self, id: u64, pos: Pos, include_data: bool) {
@@ -316,6 +328,8 @@ impl Game<'_> {
                 && click.hand == 0
                 && (self.open_table(id, pos, service)
                     || self.open_station(id, pos, service)
+                    || self.use_lectern(id, pos, service)
+                    || self.use_bookshelf(id, pos, click.face, click.cursor, service)
                     || self.open_furnace(id, pos, service)
                     || self.open_stand(id, pos, service)
                     || self.open_storage(id, pos, service)
@@ -333,13 +347,17 @@ impl Game<'_> {
                 || valid && slot.is_some_and(|s| self.use_campfire(id, pos, s, service))
                 || valid && self.use_anchor(id, pos, click.hand, service)
                 || valid && self.tie_to_fence(id, pos, click.hand)
-                || valid && slot.is_some_and(|s| self.mark_banner(id, s, pos));
+                || valid && slot.is_some_and(|s| self.mark_banner(id, s, pos))
+                || valid && slot.is_some_and(|s| self.use_compass(id, s, pos))
+                || valid && slot.is_some_and(|s| self.start_brushing(id, s));
             // рамки, картины и стойки ставятся сущностями, а не блоками
             let placed = valid
                 && !used
                 && slot.is_some_and(|s| {
                     let face = click.face as u8;
-                    self.place_decor(id, s, pos, face).is_some() || self.place_cart(id, s, pos)
+                    self.place_decor(id, s, pos, face).is_some()
+                        || self.place_cart(id, s, pos)
+                        || self.place_rocket(id, s, clicked_point(&click))
                 });
             if valid && !used && !placed {
                 self.click(id, &click, face, service);
@@ -372,6 +390,11 @@ impl Game<'_> {
         }
         if !slot.is_some_and(|slot| {
             self.start_eating(id, slot)
+                || self.swap_in(id, slot)
+                || self.use_rocket(id, slot)
+                || self.open_written_book(id, used.hand, slot)
+                || self.blow_horn(id, slot)
+                || self.place_on_water(id, &used, slot, service)
                 || self.raise_shield(id, slot)
                 || self.use_crossbow(id, slot)
                 || self.draw_bow(id, slot)
@@ -389,6 +412,40 @@ impl Game<'_> {
         if let Some(player) = self.players.get(&id) {
             player.out.packet(play::block_changed_ack(used.sequence));
         }
+    }
+
+    /// Кувшинка и лягушачья икра ставятся взглядом на источник воды (`PlaceOnWaterBlockItem`).
+    fn place_on_water(&mut self, id: u64, used: &UseItem, slot: usize, service: &ChunkService) -> bool {
+        let Some(player) = self.players.get(&id) else {
+            return false;
+        };
+        let held = player.inventory[slot].as_ref();
+        let afloat = held.is_some_and(|s| {
+            let name = self.shared.item_table.name(s.item);
+            matches!(name, "minecraft:lily_pad" | "minecraft:frogspawn")
+        });
+        if !afloat {
+            return false;
+        }
+        let eyes = eye_position(player);
+        let look = ray::view_vector(player.rotation.0, player.rotation.1);
+        let reach = if player.creative() { 5.0 } else { 4.5 };
+        let end: [f64; 3] = std::array::from_fn(|a| eyes[a] + look[a] * reach);
+        let data = &self.shared.world.blocks;
+        let Some((x, y, z)) = ray::source(data, |pos| self.block(pos), eyes, end) else {
+            return true;
+        };
+        let click = UseItemOn {
+            hand: used.hand,
+            position: (x, y + 1, z),
+            face: 1,
+            cursor: [0.5, 0.0, 0.5],
+            inside: false,
+            sequence: used.sequence,
+        };
+        self.click(id, &click, DIRECTIONS[1], service);
+        self.resend(id, click.position);
+        true
     }
 
     fn use_bucket(&mut self, id: u64, used: &UseItem, service: &ChunkService) {
@@ -542,6 +599,7 @@ impl Game<'_> {
         let use_ = placement::Click {
             pos: click.position,
             face,
+            inside: click.inside,
             cursor: click.cursor,
             yaw: player.rotation.0,
             pitch: player.rotation.1,

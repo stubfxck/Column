@@ -90,6 +90,8 @@ pub enum Layout {
     Brewing,
     /// `MerchantMenu`: две оплаты, товар, инвентарь, полоска.
     Merchant,
+    /// `BeaconMenu`: плата, инвентарь, полоска. Эффекты выбирает отдельный пакет.
+    Beacon,
 }
 
 /// Что выбрано в ткацком станке.
@@ -131,6 +133,7 @@ impl Layout {
             Self::Smithing | Self::Loom(_) => 4,
             Self::Grindstone | Self::Anvil(_) | Self::Merchant | Self::Cartography => 3,
             Self::Brewing => brewing::SLOTS,
+            Self::Beacon => 1,
         }
     }
 
@@ -141,7 +144,11 @@ impl Layout {
             Self::Stonecutter(_) => Some(1),
             Self::Smithing | Self::Loom(_) => Some(3),
             Self::Grindstone | Self::Anvil(_) | Self::Merchant | Self::Cartography => Some(2),
-            Self::Storage(_) | Self::Furnace(_) | Self::Brewing | Self::Enchanting => None,
+            Self::Storage(_)
+            | Self::Furnace(_)
+            | Self::Brewing
+            | Self::Enchanting
+            | Self::Beacon => None,
         }
     }
 
@@ -175,7 +182,7 @@ pub trait Rules {
     /// Итог для сетки `width` на `width`.
     fn craft(&self, grid: &[Option<Stack>], width: usize) -> Option<Stack>;
     /// Что остается на месте израсходованного.
-    fn remainder(&self, item: i32) -> Option<Stack>;
+    fn remainder(&self, used: &Stack) -> Option<Stack>;
     /// Есть ли в этой печи рецепт из такого сырья.
     fn cooks(&self, cooker: Cooker, stack: &Stack) -> bool;
     fn fuel(&self, stack: &Stack) -> bool;
@@ -201,6 +208,10 @@ pub trait Rules {
     }
     /// Лазурит для стола зачарований.
     fn lapis(&self, _stack: &Stack) -> bool {
+        false
+    }
+    /// Годится ли стопка платой за эффекты маяка.
+    fn pays_beacon(&self, _stack: &Stack) -> bool {
         false
     }
     /// Что делается с итогом в миг, когда его забирают (`onCraftedBy`).
@@ -292,7 +303,7 @@ impl Menu<'_> {
             Layout::Inventory => ARMOR.contains(&slot),
             Layout::Furnace(_) => slot == furnace::FUEL && self.rules.bucket(stack),
             Layout::Brewing => slot < brewing::INGREDIENT,
-            Layout::Enchanting => slot == 0,
+            Layout::Enchanting | Layout::Beacon => slot == 0,
             _ => false,
         };
         if single { own.min(1) } else { own }
@@ -335,6 +346,7 @@ impl Menu<'_> {
                 _ => true,
             },
             Layout::Enchanting => slot != 1 || self.rules.lapis(stack),
+            Layout::Beacon => slot != 0 || self.rules.pays_beacon(stack),
         }
     }
 
@@ -509,7 +521,7 @@ impl Menu<'_> {
             let Some(used) = split(&mut self.slots[cell], 1) else {
                 continue;
             };
-            let Some(rest) = self.rules.remainder(used.item) else {
+            let Some(rest) = self.rules.remainder(&used) else {
                 continue;
             };
             match &mut self.slots[cell] {
@@ -665,6 +677,19 @@ impl Menu<'_> {
                     self.move_to(stack, 0..1, false)
                 } else {
                     false
+                }
+            }
+            Layout::Beacon if slot == 0 => self.move_to(stack, main..end, true),
+            Layout::Beacon => {
+                let pays = stack.as_ref().is_some_and(|s| {
+                    s.count == 1 && self.rules.pays_beacon(s)
+                });
+                if pays && self.slots[0].is_none() {
+                    self.move_to(stack, 0..1, false)
+                } else if slot < hotbar {
+                    self.move_to(stack, hotbar..end, false)
+                } else {
+                    self.move_to(stack, main..hotbar, false)
                 }
             }
             Layout::Cartography if slot == 2 => self.move_to(stack, main..end, true),
@@ -1211,7 +1236,7 @@ mod tests {
             None
         }
 
-        fn remainder(&self, _: i32) -> Option<Stack> {
+        fn remainder(&self, _: &Stack) -> Option<Stack> {
             None
         }
 

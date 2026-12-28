@@ -47,6 +47,11 @@ import net.minecraft.world.item.crafting.RecipeMap;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.item.crafting.RepairItemRecipe;
 import net.minecraft.world.item.crafting.ShapedRecipe;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import net.minecraft.world.item.component.FireworkExplosion;
+import net.minecraft.world.item.crafting.FireworkRocketRecipe;
+import net.minecraft.world.item.crafting.FireworkStarFadeRecipe;
+import net.minecraft.world.item.crafting.FireworkStarRecipe;
 import net.minecraft.world.item.crafting.ShapedRecipePattern;
 import net.minecraft.world.item.crafting.ShapelessRecipe;
 import net.minecraft.world.item.crafting.TransmuteRecipe;
@@ -177,6 +182,8 @@ final class CraftOracle {
       };
       try (var w = new PrintWriter(Files.newBufferedWriter(recipes, StandardCharsets.UTF_8))) {
          for (int n = 0; n < cases; n++) craft(w, new Random(n * 7919L + 5));
+         // фейерверки отдельным хвостом: случайные сетки выше в их рецепты не попадают
+         for (int n = 0; n < cases / 4; n++) fireworks(w, new Random(n * 7151L + 3));
       }
       try (var w = new PrintWriter(Files.newBufferedWriter(menus, StandardCharsets.UTF_8))) {
          for (int n = 0; n < cases; n++) menu(w, n, new Random(n * 6007L + 11));
@@ -226,7 +233,8 @@ final class CraftOracle {
          else if (recipe instanceof ShapelessRecipe r) SHAPELESS.add(r);
          else if (recipe instanceof TransmuteRecipe r) TRANSMUTE.add(r);
          else if (recipe instanceof DyeRecipe r) DYE.add(r);
-         else if (!(recipe instanceof RepairItemRecipe)) continue;
+         else if (!(recipe instanceof RepairItemRecipe || recipe instanceof FireworkRocketRecipe
+               || recipe instanceof FireworkStarRecipe || recipe instanceof FireworkStarFadeRecipe)) continue;
          ALL.add(new RecipeHolder<>(ResourceKey.create(Registries.RECIPE, entry.getKey()), recipe));
       }
    }
@@ -383,6 +391,12 @@ final class CraftOracle {
             extra.add("!" + path(BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(type)));
          } else if (type == DataComponents.DAMAGE) {
             extra.add("d" + value.get());
+         } else if (type == DataComponents.FIREWORK_EXPLOSION) {
+            extra.add("x" + written(stack.get(DataComponents.FIREWORK_EXPLOSION)));
+         } else if (type == DataComponents.FIREWORKS) {
+            var fireworks = stack.get(DataComponents.FIREWORKS);
+            var stars = fireworks.explosions().stream().map(CraftOracle::written).toList();
+            extra.add("f" + fireworks.flightDuration() + ":" + String.join(";", stars));
          } else if (type == DataComponents.DYED_COLOR) {
             extra.add("c" + ((DyedItemColor) value.get()).rgb());
          } else if (type == DataComponents.CUSTOM_NAME) {
@@ -428,7 +442,72 @@ final class CraftOracle {
 
    private static void craft(PrintWriter w, Random r) {
       int width = r.nextBoolean() ? 2 : 3;
-      var grid = grid(r, width);
+      write(w, grid(r, width), width);
+   }
+
+   private static FireworkExplosion burst(Random r) {
+      var colors = new IntArrayList();
+      for (int i = r.nextInt(3); i > 0; i--) colors.add(r.nextInt(0x1000000));
+      var fade = new IntArrayList();
+      for (int i = r.nextInt(2); i > 0; i--) fade.add(r.nextInt(0x1000000));
+      var shape = FireworkExplosion.Shape.values()[r.nextInt(5)];
+      return new FireworkExplosion(shape, colors, fade, r.nextBoolean(), r.nextBoolean());
+   }
+
+   private static ItemStack star(Random r) {
+      var star = new ItemStack(Items.FIREWORK_STAR);
+      if (r.nextInt(4) != 0) star.set(DataComponents.FIREWORK_EXPLOSION, burst(r));
+      return star;
+   }
+
+   private static String written(FireworkExplosion e) {
+      var join = new java.util.function.Function<it.unimi.dsi.fastutil.ints.IntList, String>() {
+         @Override
+         public String apply(it.unimi.dsi.fastutil.ints.IntList list) {
+            return list.intStream().mapToObj(Integer::toString).collect(java.util.stream.Collectors.joining("+"));
+         }
+      };
+      return e.shape().ordinal() + "." + join.apply(e.colors()) + "." + join.apply(e.fadeColors()) + "."
+            + (e.hasTrail() ? 1 : 0) + "." + (e.hasTwinkle() ? 1 : 0);
+   }
+
+   /** Ракета, звездочка или угасание с лишним и недостающим. */
+   private static void fireworks(PrintWriter w, Random r) {
+      int width = r.nextInt(5) == 0 ? 2 : 3;
+      List<ItemStack> loose = new ArrayList<>();
+      var dyes = BuiltInRegistries.ITEM.stream().filter(i -> BuiltInRegistries.ITEM.getKey(i).getPath().endsWith("_dye")).toList();
+      int kind = r.nextInt(3);
+      if (kind == 0) {
+         if (r.nextInt(8) != 0) loose.add(new ItemStack(Items.PAPER));
+         if (r.nextInt(12) == 0) loose.add(new ItemStack(Items.PAPER));
+         for (int i = r.nextInt(5); i > 0; i--) loose.add(new ItemStack(Items.GUNPOWDER));
+         for (int i = r.nextInt(3); i > 0; i--) loose.add(star(r));
+      } else if (kind == 1) {
+         if (r.nextInt(8) != 0) loose.add(new ItemStack(Items.GUNPOWDER));
+         if (r.nextInt(12) == 0) loose.add(new ItemStack(Items.GUNPOWDER));
+         for (int i = r.nextInt(4); i > 0; i--) loose.add(new ItemStack(any(r, dyes)));
+         Item[] shapes = {Items.FEATHER, Items.GOLD_NUGGET, Items.FIRE_CHARGE, Items.SKELETON_SKULL, Items.CREEPER_HEAD};
+         if (r.nextBoolean()) loose.add(new ItemStack(any(r, List.of(shapes))));
+         if (r.nextInt(10) == 0) loose.add(new ItemStack(any(r, List.of(shapes))));
+         for (int i = r.nextInt(8) == 0 ? 2 : r.nextInt(2); i > 0; i--) loose.add(new ItemStack(Items.DIAMOND));
+         for (int i = r.nextInt(8) == 0 ? 2 : r.nextInt(2); i > 0; i--) loose.add(new ItemStack(Items.GLOWSTONE_DUST));
+      } else {
+         if (r.nextInt(8) != 0) loose.add(star(r));
+         if (r.nextInt(10) == 0) loose.add(star(r));
+         for (int i = r.nextInt(4); i > 0; i--) loose.add(new ItemStack(any(r, dyes)));
+      }
+      if (r.nextInt(10) == 0) loose.add(new ItemStack(Items.STICK));
+      var grid = new ItemStack[width * width];
+      java.util.Arrays.fill(grid, ItemStack.EMPTY);
+      for (int i = 0; i < loose.size() && i < grid.length; i++) {
+         int at = r.nextInt(grid.length);
+         while (!grid[at].isEmpty()) at = r.nextInt(grid.length);
+         grid[at] = loose.get(i);
+      }
+      write(w, grid, width);
+   }
+
+   private static void write(PrintWriter w, ItemStack[] grid, int width) {
       var line = new StringBuilder().append(width).append(" |");
       for (int i = 0; i < grid.length; i++) {
          if (!grid[i].isEmpty()) line.append(' ').append(i).append('=').append(text(grid[i]));

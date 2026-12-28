@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use crate::fireworks::{Explosion, Fireworks};
 use crate::effects::{self, Consume};
 use crate::equipment::{self, Worn};
 use crate::registries::Registries;
@@ -55,6 +56,10 @@ pub struct Items {
     guards: Vec<Option<Guard>>,
     /// Ячейка инвентаря, в которую предмет надевается.
     equips: Vec<Option<usize>>,
+    /// Что надевается щелчком с ним в руке, и звук надевания.
+    swaps: FxHashMap<i32, String>,
+    /// Крылья: с ними планируют.
+    gliders: Vec<i32>,
     /// Пластинки и имена их песен.
     songs: Vec<(i32, String)>,
     /// Типы компонентов по номерам.
@@ -321,6 +326,8 @@ impl Items {
         let mut guards = Vec::with_capacity(names.len());
         let mut equips = Vec::with_capacity(names.len());
         let mut songs = Vec::new();
+        let mut swaps = FxHashMap::default();
+        let mut gliders = Vec::new();
         let mut consumes = FxHashMap::default();
         let mut protections = FxHashMap::default();
         let mut modifiers = FxHashMap::default();
@@ -412,6 +419,15 @@ impl Items {
                     .collect(),
             });
             equips.push(equip(components));
+            let worn = &components["minecraft:equippable"];
+            if equip(components).is_some() && worn["swappable"] != false {
+                let sound = worn["equip_sound"].as_str();
+                let sound = sound.unwrap_or("minecraft:item.armor.equip_generic");
+                swaps.insert(ids[name], sound.to_string());
+            }
+            if components.get("minecraft:glider").is_some() {
+                gliders.push(ids[name]);
+            }
             if let Some(song) = components["minecraft:jukebox_playable"].as_str() {
                 songs.push((ids[name], song.to_string()));
             }
@@ -449,6 +465,8 @@ impl Items {
             eggs,
             guards,
             equips,
+            swaps,
+            gliders,
             songs,
             components,
             max_stack_type,
@@ -663,6 +681,61 @@ impl Items {
             fields.push((name.clone(), tag));
         }
         stack.saved = (!fields.is_empty()).then(|| Arc::new(Tag::Compound(fields)));
+    }
+
+    /// Звук надевания вещи, которую надевают щелчком.
+    pub fn swap_sound(&self, item: i32) -> Option<&str> {
+        self.swaps.get(&item).map(String::as_str)
+    }
+
+    /// Годятся ли крылья в ячейке `slot` для планирования (`canGlideUsing`): на своем месте
+    /// и не на последнем издыхании.
+    pub fn glides(&self, stack: &Stack, slot: usize) -> bool {
+        let worn = self.gliders.contains(&stack.item) && self.equip_slot(stack.item) == Some(slot);
+        let spent = self.durability(stack);
+        worn && !spent.is_some_and(|max| self.damage(stack) >= max - 1)
+    }
+
+    /// Номер типа компонента по полному имени.
+    pub fn component_type(&self, name: &str) -> Option<i32> {
+        let at = self.components.iter().position(|c| c == name)?;
+        Some(at as i32)
+    }
+
+    /// Взрыв звездочки.
+    pub fn explosion(&self, stack: &Stack) -> Option<Explosion> {
+        let kind = self.component_type("minecraft:firework_explosion")?;
+        match self.component(stack, kind) {
+            (Some(wire), _) => Explosion::read(&mut column_protocol::wire::Reader::new(wire)),
+            (None, saved) => saved.map(Explosion::from_tag),
+        }
+    }
+
+    /// Начинка ракеты; у ракеты без своей начинки один порох и ни одного взрыва.
+    pub fn fireworks(&self, stack: &Stack) -> Fireworks {
+        let Some(kind) = self.component_type("minecraft:fireworks") else {
+            return Fireworks::default();
+        };
+        let found = match self.component(stack, kind) {
+            (Some(wire), _) => Fireworks::read(&mut column_protocol::wire::Reader::new(wire)),
+            (None, saved) => saved.map(Fireworks::from_tag),
+        };
+        found.unwrap_or_else(|| Fireworks {
+            flight: i32::from(self.name(stack.item) == "minecraft:firework_rocket"),
+            explosions: Vec::new(),
+        })
+    }
+
+    pub fn set_explosion(&self, stack: &mut Stack, value: &Explosion) {
+        if let Some(kind) = self.component_type("minecraft:firework_explosion") {
+            self.set_component(stack, kind, Some((value.wire(), value.to_tag())));
+        }
+    }
+
+    pub fn set_fireworks(&self, stack: &mut Stack, value: &Fireworks) {
+        if let Some(kind) = self.component_type("minecraft:fireworks") {
+            self.set_component(stack, kind, Some((value.wire(), value.to_tag())));
+        }
     }
 
     /// Компонент стопки: сетевые байты или сохраненный тег, что есть.

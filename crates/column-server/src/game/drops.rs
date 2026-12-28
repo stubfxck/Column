@@ -486,6 +486,14 @@ impl Game<'_> {
                 self.spill_campfire(&gone);
                 continue;
             }
+            if kind == "lectern" {
+                let table = &self.shared.item_table;
+                let book = gone.nbt.as_deref().and_then(|n| n.get("Book"));
+                if let Some((_, book)) = book.and_then(|b| table.read(b)) {
+                    self.drop_contents(gone.pos, book);
+                }
+                continue;
+            }
             if let Some(cooker) = Cooker::of(kind) {
                 let table = &self.shared.item_table;
                 let used = Furnace::load(cooker, table, gone.nbt.as_deref()).used;

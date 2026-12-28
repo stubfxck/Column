@@ -601,7 +601,7 @@ impl Game<'_> {
         player.sent = entities::Sent::new(player.position, player.skin_parts, player.main_hand);
 
         let out = &player.out;
-        out.packet(play::respawn(&self.spawn_info(player.game_mode), keep));
+        out.packet(play::respawn(&self.spawn_info(player.game_mode, player.death), keep));
         let difficulty = self.shared.difficulty();
         out.packet(play::change_difficulty(i32::from(difficulty), false));
         let level = self.permission(player.uuid);
@@ -672,6 +672,11 @@ impl Game<'_> {
         let hopper = kind == "hopper";
         let rod = matches!(kind, "lightning_rod" | "weathering_lightning_rod");
         self.note_hopper(pos, hopper);
+        match kind {
+            "beacon" => drop(self.beacons.entry(pos).or_default()),
+            "conduit" => drop(self.conduits.entry(pos).or_default()),
+            _ => {}
+        }
         let moved = if rod {
             self.rods.insert(pos)
         } else {

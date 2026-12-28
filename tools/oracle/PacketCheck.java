@@ -402,7 +402,8 @@ final class PacketCheck {
       return type == EntityTypes.ARROW || type == EntityTypes.SPECTRAL_ARROW || type == EntityTypes.SNOWBALL || type == EntityTypes.EGG
          || type == EntityTypes.ENDER_PEARL || type == EntityTypes.EXPERIENCE_BOTTLE || type == EntityTypes.SPLASH_POTION
          || type == EntityTypes.TRIDENT || type == EntityTypes.LINGERING_POTION || type == EntityTypes.DRAGON_FIREBALL
-         || type == EntityTypes.FIREBALL || type == EntityTypes.SMALL_FIREBALL || type == EntityTypes.FISHING_BOBBER;
+         || type == EntityTypes.FIREBALL || type == EntityTypes.SMALL_FIREBALL || type == EntityTypes.FISHING_BOBBER
+         || type == EntityTypes.FIREWORK_ROCKET;
    }
 
    /** Поля облака эффектов: радиус, ожидание и частица. */
@@ -488,6 +489,11 @@ final class PacketCheck {
          var hook = net.minecraft.world.entity.projectile.FishingHook.class;
          known.add(accessor(hook, "DATA_HOOKED_ENTITY"));
          known.add(accessor(hook, "DATA_BITING"));
+      } else if (type == EntityTypes.FIREWORK_ROCKET) {
+         var rocket = net.minecraft.world.entity.projectile.FireworkRocketEntity.class;
+         known.add(accessor(rocket, "DATA_ID_FIREWORKS_ITEM"));
+         known.add(accessor(rocket, "DATA_ATTACHED_TO_TARGET"));
+         known.add(accessor(rocket, "DATA_SHOT_AT_ANGLE"));
       } else if (type != EntityTypes.DRAGON_FIREBALL) {
          known.add(accessor(net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile.class, "DATA_ITEM_STACK"));
       }

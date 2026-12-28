@@ -307,6 +307,14 @@ fn facing(from: [f64; 3], to: [f64; 3]) -> (f32, f32) {
 }
 
 impl Mob {
+    pub(super) fn on_ground(&self) -> bool {
+        self.on_ground
+    }
+
+    pub(super) fn uuid(&self) -> u128 {
+        self.uuid
+    }
+
     /// Поворот тела и наклон головы.
     pub(super) fn rotation(&self) -> (f32, f32) {
         (self.yaw, self.pitch)

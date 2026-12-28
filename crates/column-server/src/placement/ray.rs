@@ -60,6 +60,22 @@ pub fn aimed(
     })
 }
 
+/// Как `aimed`, но вместе с гранью, в которую вошел взгляд.
+pub fn aimed_face(
+    data: &BlockData,
+    state_at: impl Fn(Pos) -> StateId,
+    from: [f64; 3],
+    to: [f64; 3],
+) -> Option<Hit> {
+    walk(from, to, |pos| {
+        let touch = clip_boxes(&data.outline.boxes(state_at(pos), pos), pos, from, to)?;
+        Some(Hit {
+            pos,
+            face: touch.face,
+        })
+    })
+}
+
 /// Точка, где взгляд впервые задевает контур блока или жидкость любой высоты
 /// (`ClipContext.Fluid.ANY`).
 pub fn sight(

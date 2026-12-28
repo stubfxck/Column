@@ -80,7 +80,7 @@ pub use tool::{Tool, Tooled, use_tool};
 use update::{
     CLIENTS, IMMEDIATE, KNOWN_SHAPE, NEIGHBORS, announce, notify, notify_attached, set_flags, write,
 };
-pub(crate) use update::{chest_partner, replace, replace_quietly, survives};
+pub(crate) use update::{chest_partner, replace, replace_quietly, schedule, survives};
 
 /// Событие блока дождалось очереди. Ложь, если на месте уже другой блок или он ничего не сделал;
 /// истину клиенты должны получить пакетом.
@@ -508,6 +508,8 @@ fn replaceable(
                     .iter()
                     .any(|&d| get(data, state, face_name(d)) != Some("true"))
         }
+        // подмостки с подмостками в руке тоже уступают место
+        "scaffolding" => same,
         _ => !same && data.has(state, flag::REPLACEABLE),
     }
 }
@@ -861,6 +863,8 @@ pub struct Click {
     pub face: Pos,
     /// Точка щелчка относительно `pos`.
     pub cursor: [f32; 3],
+    /// Глаза игрока внутри щелкнутого блока.
+    pub inside: bool,
     pub yaw: f32,
     pub pitch: f32,
     pub sneaking: bool,
@@ -906,11 +910,13 @@ pub fn use_on(
     let Some(item) = item else {
         return false;
     };
-    // Кувшинку и икру лягушек ставит только щелчок по воде (`PlaceOnWaterBlockItem`).
+    // Кувшинку и икру лягушек ставит только щелчок по воде (`PlaceOnWaterBlockItem`): он
+    // приходит сюда клеткой воздуха над ней, а щелчок по настоящему блоку их не ставит.
     if matches!(
         data.reg.name(item.block),
         "minecraft:lily_pad" | "minecraft:frogspawn"
-    ) {
+    ) && !data.is_air_state(state)
+    {
         return false;
     }
     if !replaceable(data, state, item.block, &context, true) {
@@ -927,9 +933,55 @@ pub fn use_on(
             return false;
         }
     }
+    if data.reg.name(item.block) == "minecraft:scaffolding"
+        && !grow_scaffolding(data, view, click, &mut context)
+    {
+        return false;
+    }
     let pos = context.pos;
     let blocked = |state| blocked(state, pos);
     place(data, view, item, &context, blocked, random);
+    false
+}
+
+/// `ScaffoldingBlockItem`: щелчок по подмосткам растит их дальше, вверх или вбок. `false`,
+/// если ставить некуда.
+fn grow_scaffolding(
+    data: &BlockData,
+    view: &impl BlockView,
+    click: &Click,
+    ctx: &mut Context,
+) -> bool {
+    if kind(data, at(view, ctx.pos)) != "scaffolding" {
+        // дальше семи клеток от опоры подмостки не стоят
+        return tick::scaffolding_distance(data, view, ctx.pos) < 7;
+    }
+    let direction = match (click.sneaking, click.face) {
+        (true, face) if click.inside => opposite(face),
+        (true, face) => face,
+        (false, UP) => horizontal(click.yaw),
+        (false, _) => UP,
+    };
+    let mut pos = offset(ctx.pos, direction);
+    let mut far = 0;
+    while far < 7 {
+        let there = at(view, pos);
+        if kind(data, there) != "scaffolding" {
+            if !data.has(there, flag::REPLACEABLE) {
+                return false;
+            }
+            ctx.pos = pos;
+            ctx.face = direction;
+            ctx.hit = [direction.0, direction.1, direction.2].map(|v| 0.5 + 0.5 * v as f32);
+            ctx.replacing = true;
+            ctx.occupant = there;
+            return true;
+        }
+        pos = offset(pos, direction);
+        if direction.1 == 0 {
+            far += 1;
+        }
+    }
     false
 }
 

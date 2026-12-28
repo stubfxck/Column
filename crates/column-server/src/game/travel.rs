@@ -681,6 +681,7 @@ impl Game<'_> {
             "beacon" => drop(self.beacons.entry(pos).or_default()),
             "conduit" => drop(self.conduits.entry(pos).or_default()),
             "vault" => self.watch_vault(pos),
+            "trial_spawner" => self.watch_trial(pos),
             _ => {}
         }
         let moved = if rod {

@@ -12332,3 +12332,126 @@ fn vaults_reward_each_player_once() {
     assert_ne!(open, dormant);
     duel.finish();
 }
+
+/// Спавнер испытаний выпускает существ, а после их гибели выдает награду.
+#[test]
+fn trial_spawners_reward_the_victors() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    assert!(console.run("gamerule spawn_mobs true"));
+    assert!(console.run("difficulty normal"));
+    // иначе наградой сошла бы гнилая плоть
+    assert!(console.run("gamerule mob_drops false"));
+    assert!(console.run("effect give Striker resistance infinite 4"));
+    let cage = (x + 5, y, z);
+    assert!(console.run(&format!("setblock {} {y} {z} trial_spawner", cage.0)));
+    play_until(bot, world, |w| w.blocks.contains_key(&cage));
+    let empty = world.blocks[&cage];
+    let config = "minecraft:trial_chamber/melee/zombie/normal";
+    assert!(console.run(&format!(
+        "data merge block {} {y} {z} {{normal_config:\"{config}\"}}",
+        cage.0
+    )));
+    // ждет игрока, увидел его и выпускает зомби
+    play_until(bot, world, |w| w.blocks[&cage] != empty);
+    let zombie = report_id("minecraft:entity_type", "minecraft:zombie");
+    let item = report_id("minecraft:entity_type", "minecraft:item");
+    let until = Instant::now() + Duration::from_secs(50);
+    while !world.kinds.values().any(|&k| k == item) {
+        assert!(Instant::now() < until, "награды нет");
+        play_until(bot, world, |w| {
+            w.kinds.values().any(|&k| k == zombie || k == item)
+        });
+        world.kinds.retain(|_, k| *k != zombie);
+        console.run("kill @e[type=zombie]");
+    }
+    duel.finish();
+}
+
+/// Зомби в воде становится утопленником, паук травит, козы дают козленка, снежного голема
+/// стригут, железного чинят, а из зараженного камня лезет чешуйница.
+#[test]
+fn nature_takes_its_course() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    assert!(console.run("difficulty hard"));
+    assert!(console.run("gamerule mob_drops false"));
+    assert!(console.run("effect give Striker resistance infinite 4"));
+    let summon = |name: &str, dx: f64, nbt: &str| {
+        let line = format!("summon {name} {} {} {} {nbt}", at[0] + dx, at[1], at[2]);
+        assert!(console.run(line.trim_end()));
+    };
+
+    summon("zombie", 4.0, "{DrownedConversionTime:20}");
+    spot(bot, world, "minecraft:drowned");
+    assert!(console.run("kill @e[type=drowned]"));
+
+    // паук нападает только в темноте
+    assert!(console.run("time set midnight"));
+    summon("cave_spider", 2.0, "");
+    let poison = report_id("minecraft:mob_effect", "minecraft:poison");
+    play_until(bot, world, |w| w.effects.keys().any(|k| k.1 == poison));
+    assert!(console.run("kill @e[type=cave_spider]"));
+    assert!(console.run("effect clear Striker minecraft:poison"));
+    assert!(console.run("time set day"));
+
+    assert!(console.run("give Striker wheat 2"));
+    play_until(bot, world, |w| holds(w, 36, "wheat", 2));
+    summon("goat", 2.0, "");
+    let first = spot(bot, world, "minecraft:goat");
+    summon("goat", 2.5, "");
+    let kind = report_id("minecraft:entity_type", "minecraft:goat");
+    let goats = |w: &World| {
+        let seen = w.kinds.iter().filter(|(_, k)| **k == kind);
+        seen.map(|(&id, _)| id).collect::<Vec<i32>>()
+    };
+    play_until(bot, world, |w| goats(w).len() == 2);
+    let second = goats(world).into_iter().find(|&id| id != first).unwrap();
+    interact(bot, first);
+    interact(bot, second);
+    play_until(bot, world, |w| goats(w).len() == 3);
+    assert!(console.run("kill @e[type=goat]"));
+
+    assert!(console.run("clear Striker"));
+    assert!(console.run("give Striker shears"));
+    play_until(bot, world, |w| holds(w, 36, "shears", 1));
+    summon("snow_golem", 2.0, "");
+    let snowman = spot(bot, world, "minecraft:snow_golem");
+    interact(bot, snowman);
+    appeared(bot, world, "item");
+
+    assert!(console.run("clear Striker"));
+    assert!(console.run("give Striker iron_ingot"));
+    play_until(bot, world, |w| holds(w, 36, "iron_ingot", 1));
+    summon("iron_golem", 3.0, "{PlayerCreated:1b}");
+    let golem = spot(bot, world, "minecraft:iron_golem");
+    assert!(console.run("damage @e[type=iron_golem,limit=1] 50"));
+    interact(bot, golem);
+    play_until(bot, world, |w| w.inventory.get(36) == Some(&None));
+
+    assert!(console.run("effect give Striker haste infinite 255"));
+    let stone = (x + 1, y, z);
+    assert!(console.run(&format!("setblock {} {y} {z} infested_stone", stone.0)));
+    play_until(bot, world, |w| w.blocks.contains_key(&stone));
+    mine(bot, 0, stone, 11);
+    spot(bot, world, "minecraft:silverfish");
+    duel.finish();
+}

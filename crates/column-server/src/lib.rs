@@ -42,6 +42,7 @@ mod scoreboard;
 mod sequences;
 mod stations;
 mod tracking;
+mod trials;
 mod tuning;
 mod variants;
 mod world;
@@ -195,6 +196,7 @@ struct Shared {
     loot: Loot,
     mining: Mining,
     recipes: Recipes,
+    trials: trials::TrialConfigs,
     advancements: advancements::Advancements,
     effects: effects::Effects,
     enchants: equipment::Enchants,
@@ -395,6 +397,7 @@ impl Server {
         let loot = Loot::load(&world.data, &registries, &item_table)?;
         let mining = Mining::load(&world.data, &item_table)?;
         let recipes = Recipes::load(&world.data, &item_table, &registries)?;
+        let trials = trials::TrialConfigs::load(&world.data)?;
         let advancements =
             advancements::Advancements::load(&world.data, &item_table, &registries)?;
         let effects = effects::Effects::load(&world.data, &registries)?;
@@ -447,6 +450,7 @@ impl Server {
                 loot,
                 mining,
                 recipes,
+                trials,
                 advancements,
                 effects,
                 enchants,

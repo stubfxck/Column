@@ -1765,6 +1765,8 @@ pub mod play {
         SwellDirection(i32),
         /// Заряженный крипер.
         Powered(bool),
+        /// Зомби трясется: превращается в утопленника или кадавр в зомби.
+        Converting(bool),
         /// Цвет шерсти овцы и бит стрижки.
         Wool(u8),
         /// Изголовье кровати, в которой лежат.
@@ -1892,6 +1894,7 @@ pub mod play {
         // номера полей из `SynchedEntityData`, проверяются `PacketCheck`
         const CREEPER_SWELL: u8 = 16;
         const CREEPER_POWERED: u8 = 17;
+        const ZOMBIE_CONVERTING: u8 = 18;
         const SHEEP_WOOL: u8 = 18;
         const CUBE_SIZE: u8 = 18;
         const GHAST_CHARGING: u8 = 16;
@@ -2178,6 +2181,11 @@ pub mod play {
                     w.u8(11);
                     w.varint(INT);
                     w.varint(color);
+                }
+                EntityData::Converting(converting) => {
+                    w.u8(ZOMBIE_CONVERTING);
+                    w.varint(BOOLEAN);
+                    w.bool(converting);
                 }
                 EntityData::Powered(powered) => {
                     w.u8(CREEPER_POWERED);

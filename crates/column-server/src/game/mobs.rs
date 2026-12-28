@@ -6,6 +6,7 @@ mod cubes;
 mod ender;
 mod golem;
 mod husbandry;
+mod nature;
 pub(in crate::game) mod leash;
 mod nether;
 mod tame;
@@ -92,7 +93,7 @@ const COLORS: [&str; 16] = [
     "black",
 ];
 /// Поля записи, которые сервер пишет сам; остальные берутся из прочитанного как есть.
-const OWN: [&str; 15] = [
+const OWN: [&str; 17] = [
     "CustomName",
     "leash",
     "Health",
@@ -106,6 +107,8 @@ const OWN: [&str; 15] = [
     "Pumpkin",
     "Invul",
     "powered",
+    "InWaterTime",
+    "DrownedConversionTime",
     "Size",
     "wasOnGround",
 ];
@@ -194,6 +197,7 @@ struct Sent {
     aiming: bool,
     drawing: bool,
     baby: bool,
+    converting: bool,
     charged: bool,
     wool: u8,
     golem: u8,
@@ -254,6 +258,9 @@ pub(super) struct Mob {
     courting: i32,
     sheared: bool,
     /// Крипер после удара молнии.
+    /// Сколько тиков глаза под водой и сколько осталось превращаться.
+    soaked_for: i32,
+    converting: i32,
     charged: bool,
     /// Железный голем, сложенный игроком.
     built: bool,
@@ -410,6 +417,7 @@ impl Mob {
                 drawing: false,
                 baby: false,
                 charged: false,
+                converting: false,
                 golem: golem::plain_flags(look),
                 wool: 0,
                 size: 1,
@@ -437,6 +445,8 @@ impl Mob {
             fed_by: None,
             courting: 0,
             sheared: false,
+            soaked_for: 0,
+            converting: 0,
             charged: false,
             built: false,
             wither: (look.name == wither::WITHER).then(Box::default),
@@ -565,6 +575,12 @@ impl Mob {
         if kind.name == golem::SNOW {
             own.push(("Pumpkin", Tag::Byte(i8::from(!self.sheared))));
         }
+        if nature::soaks(kind) {
+            let soaked = if self.soaked_for > 0 { self.soaked_for } else { -1 };
+            let turning = if self.converting > 0 { self.converting } else { -1 };
+            own.push(("InWaterTime", Tag::Int(soaked)));
+            own.push(("DrownedConversionTime", Tag::Int(turning)));
+        }
         if kind.cube() {
             own.push(("Size", Tag::Int(i32::from(self.size) - 1)));
             own.push(("wasOnGround", Tag::Byte(i8::from(self.on_ground))));
@@ -624,6 +640,10 @@ impl Mob {
         mob.inert = number("NoAI") == Some(1);
         mob.color = number("Color").unwrap_or(0).clamp(0, 15) as u8;
         mob.growth = number("Age").unwrap_or(0);
+        // детеныш из набора спавнера не растет
+        if number("IsBaby") == Some(1) {
+            mob.growth = i32::MIN / 2;
+        }
         mob.love = number("InLove").unwrap_or(0).max(0);
         mob.sheared = number("Sheared") == Some(1) || number("Pumpkin") == Some(0);
         mob.built = number("PlayerCreated") == Some(1);
@@ -631,6 +651,8 @@ impl Mob {
             wither.charge = number("Invul").unwrap_or(0).max(0);
         }
         mob.charged = number("powered") == Some(1);
+        mob.soaked_for = number("InWaterTime").unwrap_or(0).max(0);
+        mob.converting = number("DrownedConversionTime").unwrap_or(0).max(0);
         mob.tags = stored::read_tags(record);
         mob.name = record.get("CustomName").cloned();
         mob.leash = record.get("leash").and_then(leash::read);
@@ -1002,6 +1024,9 @@ impl Game<'_> {
             return true;
         }
         if kind.monster && (shared.difficulty() == 0 || self.despawns(mob)) {
+            return false;
+        }
+        if !self.soak(mob, kind) {
             return false;
         }
         self.ripen(id, mob, kind, service);
@@ -1381,7 +1406,12 @@ impl Game<'_> {
             position: mob.position,
         };
         self.remember_mob(target, mob.title(kind));
-        self.strike(target, Cause::Mob, damage, Some(attacker), service);
+        if self
+            .strike(target, Cause::Mob, damage, Some(attacker), service)
+            .is_some()
+        {
+            self.sting(kind, target);
+        }
         // железный голем подбрасывает
         if iron && let Some(player) = self.players.get(&target) {
             player
@@ -1695,6 +1725,13 @@ impl Game<'_> {
             v[2] += (ahead * cos + side * sin) * accel;
         }
 
+        let climber = nature::climbs(kind);
+        if climber {
+            // на стене паук не соскальзывает быстрее и не разбивается
+            if v[1] < -0.15 {
+                v[1] = -0.15;
+            }
+        }
         let mut moved = self.collide(min, max, v);
         let blocked = moved[0] != v[0] || moved[2] != v[2];
         let landing = moved[1] != v[1] && v[1] < 0.0;
@@ -1727,6 +1764,11 @@ impl Game<'_> {
         if mob.on_ground || (moved[1] != v[1] && v[1] > 0.0) {
             v[1] = 0.0;
         }
+        // уперся в стену и лезет по ней
+        if climber && blocked && wish.speed > 0.0 {
+            v[1] = 0.2;
+            mob.fall = 0.0;
+        }
 
         if swimming {
             let drag = if water.height > 0.0 { 0.8 } else { 0.5 };
@@ -1749,7 +1791,7 @@ impl Game<'_> {
             }
         }
         // прыжок после упора: чтобы перебраться через блок без пути
-        if blocked && mob.on_ground && wish.speed > 0.0 {
+        if blocked && mob.on_ground && wish.speed > 0.0 && !climber {
             v[1] = JUMP;
         }
         mob.velocity = v;
@@ -2238,6 +2280,20 @@ impl Game<'_> {
             self.achieve(player, Event::Killed { victim, blow });
         }
         if shared.rules.on(Rule::MobDrops) {
+            // взрыв заряженного крипера срубает одну голову
+            let head = match kind.name.as_str() {
+                "minecraft:zombie" => Some("minecraft:zombie_head"),
+                "minecraft:skeleton" => Some("minecraft:skeleton_skull"),
+                "minecraft:wither_skeleton" => Some("minecraft:wither_skeleton_skull"),
+                "minecraft:creeper" => Some("minecraft:creeper_head"),
+                "minecraft:piglin" => Some("minecraft:piglin_head"),
+                _ => None,
+            };
+            if let Some(head) = head.filter(|_| std::mem::take(&mut self.beheading))
+                && let Some(item) = shared.item_table.id(head)
+            {
+                self.drop_item(mob.position, [0.0, 0.2, 0.0], Stack::new(item, 1), 10);
+            }
             self.drop_carried(mob);
             // звезда Незера не из таблицы добычи
             if mob.wither.is_some()
@@ -2312,7 +2368,9 @@ impl Game<'_> {
             gust: None,
             skull: None,
         };
+        self.beheading = mob.charged;
         self.explode(&boom, service);
+        self.beheading = false;
     }
 
     /// Показывает существ тем, у кого есть их чанк, и рассылает движение.
@@ -2376,6 +2434,11 @@ impl Game<'_> {
             if mob.charged != mob.sent.charged {
                 mob.sent.charged = mob.charged;
                 data.push(EntityData::Powered(mob.charged));
+            }
+            let converting = mob.converting > 0;
+            if converting != mob.sent.converting {
+                mob.sent.converting = converting;
+                data.push(EntityData::Converting(converting));
             }
             let lit = lit(mob, kind);
             if lit != mob.sent.lit {
@@ -2560,6 +2623,9 @@ impl Game<'_> {
                 }
                 if mob.charged {
                     data.push(EntityData::Powered(true));
+                }
+                if mob.converting > 0 {
+                    data.push(EntityData::Converting(true));
                 }
                 if kind.cube() {
                     data.push(EntityData::CubeSize(i32::from(mob.size)));

@@ -14,6 +14,7 @@ use crate::items::Stack;
 use crate::loot::Held;
 use crate::mining::Digger;
 use crate::placement::{self, Pos};
+use crate::rules::Rule;
 
 pub(crate) const SURVIVAL: u8 = 0;
 pub(crate) const CREATIVE: u8 = 1;
@@ -341,6 +342,16 @@ impl Game<'_> {
             if let Ok(block) = self.shared.registries.id("block", name) {
                 self.count_stat(id, Kind::Mined, block, 1);
             }
+        }
+        // из зараженного камня без шелкового касания вылезает чешуйница
+        if !silk
+            && name.starts_with("minecraft:infested_")
+            && self.shared.rules.on(Rule::BlockDrops)
+            && let Some(kind) = self.shared.kinds.find("minecraft:silverfish")
+        {
+            let (x, y, z) = pos;
+            let at = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
+            self.spawn_mob(kind, at, false);
         }
         let reward = if heart {
             20 + self.random.next_int_bounded(5)

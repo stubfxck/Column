@@ -523,7 +523,7 @@ const COLORS: [&str; 16] = [
 ];
 
 /// Текстовый компонент из JSON в тот же NBT, каким он идет по сети.
-fn component(json: &Value) -> Tag {
+pub(crate) fn component(json: &Value) -> Tag {
     match json {
         Value::String(text) => Tag::String(text.clone()),
         Value::Bool(flag) => Tag::Byte(i8::from(*flag)),

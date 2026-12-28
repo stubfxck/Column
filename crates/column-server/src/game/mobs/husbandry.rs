@@ -29,13 +29,22 @@ const HEARTS: u8 = 18;
 const GRAZE: u8 = 10;
 
 /// Кого можно кормить и разводить.
-const FARM: [&str; 6] = [
+const FARM: [&str; 15] = [
     "minecraft:cow",
     "minecraft:mooshroom",
     "minecraft:sheep",
     "minecraft:pig",
     "minecraft:chicken",
     "minecraft:rabbit",
+    "minecraft:goat",
+    "minecraft:fox",
+    "minecraft:panda",
+    "minecraft:ocelot",
+    "minecraft:armadillo",
+    "minecraft:hoglin",
+    "minecraft:strider",
+    "minecraft:camel",
+    "minecraft:bee",
 ];
 
 /// Что держат в шерсти: цвет и бит стрижки.
@@ -99,6 +108,7 @@ impl Game<'_> {
             || self.tether(id, slot, entity)
             || self.villager_interact(id, entity)
             || self.pet_interact(id, slot, entity)
+            || self.golem_interact(id, slot, entity)
         {
             return;
         }

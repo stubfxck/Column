@@ -74,6 +74,7 @@ mod tnt;
 mod tools;
 mod travel;
 mod waypoints;
+pub(crate) mod trial_spawners;
 mod trident;
 mod vehicles;
 mod walls;
@@ -382,6 +383,9 @@ pub struct Game<'a> {
     campfires: FxHashMap<Pos, campfires::Live>,
     spawners: spawners::Cages,
     vaults: vaults::Vaults,
+    trials: trial_spawners::Trials,
+    /// Идет взрыв заряженного крипера: первый подходящий убитый теряет голову.
+    beheading: bool,
     shots: projectiles::Shots,
     rockets: flight::Rockets,
     hooks: fishing::Hooks,
@@ -510,6 +514,8 @@ impl<'a> Game<'a> {
             campfires: FxHashMap::default(),
             spawners: spawners::Cages::default(),
             vaults: vaults::Vaults::new(),
+            trials: trial_spawners::Trials::new(),
+            beheading: false,
             shots: projectiles::Shots::new(),
             rockets: Default::default(),
             hooks: fishing::Hooks::new(),
@@ -707,6 +713,7 @@ impl<'a> Game<'a> {
             self.flush_campfires(None, service);
             self.flush_spawners(None, service);
             self.flush_vaults(None, service);
+            self.flush_trials(None, service);
             self.autosaving = true;
         }
         if self.autosaving {
@@ -767,6 +774,7 @@ impl<'a> Game<'a> {
             self.spawn_naturally();
             self.tick_spawners(service);
             self.tick_vaults(service);
+            self.tick_trials(service);
         }
         self.run_constructs(service);
         self.tick_mobs(service);
@@ -900,6 +908,7 @@ impl<'a> Game<'a> {
             self.flush_campfires(Some(&gone), service);
             self.flush_spawners(Some(&gone), service);
             self.flush_vaults(Some(&gone), service);
+            self.flush_trials(Some(&gone), service);
             self.unload_entities(&gone);
             service.release(&release);
         }
@@ -926,6 +935,7 @@ impl<'a> Game<'a> {
         self.wake_campfires(pos);
         self.wake_spawners(pos);
         self.wake_vaults(pos);
+        self.wake_trials(pos);
         self.wake_entities(pos);
         // этот чанк мог замкнуть окно соседа
         for near in around(pos) {

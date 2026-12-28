@@ -328,14 +328,9 @@ impl Game<'_> {
                 let shared = self.shared;
                 let seed = i64::from(self.random.next_int());
                 let mut slots = vec![None; 27];
-                shared.loot.fill(
-                    &shared.item_table,
-                    &table,
-                    seed,
-                    None,
-                    None,
-                    &mut slots,
-                );
+                shared
+                    .loot
+                    .fill(&shared.item_table, &table, seed, None, None, &mut slots);
                 let found: Vec<Stack> = slots.into_iter().flatten().collect();
                 let count = found.len() as i32;
                 (count > 0).then(|| {
@@ -426,7 +421,7 @@ impl Game<'_> {
     }
 
     /// Предмет вылетает вверх (`DefaultDispenseItemBehavior.spawnItem`).
-    fn throw_reward(&mut self, pos: Pos, stack: Stack, progress: f32) {
+    pub(super) fn eject_item(&mut self, pos: Pos, stack: Stack) {
         let position = [
             f64::from(pos.0) + 0.5,
             f64::from(pos.1) + 1.2 - 0.125,
@@ -438,6 +433,10 @@ impl Game<'_> {
             |mode: f64| mode + spread * (random.next_double() - random.next_double());
         let velocity = [triangle(0.0), triangle(0.2), triangle(0.0)];
         self.drop_item(position, velocity, stack, 0);
+    }
+
+    fn throw_reward(&mut self, pos: Pos, stack: Stack, progress: f32) {
+        self.eject_item(pos, stack);
         let event = play::level_event(EJECTED, pos, 0);
         self.send_to_viewers(chunk_of_block(pos), &event, None);
         let pitch = 0.8 + 0.4 * progress;
@@ -542,9 +541,7 @@ impl Game<'_> {
         let shared = self.shared;
         let table = vault.loot.clone();
         let seed = shared.world.seed;
-        let found = shared
-            .loot
-            .reward(&shared.item_table, &table, luck, seed);
+        let found = shared.loot.reward(&shared.item_table, &table, luck, seed);
         if found.is_empty() {
             return true;
         }

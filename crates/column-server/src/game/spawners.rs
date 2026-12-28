@@ -380,7 +380,7 @@ impl Game<'_> {
     }
 
     /// Пределы света из `custom_spawn_rules`.
-    fn within_light(&self, rules: &Tag, cell: Pos) -> bool {
+    pub(super) fn within_light(&self, rules: &Tag, cell: Pos) -> bool {
         let (sky, block) = self.light_at(cell);
         let fits = |key: &str, value: u8| {
             let Some(limit) = rules.get(key) else {

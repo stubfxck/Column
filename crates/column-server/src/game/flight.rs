@@ -153,6 +153,7 @@ impl Game<'_> {
         stack.count = 1;
         let (at, owner) = (player.position, player.entity_id);
         self.launch_rocket(stack, at, owner, Launch::Carrying(id));
+        self.used_slot(id, slot);
         self.consume(id, slot);
         true
     }
@@ -489,6 +490,7 @@ impl Game<'_> {
             Some(rest)
         };
         let at = player.position;
+        self.used_slot(id, hand);
         if let Some(player) = self.players.get_mut(&id) {
             player.inventory[slot] = Some(put);
             player.inventory[hand] = kept;

@@ -60,6 +60,7 @@ pub(crate) mod spawners;
 mod spawning;
 mod spear;
 mod stands;
+mod stats;
 mod stored;
 pub(crate) mod survival;
 mod teams;
@@ -261,6 +262,7 @@ struct Player {
     /// Достижения и открытые рецепты.
     advances: advancements::Progress,
     book: recipebook::RecipeBook,
+    stats: stats::Stats,
     /// Номер сущности, чьими глазами смотрит наблюдатель.
     camera: Option<i32>,
     /// Когда игрок в последний раз что-то делал: по этому считается простой.
@@ -780,6 +782,8 @@ impl<'a> Game<'a> {
         lap.mark("карты");
         self.tick_advancements();
         lap.mark("достижения");
+        self.tick_stats();
+        lap.mark("статистика");
         self.send_furnace_data();
         self.send_stand_data();
         self.check_windows(service);
@@ -1191,6 +1195,7 @@ impl<'a> Game<'a> {
             seen_credits: false,
             advances: Default::default(),
             book: Default::default(),
+            stats: Default::default(),
             camera: None,
             active: Instant::now(),
             sleep: Default::default(),
@@ -1257,6 +1262,7 @@ impl<'a> Game<'a> {
         self.players.insert(joined.id, player);
         self.send_recipe_book(joined.id);
         self.load_advancements(joined.id);
+        self.load_stats(joined.id);
         self.send_inventory(joined.id);
         self.resend_effects(joined.id);
         self.focus_changed = true;
@@ -1287,6 +1293,7 @@ impl<'a> Game<'a> {
             eprintln!("данные игрока не сохранены: {e}");
         }
         self.save_advancements(id);
+        self.save_stats(id);
     }
 
     /// Записывает всех игроков измерения.
@@ -1304,6 +1311,7 @@ impl<'a> Game<'a> {
             self.throw(id, stack);
         }
         self.drop_window(id);
+        self.award_custom(id, "leave_game", 1);
         self.write_player(id);
         self.leave_fight(id);
         let Some(player) = self.players.remove(&id) else {
@@ -1519,6 +1527,7 @@ impl<'a> Game<'a> {
             } => self.book_settings(id, book, open, filtering),
             Play::RecipeSeen(recipe) => self.recipe_seen(id, recipe),
             Play::SeenAdvancements(tab) => self.select_tab(id, tab.as_deref()),
+            Play::RequestStats => self.send_stats(id),
             Play::RenameItem(name) => self.rename_item(id, &name),
             Play::SelectTrade(index) => self.select_trade(id, index),
             Play::UseItem(used) => self.use_item(id, used, service),
@@ -1541,7 +1550,7 @@ impl<'a> Game<'a> {
                     && slot < 0
                     && fits
                 {
-                    self.throw(id, thrown);
+                    self.toss(id, thrown);
                 }
             }
             Play::PlayerInput(keys) => {

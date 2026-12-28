@@ -730,6 +730,9 @@ impl Game<'_> {
         if open {
             self.open_trading(id, entity, title);
         }
+        if grown {
+            self.award_custom(id, "talked_to_villager", 1);
+        }
         true
     }
 

@@ -77,6 +77,7 @@ impl Game<'_> {
             return false;
         }
         player.out.packet(play::open_book(hand));
+        self.used_slot(id, slot);
         true
     }
 }
@@ -95,6 +96,7 @@ impl Game<'_> {
         }
         if self.lectern_book(pos).is_some() {
             self.open_lectern_window(id, pos);
+            self.award_custom(id, "interact_with_lectern", 1);
             return true;
         }
         let table = &self.shared.item_table;

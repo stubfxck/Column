@@ -212,6 +212,8 @@ pub enum Play {
     Command(String),
     /// Кнопка возрождения и конец титров.
     Respawn,
+    /// Игрок открыл экран статистики.
+    RequestStats,
     /// Оператор открыл окно правил игры.
     GameRuleValues,
     /// Правила из этого окна: имя и значение строкой.
@@ -390,9 +392,10 @@ pub fn play(packet: &[u8]) -> Result<Play> {
         sb::CHAT => Play::Chat(r.string(256)?),
         // подписи сообщений в командах не проверяются, нужна сама строка
         sb::CHAT_COMMAND | sb::CHAT_COMMAND_SIGNED => Play::Command(r.string(32767)?),
-        // `PERFORM_RESPAWN` и `REQUEST_GAMERULE_VALUES`; статистики пока нет
+        // `PERFORM_RESPAWN`, `REQUEST_STATS` и `REQUEST_GAMERULE_VALUES`
         sb::CLIENT_COMMAND => match r.varint()? {
             0 => Play::Respawn,
+            1 => Play::RequestStats,
             2 => Play::GameRuleValues,
             _ => Play::Other(sb::CLIENT_COMMAND),
         },

@@ -510,6 +510,11 @@ impl Scoreboard {
         self.objectives.iter().any(|o| read_only(&o.criteria))
     }
 
+    /// Есть ли цели по статистике: имя их критерия это `вид:запись`.
+    pub fn watches_stats(&self) -> bool {
+        self.objectives.iter().any(|o| o.criteria.contains(':'))
+    }
+
     /// Меняет счет по всем целям с этим критерием (`forAllObjectives`).
     pub fn for_criteria(
         &mut self,

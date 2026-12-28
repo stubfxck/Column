@@ -581,6 +581,7 @@ impl Game<'_> {
             return true;
         }
         self.launch_boat_at(name, point, yaw);
+        self.used_slot(id, slot);
         self.consume(id, slot);
         true
     }

@@ -573,6 +573,18 @@ pub mod play {
     /// Прогресс достижения: критерии и когда они засчитаны, миллисекунды эпохи.
     pub type Progress<'a> = (&'a str, Vec<(&'a str, Option<i64>)>);
 
+    /// Счетчики статистики: вид, номер записи в реестре вида и значение.
+    pub fn award_stats(entries: &[(i32, i32, i32)]) -> Vec<u8> {
+        let mut w = Writer::packet(id::AWARD_STATS);
+        w.varint(entries.len() as i32);
+        for &(kind, value, count) in entries {
+            w.varint(kind);
+            w.varint(value);
+            w.varint(count);
+        }
+        w.into_vec()
+    }
+
     /// Новые достижения (`AdvancementHolder` готовыми байтами), пропавшие и прогресс.
     pub fn update_advancements(
         reset: bool,

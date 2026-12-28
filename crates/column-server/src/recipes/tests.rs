@@ -418,6 +418,7 @@ fn crafting_clicks_match_vanilla() {
                 rules: &rules,
                 dropped: Vec::new(),
                 crafted: false,
+                made: Vec::new(),
             };
             menu.click(what[0], what[1], Input::from_id(what[2]).unwrap());
             let dropped: Vec<String> = menu.dropped.iter().map(|s| game.text(Some(s))).collect();
@@ -727,6 +728,7 @@ fn replay_station(game: &Vanilla, station: Station, line: &str, failures: &mut V
                 rules: &book,
                 dropped: Vec::new(),
                 crafted: false,
+                made: Vec::new(),
             };
             if what[2] == 9 {
                 menu.button(what[1]);
@@ -979,6 +981,7 @@ fn furnace_clicks_match_vanilla() {
                 rules: &rules,
                 dropped: Vec::new(),
                 crafted: false,
+                made: Vec::new(),
             };
             menu.click(what[0], what[1], Input::from_id(what[2]).unwrap());
             let dropped: Vec<String> = menu.dropped.iter().map(|s| game.text(Some(s))).collect();

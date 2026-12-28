@@ -12,6 +12,7 @@ use crate::advancements::Event;
 use super::mobs::CREDIT;
 use super::Game;
 use super::actions::HOTBAR;
+use super::stats::Kind;
 use super::combat::Foe;
 use super::survival::{CREATIVE, SPECTATOR};
 use crate::damage::DamageType;
@@ -700,6 +701,7 @@ impl Game<'_> {
         }
         let amount = amount.max(0.0);
         let parried = self.parry(id, cause, amount, attacker);
+        self.damage_stat(id, "damage_blocked_by_shield", parried);
         let amount = amount - parried;
         // принятый щитом целиком удар не считается ударом: ни боли, ни толчка клиенту
         let landed = parried <= 0.0 || amount > 0.0;
@@ -835,7 +837,9 @@ impl Game<'_> {
                 .and_then(|p| self.amplifier(p, "minecraft:resistance"));
             if let Some(level) = resistance.filter(|_| !cause.bypasses_resistance()) {
                 let left = 25 - 5 * (level + 1);
+                let before = amount;
                 amount = (amount * left as f32 / 25.0).max(0.0);
+                self.damage_stat(id, "damage_resisted", before - amount);
             }
             amount = after_protection(amount, protection as f32);
         }
@@ -849,7 +853,7 @@ impl Game<'_> {
         vitals.absorption -= absorbed;
         amount -= absorbed;
         if amount == 0.0 {
-            return;
+            return self.damage_stat(id, "damage_absorbed", absorbed);
         }
         vitals.exhaust(cause.exhaustion());
         if now - vitals.hit_at > COMBAT_FORGOTTEN {
@@ -858,6 +862,8 @@ impl Game<'_> {
         vitals.hit_at = now;
         vitals.log.push((cause, vitals.fall));
         vitals.health = (vitals.health - amount).max(0.0);
+        self.damage_stat(id, "damage_absorbed", absorbed);
+        self.damage_stat(id, "damage_taken", amount);
     }
 
     /// Крик боли или смерти для окружающих: у себя клиент играет его сам по `damage_event`.
@@ -970,6 +976,8 @@ impl Game<'_> {
             .map(|(by, _)| by.clone());
         self.score_death(&name, killer.as_deref());
         let struck = self.players.get(&id).and_then(|p| p.vitals.struck);
+        let recent = struck.filter(|(_, at)| now - at <= CREDIT);
+        self.death_stats(id, killer.as_deref(), recent.map(|(entity, _)| entity));
         if let Some(seen) = struck
             .filter(|(_, at)| now - at <= CREDIT)
             .and_then(|(entity, _)| self.seen_mob(entity))
@@ -1253,6 +1261,7 @@ impl Game<'_> {
         }
         let around = self.surroundings(id);
         let under_water = self.players.get(&id).is_some_and(|p| self.eyes_in_water(p));
+        self.movement_stats(id, from, was_on_ground, (around.water, under_water));
         let lift = self.players.get(&id).map(|p| {
             let boost = self.amplifier(p, "minecraft:jump_boost");
             0.42 + 0.1 * boost.map_or(0.0, |a| f64::from(a + 1))
@@ -1378,6 +1387,11 @@ impl Game<'_> {
             _ => (Cause::Fall, fall, 1.0),
         };
         let damage = ((fall + 1.0e-6 - player.vitals.safe_fall) * scale).floor();
+        // `causeFallDamage`: высота от двух блоков идет в статистику
+        let height = if name.ends_with("_bed") { fall } else { player.vitals.fall };
+        if height >= 2.0 {
+            self.award_custom(id, "fall_one_cm", (height * 100.0).round() as i32);
+        }
         if damage > 0.0 {
             self.hurt(id, cause, damage as f32, service);
         }
@@ -1465,6 +1479,8 @@ impl Game<'_> {
             let group = self.shared.item_table.name(eating.item);
             player.out.packet(play::cooldown(group, meal.cooldown));
         }
+        // `Consumable.onConsume`
+        self.count_stat(id, Kind::Used, eating.item, 1);
         if creative {
             return;
         }

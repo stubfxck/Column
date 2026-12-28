@@ -754,6 +754,7 @@ impl Game<'_> {
             (water, "minecraft:item.bottle.fill")
         };
         self.sound_from(at, sound, NEUTRAL_SOUNDS, 1.0, 1.0, None);
+        self.used_slot(id, slot);
         self.turn_into(id, slot, filled);
         true
     }

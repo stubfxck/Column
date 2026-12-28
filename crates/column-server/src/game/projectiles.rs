@@ -557,6 +557,7 @@ impl Game<'_> {
         if !free && let Some(slot) = from {
             self.consume(id, slot);
         }
+        self.used_slot(id, drawn.slot);
         self.wear(id, drawn.slot, 1);
         let pitch = 1.0 / (self.random.next_float() * 0.4 + 1.2) + power as f32 * 0.5;
         self.sound_at(at, "minecraft:entity.arrow.shoot", 1.0, pitch, None);
@@ -625,6 +626,7 @@ impl Game<'_> {
             let group = self.shared.item_table.name(item);
             player.out.packet(play::cooldown(group, PEARL_COOLDOWN));
         }
+        self.used_slot(id, slot);
         self.consume(id, slot);
         true
     }

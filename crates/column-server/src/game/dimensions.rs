@@ -481,6 +481,10 @@ impl Dimensions<'_, '_> {
 
     /// Дописывает то, что держится только в памяти тика; возвращает сведения о мире.
     fn close(&mut self) -> LevelInfo {
+        // остановка отпускает всех; счет выхода пишется раньше, чем табло
+        for game in &mut self.games {
+            game.count_leaving();
+        }
         self.save_boards();
         self.save_schedule();
         for (game, service) in self.games.iter_mut().zip(self.services) {

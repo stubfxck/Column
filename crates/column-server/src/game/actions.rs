@@ -19,6 +19,7 @@ use column_worldgen::service::{ChunkPos, ChunkService, EditView, Edited, RandomC
 use crate::advancements::Event;
 use super::containers::{BLOCKS_SOURCE, add_to_inventory};
 use super::signs;
+use super::stats::Kind;
 use super::survival::{ADVENTURE, CREATIVE, SPECTATOR};
 use super::{Game, Player, near, ticking};
 use crate::chunk::CachedChunk;
@@ -347,14 +348,20 @@ impl Game<'_> {
                 let stack = self.players.get(&id)?.inventory[s].as_ref()?;
                 Some(stack.item)
             });
-            let used = opened
+            let by_block = opened
                 || signed
                 || valid && slot.is_some_and(|s| self.use_campfire(id, pos, s, service))
                 || valid && self.use_anchor(id, pos, click.hand, service)
-                || valid && self.tie_to_fence(id, pos, click.hand)
-                || valid && slot.is_some_and(|s| self.mark_banner(id, s, pos))
-                || valid && slot.is_some_and(|s| self.use_compass(id, s, pos))
-                || valid && slot.is_some_and(|s| self.start_brushing(id, s));
+                || valid && self.tie_to_fence(id, pos, click.hand);
+            // эти действуют самой вещью (`ItemStack.useOn`), и она идет в статистику
+            let by_item = !by_block
+                && (valid && slot.is_some_and(|s| self.mark_banner(id, s, pos))
+                    || valid && slot.is_some_and(|s| self.use_compass(id, s, pos))
+                    || valid && slot.is_some_and(|s| self.start_brushing(id, s)));
+            if by_item && let Some(item) = held {
+                self.count_stat(id, Kind::Used, item, 1);
+            }
+            let used = by_block || by_item;
             if used && !opened && let Some(item) = held {
                 self.used_on_block(id, item, pos);
             }
@@ -367,6 +374,9 @@ impl Game<'_> {
                         || self.place_cart(id, s, pos)
                         || self.place_rocket(id, s, clicked_point(&click))
                 });
+            if placed && let Some(item) = held {
+                self.count_stat(id, Kind::Used, item, 1);
+            }
             if valid && !used && !placed {
                 self.click(id, &click, face, service);
             }
@@ -509,11 +519,15 @@ impl Game<'_> {
         match poured {
             Some(Poured::Filled(name)) => {
                 if let Ok(filled) = registries.id("item", name) {
+                    self.used_slot(id, slot);
                     self.fill_bucket(id, slot, filled);
                     self.achieve(id, Event::FilledBucket(filled));
                 }
             }
-            Some(Poured::Emptied) => self.empty_bucket(id, slot),
+            Some(Poured::Emptied) => {
+                self.used_slot(id, slot);
+                self.empty_bucket(id, slot);
+            }
             None => {}
         }
         self.publish_by(edited, Some(id));
@@ -617,6 +631,13 @@ impl Game<'_> {
                 || player.inventory[OFFHAND].is_some(),
         };
         let data = &self.shared.world.blocks;
+        // щелчок по самому блоку, если присевший не строит
+        let clicked_stat = (!(use_.sneaking && use_.holding))
+            .then(|| {
+                let state = self.block(click.position);
+                placement::click_stat(data, state, face, click.cursor[1])
+            })
+            .flatten();
         let players = &self.players;
         let falling = &self.falling;
         let tnt = &self.tnt;
@@ -742,12 +763,18 @@ impl Game<'_> {
             let sign = sign.map(|&(pos, _)| pos);
             let changed = !edited.blocks.is_empty();
             self.publish_by(edited, Some(id));
+            if let Some(stat) = clicked_stat {
+                self.award_custom(id, stat, 1);
+            }
             // предмет берется до расхода: после него в руке может быть пусто
             if (changed || spent.is_some())
                 && let Some(held) = self.players.get(&id).and_then(|p| p.inventory[slot].as_ref())
             {
                 let item = held.item;
                 self.used_on_block(id, item, click.position);
+                if spent.is_some() {
+                    self.count_stat(id, Kind::Used, item, 1);
+                }
             }
             if let Some(pos) = put {
                 let reg = &self.shared.world.blocks.reg;

@@ -453,6 +453,7 @@ impl Game<'_> {
         let Some(filled) = self.new_map_stack(map) else {
             return false;
         };
+        self.used_slot(id, slot);
         if !creative {
             self.consume(id, slot);
         }

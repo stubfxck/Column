@@ -355,6 +355,8 @@ impl Game<'_> {
             Some(shared.item_table.weapon(weapon.item)?.disables)
         });
         let ticks = (disables.unwrap_or(0.0) * shield.cooldown_scale * 20.0).round() as i32;
+        // `hurtBlockingItem`
+        self.used_slot(id, raised.slot);
         if wear > 0 {
             self.wear(id, raised.slot, wear);
         }
@@ -539,6 +541,7 @@ impl Game<'_> {
                 self.smash(id, entity, feet, fallen);
             }
             if let Some(weapon) = weapon {
+                self.used_slot(id, slot);
                 self.wear(id, slot, weapon.wear);
             }
             return;
@@ -620,7 +623,10 @@ impl Game<'_> {
         if let Some(fallen) = smash {
             self.smash(id, entity, feet, fallen);
         }
+        let after = self.players.get(&victim).map(|p| p.vitals.health);
+        self.damage_stat(id, "damage_dealt", health - after.unwrap_or(health));
         if let Some(weapon) = weapon {
+            self.used_slot(id, slot);
             self.wear(id, slot, weapon.wear);
         }
         if let Some(target) = self.players.get(&victim) {
@@ -743,6 +749,8 @@ impl Game<'_> {
             return;
         };
         let total = swing.damage + swing.magic;
+        let health = |game: &Self| game.dragons.get(&dragon).map_or(0.0, |d| d.health);
+        let before = health(self);
         if !self.hurt_dragon(dragon, part, total, Harm::Player, Some(at)) {
             let sound = "minecraft:entity.player.attack.nodamage";
             self.sound_at(at, sound, 1.0, 1.0, None);
@@ -762,6 +770,7 @@ impl Game<'_> {
         if swing.magic > 0.0 {
             self.animate_hit(id, entity, MAGIC_CRITICAL);
         }
+        self.damage_stat(id, "damage_dealt", before - health(self));
         if let Some(player) = self.players.get_mut(&id)
             && !player.creative()
         {
@@ -825,6 +834,7 @@ impl Game<'_> {
         let (centre, size) = (mob.position(), mob.dimensions(kind));
         let lost = health - mob.health;
         self.mobs.insert(entity, mob);
+        self.damage_stat(id, "damage_dealt", lost);
 
         if sweep {
             self.sweep(

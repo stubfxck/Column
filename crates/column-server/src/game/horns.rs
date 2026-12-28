@@ -48,6 +48,7 @@ impl Game<'_> {
         player.out.packet(play::cooldown(group, ticks));
         // сам игрок слышит рог от своего клиента
         self.sound_from(at, &sound, RECORDS_SOURCE, volume, 1.0, Some(id));
+        self.used_slot(id, slot);
         true
     }
 }

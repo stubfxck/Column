@@ -799,6 +799,15 @@ fn takes_click(data: &BlockData, state: StateId) -> bool {
     )
 }
 
+/// Каким счетчиком статистики идет щелчок по самому блоку.
+pub fn click_stat(data: &BlockData, state: StateId, face: Pos, height: f32) -> Option<&'static str> {
+    match kind(data, state) {
+        "note" => Some("tune_noteblock"),
+        "bell" if redstone::hits_bell(data, state, face, height) => Some("bell_ring"),
+        _ => None,
+    }
+}
+
 /// Открывает и закрывает дверь, люк или калитку, переключает рычаг.
 fn interact(
     data: &BlockData,

@@ -118,6 +118,7 @@ impl Game<'_> {
                 let pitch = 0.4 / (self.random.next_float() * 0.4 + 0.8);
                 let sound = "minecraft:entity.fishing_bobber.throw";
                 self.sound_from(at, sound, NEUTRAL_SOUNDS, 0.5, pitch, None);
+                self.used_slot(id, slot);
                 self.cast(id, slot);
             }
         }
@@ -561,6 +562,10 @@ impl Game<'_> {
                     way[2] * 0.1,
                 ];
                 self.achieve(id, Event::Fished(stack.item));
+                let fishes = self.shared.registries.tag("item", "minecraft:fishes");
+                if fishes.is_some_and(|fishes| fishes.contains(&stack.item)) {
+                    self.award_custom(id, "fish_caught", 1);
+                }
                 self.drop_item(hook.position, velocity, stack, 0);
                 let points = 1 + self.random.next_int_bounded(6);
                 self.award([owner[0], owner[1] + 0.5, owner[2] + 0.5], points);

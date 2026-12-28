@@ -336,6 +336,7 @@ impl Game<'_> {
                 ..Subject::of(&kind.name)
             };
             self.achieve(feeder, Event::Bred(subject));
+            self.award_custom(feeder, "animals_bred", 1);
         }
         if let Some(index) = self.shared.kinds.find(&kind.name) {
             self.newborn(index, mob.position, color, pet, variant);

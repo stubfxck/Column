@@ -269,6 +269,8 @@ pub struct Menu<'a> {
     pub dropped: Vec<Stack>,
     /// Итог камнереза или кузнечного стола забирали.
     pub crafted: bool,
+    /// Взятые итоги, что ванили засчитываются изготовленными (`onCraftedBy`).
+    pub made: Vec<Stack>,
 }
 
 fn count(stack: &Option<Stack>) -> i32 {
@@ -463,7 +465,21 @@ impl Menu<'_> {
         let mut taken = self.slots[slot].take()?;
         self.consume();
         self.rules.finish(&mut taken);
+        self.count_made(taken.clone());
         Some(taken)
+    }
+
+    /// Итог изготовленным считают верстак, камнерез, кузнечный и картографический столы
+    /// и торговля; точило, наковальня и ткацкий станок нет.
+    fn count_made(&mut self, stack: Stack) {
+        let counted = self.layout.grid().is_some()
+            || matches!(
+                self.layout,
+                Layout::Stonecutter(_) | Layout::Smithing | Layout::Cartography | Layout::Merchant
+            );
+        if counted && stack.count > 0 {
+            self.made.push(stack);
+        }
     }
 
     /// `ResultSlot.onTake`: из каждой занятой клетки уходит по предмету.
@@ -783,6 +799,9 @@ impl Menu<'_> {
             self.slots[slot] = Some(before);
             return None;
         }
+        let mut made = before.clone();
+        made.count -= moving.as_ref().map_or(0, |left| left.count);
+        self.count_made(made);
         // не влезший остаток итога падает, а сетка расходуется; у точила и наковальни он пропадает
         let lost = matches!(
             self.layout,
@@ -953,6 +972,7 @@ impl Menu<'_> {
             {
                 if self.is_result(slot) {
                     self.rules.finish(&mut target);
+                    self.count_made(target.clone());
                 }
                 set_hand(self, Some(target));
                 self.slots[slot] = None;
@@ -1323,6 +1343,7 @@ mod tests {
                     rules: &rules,
                     dropped: Vec::new(),
                     crafted: false,
+                    made: Vec::new(),
                 };
                 menu.click(what[0], what[1], Input::from_id(what[2]).unwrap());
                 let dropped = std::mem::take(&mut menu.dropped);

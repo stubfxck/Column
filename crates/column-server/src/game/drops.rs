@@ -15,6 +15,7 @@ use super::actions::{HOTBAR, OFFHAND, chunk_of_block};
 use super::containers::{Storage, add_to_inventory, read_items};
 use super::grid::{Grid, Placed};
 use super::holders::{Holder, SONG_STOPPED};
+use super::stats::Kind;
 use super::stored::Common;
 use super::survival::SPECTATOR;
 use super::{Game, chunk_of};
@@ -467,7 +468,7 @@ impl Game<'_> {
         if held.count == 0 {
             player.inventory[slot] = None;
         }
-        self.throw(id, thrown);
+        self.toss(id, thrown);
     }
 
     /// Предмет из руки меняется местами с тем, что во второй.
@@ -985,7 +986,7 @@ impl Game<'_> {
             let Some(player) = self.players.get_mut(&player_id) else {
                 continue;
             };
-            let count = item.stack.count;
+            let (count, kind) = (item.stack.count, item.stack.item);
             let collector = player.entity_id;
             let left = add_to_inventory(&self.shared.item_table, player, &item.stack);
             // в творческом не влезшее пропадает вместе с предметом, иначе остается лежать
@@ -1001,6 +1002,8 @@ impl Game<'_> {
                     item.stack.count = left;
                     self.drops.insert(id, item);
                     self.send_inventory(player_id);
+                    // как у ванили, считается вся лежавшая стопка, даже взятая не целиком
+                    self.count_stat(player_id, Kind::PickedUp, kind, count);
                 } else {
                     self.drops.insert(id, item);
                 }
@@ -1014,6 +1017,7 @@ impl Game<'_> {
             }
             self.forget_drop(id, &item);
             self.send_inventory(player_id);
+            self.count_stat(player_id, Kind::PickedUp, kind, count);
         }
     }
 

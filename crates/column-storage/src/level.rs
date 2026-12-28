@@ -162,6 +162,26 @@ fn compound(entries: Vec<(&str, Tag)>) -> Tag {
     )
 }
 
+/// Текстовый файл целиком; `None`, если его нет.
+fn read_text(path: &Path) -> Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Пишет рядом и переименовывает, чтобы не оставить файл наполовину.
+fn write_text(path: &Path, text: &str) -> Result<()> {
+    let fail = |e: std::io::Error| format!("{}: {e}", path.display());
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(fail)?;
+    }
+    let temp = path.with_extension("tmp");
+    std::fs::write(&temp, text).map_err(fail)?;
+    std::fs::rename(&temp, path).map_err(fail)
+}
+
 /// UUID с черточками, как его пишет Java.
 fn hyphenated(uuid: u128) -> String {
     let hex = format!("{uuid:032x}");
@@ -394,23 +414,25 @@ impl WorldDir {
 
     /// Достижения игрока как они лежат в файле (`players/advancements/<uuid>.json`).
     pub fn advancements(&self, uuid: u128) -> Result<Option<String>> {
-        let path = self.advancements_file(uuid);
-        match std::fs::read_to_string(&path) {
-            Ok(text) => Ok(Some(text)),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(format!("{}: {e}", path.display())),
-        }
+        read_text(&self.advancements_file(uuid))
     }
 
     pub fn save_advancements(&self, uuid: u128, text: &str) -> Result<()> {
-        let path = self.advancements_file(uuid);
-        let fail = |e: std::io::Error| format!("{}: {e}", path.display());
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(fail)?;
-        }
-        let temp = path.with_extension("tmp");
-        std::fs::write(&temp, text).map_err(fail)?;
-        std::fs::rename(&temp, &path).map_err(fail)
+        write_text(&self.advancements_file(uuid), text)
+    }
+
+    /// Статистика игрока (`players/stats/<uuid>.json`).
+    pub fn stats(&self, uuid: u128) -> Result<Option<String>> {
+        read_text(&self.stats_file(uuid))
+    }
+
+    pub fn save_stats(&self, uuid: u128, text: &str) -> Result<()> {
+        write_text(&self.stats_file(uuid), text)
+    }
+
+    fn stats_file(&self, uuid: u128) -> PathBuf {
+        let name = format!("players/stats/{}.json", hyphenated(uuid));
+        self.root.join(name)
     }
 
     fn advancements_file(&self, uuid: u128) -> PathBuf {

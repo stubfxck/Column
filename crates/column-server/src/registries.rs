@@ -57,6 +57,7 @@ const BUILTIN_PLAIN: &[&str] = &[
     "recipe_display",
     "slot_display",
     "sound_event",
+    "stat_type",
     "villager_profession",
     "villager_type",
 ];

@@ -108,6 +108,7 @@ impl Game<'_> {
         player.xp.add_levels(-spent);
         player.xp.reseed(seed);
         self.achieve(id, Event::Enchanted);
+        self.award_custom(id, "enchant_item", 1);
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };

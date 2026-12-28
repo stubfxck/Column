@@ -22,7 +22,7 @@ pub(super) enum Audience {
 }
 
 impl Game<'_> {
-    fn table(&self) -> MutexGuard<'_, Scoreboard> {
+    pub(super) fn table(&self) -> MutexGuard<'_, Scoreboard> {
         self.shared.scoreboard.lock().expect("табло")
     }
 

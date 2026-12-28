@@ -107,6 +107,7 @@ impl Game<'_> {
             self.save_campfire(pos, service);
             self.show_campfire(pos);
             self.consume(id, slot);
+            self.award_custom(id, "interact_with_campfire", 1);
         }
         true
     }

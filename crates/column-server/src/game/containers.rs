@@ -8,6 +8,7 @@ mod enchanting;
 use super::actions::{HOTBAR, OFFHAND, chunk_of_block};
 use crate::advancements::Event;
 use super::holders::{Holder, write_single};
+use super::stats::Kind;
 use super::survival::SPECTATOR;
 use super::{Game, Outbox, Player};
 use crate::brewing;
@@ -16,7 +17,7 @@ use crate::furnace::{self, Cooker};
 use crate::items::{Items, Stack};
 use crate::maps::Atlas;
 use crate::menu::Rules;
-use crate::menu::{Cut, Drag, Input, Layout, Menu, PLAYER_SLOTS, Weave};
+use crate::menu::{Cut, Drag, Input, Layout, Menu, OUTSIDE, PLAYER_SLOTS, Weave};
 use crate::merchant::{self, Market, Trading};
 use crate::placement::{self, Pos};
 use crate::recipes::Rulebook;
@@ -771,6 +772,7 @@ impl Game<'_> {
             player.window = Some(window);
         }
         self.send_furnace_data();
+        self.award_custom(id, &format!("interact_with_{}", cooker.name()), 1);
         true
     }
 
@@ -816,6 +818,7 @@ impl Game<'_> {
             player.window = Some(window);
         }
         self.send_stand_data();
+        self.award_custom(id, "interact_with_brewingstand", 1);
         true
     }
 
@@ -1266,6 +1269,20 @@ impl Game<'_> {
         for &p in &blocks {
             self.open_count_changed(storage, p, 1, service);
         }
+        let reg = &self.shared.world.blocks.reg;
+        let stat = match storage {
+            Storage::Chest if reg.name(self.block(pos)) == "minecraft:trapped_chest" => {
+                "trigger_trapped_chest"
+            }
+            Storage::Chest => "open_chest",
+            Storage::Barrel => "open_barrel",
+            Storage::EnderChest => "open_enderchest",
+            Storage::ShulkerBox => "open_shulker_box",
+            Storage::Dispenser => "inspect_dispenser",
+            Storage::Dropper => "inspect_dropper",
+            Storage::Hopper => "inspect_hopper",
+        };
+        self.award_custom(id, stat, 1);
         true
     }
 
@@ -1299,6 +1316,7 @@ impl Game<'_> {
             .collect();
         send_all(&mut window, &player.out, &player.carried, slots);
         player.window = Some(window);
+        self.award_custom(id, "interact_with_crafting_table", 1);
         true
     }
 
@@ -1424,7 +1442,20 @@ impl Game<'_> {
         ) {
             player.out.packet(play::container_set_data(window.id, 0, 0));
         }
+        let stat = match window.screen {
+            Screen::Stonecutter { .. } => Some("interact_with_stonecutter"),
+            Screen::Smithing { .. } => Some("interact_with_smithing_table"),
+            Screen::Loom { .. } => Some("interact_with_loom"),
+            Screen::Grindstone { .. } => Some("interact_with_grindstone"),
+            Screen::Cartography { .. } => Some("interact_with_cartography_table"),
+            Screen::Anvil { .. } => Some("interact_with_anvil"),
+            Screen::Beacon { .. } => Some("interact_with_beacon"),
+            _ => None,
+        };
         player.window = Some(window);
+        if let Some(stat) = stat {
+            self.award_custom(id, stat, 1);
+        }
         self.send_beacon_data();
         self.offer_table(id);
         true
@@ -1510,6 +1541,7 @@ impl Game<'_> {
             rules: &rules,
             dropped: Vec::new(),
             crafted: false,
+            made: Vec::new(),
         };
         if !menu.button(button) {
             return;
@@ -2127,9 +2159,13 @@ impl Game<'_> {
             rules: &rules,
             dropped: Vec::new(),
             crafted: false,
+            made: Vec::new(),
         };
+        // остаток итога крафта при быстром переносе падает не из руки (`drop(stack, false)`)
+        let by_hand = !matches!(input, Input::QuickMove) || i32::from(click.slot) == OUTSIDE;
         menu.click(i32::from(click.slot), i32::from(click.button), input);
         let dropped = std::mem::take(&mut menu.dropped);
+        let taken_results = std::mem::take(&mut menu.made);
         let (after, crafted) = (menu.layout, menu.crafted);
 
         // клиент уже показывает свой вариант: то, в чем он прав, слать не надо
@@ -2146,6 +2182,7 @@ impl Game<'_> {
             .then(|| player.carried.clone());
 
         let mut changed_furnace = None;
+        let mut smelted = None;
         let mut changed_stand = None;
         let mut changed_cargo = None;
         let mut used_station = None;
@@ -2298,7 +2335,9 @@ impl Game<'_> {
                     // взятый итог забирает и накопленный опыт
                     let (was, now) = (&before[furnace::RESULT], &slots[furnace::RESULT]);
                     let count = |s: &Option<Stack>| s.as_ref().map_or(0, |s| s.count);
-                    (pos[0], slots[..size].to_vec(), count(now) < count(was))
+                    let gone = count(was) - count(now);
+                    smelted = was.as_ref().filter(|_| gone > 0).map(|w| (w.item, gone));
+                    (pos[0], slots[..size].to_vec(), gone > 0)
                 });
                 None
             }
@@ -2345,8 +2384,12 @@ impl Game<'_> {
         if brewed {
             self.achieve(id, Event::Brewed);
         }
+        for stack in taken_results {
+            self.count_stat(id, Kind::Crafted, stack.item, stack.count);
+        }
         if bought {
             self.achieve(id, Event::Traded);
+            self.award_custom(id, "traded_with_villager", 1);
         }
         if let Some((pos, items, taken)) = changed_furnace {
             let mut used = Vec::new();
@@ -2361,13 +2404,20 @@ impl Game<'_> {
             if let Some(at) = self.players.get(&id).map(|p| p.position) {
                 self.furnace_reward(&used, at);
             }
+            if let Some((item, count)) = smelted {
+                self.count_stat(id, Kind::Crafted, item, count);
+            }
             self.save_furnace(pos, None, service);
         }
         if let Some((pos, items)) = changed_stand {
             self.fill_stand(pos, &items, service);
         }
         for stack in dropped {
-            self.throw(id, stack);
+            if by_hand {
+                self.toss(id, stack);
+            } else {
+                self.throw(id, stack);
+            }
         }
         if let Some((pos, smithing)) = used_station {
             self.station_used(pos, smithing);

@@ -228,6 +228,8 @@ impl Game<'_> {
         player.vitals.eating = None;
         player.vitals.fall = 0.0;
         self.tell_pose(id);
+        self.reset_custom(id, "time_since_rest");
+        self.award_custom(id, "sleep_in_bed", 1);
         self.achieve(id, Event::Slept);
     }
 

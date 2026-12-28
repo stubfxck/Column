@@ -216,6 +216,7 @@ impl Game<'_> {
         let weapon = weapon.clone();
         self.send_inventory(id);
         self.achieve(id, Event::ShotCrossbow(weapon.item));
+        self.used_slot(id, slot);
         let multishot = self.level_of(&weapon, "minecraft:multishot").clamp(0, 8);
         let pierce = self.level_of(&weapon, "minecraft:piercing").clamp(0, 127);
         let count = projectiles.len();

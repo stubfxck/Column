@@ -2096,7 +2096,14 @@ impl Game<'_> {
             .filter(|&(_, at)| self.game_time - at <= CREDIT)
             .map(|(player, _)| player);
         self.mourn(mob, kind, blow.player);
+        // `killedEntity` у ударившего, `MOB_KILLS` у того, кому зачтена смерть
+        if let Some(player) = blow.player
+            && let Ok(victim) = shared.registries.id("entity_type", &kind.name)
+        {
+            self.count_stat(player, super::stats::Kind::Killed, victim, 1);
+        }
         if let Some(player) = credited {
+            self.award_custom(player, "mob_kills", 1);
             self.score_kill(player, mob.uuid);
             let subject = Subject {
                 kind: &kind.name,

@@ -141,6 +141,7 @@ impl Game<'_> {
             pitch,
             None,
         );
+        self.used_slot(id, slot);
         if !creative {
             self.consume(id, slot);
         }

@@ -363,6 +363,8 @@ struct World {
     bosses: BTreeMap<u128, f32>,
     /// Счета табло по паре владельца и цели.
     scores: BTreeMap<(String, String), i32>,
+    /// Присланная статистика: вид и запись в значение.
+    stats: BTreeMap<(i32, i32), i32>,
     /// Кто в какой команде, по пакетам о командах.
     teams: BTreeMap<String, String>,
     /// Показанные цели по номеру места.
@@ -766,6 +768,12 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
             cb::RECIPE_BOOK_ADD => world.unlocked.push(body.clone()),
             cb::PLACE_GHOST_RECIPE => world.ghosts += 1,
             cb::SELECT_ADVANCEMENTS_TAB => world.tabs += 1,
+            cb::AWARD_STATS => {
+                for _ in 0..r.varint().unwrap() {
+                    let key = (r.varint().unwrap(), r.varint().unwrap());
+                    world.stats.insert(key, r.varint().unwrap());
+                }
+            }
             cb::OPEN_SCREEN => {
                 let id = r.varint().unwrap();
                 world.screen = Some((id, r.varint().unwrap()));
@@ -1176,6 +1184,7 @@ fn new_world() -> World {
         shown: Vec::new(),
         bosses: BTreeMap::new(),
         scores: BTreeMap::new(),
+        stats: BTreeMap::new(),
         teams: BTreeMap::new(),
         displayed: BTreeMap::new(),
         items: BTreeMap::new(),
@@ -11166,5 +11175,99 @@ fn recipes_unlock_and_advancements_are_granted() {
     };
     let saved = read("players/advancements").expect("файл достижений");
     assert!(saved.contains("\"crafting_table\""), "{saved}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Счетчики растут от дел игрока, приходят по запросу, идут в цели табло и в файл мира.
+#[test]
+fn statistics_are_counted_sent_and_saved() {
+    let dir = std::env::temp_dir().join(format!("column-stats-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let Some(mut duel) = Duel::start_in(dir.clone()) else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    command(bot, "me ready");
+    answer(bot, world, "chat.type.emote");
+    assert!(console.run("gamemode survival Striker"));
+    assert!(console.run("scoreboard objectives add mined minecraft.mined:minecraft.dandelion"));
+    assert!(console.run("scoreboard objectives setdisplay sidebar mined"));
+
+    // цветок мгновенно ломается и подбирается с соседней клетки
+    let [x, y, z] = world.spawn;
+    let (cx, cy, cz) = (x.floor() as i32 + 1, y.floor() as i32, z.floor() as i32);
+    // площадка, чтобы вещь не улетела вниз
+    let (low, high) = ((cx - 1, cz - 1), (cx + 1, cz + 1));
+    assert!(console.run(&format!(
+        "fill {} {below} {} {} {below} {} dirt",
+        low.0,
+        low.1,
+        high.0,
+        high.1,
+        below = cy - 1
+    )));
+    assert!(console.run(&format!("setblock {cx} {cy} {cz} dandelion")));
+    let flower = report_id("minecraft:item", "minecraft:dandelion");
+    play_until(bot, world, |w| !w.blocks.is_empty());
+    stand_at(bot, world.spawn);
+    mine(bot, 0, (cx, cy, cz), 1);
+    let score = ("Striker".to_string(), "mined".to_string());
+    play_until(bot, world, |w| w.scores.get(&score) == Some(&1));
+    fetch(bot, world, flower);
+
+    // прыжок: с земли вверх
+    stand_at(bot, world.spawn);
+    let mut w = Writer::packet(ids::play_sb::MOVE_PLAYER_POS);
+    for v in [x, y + 0.4, z] {
+        w.f64(v);
+    }
+    w.u8(0);
+    bot.send(w);
+    stand_at(bot, world.spawn);
+    let held = world.inventory[36..45]
+        .iter()
+        .position(|s| s.is_some_and(|s| s.0 == flower))
+        .expect("цветок в поясе");
+    hold_slot(bot, held as i16);
+    throw(bot, false);
+    // консоль быстрее сети: ответ на свою команду значит, что выброс уже разобран
+    command(bot, "me thrown");
+    answer(bot, world, "chat.type.emote");
+    assert!(console.run("kill Striker"));
+    play_until(bot, world, |w| !w.deaths.is_empty());
+
+    let mut w = Writer::packet(ids::play_sb::CLIENT_COMMAND);
+    w.varint(1);
+    bot.send(w);
+    let kind = |name: &str| report_id("minecraft:stat_type", name);
+    let custom = |name: &str| (kind("minecraft:custom"), report_id("minecraft:custom_stat", name));
+    let block = report_id("minecraft:block", "minecraft:dandelion");
+    play_until(bot, world, |w| !w.stats.is_empty());
+    let stats = &world.stats;
+    let value = |key: (i32, i32)| stats.get(&key).copied().unwrap_or(0);
+    assert_eq!(value((kind("minecraft:mined"), block)), 1, "{stats:?}");
+    assert_eq!(value((kind("minecraft:picked_up"), flower)), 1, "{stats:?}");
+    assert_eq!(value((kind("minecraft:dropped"), flower)), 1, "{stats:?}");
+    assert_eq!(value(custom("minecraft:drop")), 1, "{stats:?}");
+    // подход к цветку с земли вверх тоже мог засчитаться прыжком
+    assert!(value(custom("minecraft:jump")) > 0, "{stats:?}");
+    assert_eq!(value(custom("minecraft:deaths")), 1, "{stats:?}");
+    assert_eq!(value(custom("minecraft:time_since_death")), 0, "{stats:?}");
+    assert!(value(custom("minecraft:play_time")) > 0, "{stats:?}");
+    assert!(value(custom("minecraft:total_world_time")) > 0, "{stats:?}");
+
+    duel.finish();
+    // у второго игрока свой файл, нужен тот, где есть добыча
+    let files = std::fs::read_dir(dir.join("players/stats")).unwrap();
+    let saved = files
+        .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+        .find(|text| text.contains("\"minecraft:mined\""))
+        .expect("файл статистики");
+    assert!(saved.contains("\"minecraft:leave_game\": 1"), "{saved}");
     let _ = std::fs::remove_dir_all(&dir);
 }

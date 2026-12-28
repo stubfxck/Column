@@ -8,6 +8,7 @@ use column_worldgen::service::{ChunkService, Destroyed};
 
 use super::actions::{HOTBAR, OFFHAND, chunk_of_block};
 use super::experience::block_reward;
+use super::stats::Kind;
 use super::{Game, Player};
 use crate::items::Stack;
 use crate::loot::Held;
@@ -316,6 +317,10 @@ impl Game<'_> {
         let natural = data.reg.property(state, "natural") == Some("true");
         let heart = name == "minecraft:creaking_heart" && natural;
         let wear = item.and_then(|item| self.shared.mining.damage(item));
+        // `mineBlock`: инструмент идет в статистику, даже если блок ломается мгновенно
+        if let (Some(item), Some(_)) = (item, wear) {
+            self.count_stat(id, Kind::Used, item, 1);
+        }
         // мгновенно ломаемое инструмент не портит
         if let Some(wear) = wear.filter(|_| self.shared.mining.block(name).0 != 0.0) {
             self.wear(id, slot, wear);
@@ -329,6 +334,10 @@ impl Game<'_> {
                 nbt,
             };
             self.drop_loot(vec![destroyed], Some(&Held { item, enchantments }));
+            // `playerDestroy`: добытым считается только блок, что отдал бы добычу
+            if let Ok(block) = self.shared.registries.id("block", name) {
+                self.count_stat(id, Kind::Mined, block, 1);
+            }
         }
         let reward = if heart {
             20 + self.random.next_int_bounded(5)
@@ -386,6 +395,7 @@ impl Game<'_> {
         let Some(mut stack) = player.inventory[slot].take() else {
             return;
         };
+        let item = stack.item;
         let before = (stack.count, self.shared.item_table.damage(&stack));
         let broke = self.damage_stack(&mut stack, amount);
         let after = (stack.count, self.shared.item_table.damage(&stack));
@@ -398,6 +408,7 @@ impl Game<'_> {
         self.send_inventory(id);
         if broke {
             self.broke_in_hand(id, slot == OFFHAND);
+            self.count_stat(id, Kind::Broken, item, 1);
         }
     }
 

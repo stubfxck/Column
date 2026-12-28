@@ -108,6 +108,7 @@ impl Game<'_> {
         }
         let at = player.position;
         let creative = player.creative();
+        self.used_slot(id, drawn.slot);
         self.wear(id, drawn.slot, 1);
         if riptide > 0 {
             // разгоняется клиент сам, сервер следит за вращением и тем, в кого врежутся

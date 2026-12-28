@@ -5489,6 +5489,8 @@ fn dropped_items_survive_unloading_and_restart() {
         let address = server.address();
         let console = server.console();
         let running = std::thread::spawn(move || server.run());
+        // лишние существа мешали бы считать: спавн выключаем раньше, чем кто-то вошел
+        assert!(console.run("gamerule spawn_mobs false"));
         let mut bot = Bot::join(address, "Hoarder");
         bot.expect(ids::play_cb::LOGIN);
         let mut world = new_world();
@@ -5501,8 +5503,6 @@ fn dropped_items_survive_unloading_and_restart() {
     let lies = move |w: &World| w.items.values().any(|&s| s == (stone, 1));
 
     let (console, running, mut bot, mut world) = start(dir.clone());
-    // лишние существа мешали бы считать
-    assert!(console.run("gamerule spawn_mobs false"));
     assert!(console.run("op Hoarder"));
     answer(&mut bot, &mut world, "chat.type.admin");
     let home = world.spawn;
@@ -12621,5 +12621,64 @@ fn saddled_animals_carry_the_player() {
     play_until(bot, world, |w| {
         w.passengers.get(&horse).is_some_and(Vec::is_empty)
     });
+    duel.finish();
+}
+
+/// Пиглин меняется на слиток и не трогает одетого в золото, а в обычном мире зомбируется.
+#[test]
+fn piglins_barter_and_turn_in_the_overworld() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("difficulty normal"));
+    assert!(console.run("item replace entity Striker armor.head with golden_helmet"));
+    assert!(console.run("give Striker gold_ingot"));
+    play_until(bot, world, |w| holds(w, 36, "gold_ingot", 1));
+    let line = format!("summon piglin {} {} {}", at[0] + 3.0, at[1], at[2]);
+    assert!(console.run(&line));
+    let piglin = spot(bot, world, "minecraft:piglin");
+    interact(bot, piglin);
+    play_until(bot, world, |w| w.inventory.get(36) == Some(&None));
+    appeared(bot, world, "item");
+    assert!(world.health >= 20.0);
+    spot(bot, world, "minecraft:zombified_piglin");
+    duel.finish();
+}
+
+/// Два накормленных жителя при свободной кровати заводят младенца.
+#[test]
+fn fed_villagers_have_a_child() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    for dz in [-3, 0, 3] {
+        assert!(console.run(&format!(
+            "setblock {} {y} {} red_bed[facing=east,part=head]",
+            x + 6,
+            z + dz
+        )));
+    }
+    assert!(console.run("time set noon"));
+    let villager = report_id("minecraft:entity_type", "minecraft:villager");
+    let line = format!("summon villager {} {} {} {{FoodLevel:12b}}", at[0] + 3.0, at[1], at[2]);
+    assert!(console.run(&line));
+    assert!(console.run(&line));
+    let crowd = |w: &World| w.kinds.values().filter(|&&k| k == villager).count();
+    play_until(bot, world, |w| crowd(w) == 3);
     duel.finish();
 }

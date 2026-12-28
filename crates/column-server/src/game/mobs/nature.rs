@@ -34,6 +34,16 @@ impl Game<'_> {
     /// Чем еще награждает удар: пещерный паук и пчела травят, скелет-иссушитель сушит, кадавр
     /// морит голодом. Сложность берется свежего мира, без местной.
     pub(super) fn sting(&mut self, kind: &Kind, target: u64) {
+        // хоглин подбрасывает
+        if matches!(
+            kind.name.as_str(),
+            "minecraft:hoglin" | "minecraft:zoglin"
+        ) && let Some(player) = self.players.get(&target)
+        {
+            player
+                .out
+                .packet(play::set_entity_motion(player.entity_id, [0.0, 0.6, 0.0]));
+        }
         let difficulty = self.shared.difficulty();
         let harsh = |normal: i32, hard: i32| match difficulty {
             2 => normal,

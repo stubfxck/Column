@@ -10,6 +10,7 @@ mod nature;
 pub(in crate::game) mod leash;
 mod mount;
 mod nether;
+mod piglin;
 mod ranged;
 pub(crate) mod swim;
 mod tame;
@@ -143,6 +144,10 @@ struct Brain {
     peek: u8,
     beam: i32,
     lit_on: i32,
+    /// Пиглин: сколько еще разглядывает слиток, за каким идет и обижен ли.
+    admire: i32,
+    coveting: Option<[f64; 3]>,
+    grudge: bool,
     /// Водный: куда плывет и сколько тиков без воды.
     course: Option<[f64; 3]>,
     dry: i32,
@@ -1083,7 +1088,7 @@ impl Game<'_> {
         if kind.monster && shared.difficulty() == 0 || wild && self.despawns(mob) {
             return false;
         }
-        if !self.soak(mob, kind) {
+        if !self.soak(mob, kind) || !self.acclimate(mob, kind) {
             return false;
         }
         self.ripen(id, mob, kind, service);
@@ -1205,6 +1210,11 @@ impl Game<'_> {
             Temper::Hostile | Temper::Shooting | Temper::Exploding
         );
         let shy = self.shy(id, mob, kind);
+        if kind.name == piglin::PIGLIN
+            && let Some(wish) = self.piglin_wish(id, mob, kind)
+        {
+            return wish;
+        }
         if mob.villager.is_some() {
             let afraid = shy.is_some() || mob.brain.panic > 0;
             if let Some(wish) = self.villager_wish(id, mob, kind, service, afraid) {
@@ -1285,6 +1295,10 @@ impl Game<'_> {
             .keys()
             .filter_map(|&id| Some((squared(self.prey(id)?, mob.position), id)))
             .filter(|&(distance, id)| distance <= range && !self.sides_with(mob.uuid, id))
+            // одетых в золото пиглин не трогает, пока не обидели
+            .filter(|&(_, id)| {
+                kind.name != piglin::PIGLIN || mob.brain.grudge || !self.wears_gold(id)
+            })
             .collect();
         found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         found.into_iter().map(|(_, id)| id).find(|id| {
@@ -2043,6 +2057,9 @@ impl Game<'_> {
                     && !self.owns(player, mob)
                 {
                     mob.brain.target = self.prey(player).map(|_| player);
+                    mob.brain.grudge = true;
+                    mob.brain.admire = 0;
+                    self.call_horde(mob.position, kind, player);
                     if tame::wolf(kind) && mob.pet.owner.is_none() {
                         self.call_pack(mob.position, player);
                     }

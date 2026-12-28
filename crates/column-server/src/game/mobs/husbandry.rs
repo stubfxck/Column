@@ -110,6 +110,7 @@ impl Game<'_> {
             || self.pet_interact(id, slot, entity)
             || self.golem_interact(id, slot, entity)
             || self.mount_interact(id, slot, entity)
+            || self.barter_interact(id, slot, entity)
             || self.scoop(id, slot, entity)
         {
             return;

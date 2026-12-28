@@ -19,6 +19,23 @@ use crate::mobs::Kind;
 use crate::placement::{self, Pos};
 
 pub(super) const VILLAGER: &str = "minecraft:villager";
+/// Что житель подбирает и сколько очков это стоит.
+const MEALS: [(&str, i32); 4] = [
+    ("minecraft:bread", 4),
+    ("minecraft:carrot", 1),
+    ("minecraft:potato", 1),
+    ("minecraft:beetroot", 1),
+];
+/// Столько нужно для потомства, и больше не носят.
+const FED: i32 = 12;
+const FULL: i32 = 24;
+/// Сколько тиков милуются, отдых родителей и возраст младенца.
+const WOOING: i32 = 200;
+const REST: i32 = 6000;
+const INFANT: i32 = -24_000;
+/// События сущности: сердечки и досада.
+const LOVE: u8 = 12;
+const ANGRY: u8 = 13;
 /// Высота спящего над низом кровати (`setPosToBed`).
 const ON_BED: f64 = 0.6875;
 /// Как далеко ищут рабочее место, кровать и колокол.
@@ -108,6 +125,11 @@ pub(in crate::game) struct Villager {
     pub unhappy: i32,
     pub sleeping: bool,
     worked: i64,
+    /// Запас еды в очках, сколько тиков милуется, когда спал и когда видел голема.
+    food: i32,
+    courting: i32,
+    slept: Option<i64>,
+    golem_seen: Option<i64>,
 }
 
 impl Default for Villager {
@@ -130,18 +152,23 @@ impl Default for Villager {
             unhappy: 0,
             sleeping: false,
             worked: 0,
+            food: 0,
+            courting: 0,
+            slept: None,
+            golem_seen: None,
         }
     }
 }
 
 /// Поля записи, которые сервер пишет за жителем сам.
-pub(super) const FIELDS: [&str; 6] = [
+pub(super) const FIELDS: [&str; 7] = [
     "VillagerData",
     "Offers",
     "Xp",
     "LastRestock",
     "RestocksToday",
     "Brain",
+    "FoodLevel",
 ];
 
 fn memory(pos: Pos, dimension: &str) -> Tag {
@@ -191,6 +218,7 @@ impl Villager {
         dimension: &str,
         own: &mut Vec<(&'static str, Tag)>,
     ) {
+        own.push(("FoodLevel", Tag::Byte(self.food as i8)));
         let data = vec![
             ("type".into(), Tag::String(self.kind.clone())),
             (
@@ -242,6 +270,7 @@ impl Villager {
             _ => 0,
         };
         villager.restocks = number("RestocksToday");
+        villager.food = number("FoodLevel").clamp(0, FULL);
         villager.job = remembered(record, "minecraft:job_site");
         villager.home = remembered(record, "minecraft:home");
         villager.bell = remembered(record, "minecraft:meeting_point");
@@ -397,12 +426,23 @@ impl Game<'_> {
                 self.promote(id, villager, mob.position);
             }
         }
+        if beat % 100 == 0 {
+            self.call_golem(mob, villager, afraid);
+        }
         if afraid {
             return None;
         }
         let time = self.day_time().rem_euclid(24_000);
         if mob.growth < 0 {
             return Some(self.stroll(mob, kind, None, 0.0));
+        }
+        if !self.night() {
+            if let Some(wish) = self.forage(id, mob, kind, villager) {
+                return Some(wish);
+            }
+            if let Some(wish) = self.woo(id, mob, kind, villager) {
+                return Some(wish);
+            }
         }
         if self.night() {
             if let Some(home) = villager.home {
@@ -508,6 +548,196 @@ impl Game<'_> {
         if villager.bell.is_none() && (mob.age / 20) % 5 == 0 {
             let bells = self.places(mob.position, |name| name == "minecraft:bell");
             villager.bell = bells.first().map(|p| p.1);
+        }
+    }
+
+    /// Подбирает еду с земли.
+    fn forage(
+        &mut self,
+        id: i32,
+        mob: &mut Mob,
+        kind: &Kind,
+        villager: &mut Villager,
+    ) -> Option<Wish> {
+        if villager.food >= FULL || (mob.age + id) % 5 != 0 {
+            return None;
+        }
+        let meals: Vec<(i32, i32)> = MEALS
+            .iter()
+            .filter_map(|&(name, points)| Some((self.shared.item_table.id(name)?, points)))
+            .collect();
+        let low = mob.position.map(|v| v - 6.0);
+        let high = mob.position.map(|v| v + 6.0);
+        let found = self
+            .drops
+            .around(low, high)
+            .into_iter()
+            .filter_map(|drop| {
+                let item = self.drops.get(&drop)?;
+                let (min, max) = item.bounds();
+                let at = [(min[0] + max[0]) / 2.0, min[1], (min[2] + max[2]) / 2.0];
+                let points = meals.iter().find(|m| m.0 == item.stack().item)?.1;
+                Some((squared(at, mob.position), drop, at, points))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let (apart, drop, at, points) = found;
+        if apart > 3.0 {
+            return Some(self.approach(mob, kind, at));
+        }
+        let count = self.drops.get(&drop)?.stack().count;
+        let wanted = ((FULL - villager.food + points - 1) / points).min(count);
+        villager.food += wanted * points;
+        if count > wanted {
+            self.drops.get_mut(&drop)?.set_count(count - wanted);
+        } else if let Some(gone) = self.drops.remove(&drop) {
+            self.forget_drop(drop, &gone);
+        }
+        mob.persistent = true;
+        Some(Wish::default())
+    }
+
+    /// `VillagerMakeLove`: двое сытых взрослых и свободная кровать дают младенца.
+    fn woo(
+        &mut self,
+        id: i32,
+        mob: &mut Mob,
+        kind: &Kind,
+        villager: &mut Villager,
+    ) -> Option<Wish> {
+        if villager.food < FED || mob.growth != 0 {
+            villager.courting = 0;
+            return None;
+        }
+        let ready = |m: &Mob| {
+            m.alive()
+                && m.growth == 0
+                && m.villager
+                    .as_ref()
+                    .is_some_and(|v| v.food >= FED && !v.sleeping)
+        };
+        let low = mob.position.map(|v| v - 8.0);
+        let high = mob.position.map(|v| v + 8.0);
+        let partner = self
+            .mobs_around(low, high)
+            .into_iter()
+            .filter_map(|other| {
+                let mate = self.mobs.get(&other).filter(|m| ready(m))?;
+                Some((squared(mate.position, mob.position), other, mate.position))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((apart, other, at)) = partner else {
+            villager.courting = 0;
+            return None;
+        };
+        villager.courting += 1;
+        if villager.courting % 40 == 1 {
+            self.send_to_all(&mob.watchers, &play::entity_event(id, LOVE));
+        }
+        // ребенка заводит тот, у кого номер меньше
+        if villager.courting >= WOOING && apart < 9.0 && id < other {
+            villager.courting = 0;
+            let beds = self.places(mob.position, |name| name.ends_with("_bed"));
+            let spare = beds
+                .into_iter()
+                .map(|p| p.1)
+                .any(|p| Some(p) != villager.home && self.free(p));
+            if !spare {
+                self.send_to_all(&mob.watchers, &play::entity_event(id, ANGRY));
+                return Some(Wish::default());
+            }
+            villager.food -= FED;
+            mob.growth = REST;
+            if let Some(mate) = self.mobs.get_mut(&other) {
+                mate.growth = REST;
+                if let Some(mate) = mate.villager.as_mut() {
+                    mate.food -= FED;
+                    mate.courting = 0;
+                }
+            }
+            let kind_index = mob.kind;
+            let child = self.spawn_mob(kind_index, mob.position, true);
+            if let Some(child) = self.mobs.get_mut(&child) {
+                child.growth = INFANT;
+            }
+            return Some(Wish::default());
+        }
+        if apart > 2.0 {
+            return Some(self.approach(mob, kind, at));
+        }
+        Some(Wish::default())
+    }
+
+    /// `spawnGolemIfNeeded`: выспавшиеся жители без голема рядом зовут его, впятером, а в
+    /// страхе хватает троих.
+    fn call_golem(&mut self, mob: &Mob, villager: &mut Villager, afraid: bool) {
+        let now = self.game_time;
+        let shared = self.shared;
+        let Some(golem) = shared.kinds.find("minecraft:iron_golem") else {
+            return;
+        };
+        let low = mob.position.map(|v| v - 16.0);
+        let high = mob.position.map(|v| v + 16.0);
+        if self.mobs_of(golem, low, high) > 0 {
+            villager.golem_seen = Some(now);
+            return;
+        }
+        // болтают не каждый раз
+        if !afraid && self.random.next_int_bounded(10) != 0 {
+            return;
+        }
+        let willing = |v: &Villager| {
+            v.slept.is_some_and(|t| now - t < 24_000)
+                && v.golem_seen.is_none_or(|t| now - t >= 600)
+        };
+        if !willing(villager) {
+            return;
+        }
+        let low = mob.position.map(|v| v - 10.0);
+        let high = mob.position.map(|v| v + 10.0);
+        let others: Vec<i32> = self
+            .mobs_around(low, high)
+            .into_iter()
+            .filter(|other| {
+                self.mobs
+                    .get(other)
+                    .and_then(|m| m.villager.as_deref())
+                    .is_some_and(willing)
+            })
+            .collect();
+        let needed = if afraid { 3 } else { 5 };
+        if others.len() + 1 < needed {
+            return;
+        }
+        let look = shared.kinds.get(golem);
+        for _ in 0..10 {
+            let x = mob.position[0].floor() + f64::from(self.random.next_int_bounded(17) - 8) + 0.5;
+            let z = mob.position[2].floor() + f64::from(self.random.next_int_bounded(17) - 8) + 0.5;
+            let top = mob.position[1].floor() as i32 + 6;
+            let floor = (top - 12..=top).rev().find(|&y| {
+                let below = (x.floor() as i32, y - 1, z.floor() as i32);
+                !self.solid_at([x, f64::from(y) + 0.5, z])
+                    && !shared
+                        .world
+                        .blocks
+                        .collision
+                        .boxes(self.block(below), below)
+                        .is_empty()
+            });
+            let Some(y) = floor else {
+                continue;
+            };
+            let at = [x, f64::from(y), z];
+            if !self.room_for(look.width, look.height, at) {
+                continue;
+            }
+            self.spawn_mob(golem, at, true);
+            villager.golem_seen = Some(now);
+            for other in others {
+                if let Some(v) = self.mobs.get_mut(&other).and_then(|m| m.villager.as_mut()) {
+                    v.golem_seen = Some(now);
+                }
+            }
+            return;
         }
     }
 
@@ -641,6 +871,7 @@ impl Game<'_> {
         }
         self.set_occupied(head, true, service);
         villager.sleeping = true;
+        villager.slept = Some(self.game_time);
         mob.brain.path.clear();
         mob.position = [
             f64::from(head.0) + 0.5,

@@ -515,6 +515,7 @@ fn commands() -> Vec<Spec> {
         literal("help")
             .runs()
             .then(argument("command", Kind::Greedy).runs()),
+        entity::item(),
         literal("kick")
             .requires(ADMINS)
             .then(player("targets").runs().then(message("reason"))),
@@ -524,6 +525,7 @@ fn commands() -> Vec<Spec> {
             .then(argument("targets", ENTITIES).runs()),
         literal("list").runs().then(literal("uuids").runs()),
         world::locate(),
+        entity::loot(),
         literal("msg").then(player("targets").then(message("message"))),
         literal("tell").redirect("msg"),
         literal("w").redirect("msg"),
@@ -1036,6 +1038,9 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
         Kind::Location => "minecraft:resource_location",
         Kind::Vec3 | Kind::Offset => "minecraft:vec3",
         Kind::Particle => "minecraft:particle",
+        Kind::ItemSlot => "minecraft:item_slot",
+        Kind::LootModifier => "minecraft:loot_modifier",
+        Kind::LootTable => "minecraft:loot_table",
         Kind::Vec2 => "minecraft:vec2",
         Kind::ColumnPos => "minecraft:column_pos",
         Kind::BlockPos => "minecraft:block_pos",
@@ -1071,7 +1076,10 @@ fn wire(kind: &Kind) -> (&'static str, Vec<u8>) {
 }
 
 /// Все имена разборщиков, которые встречаются в дереве.
-pub const PARSERS: [&str; 46] = [
+pub const PARSERS: [&str; 49] = [
+    "minecraft:loot_table",
+    "minecraft:item_slot",
+    "minecraft:loot_modifier",
     "minecraft:particle",
     "minecraft:resource_key",
     "minecraft:nbt_tag",

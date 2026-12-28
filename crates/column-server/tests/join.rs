@@ -11611,3 +11611,165 @@ fn particle_and_attribute_commands() {
     play_until(bot, world, |w| has(w, 20.0));
     duel.finish();
 }
+
+#[test]
+fn item_command_moves_stacks_between_blocks_and_players() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    stand_at(bot, world.spawn);
+    assert!(console.run("op Striker"));
+    let ask = |bot: &mut Bot, world: &mut World, line: &str, start: &str| {
+        command(bot, line);
+        answer(bot, world, start)
+    };
+    let chest = format!("{} {y} {z}", x + 2);
+    let stone = format!("{} {y} {z}", x + 3);
+    let furnace = format!("{} {y} {z}", x + 4);
+    let jukebox = format!("{} {y} {z}", x + 5);
+    for (at, block) in [
+        (&chest, "chest"),
+        (&stone, "stone"),
+        (&furnace, "furnace"),
+        (&jukebox, "jukebox"),
+    ] {
+        assert!(console.run(&format!("setblock {at} {block}")));
+    }
+    let item = |name: &str| report_id("minecraft:item", name);
+    let diamond = item("minecraft:diamond");
+    let stick = item("minecraft:stick");
+    let helmet = item("minecraft:diamond_helmet");
+    let block_set = "commands.item.block.set.success";
+    let player_set = "commands.item.entity.set.success.single";
+
+    let line = format!("item replace block {chest} container.3 with diamond 5");
+    let said = ask(bot, world, &line, block_set);
+    assert!(said.contains("diamond"), "{said}");
+    let line = "item replace entity @s hotbar.1 with stick 10";
+    ask(bot, world, line, player_set);
+    let line = "item replace entity @s armor.head with diamond_helmet";
+    ask(bot, world, line, player_set);
+    let line = format!("item replace entity @s weapon.offhand from block {chest} container.3");
+    ask(bot, world, &line, player_set);
+    play_until(bot, world, |w| {
+        w.inventory.get(37) == Some(&Some((stick, 10)))
+            && w.inventory.get(5) == Some(&Some((helmet, 1)))
+            && w.inventory.get(45) == Some(&Some((diamond, 5)))
+    });
+    let line = format!("item replace block {chest} container.0 from entity @s hotbar.1");
+    ask(bot, world, &line, block_set);
+    let passed = "commands.execute.conditional.pass";
+    let line = format!("execute if items block {chest} container.0 stick");
+    ask(bot, world, &line, passed);
+    // пустое место очищает цель
+    let line = "item replace entity @s hotbar.1 from entity @s hotbar.8";
+    ask(bot, world, line, player_set);
+    play_until(bot, world, |w| w.inventory.get(37) == Some(&None));
+
+    let line = format!("item replace block {furnace} container.2 with diamond 3");
+    ask(bot, world, &line, block_set);
+    let line = format!("execute if items block {furnace} container.2 diamond");
+    ask(bot, world, &line, passed);
+    let line = format!("item replace block {jukebox} container.0 with music_disc_cat");
+    ask(bot, world, &line, block_set);
+    let line = format!("execute if block {jukebox} jukebox[has_record=true]");
+    ask(bot, world, &line, passed);
+
+    let line = format!("item replace block {stone} container.0 with stick");
+    ask(bot, world, &line, "commands.item.target.not_a_container");
+    let line = format!("item replace entity @s hotbar.0 from block {stone} container.0");
+    ask(bot, world, &line, "commands.item.source.not_a_container");
+    let line = format!("item replace block {chest} container.40 with stick");
+    ask(bot, world, &line, "commands.item.target.no_such_slot");
+    let line = "item replace entity @s hotbar.0 with ender_pearl 64";
+    ask(bot, world, line, "arguments.item.overstacked");
+    let line = "item replace entity @s mob.inventory.0 with stick";
+    ask(bot, world, line, "commands.item.target.no_changed.known_item");
+    duel.finish();
+}
+
+#[test]
+fn loot_command_gives_what_tables_roll() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = world.spawn.map(|v| v.floor() as i32);
+    stand_at(bot, world.spawn);
+    assert!(console.run("op Striker"));
+    let ask = |bot: &mut Bot, world: &mut World, line: &str, start: &str| {
+        command(bot, line);
+        answer(bot, world, start)
+    };
+    let chest = format!("{} {y} {z}", x + 2);
+    let ore = format!("{} {y} {z}", x + 3);
+    let stone = format!("{} {y} {z}", x + 4);
+    let empty = format!("{} {} {z}", x + 4, y + 40);
+    for (at, block) in [(&chest, "chest"), (&ore, "diamond_ore"), (&stone, "stone")] {
+        assert!(console.run(&format!("setblock {at} {block}")));
+    }
+    let item = |name: &str| report_id("minecraft:item", name);
+    let diamond = item("minecraft:diamond");
+    let cobblestone = item("minecraft:cobblestone");
+    let one = "commands.drop.success.single_with_table";
+    let passed = "commands.execute.conditional.pass";
+
+    let line = format!("loot give @s mine {ore} diamond_pickaxe");
+    let said = ask(bot, world, &line, one);
+    assert!(said.contains("minecraft:blocks/diamond_ore"), "{said}");
+    play_until(bot, world, |w| {
+        w.inventory.get(36) == Some(&Some((diamond, 1)))
+    });
+    // инструмент таблицу камня не волнует: булыжник выпадает и без кирки
+    let line = format!("loot give @s mine {stone}");
+    let said = ask(bot, world, &line, one);
+    assert!(said.contains("cobblestone"), "{said}");
+    let many = "commands.drop.success.multiple_with_table";
+
+    let line = format!("loot replace entity @s hotbar.2 3 mine {stone} diamond_pickaxe");
+    let said = ask(bot, world, &line, many);
+    assert!(said.contains("(3, "), "{said}");
+    play_until(bot, world, |w| {
+        w.inventory.get(38) == Some(&Some((cobblestone, 1))) && w.inventory.get(39) == Some(&None)
+    });
+    let line = format!("loot insert {chest} mine {stone} diamond_pickaxe");
+    ask(bot, world, &line, one);
+    ask(bot, world, &line, one);
+    let line = format!("execute if items block {chest} container.0 cobblestone");
+    ask(bot, world, &line, passed);
+    let line = format!("data get block {chest} Items[0].count");
+    let said = ask(bot, world, &line, "commands.data.block.query");
+    assert!(said.ends_with("2)"), "{said}");
+
+    let line = format!("loot replace block {chest} container.5 loot chests/simple_dungeon");
+    ask(bot, world, &line, "commands.drop.success.");
+    let line = format!("loot replace block {chest} container.40 loot chests/simple_dungeon");
+    ask(bot, world, &line, "commands.item.target.no_such_slot");
+    let line = format!("loot spawn {chest} fish gameplay/fishing {ore}");
+    ask(bot, world, &line, "commands.drop.success.single");
+    let line = "loot give @s kill @s";
+    let said = ask(bot, world, line, many);
+    assert!(said.contains("minecraft:entities/player"), "{said}");
+    assert!(console.run(&format!("summon cow {stone} {{NoAI:1b}}")));
+    let line = "loot give @s kill @e[type=cow,limit=1]";
+    let said = ask(bot, world, line, "commands.drop.success.");
+    assert!(said.contains("minecraft:entities/cow"), "{said}");
+
+    let line = format!("loot give @s mine {empty}");
+    ask(bot, world, &line, "commands.drop.no_loot_table.block");
+    let line = format!("loot insert {ore} mine {stone}");
+    ask(bot, world, &line, "commands.item.target.not_a_container");
+    duel.finish();
+}

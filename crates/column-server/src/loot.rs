@@ -28,8 +28,6 @@ use std::sync::Arc;
 
 type Result<T> = std::result::Result<T, String>;
 
-const FOLDERS: [&str; 4] = ["chests", "dispensers", "blocks", "entities"];
-
 enum Number {
     Constant(f32),
     Uniform(Box<Number>, Box<Number>),
@@ -366,6 +364,14 @@ impl Broken<'_> {
     }
 }
 
+/// Что известно о месте и участниках, когда таблицу разыгрывает команда.
+pub struct Scene<'a> {
+    pub biome: &'a str,
+    /// Поплавок в открытой воде; нет, если разыгрывается не рыбалка.
+    pub open_water: Option<bool>,
+    pub slain: Option<&'a Slain>,
+}
+
 /// Случайные числа и место, с которыми разыгрывается таблица.
 struct Context<'a, R> {
     random: &'a mut R,
@@ -564,6 +570,41 @@ impl Loot {
 
     pub fn has(&self, table: &str) -> bool {
         self.tables.contains_key(&full_id(table))
+    }
+
+    /// Таблица разрушения блока с этим именем.
+    pub fn block_table_of(&self, block: &str) -> Option<&str> {
+        let name = self.block_tables.get(block)?;
+        self.tables.contains_key(name).then_some(name.as_str())
+    }
+
+    /// Разыгрывает таблицу для `/loot`: броски идут из ее последовательности. `None`, если такой
+    /// таблицы нет.
+    pub fn unroll(
+        &self,
+        items: &Items,
+        table: &str,
+        scene: Scene,
+        world_seed: i64,
+    ) -> Option<Vec<Stack>> {
+        let name = full_id(table);
+        let table = self.tables.get(&name)?;
+        let name = table.sequence.as_deref().unwrap_or(&name);
+        Some(self.sequences.draw(name, world_seed, |random| {
+            let mut context = Context {
+                random,
+                luck: 0.0,
+                open_water: scene.open_water,
+                biome: Some(scene.biome),
+                broken: None,
+                slain: scene.slain,
+                explore: None,
+            };
+            let mut produced = Vec::new();
+            self.run(table, &mut context, &mut Vec::new(), &mut produced);
+            let drafts = split(items, produced).into_iter().filter(|d| d.count > 0);
+            drafts.map(|draft| self.stack(draft)).collect()
+        }))
     }
 
     /// Раскладывает добычу таблицы по пустым слотам. `false`, если такой таблицы нет.
@@ -1954,21 +1995,13 @@ impl Loot {
             tables.insert(name, table);
             Ok(())
         };
-        for folder in FOLDERS {
-            let mut found = Vec::new();
-            files(&root.join("loot_table").join(folder), "", &mut found)?;
-            for path in found {
-                read(format!("{folder}/{path}"))?;
+        let mut found = Vec::new();
+        files(&root.join("loot_table"), "", &mut found)?;
+        for path in found {
+            // снаряжению пробного спавнера нужна функция `set_components`, ее пока нет
+            if !path.starts_with("equipment/") {
+                read(path)?;
             }
-        }
-        // из остальных занятий пока есть только рыбалка
-        for name in [
-            "fishing",
-            "fishing/fish",
-            "fishing/junk",
-            "fishing/treasure",
-        ] {
-            read(format!("gameplay/{name}"))?;
         }
         let trade_sets = parser.trade_sets(&root)?;
         let table_options =

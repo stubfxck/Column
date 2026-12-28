@@ -52,6 +52,8 @@ mod data;
 mod entity;
 mod execute;
 mod function;
+mod item;
+mod loot;
 mod locate;
 pub(super) mod queue;
 mod server;
@@ -150,6 +152,9 @@ fn known(shared: &Shared, registry: &str, name: &str) -> bool {
         return shared.registries.tag(registry, name).is_some();
     }
     let registry = registry.trim_start_matches("minecraft:");
+    if registry == "loot_table" {
+        return shared.loot.has(name);
+    }
     shared.registries.id(registry, name).is_ok()
 }
 
@@ -773,6 +778,15 @@ impl Dimensions<'_, '_> {
                 attribute,
                 action,
             } => self.attribute(source, &target, &attribute, action),
+            Command::Loot {
+                target,
+                source: from,
+            } => self.loot_command(source, target, from),
+            Command::Item {
+                target,
+                slot,
+                from,
+            } => self.item_command(source, target, slot, from),
             Command::Particle {
                 particle,
                 pos,

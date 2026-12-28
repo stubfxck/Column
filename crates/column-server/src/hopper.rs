@@ -197,7 +197,7 @@ pub trait Rules {
 }
 
 /// `canPlaceItem` и `canPlaceItemThroughFace`.
-fn accepts(rules: &impl Rules, bin: &Bin, slot: usize, stack: &Stack) -> bool {
+pub fn accepts(rules: &impl Rules, bin: &Bin, slot: usize, stack: &Stack) -> bool {
     match bin.kind {
         Kind::Shulker => !rules.is_shulker_box(stack.item),
         Kind::Furnace if slot == 2 => false,

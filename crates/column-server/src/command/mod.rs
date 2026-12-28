@@ -105,6 +105,64 @@ pub enum Value {
     Function(String),
 }
 
+/// Куда `/loot` отдает добычу.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LootTarget {
+    Entities {
+        targets: Selector,
+        slot: u32,
+        count: Option<i32>,
+    },
+    Block {
+        pos: Coords,
+        slot: u32,
+        count: Option<i32>,
+    },
+    Insert(Coords),
+    Give(Selector),
+    Spawn(Coords),
+}
+
+/// Откуда `/loot` берет добычу.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LootSource {
+    Table(String),
+    Fish {
+        table: String,
+        pos: Coords,
+        tool: LootTool,
+    },
+    Kill(Selector),
+    Mine {
+        pos: Coords,
+        tool: LootTool,
+    },
+}
+
+/// Чем ломают блок или ловят рыбу.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LootTool {
+    Bare,
+    Item(String),
+    Mainhand,
+    Offhand,
+}
+
+/// Куда `/item` кладет.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ItemPlace {
+    Block(Coords),
+    Entities(Selector),
+}
+
+/// Что `/item` кладет.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ItemSource {
+    Item(String, i32),
+    Block(Coords, u32),
+    Entity(Selector, u32),
+}
+
 /// Что сделать с атрибутом.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AttributeAction {
@@ -204,6 +262,15 @@ pub enum Command {
         target: Selector,
         attribute: String,
         action: AttributeAction,
+    },
+    Loot {
+        target: LootTarget,
+        source: LootSource,
+    },
+    Item {
+        target: ItemPlace,
+        slot: u32,
+        from: ItemSource,
     },
     Particle {
         particle: particle::Particle,
@@ -767,6 +834,8 @@ fn build(tree: &Tree, path: &[Step]) -> Command {
             }
         }
         "attribute" => attribute_command(path),
+        "item" => item_command(path),
+        "loot" => loot_command(path),
         "particle" => {
             let Some(Value::Particle(particle)) = find(path, "name") else {
                 unreachable!("{ARGUMENT}");
@@ -909,6 +978,91 @@ fn build(tree: &Tree, path: &[Step]) -> Command {
         "reload" => Command::Function(function::FunctionCommand::Reload),
         "return" => Command::Return(function::back(tree, path)),
         _ => unreachable!("команда {name} есть в дереве"),
+    }
+}
+
+fn loot_command(path: &[Step]) -> Command {
+    const ARGUMENT: &str = "довод есть в дереве";
+    let count = number(path, "count");
+    let slot = || number(path, "slot").expect(ARGUMENT) as u32;
+    let target = if has(path, "replace") {
+        match selector(path, "entities") {
+            Some(targets) => LootTarget::Entities {
+                targets,
+                slot: slot(),
+                count,
+            },
+            None => LootTarget::Block {
+                pos: coords(path, "targetPos").expect(ARGUMENT),
+                slot: slot(),
+                count,
+            },
+        }
+    } else if has(path, "insert") {
+        LootTarget::Insert(coords(path, "targetPos").expect(ARGUMENT))
+    } else if has(path, "give") {
+        LootTarget::Give(selector(path, "players").expect(ARGUMENT))
+    } else {
+        LootTarget::Spawn(coords(path, "targetPos").expect(ARGUMENT))
+    };
+    let tool = || {
+        if has(path, "mainhand") {
+            LootTool::Mainhand
+        } else if has(path, "offhand") {
+            LootTool::Offhand
+        } else {
+            match find(path, "tool") {
+                Some(Value::Item(name)) => LootTool::Item(name.clone()),
+                _ => LootTool::Bare,
+            }
+        }
+    };
+    let table = find(path, "loot_table").map(|v| match v {
+        Value::Text(name) => name.clone(),
+        _ => unreachable!("{ARGUMENT}"),
+    });
+    let source = if has(path, "fish") {
+        LootSource::Fish {
+            table: table.expect(ARGUMENT),
+            pos: coords(path, "pos").expect(ARGUMENT),
+            tool: tool(),
+        }
+    } else if let Some(table) = table {
+        LootSource::Table(table)
+    } else if has(path, "kill") {
+        LootSource::Kill(selector(path, "target").expect(ARGUMENT))
+    } else {
+        LootSource::Mine {
+            pos: coords(path, "pos").expect(ARGUMENT),
+            tool: tool(),
+        }
+    };
+    Command::Loot { target, source }
+}
+
+fn item_command(path: &[Step]) -> Command {
+    const ARGUMENT: &str = "довод есть в дереве";
+    let slot = |name| number(path, name).expect(ARGUMENT) as u32;
+    // `modify` и модификаторы после `from` не разбираются: модификаторов нет
+    let target = match coords(path, "pos") {
+        Some(pos) => ItemPlace::Block(pos),
+        None => ItemPlace::Entities(selector(path, "targets").expect(ARGUMENT)),
+    };
+    let from = if has(path, "with") {
+        let Some(Value::Item(name)) = find(path, "item") else {
+            unreachable!("{ARGUMENT}");
+        };
+        ItemSource::Item(name.clone(), number(path, "count").unwrap_or(1))
+    } else {
+        match selector(path, "source") {
+            Some(source) => ItemSource::Entity(source, slot("sourceSlot")),
+            None => ItemSource::Block(coords(path, "source").expect(ARGUMENT), slot("sourceSlot")),
+        }
+    };
+    Command::Item {
+        target,
+        slot: slot("slot"),
+        from,
     }
 }
 

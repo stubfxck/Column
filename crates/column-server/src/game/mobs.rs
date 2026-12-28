@@ -327,6 +327,23 @@ fn facing(from: [f64; 3], to: [f64; 3]) -> (f32, f32) {
 }
 
 impl Mob {
+    /// Что таблица добычи спрашивает про убитое существо.
+    pub(super) fn slain(
+        &self,
+        kind: &Kind,
+        by_player: bool,
+        enchantments: Vec<(String, i32)>,
+    ) -> Slain {
+        Slain {
+            on_fire: self.fire > 0,
+            by_player,
+            enchantments,
+            color: (kind.name == "minecraft:sheep").then(|| COLORS[usize::from(self.color)]),
+            sheared: self.sheared,
+            size: i32::from(self.size),
+        }
+    }
+
     pub(super) fn on_ground(&self) -> bool {
         self.on_ground
     }
@@ -2123,14 +2140,8 @@ impl Game<'_> {
             .player
             .and_then(|p| self.players.get(&p))
             .and_then(|p| p.inventory[super::actions::HOTBAR + p.held].as_ref());
-        let slain = Slain {
-            on_fire: mob.fire > 0,
-            by_player: credited.is_some(),
-            enchantments: weapon.map_or_else(Vec::new, |s| shared.loot.enchantments(s)),
-            color: (kind.name == "minecraft:sheep").then(|| COLORS[usize::from(mob.color)]),
-            sheared: mob.sheared,
-            size: i32::from(mob.size),
-        };
+        let enchantments = weapon.map_or_else(Vec::new, |s| shared.loot.enchantments(s));
+        let slain = mob.slain(kind, credited.is_some(), enchantments);
         let drops = kind.loot.as_deref().map_or_else(Vec::new, |table| {
             shared
                 .loot

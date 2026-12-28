@@ -223,7 +223,13 @@ fn matches_the_vanilla_dispatcher() {
     let tree = Tree::new();
     let resources = |registry: &str, name: &str| {
         // у оракула теги биомов не привязаны и принимается любой; настоящие проверяет тест сервера
-        if registry == "#minecraft:worldgen/biome" {
+        if registry == "#minecraft:worldgen/biome"
+            || registry == "#minecraft:point_of_interest_type"
+        {
+            return true;
+        }
+        // таблицы добычи оракул тоже не загружает и принимает любые
+        if registry == "minecraft:loot_table" {
             return true;
         }
         if let Some(registry) = registry.strip_prefix('#') {

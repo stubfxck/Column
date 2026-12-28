@@ -328,7 +328,33 @@ impl Game<'_> {
     }
 
     /// Кладет в печь то, что принесла воронка.
-    fn fill_furnace(&mut self, pos: Pos, slots: &[Option<Stack>], service: &ChunkService) {
+    /// `Container.canPlaceItem` блока: берет ли место такую вещь, если остальные лежат как сказано.
+    pub(super) fn may_place(
+        &mut self,
+        pos: Pos,
+        slots: &[Option<Stack>],
+        slot: usize,
+        stack: &Stack,
+        service: &ChunkService,
+    ) -> bool {
+        let mut world = World {
+            game: self,
+            service,
+            picked: None,
+        };
+        let Some(kind) = world.bin(pos).map(|bin| bin.kind) else {
+            return false;
+        };
+        let bin = Bin::new(kind, slots.to_vec());
+        crate::hopper::accepts(&world, &bin, slot, stack)
+    }
+
+    pub(super) fn fill_furnace(
+        &mut self,
+        pos: Pos,
+        slots: &[Option<Stack>],
+        service: &ChunkService,
+    ) {
         if !self.watch_furnace(pos) {
             return;
         }

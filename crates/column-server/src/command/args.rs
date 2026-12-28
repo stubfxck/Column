@@ -88,6 +88,12 @@ pub enum Kind {
     Offset,
     /// `ParticleArgument`.
     Particle,
+    /// `SlotArgument`: одно место инвентаря.
+    ItemSlot,
+    /// Модификатор предмета: имя или запись на месте.
+    LootModifier,
+    /// Таблица добычи по имени.
+    LootTable,
     BlockPos,
     Rotation,
     Anchor,
@@ -304,29 +310,38 @@ pub fn parse(kind: &Kind, r: &mut Reader, context: &Context) -> Parsed<Value> {
             let range = selector::ordered(selector::range::<f64>(r, "double")?, start)?;
             Value::Seconds(range.min, range.max)
         }
-        Kind::LootPredicate => {
-            // разбор SNBT пропускает пробелы перед значением
-            whitespace(r);
-            let start = r.cursor();
-            let token = r.remaining().split(' ').next().unwrap_or_default();
-            let part = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "_.-".contains(c);
-            let id = token.split_once(':').unwrap_or(("", token));
-            let is_name = !token.is_empty()
-                && id.0.chars().all(part)
-                && id.1.chars().all(|c| part(c) || c == '/');
-            // все, что не имя, это предикат, записанный на месте; они пока не понимаются
-            if !is_name {
-                super::snbt::any(r)?;
-                let shown = Text::literal(&r.text()[start..r.cursor()]);
-                let key = "argument.resource_or_id.failed_to_parse";
-                return Err(ParseError::with(key, vec![shown], start));
+        Kind::ItemSlot => {
+            let name = r.remaining().split(' ').next().unwrap_or_default().to_string();
+            for _ in name.chars() {
+                r.skip();
             }
-            // своих предикатов без наборов данных нет
-            let name = r.identifier()?;
-            let args = vec![name.into(), "minecraft:predicate".into()];
-            let key = "argument.resource_or_id.no_such_element";
-            return Err(ParseError::with(key, args, r.cursor()));
+            match slot_range(&name).as_deref() {
+                Some(&[slot]) => Value::Int(slot as i32),
+                Some(_) => {
+                    let key = "slot.only_single_allowed";
+                    return Err(ParseError::with(key, vec![name.into()], r.cursor()));
+                }
+                None => {
+                    return Err(ParseError::with("slot.unknown", vec![name.into()], r.cursor()));
+                }
+            }
         }
+        Kind::LootModifier => missing_resource(r, "minecraft:item_modifier")?,
+        Kind::LootTable => {
+            let token = r.remaining().split(' ').next().unwrap_or_default();
+            // таблицы, записанные на месте, пока не понимаются
+            if token.starts_with('{') || token.is_empty() {
+                missing_resource(r, "minecraft:loot_table")?;
+            }
+            let name = r.identifier()?;
+            if !(context.resources)("minecraft:loot_table", &name) {
+                let args = vec![name.into(), "minecraft:loot_table".into()];
+                let key = "argument.resource_or_id.no_such_element";
+                return Err(ParseError::with(key, args, r.cursor()));
+            }
+            Value::Text(name)
+        }
+        Kind::LootPredicate => missing_resource(r, "minecraft:predicate")?,
         Kind::Function => {
             let tag = r.peek() == Some('#');
             if tag {
@@ -794,6 +809,31 @@ fn position(r: &mut Reader) -> Parsed<Coords> {
     }
     let values = three(r, |r, i, _| coordinate(r, i != 1))?;
     Ok(Coords::World(values))
+}
+
+/// Запись реестра из наборов данных по имени или на месте: своих таких у сервера нет, поэтому
+/// разбор всегда кончается отказом.
+fn missing_resource(r: &mut Reader, registry: &str) -> Parsed<Value> {
+    // разбор SNBT пропускает пробелы перед значением
+    whitespace(r);
+    let start = r.cursor();
+    let token = r.remaining().split(' ').next().unwrap_or_default();
+    let part = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "_.-".contains(c);
+    let id = token.split_once(':').unwrap_or(("", token));
+    let is_name = !token.is_empty()
+        && id.0.chars().all(part)
+        && id.1.chars().all(|c| part(c) || c == '/');
+    // все, что не имя, это запись на месте; они пока не понимаются
+    if !is_name {
+        super::snbt::any(r)?;
+        let shown = Text::literal(&r.text()[start..r.cursor()]);
+        let key = "argument.resource_or_id.failed_to_parse";
+        return Err(ParseError::with(key, vec![shown], start));
+    }
+    let name = r.identifier()?;
+    let args = vec![name.into(), registry.into()];
+    let key = "argument.resource_or_id.no_such_element";
+    Err(ParseError::with(key, args, r.cursor()))
 }
 
 /// `ParticleArgument`: имя и настройки в фигурных скобках.

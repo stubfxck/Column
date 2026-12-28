@@ -1,6 +1,8 @@
 //! Ветки дерева для команд над существами.
 
-use super::{ENTITIES, ENTITY, GAMEMASTERS, Kind, PLAYER, Spec, argument, literal, resource};
+use super::{
+    ENTITIES, ENTITY, GAMEMASTERS, Kind, PLAYER, PLAYERS, Spec, argument, literal, resource,
+};
 
 pub(super) fn damage() -> Spec {
     let by = argument("entity", ENTITY)
@@ -22,6 +24,72 @@ pub(super) fn damage() -> Spec {
     literal("damage")
         .requires(GAMEMASTERS)
         .then(argument("target", ENTITY).then(amount))
+}
+
+pub(super) fn item() -> Spec {
+    let slot = |name| argument(name, Kind::ItemSlot);
+    let modifier = || argument("modifier", Kind::LootModifier).runs();
+    // ветки `with` и `from` одинаковы у блока и у существ
+    let fill = |target: Spec| {
+        let count = argument("count", Kind::Int { min: 1, max: 99 }).runs();
+        let item = argument("item", Kind::ItemStack).runs().then(count);
+        let from = |name, what: Spec| {
+            let source = slot("sourceSlot").runs().then(modifier());
+            literal(name).then(what.then(source))
+        };
+        let from = literal("from")
+            .then(from("block", argument("source", Kind::BlockPos)))
+            .then(from("entity", argument("source", ENTITY)));
+        target.then(literal("with").then(item)).then(from)
+    };
+    let block = argument("pos", Kind::BlockPos).then(fill(slot("slot")));
+    let entity = argument("targets", ENTITIES).then(fill(slot("slot")));
+    let replace = literal("replace")
+        .then(literal("block").then(block))
+        .then(literal("entity").then(entity));
+    let change = || slot("slot").then(modifier());
+    let block = literal("block").then(argument("pos", Kind::BlockPos).then(change()));
+    let entity = literal("entity").then(argument("targets", ENTITIES).then(change()));
+    literal("item")
+        .requires(GAMEMASTERS)
+        .then(replace)
+        .then(literal("modify").then(block).then(entity))
+}
+
+/// Откуда `/loot` берет добычу: эти ветки висят под каждым местом назначения.
+fn loot_sources(target: Spec) -> Spec {
+    let held = |pos: Spec| {
+        let tool = argument("tool", Kind::ItemStack).runs();
+        pos.then(tool)
+            .then(literal("mainhand").runs())
+            .then(literal("offhand").runs())
+    };
+    let pos = || argument("pos", Kind::BlockPos).runs();
+    let table = || argument("loot_table", Kind::LootTable);
+    target
+        .then(literal("fish").then(table().then(held(pos()))))
+        .then(literal("loot").then(table().runs()))
+        .then(literal("kill").then(argument("target", ENTITY).runs()))
+        .then(literal("mine").then(held(pos())))
+}
+
+pub(super) fn loot() -> Spec {
+    let count = || argument("count", Kind::Int { min: 0, max: i32::MAX });
+    let slot = || loot_sources(argument("slot", Kind::ItemSlot)).then(loot_sources(count()));
+    let entity = argument("entities", ENTITIES).then(slot());
+    let block = argument("targetPos", Kind::BlockPos).then(slot());
+    let replace = literal("replace")
+        .then(literal("entity").then(entity))
+        .then(literal("block").then(block));
+    let insert = loot_sources(argument("targetPos", Kind::BlockPos));
+    let give = loot_sources(argument("players", PLAYERS));
+    let spawn = loot_sources(argument("targetPos", Kind::Vec3));
+    literal("loot")
+        .requires(GAMEMASTERS)
+        .then(replace)
+        .then(literal("insert").then(insert))
+        .then(literal("give").then(give))
+        .then(literal("spawn").then(spawn))
 }
 
 pub(super) fn attribute() -> Spec {

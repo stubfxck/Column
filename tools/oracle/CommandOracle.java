@@ -45,7 +45,7 @@ final class CommandOracle {
    /** Команды, которые умеет сервер, в порядке регистрации. */
    private static final List<String> COMMANDS = List.of(
       "advancement", "attribute", "execute", "bossbar", "clear", "clone", "damage", "data", "datapack", "defaultgamemode", "difficulty", "effect", "me", "enchant", "experience", "xp", "fill", "fillbiome", "forceload", "function", "gamemode",
-      "gamerule", "give", "help", "kick", "kill", "list", "locate", "msg", "tell", "w", "swing", "particle", "playsound", "random", "reload", "recipe", "return", "rotate", "say",
+      "gamerule", "give", "help", "item", "kick", "kill", "list", "locate", "loot", "msg", "tell", "w", "swing", "particle", "playsound", "random", "reload", "recipe", "return", "rotate", "say",
       "schedule", "scoreboard", "seed", "version", "setblock", "spawnpoint", "setworldspawn", "spectate", "spreadplayers", "stopsound", "stopwatch", "summon", "tag", "team", "teammsg", "tm",
       "teleport", "tp", "tellraw", "tick", "time", "title", "trigger", "weather", "worldborder", "ban-ip", "banlist", "ban", "deop", "op", "pardon", "pardon-ip",
       "save-all", "save-off", "save-on", "setidletimeout", "stop", "transfer", "whitelist");
@@ -111,6 +111,11 @@ final class CommandOracle {
    private static final String[] ATTRIBUTES = {
       "max_health", "minecraft:movement_speed", "scale", "armor", "nothing", "Bad", "a:b:c"
    };
+   private static final String[] ONE_SLOT = {
+      "container.0", "container.53", "container.54", "hotbar.5", "inventory.26", "enderchest.3", "weapon", "weapon.offhand",
+      "armor.head", "armor.*", "weapon.*", "contents", "saddle", "player.cursor", "nothing", "container.*"
+   };
+   private static final String[] MODIFIERS = {"nothing", "minecraft:nothing", "some/thing"};
    private static final String[] DIMENSIONS = {
       "overworld", "minecraft:the_nether", "the_end", "minecraft:overworld", "nether", "a:b:c", "Nether", "a:b"
    };
@@ -369,6 +374,8 @@ final class CommandOracle {
             case "ComponentArgument" -> out.append(pick(random, COMPONENTS));
             case "IdentifierArgument" -> out.append(pick(random, LOCATIONS));
             case "ParticleArgument" -> out.append(pick(random, PARTICLES));
+            case "SlotArgument" -> out.append(pick(random, ONE_SLOT));
+            case "ResourceOrIdArgument", "LootModifierArgument", "LootTableArgument" -> out.append(pick(random, MODIFIERS));
             case "BlockStateArgument", "BlockPredicateArgument" -> out.append(pick(random, BLOCKS));
             case "GameModeArgument" -> out.append(pick(random, MODES));
             case "ScoreHolderArgument" -> out.append(pick(random, HOLDERS));
@@ -422,6 +429,12 @@ final class CommandOracle {
          return;
       }
       ParseResults<CommandSourceStack> parsed = dispatcher.parse(input, source);
+      // модификаторы предметов этот набор реестров тоже не загружает и принимает любые
+      for (CommandContextBuilder<CommandSourceStack> at = parsed.getContext(); at != null; at = at.getChild()) {
+         if (at.getArguments().containsKey("modifier") || at.getArguments().containsKey("loot_table")) {
+            return;
+         }
+      }
       CommandSyntaxException error = Commands.getParseException(parsed);
       if (error == null && ContextChain.tryFlatten(parsed.getContext().build(input)).isEmpty()) {
          error = CommandSyntaxException.BUILT_IN_EXCEPTIONS.dispatcherUnknownCommand().createWithContext(parsed.getReader());
@@ -458,7 +471,7 @@ final class CommandOracle {
    private static String value(CommandContext<CommandSourceStack> context, String name, CommandSourceStack source) {
       Object value = context.getArgument(name, Object.class);
       if (value instanceof Coordinates coordinates) {
-         if (name.equals("rotation")) {
+         if (name.equals("rotation") || name.equals("rot")) {
             var rotation = coordinates.getRotation(source);
             return String.format(Locale.ROOT, "%.4f %.4f", rotation.y, rotation.x);
          }

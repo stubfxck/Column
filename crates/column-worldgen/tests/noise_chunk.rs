@@ -70,6 +70,45 @@ fn overworld_noise_stage_matches_vanilla() {
     assert!(bad.is_empty(), "расхождения:\n{}", bad.join("\n"));
 }
 
+#[test]
+fn large_biomes_and_amplified_match_vanilla() {
+    let Some(data) = DataDir::vanilla() else {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    };
+    let path = format!("{}/tests/golden/worldtypes.txt", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(path).unwrap();
+    let mut world: Option<(String, i64, WorldNoise)> = None;
+    let mut bad = Vec::new();
+    for line in text.lines() {
+        let (head, vals) = line.split_once(" :").unwrap();
+        let parts: Vec<&str> = head.split_whitespace().collect();
+        let (kind, seed) = (parts[0], parts[1].parse::<i64>().unwrap());
+        let (cx, cz) = (parts[2].parse().unwrap(), parts[3].parse().unwrap());
+        if world
+            .as_ref()
+            .is_none_or(|w| (w.0.as_str(), w.1) != (kind, seed))
+        {
+            let settings = format!("minecraft:{kind}");
+            let noise = WorldNoise::new(&data, &settings, seed).unwrap();
+            world = Some((kind.to_string(), seed, noise));
+        }
+        let noise = &world.as_ref().unwrap().2;
+        let mut blocks = vec![0u16; 384 * 256];
+        NoiseChunk::new(noise, cx, cz).fill(cx, cz, &mut blocks);
+        let want: Vec<i64> = vals
+            .split_whitespace()
+            .map(|v| v.parse().unwrap())
+            .collect();
+        let got = section_hashes(noise, &blocks);
+        let diff: Vec<usize> = (0..want.len()).filter(|&i| got[i] != want[i]).collect();
+        if !diff.is_empty() {
+            bad.push(format!("{kind} {seed} ({cx},{cz}): секции {diff:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "расхождения:\n{}", bad.join("\n"));
+}
+
 /// Пропуск ячеек с ясным знаком плотности не меняет ни одного блока: чанки разных измерений и зерен
 /// сравниваются с расчетом каждого блока.
 #[test]

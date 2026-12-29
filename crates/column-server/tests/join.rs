@@ -12703,3 +12703,38 @@ fn wandering_trader_offers_his_wares() {
     play_until(bot, world, |w| w.offers.len() >= 7);
     duel.finish();
 }
+
+/// Мир одного биома: кругом равнины, а вид мира переживает перезапуск с другой настройкой.
+#[test]
+fn single_biome_worlds_remember_their_kind() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("column-kind-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for kind in [
+        column_worldgen::dimension::WorldType::SingleBiome("plains"),
+        column_worldgen::dimension::WorldType::Normal,
+    ] {
+        let server = Server::bind(Config {
+            address: "127.0.0.1:0".into(),
+            data_dir: data_dir.into(),
+            seed: Some(7),
+            view_distance: VIEW,
+            world_type: kind,
+            world_dir: Some(dir.clone()),
+            ..Config::default()
+        })
+        .unwrap();
+        let console = server.console();
+        let running = std::thread::spawn(move || server.run());
+        // биом далеко от начала координат тоже равнины
+        assert!(console.run("forceload add 4000 4000"));
+        assert!(console.run("execute if biome 4000 70 4000 minecraft:plains"));
+        assert!(console.run("stop"));
+        running.join().unwrap().unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

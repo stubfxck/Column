@@ -66,6 +66,16 @@ impl MultiNoiseBiomes {
         }
     }
 
+    /// `FixedBiomeSource`: везде один биом.
+    pub fn fixed(biome: &'static str) -> Self {
+        let mut list = overworld_biomes::overworld();
+        let point = list.swap_remove(0).0;
+        Self {
+            list: ParameterList::new(vec![(point, biome)]),
+            end: false,
+        }
+    }
+
     pub fn nether() -> Self {
         Self {
             list: ParameterList::new(overworld_biomes::nether()),

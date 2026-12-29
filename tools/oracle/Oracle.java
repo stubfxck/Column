@@ -366,6 +366,34 @@ public class Oracle {
       }
    }
 
+   /** Та же стадия noise для настроек больших биомов и расширенного мира. */
+   static void worldTypes() {
+      SharedConstants.tryDetectVersion();
+      Bootstrap.bootStrap();
+      HolderLookup.Provider lookup = VanillaRegistries.createLookup();
+      HolderGetter<NormalNoise.NoiseParameters> noises = lookup.lookupOrThrow(Registries.NOISE);
+      var lava = net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState();
+      var kinds = java.util.List.of(
+         java.util.Map.entry("large_biomes", NoiseGeneratorSettings.LARGE_BIOMES),
+         java.util.Map.entry("amplified", NoiseGeneratorSettings.AMPLIFIED));
+      int[][] chunkPos = {{0, 0}, {-1, -1}, {5, -3}, {100, 100}, {-50, 37}, {1000, -1000}};
+      for (var kind : kinds) {
+         NoiseGeneratorSettings settings = lookup.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(kind.getValue()).value();
+         var ns = settings.noiseSettings();
+         int seaLevel = settings.seaLevel();
+         var lavaStatus = new net.minecraft.world.level.levelgen.Aquifer.FluidStatus(-54, lava);
+         var seaStatus = new net.minecraft.world.level.levelgen.Aquifer.FluidStatus(seaLevel, settings.defaultFluid());
+         net.minecraft.world.level.levelgen.Aquifer.FluidPicker picker = (x, y, z) -> y < Math.min(-54, seaLevel) ? lavaStatus : seaStatus;
+         for (long seed : new long[]{0L, 12345L}) {
+            RandomState rs = RandomState.create(settings, noises, seed);
+            for (int[] cp : chunkPos) {
+               var filled = fillChunk(rs, settings, picker, cp[0], cp[1]);
+               emit(kind.getKey() + " " + seed + " " + cp[0] + " " + cp[1], hashSections(filled.states(), ns.minY(), ns.height()));
+            }
+         }
+      }
+   }
+
    /** `marks`: клетки, которые `doFill` помечает для постобработки, в порядке обхода. */
    record Filled(net.minecraft.world.level.block.state.BlockState[] states, OracleChunk chunk, java.util.List<Integer> marks) {}
 
@@ -566,6 +594,11 @@ public class Oracle {
             throw new IllegalStateException(e);
          }
          Files.writeString(dir.resolve(System.getenv().getOrDefault("PLACE_FILE", "placement.txt")), OUT.toString());
+         return;
+      }
+      if ("worldtypes".equals(System.getenv("ORACLE_ONLY"))) {
+         worldTypes();
+         Files.writeString(dir.resolve("worldtypes.txt"), OUT.toString());
          return;
       }
       if ("beard".equals(System.getenv("ORACLE_ONLY"))) {

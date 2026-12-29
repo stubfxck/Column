@@ -1,6 +1,8 @@
 //! `server.properties` ванильного сервера: файл Java properties с настройками. Берутся те, что уже
 //! что-то значат для Column, остальные ключи читаются и пропускаются.
 
+use column_worldgen::dimension::WorldType;
+
 use crate::Config;
 use crate::game::health::DIFFICULTIES;
 use crate::game::survival::MODES;
@@ -139,6 +141,18 @@ impl Config {
                 }
                 "level-name" if !value.is_empty() => self.world_dir = Some(value.clone().into()),
                 "level-seed" if !value.is_empty() => self.seed = Some(seed(&value)),
+                "level-type" if !value.is_empty() => {
+                    let name = value.trim().to_ascii_lowercase();
+                    match name.trim_start_matches("minecraft:") {
+                        "normal" | "default" => self.world_type = WorldType::Normal,
+                        "large_biomes" | "largebiomes" => self.world_type = WorldType::LargeBiomes,
+                        "amplified" => self.world_type = WorldType::Amplified,
+                        "single_biome_surface" => {
+                            self.world_type = WorldType::SingleBiome("plains");
+                        }
+                        _ => warnings.push(format!("level-type: вид мира {value} не поддерживается")),
+                    }
+                }
                 "player-idle-timeout" => {
                     self.idle_timeout = number()?.clamp(0, i64::from(i32::MAX)) as i32;
                 }

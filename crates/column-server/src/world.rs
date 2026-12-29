@@ -7,7 +7,7 @@ use column_worldgen::biome_source::{ClimateSampler, MultiNoiseBiomes};
 use column_worldgen::carver::Carvers;
 use column_worldgen::climate::ParameterPoint;
 use column_worldgen::data::DataDir;
-use column_worldgen::dimension::Dimension;
+use column_worldgen::dimension::{Dimension, WorldType};
 use column_worldgen::features::Decorator;
 use column_worldgen::features::growth::Trees;
 use column_worldgen::features::level::BlockData;
@@ -38,10 +38,12 @@ impl Generation {
         blocks: &BlockData,
         seed: i64,
         dimension: &'static Dimension,
+        kind: WorldType,
     ) -> Result<Self> {
-        let biomes = match dimension.id {
-            "minecraft:the_nether" => MultiNoiseBiomes::nether(),
-            "minecraft:the_end" => MultiNoiseBiomes::the_end(),
+        let biomes = match (dimension.id, kind) {
+            ("minecraft:the_nether", _) => MultiNoiseBiomes::nether(),
+            ("minecraft:the_end", _) => MultiNoiseBiomes::the_end(),
+            (_, WorldType::SingleBiome(biome)) => MultiNoiseBiomes::fixed(biome),
             _ => MultiNoiseBiomes::overworld(),
         };
         let mut names: Vec<&str> = Vec::new();
@@ -51,7 +53,11 @@ impl Generation {
             }
         }
         let decorator = Decorator::new(data, blocks, dimension.vert, &names)?;
-        let settings = dimension.noise_settings;
+        let settings = if dimension.index() == Dimension::OVERWORLD.index() {
+            kind.noise_settings()
+        } else {
+            dimension.noise_settings
+        };
         let mut noise = WorldNoise::new(data, settings, seed)?;
         let surface = SurfaceWorld::new(data, settings, &mut noise, seed, &biomes)?;
         let carvers = Carvers::new(data, &mut noise, seed, &biomes)?;
@@ -81,14 +87,14 @@ pub struct World {
 }
 
 impl World {
-    pub fn load(data: DataDir, seed: i64) -> Result<Self> {
+    pub fn load(data: DataDir, seed: i64, kind: WorldType) -> Result<Self> {
         let blocks = Arc::new(BlockData::load(&data)?);
         let trees = Trees::load(&data, &blocks, Dimension::OVERWORLD.vert)?;
         let dimensions = Dimension::ALL
             .into_iter()
-            .map(|d| Generation::load(&data, &blocks, seed, d))
+            .map(|d| Generation::load(&data, &blocks, seed, d, kind))
             .collect::<Result<Vec<_>>>()?;
-        let settings = Dimension::OVERWORLD.noise_settings;
+        let settings = kind.noise_settings();
         let spawn_targets = spawn::targets(&data.worldgen("noise_settings", settings)?)?;
         Ok(Self {
             data,

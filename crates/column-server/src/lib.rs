@@ -57,7 +57,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use column_storage::{ClockData, LevelInfo, WorldDir, WorldStore};
 use column_worldgen::data::DataDir;
-use column_worldgen::dimension::Dimension;
+use column_worldgen::dimension::{Dimension, WorldType};
 use column_worldgen::fxhash::FxHashMap;
 use items::Items;
 use loot::Loot;
@@ -104,6 +104,8 @@ pub struct Config {
     pub simulation_distance: i32,
     /// Случайных тиков на секцию чанка за тик (правило `randomTickSpeed`).
     pub random_tick_speed: Option<u32>,
+    /// `level-type`: вид нового мира; у существующего свой.
+    pub world_type: WorldType,
     pub max_players: u32,
     pub motd: String,
     /// Печатать долгие тики, ожидание чанков и время генерации (`--profile`).
@@ -143,6 +145,7 @@ impl Default for Config {
             lookahead: 5,
             simulation_distance: 10,
             random_tick_speed: None,
+            world_type: WorldType::Normal,
             max_players: 20,
             game_mode: game::survival::CREATIVE,
             difficulty: 1,
@@ -330,7 +333,20 @@ impl Server {
         if let Some(speed) = config.random_tick_speed {
             rules.set(Rule::RandomTickSpeed, speed as i32);
         }
-        let world = World::load(data, level.seed)?;
+        // вид мира задается при создании: у старого он записан в настройках генератора
+        let fresh = known.is_none();
+        let mut kind = if fresh {
+            config.world_type
+        } else {
+            WorldType::Normal
+        };
+        if let Some(dir) = &dir {
+            match dir.world_type()? {
+                Some(saved) => kind = saved,
+                None => dir.save_generator(level.seed, kind)?,
+            }
+        }
+        let world = World::load(data, level.seed, kind)?;
         let registries = Registries::load(&world.data)?;
         let scoreboard = match &dir {
             Some(dir) => dir.world_data("scoreboard")?,

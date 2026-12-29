@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use column_nbt::Tag;
-use column_worldgen::dimension::Dimension;
+use column_worldgen::dimension::{Dimension, WorldType};
 use flate2::Compression;
 use flate2::write::GzEncoder;
 
@@ -200,8 +200,8 @@ fn text(s: &str) -> Tag {
     Tag::String(s.to_string())
 }
 
-/// Настройки измерений обычного мира, как в пресете `minecraft:normal`.
-fn dimensions() -> Tag {
+/// Настройки измерений, как в пресетах ванили.
+fn dimensions(kind: WorldType) -> Tag {
     let dimension = |kind: &str, settings: &str, biomes: Tag| {
         let generator = compound(vec![
             ("type", text("minecraft:noise")),
@@ -221,8 +221,14 @@ fn dimensions() -> Tag {
             "minecraft:overworld",
             dimension(
                 "minecraft:overworld",
-                "minecraft:overworld",
-                preset("minecraft:overworld"),
+                kind.noise_settings(),
+                match kind {
+                    WorldType::SingleBiome(biome) => compound(vec![
+                        ("type", text("minecraft:fixed")),
+                        ("biome", text(&format!("minecraft:{biome}"))),
+                    ]),
+                    _ => preset("minecraft:overworld"),
+                },
             ),
         ),
         (
@@ -524,6 +530,50 @@ impl WorldDir {
         self.write(GAME_RULES, &file)
     }
 
+    /// Вид мира по записанным настройкам генератора; `None`, если их еще нет.
+    pub fn world_type(&self) -> Result<Option<WorldType>> {
+        let Some(root) = self.read(SETTINGS)? else {
+            return Ok(None);
+        };
+        let generator = root
+            .get("data")
+            .and_then(|d| d.get("dimensions")?.get("minecraft:overworld")?.get("generator"));
+        let source = generator.and_then(|g| g.get("biome_source"));
+        let fixed = source
+            .filter(|s| s.get("type").and_then(Tag::as_str) == Some("minecraft:fixed"))
+            .and_then(|s| s.get("biome")?.as_str());
+        if let Some(biome) = fixed {
+            let biome = biome.trim_start_matches("minecraft:").to_string();
+            // имя биома живет столько же, сколько генератор
+            return Ok(Some(WorldType::SingleBiome(biome.leak())));
+        }
+        Ok(Some(
+            match generator.and_then(|g| g.get("settings")?.as_str()) {
+                Some("minecraft:large_biomes") => WorldType::LargeBiomes,
+                Some("minecraft:amplified") => WorldType::Amplified,
+                _ => WorldType::Normal,
+            },
+        ))
+    }
+
+    /// Записывает настройки генератора нового мира; имеющиеся не трогает.
+    pub fn save_generator(&self, seed: i64, kind: WorldType) -> Result<()> {
+        if self.read(SETTINGS)?.is_some() {
+            return Ok(());
+        }
+        let settings = compound(vec![
+            ("seed", Tag::Long(seed)),
+            ("generate_structures", Tag::Byte(1)),
+            ("bonus_chest", Tag::Byte(0)),
+            ("dimensions", dimensions(kind)),
+        ]);
+        let file = compound(vec![
+            ("DataVersion", Tag::Int(DATA_VERSION)),
+            ("data", settings),
+        ]);
+        self.write(SETTINGS, &file)
+    }
+
     pub fn save_level(&self, info: &LevelInfo) -> Result<()> {
         let versioned = |data: Tag| {
             compound(vec![
@@ -531,15 +581,7 @@ impl WorldDir {
                 ("data", data),
             ])
         };
-        if self.read(SETTINGS)?.is_none() {
-            let settings = compound(vec![
-                ("seed", Tag::Long(info.seed)),
-                ("generate_structures", Tag::Byte(1)),
-                ("bonus_chest", Tag::Byte(0)),
-                ("dimensions", dimensions()),
-            ]);
-            self.write(SETTINGS, &versioned(settings))?;
-        }
+        self.save_generator(info.seed, WorldType::Normal)?;
 
         let clocks = self.read(CLOCKS)?;
         let mut all = fields(clocks.as_ref().and_then(|c| c.get("data")));

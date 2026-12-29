@@ -3,6 +3,28 @@
 
 use crate::features::providers::Vertical;
 
+/// Вид мира (`world_preset`): что меняется в обычном измерении.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum WorldType {
+    #[default]
+    Normal,
+    LargeBiomes,
+    Amplified,
+    /// `single_biome_surface` с этим биомом.
+    SingleBiome(&'static str),
+}
+
+impl WorldType {
+    /// Настройки шума обычного измерения.
+    pub fn noise_settings(self) -> &'static str {
+        match self {
+            Self::LargeBiomes => "minecraft:large_biomes",
+            Self::Amplified => "minecraft:amplified",
+            Self::Normal | Self::SingleBiome(_) => "minecraft:overworld",
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Dimension {
     /// Имя измерения, им же называется его тип.

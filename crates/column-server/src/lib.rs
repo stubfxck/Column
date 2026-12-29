@@ -3,6 +3,7 @@
 
 mod access;
 mod advancements;
+mod auth;
 mod block_data;
 mod bossbar;
 mod brewing;
@@ -49,6 +50,7 @@ mod tuning;
 mod variants;
 mod world;
 
+use column_protocol::clientbound::Property;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -110,6 +112,13 @@ pub struct Config {
     pub resource_pack: Option<ResourcePack>,
     /// `spawn-protection`: сторона запретного квадрата вокруг точки появления, 0 выключает.
     pub spawn_protection: i32,
+    /// `online-mode`: вход только с подтвержденной учетной записью, соединение шифруется.
+    pub online_mode: bool,
+    /// `prevent-proxy-connections`: серверу сессий передается адрес игрока.
+    pub prevent_proxy: bool,
+    /// Сервер сессий и служба имен Mojang; тесты подставляют свои.
+    pub session_host: String,
+    pub api_host: String,
     /// `hardcore`: сложность всегда высшая, погибший становится зрителем.
     pub hardcore: bool,
     /// `force-gamemode`: вошедший получает режим сервера, а не тот, в котором вышел.
@@ -165,6 +174,10 @@ impl Default for Config {
             random_tick_speed: None,
             resource_pack: None,
             spawn_protection: 16,
+            online_mode: false,
+            prevent_proxy: false,
+            session_host: auth::SESSION_HOST.into(),
+            api_host: auth::API_HOST.into(),
             hardcore: false,
             force_game_mode: false,
             status: true,
@@ -193,6 +206,10 @@ impl Default for Config {
 /// Общее для всех потоков.
 struct Shared {
     config: Config,
+    /// Ключи проверки учетных записей; есть только с `online-mode`.
+    keys: Option<auth::Keys>,
+    /// Свойства профилей вошедших (скин) по UUID.
+    profiles: Mutex<std::collections::HashMap<u128, Vec<Property>>>,
     rules: Rules,
     difficulty: AtomicU8,
     /// Режим новых игроков, его меняет `/defaultgamemode`.
@@ -475,6 +492,8 @@ impl Server {
         }
         let (prepare, to_prepare) = mpsc::channel();
         let idle_minutes = AtomicI32::new(config.idle_timeout);
+        let keys = config.online_mode.then(auth::Keys::generate).transpose();
+        let keys = keys.map_err(|e| format!("ключи шифрования: {e}"))?;
         Ok(Self {
             saved,
             level,
@@ -486,6 +505,8 @@ impl Server {
                 autosave: AtomicBool::new(true),
                 rules,
                 config,
+                keys,
+                profiles: Mutex::default(),
                 world,
                 registries,
                 encoder,

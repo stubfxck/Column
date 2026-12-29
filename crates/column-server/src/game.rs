@@ -90,6 +90,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use column_protocol::clientbound::Property;
 use column_protocol::clientbound::play;
 use column_protocol::serverbound::Play;
 use column_protocol::text::Text;
@@ -1159,8 +1160,14 @@ impl<'a> Game<'a> {
         player.out.packet(tree.clone());
     }
 
-    fn info(uuid: u128, name: &str, mode: u8) -> play::PlayerInfo<'_> {
+    fn info<'p>(
+        uuid: u128,
+        name: &'p str,
+        mode: u8,
+        profiles: &'p std::collections::HashMap<u128, Vec<Property>>,
+    ) -> play::PlayerInfo<'p> {
         play::PlayerInfo {
+            properties: profiles.get(&uuid).map_or(&[], Vec::as_slice),
             uuid,
             name,
             game_mode: i32::from(mode),
@@ -1304,7 +1311,7 @@ impl<'a> Game<'a> {
             show_death_screen: !self.shared.rules.on(Rule::ImmediateRespawn),
             limited_crafting: self.shared.rules.on(Rule::LimitedCrafting),
             spawn: self.spawn_info(mode, player.death),
-            online_mode: false,
+            online_mode: config.online_mode,
             enforces_secure_chat: false,
         }));
         let difficulty = self.shared.difficulty();
@@ -1323,12 +1330,14 @@ impl<'a> Game<'a> {
             0,
         ));
 
+        let profiles = self.shared.profiles.lock().expect("профили");
         let mut everyone: Vec<play::PlayerInfo> = others
             .iter()
-            .map(|(uuid, name, mode)| Self::info(*uuid, name, *mode))
+            .map(|(uuid, name, mode)| Self::info(*uuid, name, *mode, &profiles))
             .collect();
-        everyone.push(Self::info(player.uuid, &player.name, mode));
+        everyone.push(Self::info(player.uuid, &player.name, mode, &profiles));
         out.packet(play::player_info_add(&everyone));
+        drop(profiles);
         self.send_level_info(&player);
         let center = chunk_of(player.position);
         out.packet(play::set_chunk_cache_center(center.0, center.1));

@@ -50,6 +50,8 @@ pub fn status(packet: &[u8]) -> Result<Status> {
 
 pub enum Login {
     Hello { name: String, uuid: u128 },
+    /// Секрет и проверочные байты, зашифрованные открытым ключом сервера.
+    Key { secret: Vec<u8>, token: Vec<u8> },
     Acknowledged,
     Other(i32),
 }
@@ -62,6 +64,14 @@ pub fn login(packet: &[u8]) -> Result<Login> {
             name: r.string(16)?,
             uuid: r.uuid()?,
         },
+        sb::KEY => {
+            let mut array = || {
+                let size = usize::try_from(r.varint()?).map_err(|_| "отрицательная длина")?;
+                r.take(size).map(<[u8]>::to_vec)
+            };
+            let (secret, token) = (array()?, array()?);
+            Login::Key { secret, token }
+        }
         sb::LOGIN_ACKNOWLEDGED => Login::Acknowledged,
         other => Login::Other(other),
     })

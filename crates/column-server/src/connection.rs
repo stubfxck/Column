@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::auth::{self, Sealed, Sealing, Secret};
 use column_protocol::clientbound::{configuration, login, status};
 use column_protocol::serverbound::{self, Configuration, Login, Play, Status};
 use column_protocol::text::Text;
@@ -31,6 +32,8 @@ pub enum Out {
     Chunk(Arc<CachedChunk>),
     /// С этого места кадры сжимаются.
     Compression(usize),
+    /// С этого места поток шифруется.
+    Encrypt(Secret),
     Close,
 }
 
@@ -110,7 +113,7 @@ fn session_id(id: u64) -> u128 {
 }
 
 fn write_loop(stream: &TcpStream, queue: &Receiver<Out>, shared: &Shared) -> io::Result<()> {
-    let mut w = BufWriter::with_capacity(64 * 1024, stream);
+    let mut w = BufWriter::with_capacity(64 * 1024, Sealing::new(stream));
     let mut threshold = None;
     loop {
         let message = match queue.try_recv() {
@@ -136,6 +139,10 @@ fn write_loop(stream: &TcpStream, queue: &Receiver<Out>, shared: &Shared) -> io:
                 w.write_all(c.frame(&shared.encoder, &shared.world.blocks, threshold))?;
             }
             Out::Compression(t) => threshold = Some(t),
+            Out::Encrypt(secret) => {
+                w.flush()?;
+                w.get_mut().seal_with(&secret);
+            }
             Out::Close => break,
         }
     }
@@ -163,7 +170,7 @@ pub fn serve(
             let _ = write_half.shutdown(Shutdown::Both);
         })?;
     let out = Outbox(sender);
-    let mut input = BufReader::new(stream.try_clone()?);
+    let mut input = BufReader::new(Sealed::new(stream.try_clone()?));
 
     let ip = stream.peer_addr()?.ip().to_string();
     let first = frame::read(&mut input, None)?;
@@ -198,11 +205,7 @@ pub fn serve(
     }
 }
 
-fn server_status(
-    input: &mut BufReader<TcpStream>,
-    out: &Outbox,
-    shared: &Shared,
-) -> io::Result<()> {
+fn server_status(input: &mut BufReader<Sealed>, out: &Outbox, shared: &Shared) -> io::Result<()> {
     // Запрос и пинг приходят по одному разу; после пинга соединение закрывается.
     for _ in 0..2 {
         let packet = frame::read(input, None)?;
@@ -231,9 +234,10 @@ fn server_status(
     Ok(())
 }
 
-/// Вход без проверки учетной записи (offline mode). `None`, если игроку отказано.
+/// Вход. С `online-mode` соединение шифруется, а игрока подтверждает сервер сессий. `None`, если
+/// игроку отказано.
 fn log_in(
-    input: &mut BufReader<TcpStream>,
+    input: &mut BufReader<Sealed>,
     out: &Outbox,
     shared: &Shared,
     id: u64,
@@ -254,7 +258,16 @@ fn log_in(
     if name.is_empty() || !name.bytes().all(|b| b.is_ascii_graphic()) {
         return refuse("Недопустимое имя".into());
     }
-    let uuid = offline_uuid(&name);
+    let (name, uuid, properties) = match &shared.keys {
+        None => {
+            let uuid = offline_uuid(&name);
+            (name, uuid, Vec::new())
+        }
+        Some(keys) => match verify(input, out, shared, keys, &name, ip)? {
+            Ok(found) => (found.name, found.uuid, found.properties),
+            Err(reason) => return refuse(reason),
+        },
+    };
     let (op, bypasses) = {
         let ops = shared.ops.lock().expect("список операторов");
         (ops.contains(uuid), ops.bypasses_limit(uuid))
@@ -271,15 +284,65 @@ fn log_in(
     let threshold = shared.config.compression;
     out.packet(login::compression(threshold as i32));
     let _ = out.0.send(Out::Compression(threshold));
-    out.packet(login::finished(uuid, &name, session_id(id)));
+    out.packet(login::finished(uuid, &name, &properties, session_id(id)));
+    let mut profiles = shared.profiles.lock().expect("профили");
+    profiles.insert(uuid, properties);
+    drop(profiles);
     loop {
         let packet = frame::read(input, Some(threshold))?;
         match serverbound::login(&packet).map_err(invalid)? {
             Login::Acknowledged => return Ok(Some((name, uuid, threshold))),
             Login::Other(_) => {}
-            Login::Hello { .. } => return Err(invalid("повторное приветствие")),
+            Login::Hello { .. } | Login::Key { .. } => {
+                return Err(invalid("пакет входа не по порядку"));
+            }
         }
     }
+}
+
+/// Шифрует соединение и спрашивает сервер сессий; `Err` с причиной отказа игроку.
+fn verify(
+    input: &mut BufReader<Sealed>,
+    out: &Outbox,
+    shared: &Shared,
+    keys: &auth::Keys,
+    name: &str,
+    ip: &str,
+) -> io::Result<Result<auth::Profile, Text>> {
+    let token = auth::token()?;
+    out.packet(login::encryption_request(&keys.public, &token, true));
+    let packet = frame::read(input, None)?;
+    let Login::Key {
+        secret,
+        token: answer,
+    } = serverbound::login(&packet).map_err(invalid)?
+    else {
+        return Err(invalid("ожидался ключ шифрования"));
+    };
+    if keys.decrypt(&answer).as_deref() != Some(&token[..]) {
+        return Err(invalid("проверочные байты не сошлись"));
+    }
+    let secret: Secret = keys
+        .decrypt(&secret)
+        .and_then(|secret| secret.try_into().ok())
+        .ok_or_else(|| invalid("секрет соединения не расшифрован"))?;
+    let _ = out.0.send(Out::Encrypt(secret));
+    input.get_mut().open_with(&secret);
+    let hash = auth::session_hash("", &secret, &keys.public);
+    let address = shared.config.prevent_proxy.then_some(ip);
+    let answer = auth::has_joined(&shared.config.session_host, name, &hash, address);
+    let refusal = |key: &str| Text::translate(key, Vec::new());
+    Ok(match answer {
+        Ok(Some(profile)) => Ok(profile),
+        Ok(None) => {
+            eprintln!("{name}: учетная запись не подтверждена");
+            Err(refusal("multiplayer.disconnect.unverified_username"))
+        }
+        Err(e) => {
+            eprintln!("сервер сессий недоступен: {e}");
+            Err(refusal("multiplayer.disconnect.authservers_down"))
+        }
+    })
 }
 
 /// Компонент для пакета отказа во входе: там он идет текстом JSON, а не NBT.
@@ -309,7 +372,7 @@ pub struct Settings {
 
 /// Стадия настройки: набор данных, реестры, теги.
 fn configure(
-    input: &mut BufReader<TcpStream>,
+    input: &mut BufReader<Sealed>,
     out: &Outbox,
     shared: &Shared,
     threshold: usize,
@@ -374,7 +437,7 @@ fn configure(
 }
 
 fn play(
-    input: &mut BufReader<TcpStream>,
+    input: &mut BufReader<Sealed>,
     id: u64,
     events: &SyncSender<Event>,
     threshold: usize,

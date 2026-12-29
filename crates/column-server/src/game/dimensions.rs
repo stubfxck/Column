@@ -239,7 +239,9 @@ impl Dimensions<'_, '_> {
         let Some((uuid, name, mode)) = self.games[at].identity(id) else {
             return;
         };
-        let entry = play::player_info_add(&[Game::info(uuid, &name, mode)]);
+        let profiles = self.shared.profiles.lock().expect("профили");
+        let entry = play::player_info_add(&[Game::info(uuid, &name, mode, &profiles)]);
+        drop(profiles);
         for game in &self.games {
             game.broadcast_except(id, &entry);
         }

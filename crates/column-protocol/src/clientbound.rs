@@ -21,8 +21,28 @@ pub mod status {
     }
 }
 
+/// Свойство профиля игрока (так приходят скин и плащ).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Property {
+    pub name: String,
+    pub value: String,
+    pub signature: Option<String>,
+}
+
+fn properties(w: &mut Writer, list: &[Property]) {
+    w.varint(list.len() as i32);
+    for property in list {
+        w.string(&property.name);
+        w.string(&property.value);
+        w.bool(property.signature.is_some());
+        if let Some(signature) = &property.signature {
+            w.string(signature);
+        }
+    }
+}
+
 pub mod login {
-    use super::Writer;
+    use super::{Property, Writer, properties};
     use crate::ids::login_cb as id;
 
     /// Отказ во входе, `reason` в виде JSON текстового компонента.
@@ -38,12 +58,23 @@ pub mod login {
         w.into_vec()
     }
 
-    /// Вход принят: профиль без свойств (скинов) и номер сессии.
-    pub fn finished(uuid: u128, name: &str, session: u128) -> Vec<u8> {
+    /// Просьба о шифровании: открытый ключ и проверочные байты; `authenticate` велит клиенту
+    /// отметиться на сервере сессий.
+    pub fn encryption_request(public_key: &[u8], token: &[u8], authenticate: bool) -> Vec<u8> {
+        let mut w = Writer::packet(id::HELLO);
+        w.string("");
+        w.byte_array(public_key);
+        w.byte_array(token);
+        w.bool(authenticate);
+        w.into_vec()
+    }
+
+    /// Вход принят: профиль и номер сессии.
+    pub fn finished(uuid: u128, name: &str, profile: &[Property], session: u128) -> Vec<u8> {
         let mut w = Writer::packet(id::LOGIN_FINISHED);
         w.uuid(uuid);
         w.string(name);
-        w.varint(0);
+        properties(&mut w, profile);
         w.uuid(session);
         w.into_vec()
     }
@@ -1246,6 +1277,7 @@ pub mod play {
         pub name: &'a str,
         pub game_mode: i32,
         pub latency: i32,
+        pub properties: &'a [super::Property],
     }
 
     /// Добавление игроков в список: профиль, режим, видимость, пинг (все действия сразу).
@@ -1256,7 +1288,7 @@ pub mod play {
         for p in players {
             w.uuid(p.uuid);
             w.string(p.name);
-            w.varint(0); // свойства профиля
+            super::properties(&mut w, p.properties);
             w.bool(false); // сессия чата
             w.varint(p.game_mode);
             w.bool(true); // в списке

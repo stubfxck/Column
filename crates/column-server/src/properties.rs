@@ -101,12 +101,11 @@ impl Config {
     /// Накладывает настройки из текста `server.properties`. Значения вне границ приводятся к ним,
     /// как у ванили; непонятное число это ошибка с именем ключа. Возвращает предупреждения.
     ///
-    /// Проверки учетных записей у Column нет, поэтому пустой `server-ip` открывает сервер в сеть
-    /// только вместе с явным `online-mode=false`, иначе он слушает лишь этот компьютер.
+    /// Без `online-mode` в файле учетные записи проверяются, как у ванили.
     pub fn apply_properties(&mut self, text: &str) -> Result<Vec<String>, String> {
         let mut ip = None;
         let mut port = None;
-        let mut offline = false;
+        let mut online = true;
         let mut warnings = Vec::new();
         let (mut rcon, mut rcon_port, mut password) = (false, 25575, String::new());
         let (mut query, mut query_port) = (false, 25565);
@@ -119,7 +118,10 @@ impl Config {
             };
             match key.as_str() {
                 "server-ip" => ip = Some(value.trim().to_string()),
-                "online-mode" => offline = value.trim().eq_ignore_ascii_case("false"),
+                "online-mode" => online = value.trim().eq_ignore_ascii_case("true"),
+                "prevent-proxy-connections" => {
+                    self.prevent_proxy = value.trim().eq_ignore_ascii_case("true");
+                }
                 "server-port" => port = Some(number()?.clamp(0, 65535)),
                 "motd" => self.motd = value.clone(),
                 "gamemode" => match MODES.iter().position(|&m| m == value.as_str()) {
@@ -205,28 +207,12 @@ impl Config {
         if query {
             self.query = Some(query_port);
         }
+        self.online_mode = online;
         if ip.is_some() || port.is_some() {
             let port = port.unwrap_or(25565);
-            let ip = match ip.filter(|ip| !ip.is_empty()) {
-                Some(ip) => {
-                    if !offline && ip != "127.0.0.1" {
-                        warnings.push(format!(
-                            "online-mode не поддерживается: на {ip} зайдет кто угодно под любым именем"
-                        ));
-                    }
-                    ip
-                }
-                // пустой `server-ip` это все адреса машины
-                None if offline => "0.0.0.0".into(),
-                None => {
-                    warnings.push(
-                        "online-mode не поддерживается, поэтому сервер слушает только 127.0.0.1; \
-                         чтобы открыть его в сеть, задайте online-mode=false"
-                            .into(),
-                    );
-                    "127.0.0.1".into()
-                }
-            };
+            // пустой `server-ip` это все адреса машины
+            let ip = ip.filter(|ip| !ip.is_empty());
+            let ip = ip.unwrap_or_else(|| "0.0.0.0".into());
             self.address = format!("{ip}:{port}");
         }
         Ok(warnings)
@@ -271,12 +257,12 @@ mod tests {
         let text = "server-port=25570\nserver-ip=\nmotd=Дом\nview-distance=99\nmax-players=7\n\
                     level-seed=abc\nlevel-name=earth\nnetwork-compression-threshold=-1\n";
         let warnings = config.apply_properties(text).unwrap();
-        // без online-mode=false наружу не открывается
-        assert_eq!(config.address, "127.0.0.1:25570");
-        assert_eq!(warnings.len(), 1);
+        // проверка учетных записей включена, пока ее не выключили
+        assert!(config.online_mode && warnings.is_empty());
+        assert_eq!(config.address, "0.0.0.0:25570");
         let offline = format!("{text}online-mode=false\n");
         assert!(config.apply_properties(&offline).unwrap().is_empty());
-        assert_eq!(config.address, "0.0.0.0:25570");
+        assert!(!config.online_mode);
         assert_eq!(config.motd, "Дом");
         assert_eq!(config.view_distance, 32);
         assert_eq!(config.max_players, 7);

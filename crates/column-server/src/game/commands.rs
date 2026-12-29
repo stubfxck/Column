@@ -20,6 +20,7 @@ use super::dragon::{DRAGON, SIZE};
 use super::health::Cause;
 use crate::ops::format_uuid;
 use crate::Shared;
+use crate::auth;
 use crate::access::Ban;
 use crate::command::args::{Context, java_float};
 use crate::command::nbt_path;
@@ -1895,10 +1896,18 @@ impl Dimensions<'_, '_> {
         if let Selector::Name(name) = targets {
             let online = self.roster_found();
             let player = online.iter().find(|p| p.name.eq_ignore_ascii_case(name));
-            return Ok(vec![player.map_or_else(
-                || (offline_uuid(name), name.clone()),
-                |p| (p.uuid, p.name.clone()),
-            )]);
+            if let Some(p) = player {
+                return Ok(vec![(p.uuid, p.name.clone())]);
+            }
+            // с проверкой учетных записей имя узнается у Mojang, и тик этого ждет, как у ванили
+            let config = &self.shared.config;
+            let found = if config.online_mode {
+                auth::lookup(&config.api_host, name)
+                    .ok_or_else(|| error("argument.player.unknown"))?
+            } else {
+                (offline_uuid(name), name.clone())
+            };
+            return Ok(vec![found]);
         }
         let found = self.players(source, targets)?;
         Ok(found.into_iter().map(|p| (p.uuid, p.name)).collect())

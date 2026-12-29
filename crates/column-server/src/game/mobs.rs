@@ -102,7 +102,7 @@ const COLORS: [&str; 16] = [
     "black",
 ];
 /// Поля записи, которые сервер пишет сам; остальные берутся из прочитанного как есть.
-const OWN: [&str; 22] = [
+const OWN: [&str; 23] = [
     "CustomName",
     "leash",
     "Health",
@@ -123,6 +123,7 @@ const OWN: [&str; 22] = [
     "PatrolLeader",
     "InWaterTime",
     "DrownedConversionTime",
+    "TimeInOverworld",
     "Size",
     "wasOnGround",
 ];
@@ -706,6 +707,9 @@ impl Mob {
             own.push(("InWaterTime", Tag::Int(soaked)));
             own.push(("DrownedConversionTime", Tag::Int(turning)));
         }
+        if piglin::homesick(kind) {
+            own.push(("TimeInOverworld", Tag::Int(self.converting)));
+        }
         if kind.cube() {
             own.push(("Size", Tag::Int(i32::from(self.size) - 1)));
             own.push(("wasOnGround", Tag::Byte(i8::from(self.on_ground))));
@@ -785,7 +789,8 @@ impl Mob {
             .get("equipment")
             .is_some_and(|e| e.get("saddle").is_some());
         mob.soaked_for = number("InWaterTime").unwrap_or(0).max(0);
-        mob.converting = number("DrownedConversionTime").unwrap_or(0).max(0);
+        let turning = number("DrownedConversionTime").or_else(|| number("TimeInOverworld"));
+        mob.converting = turning.unwrap_or(0).max(0);
         if look.name == undead::ZOMBIE_VILLAGER {
             mob.curing = number("ConversionTime").unwrap_or(0).max(0);
             let effects = record.get("active_effects").and_then(Tag::as_list);
@@ -2708,7 +2713,7 @@ impl Game<'_> {
                 mob.sent.beam = mob.brain.lit_on;
                 data.push(EntityData::Beam(mob.sent.beam));
             }
-            let converting = mob.converting > 0;
+            let converting = nature::soaks(kind) && mob.converting > 0;
             if converting != mob.sent.converting {
                 mob.sent.converting = converting;
                 data.push(EntityData::Converting(converting));
@@ -2774,7 +2779,7 @@ impl Game<'_> {
             let baby = mob.growth < 0;
             if baby != mob.sent.baby {
                 mob.sent.baby = baby;
-                data.push(EntityData::Baby(baby));
+                data.push(young(kind, baby));
             }
             if kind.name == pests::BOGGED && mob.sheared != mob.sent.shorn {
                 mob.sent.shorn = mob.sheared;
@@ -2944,12 +2949,12 @@ impl Game<'_> {
                     }
                 }
                 if baby {
-                    data.push(EntityData::Baby(true));
+                    data.push(young(kind, true));
                 }
                 if mob.charged {
                     data.push(EntityData::Powered(true));
                 }
-                if mob.converting > 0 {
+                if nature::soaks(kind) && mob.converting > 0 {
                     data.push(EntityData::Converting(true));
                 }
                 if kind.cube() {
@@ -3077,6 +3082,15 @@ fn lit(mob: &Mob, kind: &Kind) -> bool {
         mob.brain.volley > 0
     } else {
         kind.ghast() && mob.brain.volley > 10
+    }
+}
+
+/// Признак детеныша.
+fn young(kind: &Kind, baby: bool) -> EntityData {
+    if kind.name == piglin::PIGLIN {
+        EntityData::PiglinBaby(baby)
+    } else {
+        EntityData::Baby(baby)
     }
 }
 

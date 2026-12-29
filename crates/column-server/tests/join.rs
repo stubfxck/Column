@@ -12700,6 +12700,15 @@ fn piglins_barter_and_turn_in_the_overworld() {
     appeared(bot, world, "item");
     assert!(world.health >= 20.0);
     spot(bot, world, "minecraft:zombified_piglin");
+    // признак детеныша у пиглина лежит в своем поле: его разбирает проверка пакетов
+    let line = format!(
+        "summon piglin {} {} {} {{IsBaby:1b}}",
+        at[0] - 3.0,
+        at[1],
+        at[2]
+    );
+    assert!(console.run(&line));
+    spot(bot, world, "minecraft:piglin");
     duel.finish();
 }
 
@@ -12990,6 +12999,11 @@ fn cauldrons_endermites_and_silverfish() {
     }
     assert!(world.chat[0].starts_with("commands.execute.conditional.pass"));
 
+    // иначе чешуйница может сама уйти в каменный пол еще до удара
+    let [west, east, north, south, floor] = [x - 6, x + 6, z - 6, z + 6, y - 1];
+    run(format!(
+        "fill {west} {floor} {north} {east} {floor} {south} obsidian"
+    ));
     let stone = format!("{x} {y} {}", z + 4);
     run(format!("setblock {stone} infested_stone"));
     run(format!("summon silverfish {} {y} {cz}", at[0]));

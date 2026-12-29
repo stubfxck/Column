@@ -886,9 +886,12 @@ impl Items {
             .and_then(|i| self.labels.get(i))
             .map_or(("", "white"), |(key, color)| (key.as_str(), *color));
         let name = Text::translate(key, Vec::new());
-        Text::translate("chat.square_brackets", vec![name])
-            .colored(color)
-            .shows(self.name(item), 1)
+        let shown = Text::translate("chat.square_brackets", vec![name]);
+        // у пустого места нет ни цвета, ни подсказки: клиент не разберет подсказку с воздухом
+        if self.name(item) == "minecraft:air" {
+            return shown;
+        }
+        shown.colored(color).shows(self.name(item), 1)
     }
 
     pub fn name(&self, item: i32) -> &str {

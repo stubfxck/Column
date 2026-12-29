@@ -139,6 +139,7 @@ final class PacketCheck {
                check(mob || type == EntityTypes.PLAYER || type == EntityTypes.FALLING_BLOCK || type == EntityTypes.ITEM
                      || type == EntityTypes.TNT || type == EntityTypes.EXPERIENCE_ORB || type == EntityTypes.LIGHTNING_BOLT
                      || type == EntityTypes.AREA_EFFECT_CLOUD || type == EntityTypes.LEASH_KNOT || type == EntityTypes.EYE_OF_ENDER
+                     || type == EntityTypes.EVOKER_FANGS
                      || shot(type) || decor(type) || boat(type) || cart(type), "тип сущности " + type);
                if (type == EntityTypes.EYE_OF_ENDER) eyes.add(add.getId());
                else eyes.remove(add.getId());
@@ -399,6 +400,39 @@ final class PacketCheck {
       }
       known.add(accessor(net.minecraft.world.entity.Mob.class, "DATA_MOB_FLAGS_ID"));
       known.add(accessor(net.minecraft.world.entity.LivingEntity.class, "DATA_LIVING_ENTITY_FLAGS"));
+      // поза и кровать у спящего жителя
+      known.add(accessor(Entity.class, "DATA_POSE"));
+      known.add(accessor(net.minecraft.world.entity.LivingEntity.class, "SLEEPING_POS_ID"));
+      // свои поля прочих существ
+      if (type == EntityTypes.BOGGED) known.add(accessor(net.minecraft.world.entity.monster.skeleton.Bogged.class, "DATA_SHEARED"));
+      if (type == EntityTypes.PUFFERFISH) known.add(accessor(net.minecraft.world.entity.animal.fish.Pufferfish.class, "PUFF_STATE"));
+      if (type == EntityTypes.SHULKER) known.add(accessor(net.minecraft.world.entity.monster.Shulker.class, "DATA_PEEK_ID"));
+      if (type == EntityTypes.GUARDIAN || type == EntityTypes.ELDER_GUARDIAN) {
+         known.add(accessor(net.minecraft.world.entity.monster.Guardian.class, "DATA_ID_ATTACK_TARGET"));
+      }
+      if (type == EntityTypes.ZOMBIE_VILLAGER) {
+         var cured = net.minecraft.world.entity.monster.zombie.ZombieVillager.class;
+         known.add(accessor(cured, "DATA_CONVERTING_ID"));
+         known.add(accessor(cured, "DATA_VILLAGER_DATA"));
+      }
+      var zombie = net.minecraft.world.entity.monster.zombie.Zombie.class;
+      if (type == EntityTypes.ZOMBIE || type == EntityTypes.HUSK) known.add(accessor(zombie, "DATA_DROWNED_CONVERSION_ID"));
+      if (type == EntityTypes.ZOMBIE || type == EntityTypes.HUSK || type == EntityTypes.DROWNED
+            || type == EntityTypes.ZOMBIE_VILLAGER || type == EntityTypes.ZOMBIFIED_PIGLIN) {
+         known.add(accessor(zombie, "DATA_BABY_ID"));
+      }
+      if (type == EntityTypes.PIGLIN) known.add(accessor(net.minecraft.world.entity.monster.piglin.Piglin.class, "DATA_BABY_ID"));
+      if (type == EntityTypes.HORSE || type == EntityTypes.DONKEY || type == EntityTypes.MULE || type == EntityTypes.LLAMA
+            || type == EntityTypes.TRADER_LLAMA || type == EntityTypes.CAMEL || type == EntityTypes.SKELETON_HORSE
+            || type == EntityTypes.ZOMBIE_HORSE) {
+         known.add(accessor(net.minecraft.world.entity.animal.equine.AbstractHorse.class, "DATA_ID_FLAGS"));
+         known.add(accessor(net.minecraft.world.entity.AgeableMob.class, "DATA_BABY_ID"));
+      }
+      if (type == EntityTypes.HOGLIN || type == EntityTypes.STRIDER || type == EntityTypes.TURTLE || type == EntityTypes.GOAT
+            || type == EntityTypes.ARMADILLO || type == EntityTypes.AXOLOTL || type == EntityTypes.DOLPHIN
+            || type == EntityTypes.SQUID || type == EntityTypes.GLOW_SQUID) {
+         known.add(accessor(net.minecraft.world.entity.AgeableMob.class, "DATA_BABY_ID"));
+      }
       if (type == EntityTypes.ENDER_DRAGON) {
          known.add(accessor(net.minecraft.world.entity.boss.enderdragon.EnderDragon.class, "DATA_PHASE"));
       }
@@ -411,7 +445,8 @@ final class PacketCheck {
          || type == EntityTypes.ENDER_PEARL || type == EntityTypes.EXPERIENCE_BOTTLE || type == EntityTypes.SPLASH_POTION
          || type == EntityTypes.TRIDENT || type == EntityTypes.LINGERING_POTION || type == EntityTypes.DRAGON_FIREBALL
          || type == EntityTypes.FIREBALL || type == EntityTypes.SMALL_FIREBALL || type == EntityTypes.FISHING_BOBBER
-         || type == EntityTypes.FIREWORK_ROCKET || type == EntityTypes.WIND_CHARGE || type == EntityTypes.WITHER_SKULL;
+         || type == EntityTypes.FIREWORK_ROCKET || type == EntityTypes.WIND_CHARGE || type == EntityTypes.WITHER_SKULL
+         || type == EntityTypes.BREEZE_WIND_CHARGE || type == EntityTypes.SHULKER_BULLET;
    }
 
    /** Поля облака эффектов: радиус, ожидание и частица. */

@@ -1820,6 +1820,8 @@ pub mod play {
         CrystalBottom(bool),
         /// Детеныш.
         Baby(bool),
+        /// Детеныш пиглина: у него это поле на одно дальше.
+        PiglinBaby(bool),
         /// Размер слизня или магмового куба.
         CubeSize(i32),
         /// Гаст раскрыл пасть перед выстрелом.
@@ -2174,6 +2176,11 @@ pub mod play {
                     w.u8(11 + side);
                     w.varint(BOOLEAN);
                     w.bool(rowing);
+                }
+                EntityData::PiglinBaby(baby) => {
+                    w.u8(17);
+                    w.varint(BOOLEAN);
+                    w.bool(baby);
                 }
                 EntityData::Baby(baby) => {
                     w.u8(16);

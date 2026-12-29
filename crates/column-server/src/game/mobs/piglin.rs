@@ -18,6 +18,14 @@ const HOMESICK: i32 = 300;
 const HORDE: f64 = 16.0;
 const SCENT: f64 = 8.0;
 
+/// Кто зомбируется вне Нижнего мира.
+pub(super) fn homesick(kind: &Kind) -> bool {
+    matches!(
+        kind.name.as_str(),
+        "minecraft:piglin" | "minecraft:piglin_brute" | "minecraft:hoglin"
+    )
+}
+
 impl Game<'_> {
     /// Есть ли на игроке хоть одна вещь из `piglin_safe_armor`.
     pub(super) fn wears_gold(&self, id: u64) -> bool {

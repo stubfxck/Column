@@ -332,6 +332,8 @@ pub(super) struct Mob {
     tamed: bool,
     temper: i32,
     pub(super) rider: Option<u64>,
+    /// Сколько тиков еще длится рывок за приманкой.
+    boost: i32,
     charged: bool,
     /// Железный голем, сложенный игроком.
     built: bool,
@@ -549,6 +551,7 @@ impl Mob {
             tamed: false,
             temper: 0,
             rider: None,
+            boost: 0,
             raider: false,
             former: None,
             curing: 0,

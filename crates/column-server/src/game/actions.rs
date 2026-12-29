@@ -471,6 +471,7 @@ impl Game<'_> {
         }
         if !slot.is_some_and(|slot| {
             self.start_eating(id, slot)
+                || self.boost_ride(id, slot)
                 || self.swap_in(id, slot)
                 || self.use_rocket(id, slot)
                 || self.open_written_book(id, used.hand, slot)

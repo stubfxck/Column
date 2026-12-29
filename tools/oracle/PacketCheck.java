@@ -435,6 +435,8 @@ final class PacketCheck {
       if (type == EntityTypes.LLAMA || type == EntityTypes.TRADER_LLAMA) {
          known.add(accessor(net.minecraft.world.entity.animal.equine.Llama.class, "DATA_STRENGTH_ID"));
       }
+      if (type == EntityTypes.PIG) known.add(accessor(net.minecraft.world.entity.animal.pig.Pig.class, "DATA_BOOST_TIME"));
+      if (type == EntityTypes.STRIDER) known.add(accessor(net.minecraft.world.entity.monster.Strider.class, "DATA_BOOST_TIME"));
       if (type == EntityTypes.BEE) {
          known.add(accessor(net.minecraft.world.entity.animal.bee.Bee.class, "DATA_FLAGS_ID"));
          known.add(accessor(net.minecraft.world.entity.animal.bee.Bee.class, "DATA_ANGER_END_TIME"));

@@ -1,10 +1,11 @@
 //! Езда верхом: седло, посадка, управление всадником (свинья с морковкой на удочке, лавомерка с
 //! грибом, лошади и верблюды), приручение лошади, которая сбрасывает, пока не смирится.
 
-use column_protocol::clientbound::play;
+use column_protocol::clientbound::play::{self, EntityData};
 use column_worldgen::random::Random;
 
 use super::{Game, Mob, pack};
+use crate::items::Stack;
 use crate::mobs::Kind;
 
 /// Событие сущности: дым отказа и сердечки согласия.
@@ -177,6 +178,47 @@ impl Game<'_> {
             }
     }
 
+    /// `FoodOnAStickItem.use`: приманка подгоняет свинью или лавомерку под седоком.
+    pub(in crate::game) fn boost_ride(&mut self, id: u64, slot: usize) -> bool {
+        let Some(player) = self.players.get(&id) else {
+            return false;
+        };
+        let held = player.inventory[slot]
+            .as_ref()
+            .map(|s| self.shared.item_table.name(s.item));
+        let (wanted, wear) = match held {
+            Some("minecraft:carrot_on_a_stick") => ("minecraft:pig", 7),
+            Some("minecraft:warped_fungus_on_a_stick") => ("minecraft:strider", 1),
+            _ => return false,
+        };
+        let Some(entity) = player.riding else {
+            return false;
+        };
+        let time = 140 + self.random.next_int_bounded(841);
+        let Some(mob) = self.mobs.get_mut(&entity) else {
+            return false;
+        };
+        let kind = self.shared.kinds.get(mob.kind);
+        if mob.rider != Some(id) || mob.boost > 0 || kind.name != wanted {
+            return false;
+        }
+        mob.boost = time;
+        let watchers = mob.watchers.clone();
+        let data = play::set_entity_data(entity, &[EntityData::BoostTime(time)]);
+        self.send_to_all(&watchers, &data);
+        self.wear(id, slot, wear);
+        // сломавшаяся приманка остается удочкой
+        let rod = self.shared.item_table.id("minecraft:fishing_rod");
+        if let Some(player) = self.players.get_mut(&id)
+            && player.inventory[slot].is_none()
+            && let Some(rod) = rod
+        {
+            player.inventory[slot] = Some(Stack::new(rod, 1));
+            self.send_inventory(id);
+        }
+        true
+    }
+
     /// Тик верхового: `true`, если им правят и самому ему идти не надо.
     pub(super) fn ride_tick(&mut self, entity: i32, mob: &mut Mob, kind: &Kind) -> bool {
         let Some(id) = mob.rider else {
@@ -186,6 +228,7 @@ impl Game<'_> {
             .players
             .get(&id)
             .is_some_and(|p| p.riding == Some(entity) && p.vitals.alive());
+        mob.boost = (mob.boost - 1).max(0);
         if !seated || !mob.alive() {
             mob.rider = None;
             if seated {

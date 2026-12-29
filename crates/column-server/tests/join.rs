@@ -13679,3 +13679,50 @@ fn horses_are_born_with_their_own_gait() {
         "data entity @e[type=donkey,limit=1] attributes[{id:\"minecraft:movement_speed\",base:0.3d}]",
     );
 }
+
+/// Морковка на удочке подгоняет оседланную свинью под седоком и стирается.
+#[test]
+fn a_carrot_on_a_stick_hurries_the_pig() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
+    assert!(console.run("gamemode survival Striker"));
+    let place = format!("{} {} {}", at[0] + 2.0, at[1], at[2]);
+    assert!(console.run(&format!("summon pig {place} {{NoAI:1b}}")));
+    let pig = appeared(bot, world, "pig");
+    command(bot, "item replace entity Striker weapon.mainhand with saddle");
+    answer(bot, world, "commands.item");
+    interact(bot, pig);
+    play_until(bot, world, |w| {
+        w.gear.get(&(pig, 7)).is_some_and(Option::is_some)
+    });
+    command(
+        bot,
+        "item replace entity Striker weapon.mainhand with carrot_on_a_stick",
+    );
+    answer(bot, world, "commands.item");
+    interact(bot, pig);
+    let mut use_item = Writer::packet(ids::play_sb::USE_ITEM);
+    use_item.varint(0);
+    use_item.varint(1);
+    use_item.f32(0.0);
+    use_item.f32(0.0);
+    // щелчок в воздух, пока сидишь верхом
+    let mounted = Instant::now() + Duration::from_secs(1);
+    play_until(bot, world, |_| Instant::now() > mounted);
+    bot.send(use_item);
+    comes_true(
+        bot,
+        world,
+        "entity @a[name=Striker,nbt={SelectedItem:{components:{\"minecraft:damage\":7}}}]",
+    );
+}

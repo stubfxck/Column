@@ -13228,3 +13228,39 @@ fn spawn_protection_stops_ordinary_players() {
     comes_true(bot, world, &format!("block {spot} minecraft:air"));
     duel.finish();
 }
+
+/// Команды видят, читают, переносят и убирают вещи, лодки и стойки.
+#[test]
+fn commands_reach_items_and_other_entities() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let beside = format!("{} {} {}", at[0] + 3.0, at[1], at[2]);
+    assert!(console.run("kill @e[type=!player]"));
+    assert!(console.run("clear Striker"));
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
+    let item = "{Item:{id:\"minecraft:diamond\",count:1},PickupDelay:40}";
+    assert!(console.run(&format!("summon item {beside} {item}")));
+    command(bot, "data get entity @e[type=item,limit=1] Item.id");
+    answer(bot, world, "commands.data.entity.query");
+    assert!(console.run("tp @e[type=item] Striker"));
+    play_until(bot, world, |w| holds(w, 36, "diamond", 1));
+    assert!(console.run(&format!("summon armor_stand {beside}")));
+    assert!(console.run(&format!("summon oak_boat {beside}")));
+    comes_true(bot, world, "entity @e[type=oak_boat]");
+    assert!(console.run("kill @e[type=!player]"));
+    comes_true(
+        bot,
+        world,
+        "dimension minecraft:overworld unless entity @e[type=!player,distance=0..]",
+    );
+    duel.finish();
+}

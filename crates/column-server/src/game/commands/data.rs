@@ -281,6 +281,13 @@ impl Dimensions<'_, '_> {
                 }
                 data
             }
+            Some((entity, Other::Object(_))) => {
+                let mut data = game.object_record(entity).unwrap_or_else(compound);
+                if let Tag::Compound(fields) = &mut data {
+                    fields.retain(|(name, _)| name != "id");
+                }
+                data
+            }
             Some((_, Other::Dragon)) => {
                 let words = [96, 64, 32, 0].map(|shift| (found.uuid >> shift) as i32);
                 let position = found.position.map(Tag::Double).to_vec();
@@ -299,10 +306,21 @@ impl Dimensions<'_, '_> {
                 let Some((entity, other)) = found.mob else {
                     return Err(error("commands.data.entity.invalid"));
                 };
-                // дракона пока нечем перечитать из записи
-                if other != Other::Dragon {
-                    let game = &mut self.games[found.game];
-                    game.reload_mob(entity, &data);
+                let game = &mut self.games[found.game];
+                match other {
+                    // дракона пока нечем перечитать из записи
+                    Other::Dragon => {}
+                    Other::Mob(_) => {
+                        game.reload_mob(entity, &data);
+                    }
+                    Other::Object(_) => {
+                        let old = game.discard_object(entity);
+                        let id = old.as_ref().and_then(|record| record.get("id"));
+                        if let (Some(id), Tag::Compound(mut fields)) = (id.cloned(), data) {
+                            fields.push(("id".into(), id));
+                            game.raise(&Tag::Compound(fields));
+                        }
+                    }
                 }
             }
             Holder::Storage(id) => {

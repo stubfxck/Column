@@ -157,6 +157,7 @@ impl Dimensions<'_, '_> {
         };
         let Some((entity, Other::Mob(kind))) = found.mob else {
             let table = match found.mob {
+                Some((_, Other::Object(_))) => return Err(missing(self)),
                 Some(_) => "minecraft:entities/ender_dragon",
                 None => "minecraft:entities/player",
             };

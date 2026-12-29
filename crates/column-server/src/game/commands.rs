@@ -54,6 +54,7 @@ mod execute;
 mod function;
 mod item;
 mod loot;
+mod objects;
 mod suggest;
 mod waypoint;
 mod locate;
@@ -133,6 +134,8 @@ enum Other {
     /// Существо этого вида.
     Mob(usize),
     Dragon,
+    /// Прочие сущности по номеру вида в реестре.
+    Object(i32),
 }
 
 /// Ключи игроков идут с нуля, ключи существ в списке селектора считаются с конца.
@@ -523,8 +526,76 @@ impl Dimensions<'_, '_> {
         out
     }
 
+    /// Нужно ли перебирать вещи и снаряды: селектор одного вида существ их не выберет.
+    fn may_be_object(&self, selector: &Selector) -> bool {
+        let Selector::Query(query) = selector else {
+            return true;
+        };
+        !query.types.iter().any(|(kind, not)| {
+            !not && match kind {
+                TypeFilter::Other(name) => self.shared.kinds.find(name).is_some(),
+                TypeFilter::Player => true,
+                TypeFilter::Tag(_) => false,
+            }
+        })
+    }
+
+    /// Имя вида по номеру из реестра сущностей.
+    fn entity_type_name(&self, kind: i32) -> &str {
+        let mut all = self.shared.registries.entries("entity_type");
+        all.find(|e| e.1 == kind).map_or("", |e| e.0)
+    }
+
+    fn objects_found(&self) -> Vec<Found> {
+        let mut out = Vec::new();
+        for (at, game) in self.games.iter().enumerate() {
+            for (entity, record) in game.object_records() {
+                let id = record.get("id").and_then(Tag::as_str);
+                let Some(kind) = id.and_then(|n| self.shared.registries.id("entity_type", n).ok())
+                else {
+                    continue;
+                };
+                let number = |list: &str, i: usize| match record.get(list) {
+                    Some(Tag::List(values)) => match values.get(i) {
+                        Some(&Tag::Double(v)) => v,
+                        Some(&Tag::Float(v)) => f64::from(v),
+                        _ => 0.0,
+                    },
+                    _ => 0.0,
+                };
+                let uuid = match record.get("UUID") {
+                    Some(Tag::IntArray(words)) => words
+                        .iter()
+                        .fold(0, |all, &w| all << 32 | u128::from(w as u32)),
+                    _ => 0,
+                };
+                let title = self.other_title(Other::Object(kind));
+                out.push(Found {
+                    game: at,
+                    id: mob_key(entity),
+                    uuid,
+                    name: self.shared.language.render(&title),
+                    position: std::array::from_fn(|i| number("Pos", i)),
+                    rotation: (number("Rotation", 0) as f32, number("Rotation", 1) as f32),
+                    mode: u8::MAX,
+                    level: 0,
+                    alive: true,
+                    tags: BTreeSet::new(),
+                    mob: Some((entity, Other::Object(kind))),
+                    custom: None,
+                });
+            }
+        }
+        out.sort_by_key(|p| p.mob.map(|(entity, _)| entity));
+        out
+    }
+
     fn other_title(&self, other: Other) -> Text {
         match other {
+            Other::Object(kind) => {
+                let name = self.entity_type_name(kind).replace(':', ".");
+                Text::translate(format!("entity.{name}"), Vec::new())
+            }
             Other::Mob(kind) => self.shared.kinds.get(kind).title(),
             Other::Dragon => translate("entity.minecraft.ender_dragon", Vec::new()),
         }
@@ -571,6 +642,9 @@ impl Dimensions<'_, '_> {
         };
         if any {
             all.extend(self.mobs_found());
+            if self.may_be_object(selector) {
+                all.extend(self.objects_found());
+            }
         }
         match selector {
             Selector::Name(name) => all.retain(|p| p.name.eq_ignore_ascii_case(name)),
@@ -619,6 +693,10 @@ impl Dimensions<'_, '_> {
         let kind_name = |other: Other| match other {
             Other::Mob(kind) => shared.kinds.get(kind).name.as_str(),
             Other::Dragon => DRAGON,
+            Other::Object(kind) => {
+                let mut all = shared.registries.entries("entity_type");
+                all.find(|e| e.1 == kind).map_or("", |e| e.0)
+            }
         };
         let of_type = |kind: &TypeFilter, found: &Found| match kind {
             TypeFilter::Player => found.mob.is_none(),
@@ -645,6 +723,7 @@ impl Dimensions<'_, '_> {
                     (kind.width / 2.0, kind.height)
                 }
                 Some((_, Other::Dragon)) => (SIZE.0 / 2.0, SIZE.1),
+                Some((_, Other::Object(_))) => (0.125, 0.25),
             };
             let body = [(-half, half), (0.0, height), (-half, half)];
             let inside = area.is_none_or(|area| {
@@ -1174,6 +1253,20 @@ impl Dimensions<'_, '_> {
                 return;
             }
             // дракон по измерениям не ходит
+            // прочее ставится заново на новом месте из своей записи
+            Some((entity, Other::Object(_))) => {
+                if let Some(mut record) = self.games[player.game].discard_object(entity) {
+                    if let Tag::Compound(fields) = &mut record {
+                        for (name, value) in fields {
+                            if name == "Pos" {
+                                *value = Tag::List(position.map(Tag::Double).to_vec());
+                            }
+                        }
+                    }
+                    self.games[to].raise(&record);
+                }
+                return;
+            }
             Some((entity, Other::Dragon)) => {
                 if to == player.game {
                     self.games[to].move_dragon(entity, position, rotation.0);
@@ -1461,6 +1554,9 @@ impl Dimensions<'_, '_> {
             match target.mob {
                 Some((entity, Other::Mob(_))) => game.kill_mob(entity, service),
                 Some((entity, Other::Dragon)) => game.kill_dragon(entity, service),
+                Some((entity, Other::Object(_))) => {
+                    game.discard_object(entity);
+                }
                 None => {
                     game.hurt(target.id, Cause::Kill, f32::MAX, service);
                 }

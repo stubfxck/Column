@@ -206,6 +206,8 @@ impl Dimensions<'_, '_> {
             None => game.players.get_mut(&found.id).map(|p| &mut p.tags),
             Some((entity, Other::Mob(_))) => game.mobs.get_mut(&entity).map(|m| &mut m.tags),
             Some((entity, Other::Dragon)) => game.dragons.get_mut(&entity).map(|d| &mut d.tags),
+            // меток у прочих сущностей нет
+            Some((_, Other::Object(_))) => None,
         }
     }
 

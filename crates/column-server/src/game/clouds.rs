@@ -55,7 +55,7 @@ pub(super) struct Cloud {
     owner: Option<u128>,
     /// Кого уже задело и до какого тика не трогать.
     victims: FxHashMap<i32, i32>,
-    watchers: BTreeSet<u64>,
+    pub(super) watchers: BTreeSet<u64>,
     /// Радиус и ожидание, что знают клиенты.
     sent: (f32, bool),
 }
@@ -68,7 +68,7 @@ pub(super) struct Fireball {
     velocity: [f64; 3],
     owner: Option<u128>,
     age: i32,
-    watchers: BTreeSet<u64>,
+    pub(super) watchers: BTreeSet<u64>,
 }
 
 pub(super) type Fireballs = BTreeMap<i32, Fireball>;

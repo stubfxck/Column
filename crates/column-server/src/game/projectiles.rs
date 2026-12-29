@@ -262,7 +262,7 @@ pub(super) struct Shot {
     shown_stuck: bool,
     shown_pierce: i32,
     shown_returning: bool,
-    watchers: BTreeSet<u64>,
+    pub(super) watchers: BTreeSet<u64>,
 }
 
 pub(super) type Shots = BTreeMap<i32, Shot>;

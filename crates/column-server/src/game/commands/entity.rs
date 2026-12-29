@@ -165,6 +165,8 @@ impl Dimensions<'_, '_> {
                 game.mobs.insert(entity, mob);
                 landed
             }
+            // вещи и снаряды урона от команды не получают
+            Some((_, Other::Object(_))) => false,
             Some((entity, Other::Dragon)) => {
                 let Some(mut dragon) = game.dragons.remove(&entity) else {
                     return Err(error("commands.damage.invulnerable"));
@@ -351,6 +353,7 @@ impl Dimensions<'_, '_> {
                     dragon.yaw = rotation.0;
                 }
             }
+            Some((_, Other::Object(_))) => {}
             None => {
                 if let Some(player) = game.players.get_mut(&target.id) {
                     player.rotation = rotation;

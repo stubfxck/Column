@@ -859,6 +859,18 @@ impl Game<'_> {
         }
     }
 
+    /// Убирает лодку без добычи, пассажиры сходят на берег.
+    pub(super) fn discard_boat(&mut self, entity: i32) {
+        let Some(boat) = self.boats.remove(&entity) else {
+            return;
+        };
+        for &rider in &boat.riders {
+            let landing = self.landing(boat.position, boat.yaw);
+            self.put_ashore(rider, landing);
+        }
+        self.send_to_all(&boat.seen.watchers, &play::remove_entities(&[entity]));
+    }
+
     /// Ломает лодку; груз сундука высыпается всегда, когда вещи вообще выпадают.
     fn wreck(&mut self, entity: i32, whole: bool) {
         let Some(boat) = self.boats.remove(&entity) else {

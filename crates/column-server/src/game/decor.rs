@@ -218,7 +218,7 @@ pub(super) struct Decor {
     yaw: f32,
     invisible: bool,
     record: Vec<(String, Tag)>,
-    watchers: BTreeSet<u64>,
+    pub(super) watchers: BTreeSet<u64>,
     /// Видимое изменилось: разослать тем, кто уже смотрит.
     changed: bool,
 }

@@ -573,7 +573,7 @@
 Есть `help`, `list`, `me`, `say`, `msg`/`tell`/`w`, `seed`, `teleport`/`tp`, `time`, `weather`, `setblock`, `fill`, `setworldspawn`, `gamemode`, `gamerule`, `difficulty`, `experience`/`xp`, `effect`, `give`, `clear`, `summon`, `ban`, `ban-ip`, `banlist`, `pardon`, `pardon-ip`, `whitelist`, `kill`, `kick`, `op`, `deop`, `save-all`, `save-off`, `save-on`, `stop`, `defaultgamemode`, `spawnpoint`, `tag`, `tellraw`, `title`, `playsound`, `stopsound`, `damage`, `enchant`, `swing`, `rotate`, `spectate`, `random`, `stopwatch`, `version`, `setidletimeout`, `transfer`, `worldborder`, `tick`, `forceload`, `clone`, `fillbiome`, `spreadplayers`, `scoreboard`, `team`, `teammsg`/`tm`, `trigger`, `bossbar`, `execute`, `data`.
 
 - Права как у ванили: уровни 0-4, операторы в `ops.json` формата ванили, консоль имеет полные права. Игрок получает только доступную ему часть дерева.
-- Селекторы `@a`, `@p`, `@r`, `@s`, `@e`, `@n`, имена и UUID. `@e`, `@n` и UUID находят игроков, мобов и дракона, прочие сущности пока нет.
+- Селекторы `@a`, `@p`, `@r`, `@s`, `@e`, `@n`, имена и UUID. `@e`, `@n` и UUID находят игроков, мобов, дракона и прочие сущности: вещи, сферы, снаряды, лодки, вагонетки и украшения (их команды видят по записям, какими они идут на диск, перенос ставит их заново).
 - В квадратных скобках работают `name`, `distance`, `level`, `x`, `y`, `z`, `dx`, `dy`, `dz`, `x_rotation`, `y_rotation`, `limit`, `sort`, `gamemode`, `type`, `tag`, `team` с отрицаниями и ограничениями ванили. Метки ставит `/tag`, они сохраняются у игроков, мобов и дракона. `scores` читает табло, `team` команды игроков; `nbt`, `advancements` и `predicate` не разбираются.
 - `time` правит часы измерений (`game/clock.rs`): у Верхнего мира и Края свои, метки вроде `noon` берутся из `data/minecraft/timeline`. В Нижнем мире часов по умолчанию нет.
 - `setblock` и `fill` ставят блоки по правилам `BlockInput.place`, за раз не больше 32768 блоков. Данные блок-сущностей в фигурных скобках пока не принимаются, а при `destroy` предметы не выпадают.
@@ -597,7 +597,7 @@
 - `data` читает, сливает, удаляет и изменяет данные блок-сущностей, сущностей и хранилища `storage`. Игрока менять нельзя, как и в ванили. Пути NBT свои (`command/nbt_path.rs`), ответ печатается так же, как `NbtUtils.toPrettyComponent`, вместе с цветами.
 - Хранилище (`command_storage.rs`) лежит в `data/<пространство>/command_storage.dat` и пишется вместе с табло.
 - Команды возвращают те же числа, что и в ванили: их забирает `execute store`.
-- Чего нет: `on vehicle`, `controller`, `origin` и `passengers` пусты (лодок и снарядов селекторы не видят), у мобов нет своих предметов, `summon` не существа не меняет исполнителя.
+- Чего нет: `on vehicle`, `controller`, `origin` и `passengers` пусты (транспорт и хозяин снаряда не прослеживаются), у мобов нет своих предметов, `summon` не существа не меняет исполнителя.
 
 ## Функции и наборы данных
 

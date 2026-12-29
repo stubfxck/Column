@@ -560,6 +560,15 @@ impl Game<'_> {
         self.destroy_cart(entity, true);
     }
 
+    /// Убирает вагонетку без добычи и груза, пассажиры выходят.
+    pub(super) fn discard_cart(&mut self, entity: i32) {
+        let Some(mut cart) = self.carts.remove(&entity) else {
+            return;
+        };
+        self.eject(&mut cart);
+        self.send_to_all(&cart.seen.watchers, &play::remove_entities(&[entity]));
+    }
+
     /// Убирает вагонетку; `drop`: выпадает ли она сама предметом. Груз высыпается всегда, когда
     /// вещи вообще выпадают.
     fn destroy_cart(&mut self, entity: i32, drop: bool) {

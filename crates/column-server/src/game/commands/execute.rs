@@ -405,7 +405,7 @@ impl Dimensions<'_, '_> {
                 .mobs
                 .get(&entity)
                 .map_or(0.0, |mob| mob.eyes(self.shared.kinds.get(kind))[1] - found.position[1]),
-            Some((_, Other::Dragon)) => 0.0,
+            Some((_, Other::Dragon | Other::Object(_))) => 0.0,
         }
     }
 

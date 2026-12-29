@@ -34,8 +34,10 @@
 - [ ] `fetchprofile`, `test`, `debug`, `perf`, `jfr`
 - [ ] Состояние последовательностей случайных чисел и секундомеров на диске
 - [x] Селекторы: `scores`, `team`
-- [ ] Селекторы: `nbt`, `advancements`, `predicate`
-- [ ] Компоненты предметов в `give` и `clear`, данные блоков в `setblock` и `fill`
+- [x] Селектор `nbt`
+- [ ] Селекторы: `advancements`, `predicate`
+- [x] Данные блоков в `setblock` и `fill`
+- [ ] Компоненты предметов в `give` и `clear`
 - [x] Подсказки по Tab (`command_suggestion`) для всех доводов, где ваниль спрашивает сервер
 
 ## Системы

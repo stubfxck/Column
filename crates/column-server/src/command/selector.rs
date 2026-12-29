@@ -4,6 +4,7 @@ use super::args::Context;
 use super::reader::Reader;
 use super::{ParseError, Selector};
 use crate::game::survival::MODES;
+use column_worldgen::nbt::Tag;
 
 type Parsed<T> = Result<T, ParseError>;
 
@@ -61,6 +62,8 @@ pub struct Query {
     pub teams: Choices<String>,
     /// `scores={цель=границы}`; `None`, пока настройку не назвали.
     pub scores: Option<Vec<(String, Range<i32>)>>,
+    /// `nbt={...}`: все из образца есть в записи сущности.
+    pub nbt: Choices<Tag>,
 }
 
 // числа приходят из разбора строки, NaN среди них не бывает
@@ -84,6 +87,7 @@ impl Query {
             tags: Vec::new(),
             teams: Vec::new(),
             scores: None,
+            nbt: Vec::new(),
         }
     }
 
@@ -153,7 +157,7 @@ impl Query {
     }
 }
 
-const KEYS: [&str; 18] = [
+const KEYS: [&str; 19] = [
     "name",
     "distance",
     "level",
@@ -172,6 +176,7 @@ const KEYS: [&str; 18] = [
     "scores",
     "type",
     "tag",
+    "nbt",
 ];
 
 /// `!` перед значением.
@@ -267,6 +272,10 @@ fn value(r: &mut Reader, context: &Context, key: &str, query: &mut Query) -> Par
         "tag" => {
             let not = inverted(r);
             query.tags.push((r.unquoted().to_string(), not));
+        }
+        "nbt" => {
+            let not = inverted(r);
+            query.nbt.push((super::snbt::compound(r)?, not));
         }
         "distance" => {
             let found = ordered(range::<f64>(r, "double")?, start)?;

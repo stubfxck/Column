@@ -1048,12 +1048,19 @@ fn block_input(r: &mut Reader, data: &BlockData) -> Parsed<BlockInput> {
     }
     let block = block_index(r, data)?;
     let defined = properties(r, data, block)?;
-    no_nbt(r)?;
+    let nbt = match r.peek() {
+        Some('{') => Some(super::snbt::compound(r)?),
+        _ => None,
+    };
     let mut state = data.reg.block(block).default_state;
     for (name, value) in &defined {
         state = data.reg.with_property(state, name, value).unwrap_or(state);
     }
-    Ok(BlockInput { state, defined })
+    Ok(BlockInput {
+        state,
+        defined,
+        data: nbt,
+    })
 }
 
 fn item_name(r: &mut Reader, context: &Context, start: usize) -> Parsed<String> {

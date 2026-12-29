@@ -13249,6 +13249,16 @@ fn commands_reach_items_and_other_entities() {
     answer(bot, world, "chat.type.admin");
     let item = "{Item:{id:\"minecraft:diamond\",count:1},PickupDelay:40}";
     assert!(console.run(&format!("summon item {beside} {item}")));
+    comes_true(
+        bot,
+        world,
+        "entity @e[type=item,nbt={Item:{id:\"minecraft:diamond\"}}]",
+    );
+    comes_true(
+        bot,
+        world,
+        "dimension minecraft:overworld unless entity @e[type=item,nbt={Item:{id:\"minecraft:stick\"}}]",
+    );
     command(bot, "data get entity @e[type=item,limit=1] Item.id");
     answer(bot, world, "commands.data.entity.query");
     assert!(console.run("tp @e[type=item] Striker"));
@@ -13262,5 +13272,40 @@ fn commands_reach_items_and_other_entities() {
         world,
         "dimension minecraft:overworld unless entity @e[type=!player,distance=0..]",
     );
+    duel.finish();
+}
+
+/// `/setblock` и `/fill` кладут данные из фигурных скобок в блок-сущность.
+#[test]
+fn setblock_and_fill_take_block_data() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = [at[0].floor() as i32 + 2, at[1] as i32, at[2].floor() as i32];
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
+    let diamonds = "chest{Items:[{Slot:0b,id:\"minecraft:diamond\",count:3}]}";
+    assert!(console.run(&format!("setblock {x} {y} {z} {diamonds}")));
+    let first = format!("items block {x} {y} {z} container.0 minecraft:diamond");
+    comes_true(bot, world, &first);
+    // тот же сундук с другими данными: блок не меняется, а данные меняются
+    let sticks = "chest{Items:[{Slot:0b,id:\"minecraft:stick\",count:1}]}";
+    command(bot, &format!("setblock {x} {y} {z} {sticks}"));
+    answer(bot, world, "commands.setblock.success");
+    command(bot, &format!("setblock {x} {y} {z} {sticks}"));
+    answer(bot, world, "commands.setblock.failed");
+    let other = z + 2;
+    command(bot, &format!("fill {x} {y} {z} {x} {y} {other} {diamonds}"));
+    answer(bot, world, "commands.fill.success");
+    comes_true(bot, world, &first);
+    let last = format!("items block {x} {y} {other} container.0 minecraft:diamond");
+    comes_true(bot, world, &last);
     duel.finish();
 }

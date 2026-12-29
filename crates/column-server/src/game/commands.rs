@@ -22,6 +22,7 @@ use crate::ops::format_uuid;
 use crate::Shared;
 use crate::access::Ban;
 use crate::command::args::{Context, java_float};
+use crate::command::nbt_path;
 use crate::command::selector::{Query, Range, Sort, TypeFilter};
 use crate::command::{
     self, BlockFilter, BlockInput, Command, Coord, Coords, Facing, FillMode, ItemFilter, Message,
@@ -790,6 +791,16 @@ impl Dimensions<'_, '_> {
                 })
         });
         drop(board);
+        // запись собирается только у прошедших остальные проверки, и до `limit`
+        if !query.nbt.is_empty() {
+            all.retain(|p| {
+                let data = self.entity_data(p);
+                query
+                    .nbt
+                    .iter()
+                    .all(|(wanted, not)| nbt_path::matches(wanted, &data) != *not)
+            });
+        }
         match query.sort.unwrap_or(query.default_sort()) {
             Sort::Arbitrary => {}
             Sort::Nearest => all.sort_by(|a, b| {
@@ -1026,7 +1037,20 @@ impl Dimensions<'_, '_> {
             } => {
                 let pos = containing(source.point(&pos));
                 let service = self.services[source.game];
-                self.games[source.game].set_by_command(service, pos, &block, mode, strict)?;
+                // `keep` занятую клетку не трогает вовсе, и данные тоже
+                let game = &mut self.games[source.game];
+                let taken = !self.shared.world.blocks.is_air_state(game.block(pos));
+                let placed = game.set_by_command(service, pos, &block, mode, strict);
+                let written = !(mode == SetMode::Keep && taken)
+                    && block
+                        .data
+                        .as_ref()
+                        .is_some_and(|data| self.apply_block_data(source.game, pos, data));
+                if let Err(error) = placed
+                    && !written
+                {
+                    return Err(error);
+                }
                 let args = vec![number(pos.0), number(pos.1), number(pos.2)];
                 self.report(source, translate("commands.setblock.success", args));
                 Ok(1)
@@ -1048,7 +1072,19 @@ impl Dimensions<'_, '_> {
                     strict,
                 };
                 let service = self.services[source.game];
-                let count = self.games[source.game].fill_by_command(service, region, &fill)?;
+                let filled = self.games[source.game].fill_by_command(service, region, &fill)?;
+                let (mut count, cells) = filled;
+                if let Some(data) = &fill.block.data {
+                    // клетка с новыми данными идет в счет, даже если блок в ней не менялся
+                    for (pos, counted) in cells {
+                        if self.apply_block_data(source.game, pos, data) && !counted {
+                            count += 1;
+                        }
+                    }
+                }
+                if count == 0 {
+                    return Err(error("commands.fill.failed"));
+                }
                 let args = vec![number(count)];
                 self.report(source, translate("commands.fill.success", args));
                 Ok(count as i32)
@@ -2325,13 +2361,14 @@ impl Game<'_> {
         }
     }
 
-    /// Возвращает число измененных клеток.
+    /// Возвращает число измененных клеток и клетки, куда ставился сам блок команды (с отметкой,
+    /// посчитана ли клетка): в них пишутся его данные.
     fn fill_by_command(
         &mut self,
         service: &ChunkService,
         [a, b]: [Pos; 2],
         fill: &Fill,
-    ) -> Result<u32, Text> {
+    ) -> Result<(u32, Vec<(Pos, bool)>), Text> {
         let low = (a.0.min(b.0), a.1.min(b.1), a.2.min(b.2));
         let high = (a.0.max(b.0), a.1.max(b.1), a.2.max(b.2));
         self.check_loaded(service, low)?;
@@ -2357,6 +2394,7 @@ impl Game<'_> {
         }
         let data = &self.shared.world.blocks;
         let mut count = 0;
+        let mut cells_for_data = Vec::new();
         let mut placed: Vec<(ChunkPos, Vec<(Pos, column_worldgen::blocks::StateId)>)> = Vec::new();
         for &chunk in &chunks {
             use column_worldgen::features::level::BlockView;
@@ -2408,6 +2446,10 @@ impl Game<'_> {
                     if changed || destroyed {
                         count += 1;
                     }
+                    let own = matches!(block, Some((state, _)) if state == fill.block.state);
+                    if own && fill.block.data.is_some() {
+                        cells_for_data.push((pos, changed || destroyed));
+                    }
                     if changed && !fill.strict {
                         done.push((pos, old));
                     }
@@ -2439,9 +2481,6 @@ impl Game<'_> {
                 self.publish(edited);
             }
         }
-        if count == 0 {
-            return Err(error("commands.fill.failed"));
-        }
-        Ok(count)
+        Ok((count, cells_for_data))
     }
 }

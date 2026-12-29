@@ -332,6 +332,18 @@ impl Dimensions<'_, '_> {
         Ok(())
     }
 
+    /// `BlockInput.place`: данные команды в блок-сущность; `true`, если от них что-то изменилось.
+    pub(super) fn apply_block_data(&mut self, game: usize, pos: Pos, data: &Tag) -> bool {
+        let state = self.games[game].block(pos);
+        let blocks = &self.shared.world.blocks;
+        if self.shared.encoder.block_entity_kind(blocks, state).is_none() {
+            return false;
+        }
+        let before = self.block_data(game, pos);
+        self.write_block_data(game, pos, data.clone());
+        !nbt_path::same(&before, &self.block_data(game, pos))
+    }
+
     fn write_block_data(&mut self, game: usize, pos: Pos, data: Tag) {
         let Tag::Compound(mut fields) = data else {
             return;

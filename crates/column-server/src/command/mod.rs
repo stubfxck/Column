@@ -509,11 +509,16 @@ impl Coords {
 }
 
 /// Блок команды и свойства, названные явно: они не меняются по соседям.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct BlockInput {
     pub state: StateId,
     pub defined: Vec<(String, String)>,
+    /// `{...}` после блока: данные его блока-сущности.
+    pub data: Option<Tag>,
 }
+
+// числа приходят из разбора строки, NaN среди них не бывает
+impl Eq for BlockInput {}
 
 /// Что заменяет `fill ... replace <фильтр>`.
 #[derive(Debug, Clone, PartialEq, Eq)]

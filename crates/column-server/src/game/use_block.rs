@@ -888,6 +888,9 @@ impl Game<'_> {
         }
         let emptied = self.with(state, "honey_level", "0");
         self.set_block(hit.pos, emptied, service);
+        if !self.smoked(hit.pos) {
+            self.rob_hive(hit.pos, id, service);
+        }
         true
     }
 

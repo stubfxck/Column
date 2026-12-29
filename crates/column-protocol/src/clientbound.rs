@@ -1865,6 +1865,10 @@ pub mod play {
         PiglinBaby(bool),
         /// Есть ли сундук у ослика, мула или ламы.
         Chested(bool),
+        /// Пчела: жало и нектар.
+        BeeFlags(u8),
+        /// До какого тика злится пчела.
+        BeeAnger(i64),
         /// Сила ламы: столько столбцов в ее сундуке.
         Strength(i32),
         /// Размер слизня или магмового куба.
@@ -2308,6 +2312,16 @@ pub mod play {
                     w.u8(11);
                     w.varint(INT);
                     w.varint(color);
+                }
+                EntityData::BeeFlags(flags) => {
+                    w.u8(18);
+                    w.varint(BYTE);
+                    w.u8(flags);
+                }
+                EntityData::BeeAnger(until) => {
+                    w.u8(19);
+                    w.varint(LONG);
+                    w.varlong(until);
                 }
                 EntityData::Chested(chested) => {
                     w.u8(HORSE_CHEST);

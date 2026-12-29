@@ -342,6 +342,11 @@ impl Game<'_> {
                 }
                 self.publish(edited);
                 if let Some(old) = packed {
+                    if placement::kind(&self.shared.world.blocks, old) == "beehive"
+                        && !self.silk_touched(id)
+                    {
+                        self.avenge_hive(pos, id);
+                    }
                     self.drop_packed(pos, old, nbt.as_deref());
                 }
             }

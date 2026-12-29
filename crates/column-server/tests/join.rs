@@ -13577,3 +13577,68 @@ fn donkeys_carry_chests_and_horses_wear_armor() {
     });
     close_screen(bot, world);
 }
+
+/// Ульи: пчела выходит из гнезда и приносит мед, летит обратно, а на грабителя без дыма
+/// бросается и жалит.
+#[test]
+fn bees_live_in_nests_and_defend_their_honey() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
+    assert!(console.run("time set 6000"));
+    assert!(console.run("weather clear"));
+    assert!(console.run("difficulty normal"));
+    assert!(console.run("gamemode survival Striker"));
+
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    let nest = format!("{} {} {}", x + 3, y, z);
+    assert!(console.run(&format!(
+        "setblock {nest} bee_nest[facing=south]{{bees:[{{entity_data:{{id:\"minecraft:bee\",\
+         HasNectar:1b}},ticks_in_hive:2390,min_ticks_in_hive:2400}}]}}"
+    )));
+    appeared(bot, world, "bee");
+    comes_true(bot, world, &format!("block {nest} bee_nest[honey_level=1]"));
+
+    // усталая пчела возвращается в свое гнездо
+    assert!(console.run("kill @e[type=bee]"));
+    let home = format!("[{},{},{}]", x + 3, y, z);
+    assert!(console.run(&format!(
+        "summon bee {} {} {} {{HasNectar:1b,hive_pos:[I;{}]}}",
+        x + 3,
+        y,
+        z + 2,
+        &home[1..home.len() - 1]
+    )));
+    comes_true(bot, world, &format!("data block {nest} bees[0]"));
+
+    // полный улей стригут без костра: пчелы вылетают злыми
+    assert!(console.run(&format!("setblock {nest} air")));
+    let hive = (x + 2, y, z);
+    assert!(console.run(&format!(
+        "setblock {} {} {} beehive[facing=south,honey_level=5]{{bees:[{{entity_data:{{id:\
+         \"minecraft:bee\"}},ticks_in_hive:0,min_ticks_in_hive:600}}]}}",
+        hive.0, hive.1, hive.2
+    )));
+    comes_true(
+        bot,
+        world,
+        &format!("data block {} {} {} bees[0]", hive.0, hive.1, hive.2),
+    );
+    assert!(console.run("kill @e[type=item]"));
+    assert!(console.run("kill @e[type=bee]"));
+    command(bot, "item replace entity Striker weapon.mainhand with shears");
+    answer(bot, world, "commands.item");
+    click_top(bot, hive, 7);
+    comes_true(bot, world, "entity @e[type=item,nbt={Item:{id:\"minecraft:honeycomb\"}}]");
+    comes_true(bot, world, "entity @e[type=bee]");
+    comes_true(bot, world, "entity @e[type=bee,nbt={HasStung:1b}]");
+}

@@ -1,6 +1,7 @@
 //! Существа в мире: кто их видит, движение по правилам `LivingEntity.travel`, повадки, урон,
 //! смерть и добыча. Повадки и поиск пути здесь свои и с ванилью побитово не сверяются.
 
+pub(super) mod bees;
 mod crowd;
 mod cubes;
 mod ender;
@@ -344,6 +345,7 @@ pub(super) struct Mob {
     /// Метки `/tag`.
     pub(super) tags: BTreeSet<String>,
     record: Vec<(String, Tag)>,
+    bee: Option<Box<bees::Bee>>,
     /// Имя с бирки или из `summon`.
     name: Option<Tag>,
     leash: Option<leash::Leash>,
@@ -561,6 +563,7 @@ impl Mob {
             carried: None,
             tags: BTreeSet::new(),
             record: Vec::new(),
+            bee: (look.name == bees::BEE).then(Box::default),
             name: None,
             leash: None,
             pet: tame::Pet::default(),
@@ -662,6 +665,9 @@ impl Mob {
         }
         if tame::tameable(kind) {
             self.pet.write(&mut own);
+        }
+        if let Some(bee) = &self.bee {
+            bee.save(&mut own);
         }
         if let Some(variant) = &self.variant {
             own.push(("variant", Tag::String(variant.clone())));
@@ -817,6 +823,10 @@ impl Mob {
         mob.carried = carried.and_then(|name| blocks.reg.default_state(name));
         mob.persistent |= mob.carried.is_some();
         mob.record = Common::foreign(record, &OWN);
+        if mob.bee.is_some() {
+            mob.bee = Some(Box::new(bees::Bee::load(record)));
+            bees::Bee::claim(&mut mob.record);
+        }
         if look.name == pests::ENDERMITE {
             mob.age = number("Lifetime").unwrap_or(0);
             mob.record.retain(|f| f.0 != "Lifetime");
@@ -1208,6 +1218,7 @@ impl Game<'_> {
             || !self.depart(id, mob)
             || !self.recover(mob)
             || !self.habits(id, mob, service)
+            || !self.bee_habits(id, mob, service)
         {
             return false;
         }
@@ -1219,6 +1230,8 @@ impl Game<'_> {
             if !mob.inert && kind.name == ranged::SHULKER {
                 self.shulk(id, mob, kind);
             }
+        } else if mob.bee.is_some() && mob.riding.is_none() {
+            self.buzz(id, mob, kind, service);
         } else if swim::swimmer(kind) && mob.riding.is_none() {
             self.mutter(mob, kind);
             if !(ranged::guardian(kind) && self.beam(id, mob, kind, service)) {
@@ -2217,6 +2230,9 @@ impl Game<'_> {
                 self.blink(id, mob, kind);
             }
         }
+        if let (Some(player), true) = (blow.player, mob.bee.is_some()) {
+            self.provoke_bee(mob, player);
+        }
         match kind.temper {
             Temper::Passive(_) if blow.from.is_some() => {
                 mob.brain.panic = 60 + self.random.next_int_bounded(40);
@@ -2777,6 +2793,10 @@ impl Game<'_> {
                 let field = collar_field(kind);
                 data.push(EntityData::Collar(field, i32::from(mob.pet.collar)));
             }
+            if let Some((flags, angry)) = mob.bee.as_deref_mut().and_then(bees::Bee::changed) {
+                data.extend(flags.map(EntityData::BeeFlags));
+                data.extend(angry.map(|a| EntityData::BeeAnger(bee_anger(a, now_tick))));
+            }
             let angry = tame::wolf(kind)
                 && mob.pet.owner.is_none()
                 && (mob.brain.target.is_some() || mob.brain.quarry.is_some());
@@ -2933,6 +2953,15 @@ impl Game<'_> {
                     let field = collar_field(kind);
                     data.push(EntityData::Collar(field, i32::from(mob.pet.collar)));
                 }
+                if let Some(bee) = &mob.bee {
+                    let (flags, angry) = bee.look();
+                    if flags != 0 {
+                        data.push(EntityData::BeeFlags(flags));
+                    }
+                    if angry {
+                        data.push(EntityData::BeeAnger(bee_anger(true, now_tick)));
+                    }
+                }
                 if mob.sent.angry {
                     data.push(anger(true, now_tick));
                 }
@@ -3079,6 +3108,10 @@ fn collar_field(kind: &Kind) -> u8 {
 }
 
 /// Злым клиент видит волка, пока не вышел срок обиды.
+fn bee_anger(angry: bool, now: i64) -> i64 {
+    if angry { now + 600 } else { -1 }
+}
+
 fn anger(angry: bool, now: i64) -> EntityData {
     EntityData::AngerEnd(if angry { now + 24_000 } else { -1 })
 }

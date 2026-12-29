@@ -428,6 +428,8 @@ fn add_moss_hanger(t: &mut Deco, mut pos: Pos) {
 }
 
 fn beehive(t: &mut Deco, lists: &Lists, probability: f32) {
+    use crate::nbt::Tag;
+
     if lists.logs.is_empty() || t.random.next_float() >= probability {
         return;
     }
@@ -456,11 +458,18 @@ fn beehive(t: &mut Deco, lists: &Lists, probability: f32) {
         let nest = t.data().reg.default_state("minecraft:bee_nest").unwrap();
         let state = t.try_set(nest, "facing", "south");
         if t.set_decoration(p, state) {
-            // Блок-сущность гнезда создается при записи: пчел кладут через ГСЧ.
+            // жильцы нового гнезда: сколько их и давно ли внутри, решает ГСЧ
             let bees = 2 + t.random.next_int_bounded(2);
-            for _ in 0..bees {
-                t.random.next_int_bounded(599);
-            }
+            let stored = (0..bees).map(|_| {
+                let id = Tag::String("minecraft:bee".into());
+                Tag::Compound(vec![
+                    ("entity_data".into(), Tag::Compound(vec![("id".into(), id)])),
+                    ("ticks_in_hive".into(), Tag::Int(t.random.next_int_bounded(599))),
+                    ("min_ticks_in_hive".into(), Tag::Int(600)),
+                ])
+            });
+            let nbt = Tag::Compound(vec![("bees".into(), Tag::List(stored.collect()))]);
+            t.level.set_block_entity_nbt(p, std::sync::Arc::new(nbt));
         }
     }
 }

@@ -691,6 +691,7 @@ impl Game<'_> {
         let hopper = kind == "hopper";
         let rod = matches!(kind, "lightning_rod" | "weathering_lightning_rod");
         self.note_hopper(pos, hopper);
+        self.note_hive(pos, kind == "beehive");
         match kind {
             "beacon" => drop(self.beacons.entry(pos).or_default()),
             "conduit" => drop(self.conduits.entry(pos).or_default()),

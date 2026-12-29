@@ -382,6 +382,7 @@ pub struct Game<'a> {
     furnaces: FxHashMap<Pos, furnaces::Live>,
     stands: FxHashMap<Pos, stands::Live>,
     campfires: FxHashMap<Pos, campfires::Live>,
+    hives: FxHashMap<Pos, mobs::bees::Hive>,
     spawners: spawners::Cages,
     vaults: vaults::Vaults,
     trials: trial_spawners::Trials,
@@ -519,6 +520,7 @@ impl<'a> Game<'a> {
             furnaces: FxHashMap::default(),
             stands: FxHashMap::default(),
             campfires: FxHashMap::default(),
+            hives: FxHashMap::default(),
             spawners: spawners::Cages::default(),
             vaults: vaults::Vaults::new(),
             trials: trial_spawners::Trials::new(),
@@ -739,6 +741,7 @@ impl<'a> Game<'a> {
             self.flush_furnaces(None, service);
             self.flush_stands(None, service);
             self.flush_campfires(None, service);
+            self.flush_hives(None, service);
             self.flush_spawners(None, service);
             self.flush_vaults(None, service);
             self.flush_trials(None, service);
@@ -839,6 +842,7 @@ impl<'a> Game<'a> {
             self.tick_stands(service);
             lap.mark("варка");
             self.tick_campfires(service);
+            self.tick_hives(service);
             lap.mark("костры");
         }
         self.tick_sleep(service);
@@ -938,6 +942,7 @@ impl<'a> Game<'a> {
             self.forget_beacons(&gone);
             self.forget_conduits(&gone);
             self.flush_campfires(Some(&gone), service);
+            self.flush_hives(Some(&gone), service);
             self.flush_spawners(Some(&gone), service);
             self.flush_vaults(Some(&gone), service);
             self.flush_trials(Some(&gone), service);
@@ -965,6 +970,7 @@ impl<'a> Game<'a> {
         self.wake_beacons(pos);
         self.wake_conduits(pos);
         self.wake_campfires(pos);
+        self.wake_hives(pos);
         self.wake_spawners(pos);
         self.wake_vaults(pos);
         self.wake_trials(pos);

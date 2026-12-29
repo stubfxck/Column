@@ -61,6 +61,22 @@ impl Drag {
     }
 }
 
+/// Что носят на теле: лошади конскую броню, ламы ковры.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Body {
+    Horse,
+    Llama,
+}
+
+impl Body {
+    pub fn takes(self, item: &str) -> bool {
+        match self {
+            Self::Horse => item.ends_with("_horse_armor"),
+            Self::Llama => item.ends_with("_carpet") && !item.ends_with("moss_carpet"),
+        }
+    }
+}
+
 /// Устройство окна.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layout {
@@ -92,6 +108,13 @@ pub enum Layout {
     Merchant,
     /// `BeaconMenu`: плата, инвентарь, полоска. Эффекты выбирает отдельный пакет.
     Beacon,
+    /// `AbstractMountInventoryMenu`: седло, тело, ячейки сундука, инвентарь, полоска. `size`
+    /// считает все свои ячейки носильщика.
+    Mount {
+        size: usize,
+        saddle: bool,
+        body: Option<Body>,
+    },
 }
 
 /// Что выбрано в ткацком станке.
@@ -125,7 +148,7 @@ impl Layout {
     /// Первый слот инвентаря игрока.
     fn main(self) -> usize {
         match self {
-            Self::Storage(size) => size,
+            Self::Storage(size) | Self::Mount { size, .. } => size,
             Self::Table => 10,
             Self::Inventory => 9,
             Self::Furnace(_) => furnace::SLOTS,
@@ -148,7 +171,8 @@ impl Layout {
             | Self::Furnace(_)
             | Self::Brewing
             | Self::Enchanting
-            | Self::Beacon => None,
+            | Self::Beacon
+            | Self::Mount { .. } => None,
         }
     }
 
@@ -175,6 +199,10 @@ pub trait Rules {
     fn max_stack(&self, stack: &Stack) -> i32;
     /// Можно ли положить в слот хранилища (в шалкер не кладут шалкер).
     fn accepts(&self, stack: &Stack) -> bool;
+    /// Имя предмета: по нему разбираются седло и то, что носят на теле.
+    fn named(&self, _stack: &Stack) -> &str {
+        ""
+    }
     /// Куда предмет надевается: слот доспехов или второй руки.
     fn equip_slot(&self, stack: &Stack) -> Option<usize>;
     /// Надетое в выживании не снять (проклятие несъемности).
@@ -306,6 +334,7 @@ impl Menu<'_> {
             Layout::Furnace(_) => slot == furnace::FUEL && self.rules.bucket(stack),
             Layout::Brewing => slot < brewing::INGREDIENT,
             Layout::Enchanting | Layout::Beacon => slot == 0,
+            Layout::Mount { .. } => slot < 2,
             _ => false,
         };
         if single { own.min(1) } else { own }
@@ -315,6 +344,11 @@ impl Menu<'_> {
         match self.layout {
             Layout::Storage(size) => slot >= size || self.rules.accepts(stack),
             Layout::Table => slot != 0,
+            Layout::Mount { saddle, body, .. } => match slot {
+                0 => saddle && self.rules.named(stack) == "minecraft:saddle",
+                1 => body.is_some_and(|body| body.takes(self.rules.named(stack))),
+                _ => true,
+            },
             Layout::Inventory if ARMOR.contains(&slot) => {
                 self.rules.equip_slot(stack) == Some(slot)
             }
@@ -626,6 +660,24 @@ impl Menu<'_> {
         match self.layout {
             Layout::Storage(size) if slot < size => self.move_to(stack, size..end, true),
             Layout::Storage(size) => self.move_to(stack, 0..size, false),
+            Layout::Mount { .. } if slot < main => self.move_to(stack, main..end, true),
+            Layout::Mount { .. } => {
+                let fits = |menu: &Self, at: usize| {
+                    let empty = menu.slots[at].is_none();
+                    empty && stack.as_ref().is_some_and(|s| menu.may_place(at, s))
+                };
+                if fits(self, 1) {
+                    self.move_to(stack, 1..2, false)
+                } else if fits(self, 0) {
+                    self.move_to(stack, 0..1, false)
+                } else if main > 2 && self.move_to(stack, 2..main, false) {
+                    true
+                } else if slot >= hotbar {
+                    self.move_to(stack, main..hotbar, false)
+                } else {
+                    self.move_to(stack, hotbar..end, false)
+                }
+            }
             Layout::Table | Layout::Inventory if slot == 0 => self.move_to(stack, main..end, true),
             Layout::Table if slot >= main => {
                 self.move_to(stack, 1..main, false)

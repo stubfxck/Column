@@ -1663,7 +1663,11 @@ impl<'a> Game<'a> {
             Play::PlayerCommand(1) => player.sprinting = true,
             Play::PlayerCommand(5) => {
                 if let Some(vehicle) = player.riding {
-                    self.open_cargo(id, vehicle);
+                    if self.pack_of(vehicle).is_some() {
+                        self.open_mount(id, vehicle);
+                    } else {
+                        self.open_cargo(id, vehicle);
+                    }
                 }
             }
             Play::PlayerCommand(2) => player.sprinting = false,

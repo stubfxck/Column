@@ -492,6 +492,15 @@ pub mod play {
         w.into_vec()
     }
 
+    /// Окно поклажи лошади или ламы: столбцы сундука и сама сущность.
+    pub fn mount_screen_open(container: i32, columns: i32, entity: i32) -> Vec<u8> {
+        let mut w = Writer::packet(id::MOUNT_SCREEN_OPEN);
+        w.varint(container);
+        w.varint(columns);
+        w.i32(entity);
+        w.into_vec()
+    }
+
     /// Окно текста таблички.
     pub fn open_sign_editor(position: (i32, i32, i32), front: bool) -> Vec<u8> {
         let mut w = Writer::packet(id::OPEN_SIGN_EDITOR);
@@ -1854,6 +1863,10 @@ pub mod play {
         Baby(bool),
         /// Детеныш пиглина: у него это поле на одно дальше.
         PiglinBaby(bool),
+        /// Есть ли сундук у ослика, мула или ламы.
+        Chested(bool),
+        /// Сила ламы: столько столбцов в ее сундуке.
+        Strength(i32),
         /// Размер слизня или магмового куба.
         CubeSize(i32),
         /// Гаст раскрыл пасть перед выстрелом.
@@ -1975,6 +1988,8 @@ pub mod play {
         const ZOMBIE_CONVERTING: u8 = 18;
         const SHULKER_PEEK: u8 = 17;
         const HORSE_FLAGS: u8 = 18;
+        const HORSE_CHEST: u8 = 19;
+        const LLAMA_STRENGTH: u8 = 20;
         const GUARDIAN_TARGET: u8 = 17;
         const SHEEP_WOOL: u8 = 18;
         const CUBE_SIZE: u8 = 18;
@@ -2293,6 +2308,16 @@ pub mod play {
                     w.u8(11);
                     w.varint(INT);
                     w.varint(color);
+                }
+                EntityData::Chested(chested) => {
+                    w.u8(HORSE_CHEST);
+                    w.varint(BOOLEAN);
+                    w.bool(chested);
+                }
+                EntityData::Strength(strength) => {
+                    w.u8(LLAMA_STRENGTH);
+                    w.varint(INT);
+                    w.varint(strength);
                 }
                 EntityData::HorseFlags(flags) => {
                     w.u8(HORSE_FLAGS);

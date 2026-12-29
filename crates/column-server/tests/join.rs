@@ -831,6 +831,13 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
                     world.stats.insert(key, r.varint().unwrap());
                 }
             }
+            // окно лошади: вместо вида меню число столбцов сундука
+            cb::MOUNT_SCREEN_OPEN => {
+                let id = r.varint().unwrap();
+                world.screen = Some((id, r.varint().unwrap()));
+                world.window.clear();
+                r.i32().unwrap();
+            }
             cb::OPEN_SCREEN => {
                 let id = r.varint().unwrap();
                 world.screen = Some((id, r.varint().unwrap()));
@@ -13502,4 +13509,71 @@ fn items_are_given_with_components() {
     answer(bot, world, "arguments.item.component.unknown");
     command(bot, "give Striker stone[damage=-1]");
     answer(bot, world, "arguments.item.component.malformed");
+}
+
+/// Поклажа: на ослика вешают сундук, на лошадь броню; окно открывается приседом, ячейки
+/// слушаются щелчков, а с погибшим все выпадает.
+#[test]
+fn donkeys_carry_chests_and_horses_wear_armor() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
+    let place = format!("{} {} {}", at[0] + 2.0, at[1], at[2]);
+    assert!(console.run(&format!("summon donkey {place} {{Tame:1b,NoAI:1b}}")));
+    let donkey = appeared(bot, world, "donkey");
+    command(bot, "item replace entity Striker weapon.mainhand with chest");
+    answer(bot, world, "commands.item");
+    interact(bot, donkey);
+    comes_true(bot, world, "data entity @e[type=donkey,limit=1] {ChestedHorse:1b}");
+
+    // окно: седло, тело, 15 ячеек сундука и свой инвентарь
+    command(bot, "give Striker diamond 5");
+    answer(bot, world, "commands.give.success.single");
+    interact_crouching(bot, donkey, true);
+    play_until(bot, world, |w| {
+        w.screen.is_some_and(|s| s.1 == 5) && w.window.len() == 53
+    });
+    click_slot(bot, world, 44, 0, 1);
+    comes_true(
+        bot,
+        world,
+        "data entity @e[type=donkey,limit=1] {Items:[{Slot:0b,id:\"minecraft:diamond\",count:5}]}",
+    );
+    close_screen(bot, world);
+    assert!(console.run("kill @e[type=donkey]"));
+    comes_true(bot, world, "entity @e[type=item,nbt={Item:{id:\"minecraft:diamond\"}}]");
+
+    let place = format!("{} {} {}", at[0] - 2.0, at[1], at[2]);
+    assert!(console.run(&format!("summon horse {place} {{Tame:1b,NoAI:1b}}")));
+    let horse = appeared(bot, world, "horse");
+    command(bot, "item replace entity Striker weapon.mainhand with diamond_horse_armor");
+    answer(bot, world, "commands.item");
+    interact(bot, horse);
+    play_until(bot, world, |w| {
+        w.gear.get(&(horse, 6)).is_some_and(Option::is_some)
+    });
+    comes_true(
+        bot,
+        world,
+        "data entity @e[type=horse,limit=1] {equipment:{body:{id:\"minecraft:diamond_horse_armor\"}}}",
+    );
+    // в окне лошади без сундука броню снимают щелчком
+    interact_crouching(bot, horse, true);
+    play_until(bot, world, |w| {
+        w.screen.is_some_and(|s| s.1 == 0) && w.window.len() == 38 && w.window[1].is_some()
+    });
+    click_slot(bot, world, 1, 0, 0);
+    play_until(bot, world, |w| {
+        w.gear.get(&(horse, 6)).is_some_and(Option::is_none)
+    });
+    close_screen(bot, world);
 }

@@ -428,6 +428,13 @@ final class PacketCheck {
          known.add(accessor(net.minecraft.world.entity.animal.equine.AbstractHorse.class, "DATA_ID_FLAGS"));
          known.add(accessor(net.minecraft.world.entity.AgeableMob.class, "DATA_BABY_ID"));
       }
+      if (type == EntityTypes.DONKEY || type == EntityTypes.MULE || type == EntityTypes.LLAMA
+            || type == EntityTypes.TRADER_LLAMA) {
+         known.add(accessor(net.minecraft.world.entity.animal.equine.AbstractChestedHorse.class, "DATA_ID_CHEST"));
+      }
+      if (type == EntityTypes.LLAMA || type == EntityTypes.TRADER_LLAMA) {
+         known.add(accessor(net.minecraft.world.entity.animal.equine.Llama.class, "DATA_STRENGTH_ID"));
+      }
       if (type == EntityTypes.HOGLIN || type == EntityTypes.STRIDER || type == EntityTypes.TURTLE || type == EntityTypes.GOAT
             || type == EntityTypes.ARMADILLO || type == EntityTypes.AXOLOTL || type == EntityTypes.DOLPHIN
             || type == EntityTypes.SQUID || type == EntityTypes.GLOW_SQUID) {

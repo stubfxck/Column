@@ -1200,6 +1200,10 @@ impl Rulebook<'_> {
 }
 
 impl Rules for Rulebook<'_> {
+    fn named(&self, stack: &Stack) -> &str {
+        self.items.name(stack.item)
+    }
+
     fn max_stack(&self, stack: &Stack) -> i32 {
         self.items.max_stack(stack)
     }

@@ -4,8 +4,7 @@
 use column_protocol::clientbound::play;
 use column_worldgen::random::Random;
 
-use super::{Game, Mob};
-use crate::items::Stack;
+use super::{Game, Mob, pack};
 use crate::mobs::Kind;
 
 /// Событие сущности: дым отказа и сердечки согласия.
@@ -53,6 +52,9 @@ impl Game<'_> {
 
     /// Щелчок по тому, на ком ездят: надеть седло, задобрить или сесть.
     pub(super) fn mount_interact(&mut self, id: u64, slot: usize, entity: i32) -> bool {
+        if self.pack_interact(id, slot, entity) {
+            return true;
+        }
         let shared = self.shared;
         let item = self.held_name(id, slot).to_string();
         let Some(mob) = self
@@ -191,7 +193,7 @@ impl Game<'_> {
             }
             return false;
         }
-        if horse(kind) && !mob.tamed && self.random.next_int_bounded(50) == 0 {
+        if (horse(kind) || pack::llama(kind)) && !mob.tamed && self.random.next_int_bounded(50) == 0 {
             if self.random.next_int_bounded(TEMPER) < mob.temper {
                 mob.tamed = true;
                 mob.persistent = true;
@@ -279,14 +281,5 @@ impl Game<'_> {
         }
         self.mobs.insert(entity, mob);
         true
-    }
-
-    /// Седло падает вместе с погибшим.
-    pub(super) fn drop_saddle(&mut self, mob: &Mob) {
-        if mob.saddled
-            && let Some(item) = self.shared.item_table.id("minecraft:saddle")
-        {
-            self.drop_item(mob.position, [0.0, 0.2, 0.0], Stack::new(item, 1), 10);
-        }
     }
 }

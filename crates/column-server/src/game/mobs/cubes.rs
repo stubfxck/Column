@@ -7,6 +7,7 @@ use column_worldgen::service::ChunkService;
 use super::super::health::{Attacker, Cause};
 use super::super::{Game, chunk_of};
 use super::{HOSTILE_SOUNDS, JUMP, MELEE, Mob, Wish, facing, scaled, squared, turn};
+use crate::Shared;
 use crate::mobs::Kind;
 use crate::placement::Pos;
 
@@ -46,8 +47,10 @@ impl Mob {
         }
     }
 
-    pub(super) fn armor(&self, kind: &Kind) -> f32 {
-        if kind.magma() {
+    pub(super) fn armor(&self, kind: &Kind, shared: &Shared) -> f32 {
+        if self.body.is_some() {
+            kind.armor + self.plated(shared).0
+        } else if kind.magma() {
             f32::from(self.size) * 3.0
         } else {
             kind.armor

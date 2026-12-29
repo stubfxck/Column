@@ -7,6 +7,7 @@ mod ender;
 mod golem;
 mod husbandry;
 mod nature;
+pub(super) mod pack;
 pub(in crate::game) mod leash;
 mod mount;
 mod nether;
@@ -141,6 +142,7 @@ struct Wish {
 /// Ячейка седла в пакете экипировки.
 /// Ячейка шлема в `set_equipment`.
 const HEAD_SLOT: u8 = 5;
+const BODY_SLOT: u8 = 6;
 const SADDLE_SLOT: u8 = 7;
 
 #[derive(Default)]
@@ -245,6 +247,8 @@ struct Sent {
     drawing: bool,
     baby: bool,
     saddled: bool,
+    body: Option<Stack>,
+    chested: bool,
     tamed: bool,
     ridden: Option<u64>,
     peek: u8,
@@ -318,6 +322,12 @@ pub(super) struct Mob {
     converting: i32,
     /// Седло, приручена ли лошадь и ее норов, кто в седле.
     saddled: bool,
+    /// Конская броня или ковер ламы.
+    body: Option<Stack>,
+    /// Ячейки сундука ослика, мула или ламы.
+    chest: Option<Vec<Option<Stack>>>,
+    /// Сила ламы: столбцы ее сундука.
+    strength: u8,
     tamed: bool,
     temper: i32,
     pub(super) rider: Option<u64>,
@@ -494,6 +504,8 @@ impl Mob {
                 charged: false,
                 converting: false,
                 saddled: false,
+                body: None,
+                chested: false,
                 tamed: false,
                 ridden: None,
                 peek: 0,
@@ -528,6 +540,9 @@ impl Mob {
             fed_by: None,
             courting: 0,
             saddled: false,
+            body: None,
+            chest: None,
+            strength: pack::strength(uuid),
             tamed: false,
             temper: 0,
             rider: None,
@@ -694,13 +709,7 @@ impl Mob {
             own.push(("Tame", Tag::Byte(i8::from(self.tamed))));
             own.push(("Temper", Tag::Int(self.temper)));
         }
-        if self.saddled {
-            let saddle = Tag::Compound(vec![
-                ("id".into(), Tag::String("minecraft:saddle".into())),
-                ("count".into(), Tag::Int(1)),
-            ]);
-            own.push(("equipment", Tag::Compound(vec![("saddle".into(), saddle)])));
-        }
+        self.save_pack(kind, shared, &mut own);
         if nature::soaks(kind) {
             let soaked = if self.soaked_for > 0 { self.soaked_for } else { -1 };
             let turning = if self.converting > 0 { self.converting } else { -1 };
@@ -785,9 +794,7 @@ impl Mob {
         mob.charged = number("powered") == Some(1);
         mob.tamed = number("Tame") == Some(1);
         mob.temper = number("Temper").unwrap_or(0).clamp(0, 100);
-        mob.saddled = record
-            .get("equipment")
-            .is_some_and(|e| e.get("saddle").is_some());
+        mob.load_pack(record, look, shared);
         mob.soaked_for = number("InWaterTime").unwrap_or(0).max(0);
         let turning = number("DrownedConversionTime").or_else(|| number("TimeInOverworld"));
         mob.converting = turning.unwrap_or(0).max(0);
@@ -2121,7 +2128,8 @@ impl Game<'_> {
         let amount = if armored {
             let by = blow.player.filter(|_| blow.kind.is_none());
             let breach = by.map_or(0.0, |by| self.breach(by));
-            after_armor(amount, mob.armor(kind), kind.toughness, breach)
+            let toughness = kind.toughness + mob.plated(self.shared).1;
+            after_armor(amount, mob.armor(kind, self.shared), toughness, breach)
         } else {
             amount
         };
@@ -2558,7 +2566,7 @@ impl Game<'_> {
                 self.drop_item(mob.position, [0.0, 0.2, 0.0], Stack::new(item, 1), 10);
             }
             self.drop_carried(mob);
-            self.drop_saddle(mob);
+            self.drop_pack(mob);
             // звезда Незера не из таблицы добычи
             if mob.wither.is_some()
                 && let Ok(star) = shared.registries.id("item", "minecraft:nether_star")
@@ -2705,6 +2713,10 @@ impl Game<'_> {
                 mob.sent.tamed = mob.tamed;
                 data.push(EntityData::HorseFlags(if mob.tamed { 2 } else { 0 }));
             }
+            if mob.chest.is_some() != mob.sent.chested {
+                mob.sent.chested = mob.chest.is_some();
+                data.push(EntityData::Chested(mob.sent.chested));
+            }
             if mob.brain.peek.min(100) != mob.sent.peek {
                 mob.sent.peek = mob.brain.peek.min(100);
                 data.push(EntityData::Peek(mob.sent.peek));
@@ -2836,6 +2848,11 @@ impl Game<'_> {
             if saddle_changed {
                 updates.push(play::set_equipment(id, &[(SADDLE_SLOT, saddle.clone())]));
             }
+            if mob.body != mob.sent.body {
+                mob.sent.body = mob.body.clone();
+                let worn = mob.body.as_ref().map(Stack::wire);
+                updates.push(play::set_equipment(id, &[(BODY_SLOT, worn)]));
+            }
             let riders: Vec<i32> = mob
                 .rider
                 .and_then(|r| self.players.get(&r))
@@ -2893,6 +2910,15 @@ impl Game<'_> {
                 }
                 if mob.health != kind.health || mob.pet.owner.is_some() {
                     data.push(EntityData::Health(mob.health));
+                }
+                if mob.tamed && (mount::horse(kind) || pack::llama(kind)) {
+                    data.push(EntityData::HorseFlags(2));
+                }
+                if pack::llama(kind) {
+                    data.push(EntityData::Strength(i32::from(mob.strength)));
+                }
+                if mob.chest.is_some() {
+                    data.push(EntityData::Chested(true));
                 }
                 if let Some(painted) = painted(shared, kind, mob) {
                     data.push(painted);
@@ -3005,6 +3031,10 @@ impl Game<'_> {
                 }
                 if saddle.is_some() {
                     other.out.packet(play::set_equipment(id, &[(SADDLE_SLOT, saddle.clone())]));
+                }
+                if let Some(body) = &mob.body {
+                    let worn = [(BODY_SLOT, Some(body.wire()))];
+                    other.out.packet(play::set_equipment(id, &worn));
                 }
                 if mob.captain
                     && let Some(banner) = shared.item_table.ominous_banner()

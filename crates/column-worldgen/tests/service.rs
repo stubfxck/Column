@@ -54,7 +54,7 @@ impl Fixture {
         let surface =
             SurfaceWorld::new(&data, "minecraft:overworld", &mut world, SEED, &biomes).unwrap();
         let carvers = Carvers::new(&data, &mut world, SEED, &biomes).unwrap();
-        let structures = StructureWorld::new(&data, &world, &biomes, SEED).unwrap();
+        let structures = StructureWorld::new(&data, &world, &biomes, SEED, None).unwrap();
         Some(Self {
             data,
             biomes,

@@ -2,6 +2,7 @@
 //! что-то значат для Column, остальные ключи читаются и пропускаются.
 
 use column_worldgen::dimension::WorldType;
+use column_worldgen::flat::FlatSettings;
 
 use crate::Config;
 use crate::ResourcePack;
@@ -106,6 +107,8 @@ impl Config {
         let mut ip = None;
         let mut port = None;
         let mut online = true;
+        let mut flat = false;
+        let mut layers = String::new();
         let mut warnings = Vec::new();
         let (mut rcon, mut rcon_port, mut password) = (false, 25575, String::new());
         let (mut query, mut query_port) = (false, 25565);
@@ -154,12 +157,14 @@ impl Config {
                         "normal" | "default" => self.world_type = WorldType::Normal,
                         "large_biomes" | "largebiomes" => self.world_type = WorldType::LargeBiomes,
                         "amplified" => self.world_type = WorldType::Amplified,
+                        "flat" => flat = true,
                         "single_biome_surface" => {
                             self.world_type = WorldType::SingleBiome("plains");
                         }
                         _ => warnings.push(format!("level-type: вид мира {value} не поддерживается")),
                     }
                 }
+                "generator-settings" => layers = value.clone(),
                 "generate-structures" => {
                     self.generate_structures = value.trim().eq_ignore_ascii_case("true");
                 }
@@ -208,6 +213,14 @@ impl Config {
             self.query = Some(query_port);
         }
         self.online_mode = online;
+        if flat {
+            let settings = flat_settings(&layers).unwrap_or_else(|e| {
+                warnings.push(format!("generator-settings: {e}"));
+                FlatSettings::default()
+            });
+            // настройки живут столько же, сколько генератор
+            self.world_type = WorldType::Flat(Box::leak(Box::new(settings)));
+        }
         if ip.is_some() || port.is_some() {
             let port = port.unwrap_or(25565);
             // пустой `server-ip` это все адреса машины
@@ -227,6 +240,47 @@ pub fn seed(text: &str) -> i64 {
             .fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(i32::from(c)));
         i64::from(hash)
     })
+}
+
+/// `generator-settings` плоского мира. Пустые настройки и `{}` это пресет ванили по умолчанию.
+fn flat_settings(text: &str) -> Result<FlatSettings, String> {
+    let text = text.trim();
+    if text.is_empty() || text == "{}" {
+        return Ok(FlatSettings::default());
+    }
+    let value: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let layers = value["layers"].as_array().ok_or("нет списка layers")?;
+    let layers = layers
+        .iter()
+        .map(|layer| {
+            let block = layer["block"].as_str().ok_or("у слоя нет block")?;
+            let height = layer["height"].as_u64().ok_or("у слоя нет height")?;
+            Ok((full(block), height.min(4096) as u32))
+        })
+        .collect::<Result<_, String>>()?;
+    let biome = value["biome"].as_str().unwrap_or("plains");
+    let overrides = &value["structure_overrides"];
+    let structures = match overrides.as_str() {
+        Some(one) => Some(vec![full(one)]),
+        None => overrides
+            .as_array()
+            .map(|sets| sets.iter().filter_map(|s| s.as_str()).map(full).collect()),
+    };
+    Ok(FlatSettings {
+        layers,
+        biome: biome.trim_start_matches("minecraft:").to_string(),
+        features: value["features"].as_bool().unwrap_or(false),
+        lakes: value["lakes"].as_bool().unwrap_or(false),
+        structures,
+    })
+}
+
+fn full(id: &str) -> String {
+    if id.contains(':') {
+        id.to_string()
+    } else {
+        format!("minecraft:{id}")
+    }
 }
 
 #[cfg(test)]

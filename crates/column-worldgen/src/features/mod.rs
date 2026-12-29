@@ -73,6 +73,8 @@ pub struct Decorator {
     biome_steps: HashMap<String, Vec<Vec<usize>>>,
     vert: Vertical,
     unsupported: BTreeMap<String, String>,
+    /// Настройки плоского мира: по ним берутся не все шаги особенностей.
+    pub flat: Option<&'static crate::flat::FlatSettings>,
 }
 
 impl Decorator {
@@ -155,6 +157,7 @@ impl Decorator {
             biome_steps,
             vert,
             unsupported,
+            flat: None,
         })
     }
 
@@ -261,6 +264,9 @@ impl Decorator {
             let Some(features) = self.steps.get(step) else {
                 continue;
             };
+            if self.flat.is_some_and(|flat| !flat.has_step(step)) {
+                continue;
+            }
             let mut this_step = BTreeSet::new();
             for steps in &possible {
                 if let Some(list) = steps.get(step) {

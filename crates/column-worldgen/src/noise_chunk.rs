@@ -265,6 +265,8 @@ pub struct WorldNoise {
     pub noises: Noises,
     pub settings: NoiseSettings,
     pub states: BlockStates,
+    /// Слои плоского мира снизу вверх от `min_y`; `None` это мир из шума.
+    pub flat: Option<Vec<BlockId>>,
     /// Прочитанные шаблоны и пулы построек: их читают все генераторы этого измерения.
     pub(crate) parts: crate::structure::Parts,
     aquifer_random: Factory,
@@ -309,6 +311,7 @@ impl WorldNoise {
             noises,
             settings,
             states,
+            flat: None,
             aquifer_random,
             ore_random,
         })
@@ -1310,6 +1313,12 @@ impl<'a> NoiseChunk<'a> {
     /// постобработки: там жидкость на границе водоносных слоев еще должна растечься.
     pub fn fill(&mut self, chunk_x: i32, chunk_z: i32, out: &mut [BlockId]) -> Vec<u32> {
         let mut marks = Vec::new();
+        if let Some(layers) = &self.world.flat {
+            for (layer, &state) in out.chunks_mut(256).zip(layers) {
+                layer.fill(state);
+            }
+            return marks;
+        }
         let s = &self.world.settings;
         let min_y = s.min_y;
         let default_block = self.world.states.default_block;
@@ -1363,6 +1372,15 @@ impl<'a> NoiseChunk<'a> {
         block_z: i32,
         mut visit: impl FnMut(i32, BlockId) -> bool,
     ) {
+        if let Some(layers) = &world.flat {
+            let min_y = world.settings.min_y;
+            for (y, &state) in layers.iter().enumerate().rev() {
+                if visit(min_y + y as i32, state) {
+                    break;
+                }
+            }
+            return;
+        }
         let s = &world.settings;
         let (cw, ch) = (s.cell_width(), s.cell_height());
         let cell_min_y = s.min_y.div_euclid(ch);

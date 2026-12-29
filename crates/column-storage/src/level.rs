@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use column_nbt::Tag;
 use column_worldgen::dimension::{Dimension, WorldType};
+use column_worldgen::flat::FlatSettings;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 
@@ -200,6 +201,61 @@ fn text(s: &str) -> Tag {
     Tag::String(s.to_string())
 }
 
+/// Генератор плоского мира (`FlatLevelSource.CODEC`).
+fn flat_generator(flat: &FlatSettings) -> Tag {
+    let layers = flat.layers.iter().map(|(block, height)| {
+        compound(vec![
+            ("block", text(block)),
+            ("height", Tag::Int(*height as i32)),
+        ])
+    });
+    let mut settings = vec![
+        ("layers", Tag::List(layers.collect())),
+        ("biome", text(&format!("minecraft:{}", flat.biome))),
+        ("features", Tag::Byte(i8::from(flat.features))),
+        ("lakes", Tag::Byte(i8::from(flat.lakes))),
+    ];
+    if let Some(sets) = &flat.structures {
+        let sets = sets.iter().map(|set| text(set)).collect();
+        settings.push(("structure_overrides", Tag::List(sets)));
+    }
+    compound(vec![
+        ("type", text("minecraft:flat")),
+        ("settings", compound(settings)),
+    ])
+}
+
+fn read_flat(settings: &Tag) -> FlatSettings {
+    let list = |name: &str| match settings.get(name) {
+        Some(Tag::List(items)) => Some(items.as_slice()),
+        _ => None,
+    };
+    let flag = |name: &str| matches!(settings.get(name), Some(Tag::Byte(b)) if *b != 0);
+    let layers = list("layers").unwrap_or_default().iter().filter_map(|layer| {
+        let block = layer.get("block")?.as_str()?.to_string();
+        let height = match layer.get("height")? {
+            Tag::Int(height) => *height,
+            _ => return None,
+        };
+        Some((block, height.max(0) as u32))
+    });
+    let biome = settings.get("biome").and_then(Tag::as_str);
+    let structures = list("structure_overrides").map(|sets| {
+        let names = sets.iter().filter_map(Tag::as_str);
+        names.map(str::to_string).collect()
+    });
+    FlatSettings {
+        layers: layers.collect(),
+        biome: biome
+            .unwrap_or("plains")
+            .trim_start_matches("minecraft:")
+            .to_string(),
+        features: flag("features"),
+        lakes: flag("lakes"),
+        structures,
+    }
+}
+
 /// Настройки измерений, как в пресетах ванили.
 fn dimensions(kind: WorldType) -> Tag {
     let dimension = |kind: &str, settings: &str, biomes: Tag| {
@@ -216,7 +272,7 @@ fn dimensions(kind: WorldType) -> Tag {
             ("preset", text(name)),
         ])
     };
-    compound(vec![
+    let mut all = compound(vec![
         (
             "minecraft:overworld",
             dimension(
@@ -247,7 +303,18 @@ fn dimensions(kind: WorldType) -> Tag {
                 compound(vec![("type", text("minecraft:the_end"))]),
             ),
         ),
-    ])
+    ]);
+    if let (WorldType::Flat(flat), Tag::Compound(dimensions)) = (kind, &mut all) {
+        for (name, dimension) in dimensions.iter_mut() {
+            if name == "minecraft:overworld" {
+                *dimension = compound(vec![
+                    ("type", text("minecraft:overworld")),
+                    ("generator", flat_generator(flat)),
+                ]);
+            }
+        }
+    }
+    all
 }
 
 impl WorldDir {
@@ -538,6 +605,13 @@ impl WorldDir {
         let generator = root
             .get("data")
             .and_then(|d| d.get("dimensions")?.get("minecraft:overworld")?.get("generator"));
+        if let Some(generator) = generator
+            && generator.get("type").and_then(Tag::as_str) == Some("minecraft:flat")
+            && let Some(settings) = generator.get("settings")
+        {
+            let flat = Box::leak(Box::new(read_flat(settings)));
+            return Ok(Some(WorldType::Flat(flat)));
+        }
         let source = generator.and_then(|g| g.get("biome_source"));
         let fixed = source
             .filter(|s| s.get("type").and_then(Tag::as_str) == Some("minecraft:fixed"))

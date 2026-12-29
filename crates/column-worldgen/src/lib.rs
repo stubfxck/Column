@@ -11,6 +11,7 @@ pub mod collision;
 pub mod data;
 pub mod density;
 pub mod features;
+pub mod flat;
 pub mod fluid;
 pub mod fxhash;
 pub mod jmath;

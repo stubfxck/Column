@@ -2,6 +2,7 @@
 //! генерация, свет и правила блоков.
 
 use crate::features::providers::Vertical;
+use crate::flat::FlatSettings;
 
 /// Вид мира (`world_preset`): что меняется в обычном измерении.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -12,6 +13,8 @@ pub enum WorldType {
     Amplified,
     /// `single_biome_surface` с этим биомом.
     SingleBiome(&'static str),
+    /// Плоский мир (`flat`).
+    Flat(&'static FlatSettings),
 }
 
 impl WorldType {
@@ -20,7 +23,7 @@ impl WorldType {
         match self {
             Self::LargeBiomes => "minecraft:large_biomes",
             Self::Amplified => "minecraft:amplified",
-            Self::Normal | Self::SingleBiome(_) => "minecraft:overworld",
+            Self::Normal | Self::SingleBiome(_) | Self::Flat(_) => "minecraft:overworld",
         }
     }
 }

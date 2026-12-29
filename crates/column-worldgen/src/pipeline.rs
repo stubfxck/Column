@@ -92,22 +92,26 @@ impl<'a> Pipeline<'a> {
         let started = Instant::now();
         let mut blocks = vec![0u16; self.vert.height as usize * 256];
         let mut noise = NoiseChunk::new(self.world, x, z);
-        if let (Some((world, _)), Some(generator)) = (self.structures, generator) {
+        // в плоском мире только слои: без бороды построек, поверхности и карверов
+        let shaped = self.world.flat.is_none();
+        if let (Some((world, _)), Some(generator), true) = (self.structures, generator, shaped) {
             noise = noise.with_beardifier(world.beardifier(generator, x, z));
         }
         let mut marks = noise.fill(x, z, &mut blocks);
-        marks.extend(
-            self.surface
-                .build_surface(self.world, self.biomes, x, z, &mut blocks),
-        );
-        marks.extend(self.carvers.carve_chunk(
-            self.world,
-            self.surface,
-            self.biomes,
-            x,
-            z,
-            &mut blocks,
-        ));
+        if shaped {
+            marks.extend(
+                self.surface
+                    .build_surface(self.world, self.biomes, x, z, &mut blocks),
+            );
+            marks.extend(self.carvers.carve_chunk(
+                self.world,
+                self.surface,
+                self.biomes,
+                x,
+                z,
+                &mut blocks,
+            ));
+        }
         let mut chunk = ChunkData::new(x, z, blocks, self.blocks, self.vert.min_y);
         chunk.mark_cells(&marks);
         chunk.biomes = Arc::new(self.chunk_biomes(x, z));

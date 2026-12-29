@@ -1187,7 +1187,7 @@ impl<'a> Game<'a> {
             game_mode: mode,
             previous_game_mode: -1,
             debug: false,
-            flat: false,
+            flat: self.shared.world.generation(self.dimension).flat(),
             death,
             portal_cooldown: 0,
             sea_level: self.shared.world.generation(self.dimension).sea_level,

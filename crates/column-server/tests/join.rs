@@ -262,6 +262,8 @@ struct Mark {
 }
 
 struct World {
+    /// Плоский мир: блоков в чанке мало.
+    flat: bool,
     maps: BTreeMap<i32, Sheet>,
     loaded: BTreeSet<(i32, i32)>,
     center: (i32, i32),
@@ -449,7 +451,8 @@ fn play_until(bot: &mut Bot, world: &mut World, done: impl Fn(&World) -> bool) {
             }
             cb::CHUNK_BATCH_START => world.in_batch = 0,
             cb::LEVEL_CHUNK_WITH_LIGHT => {
-                let pos = parse_chunk(&body, world.dimension != "minecraft:the_end");
+                let dense = !world.flat && world.dimension != "minecraft:the_end";
+                let pos = parse_chunk(&body, dense);
                 assert!(world.loaded.insert(pos), "чанк {pos:?} прислан дважды");
                 world.in_batch += 1;
                 world.packets.insert(pos, body.clone());
@@ -1170,6 +1173,7 @@ fn read_map(r: &mut Reader, maps: &mut BTreeMap<i32, Sheet>) {
 
 fn new_world() -> World {
     World {
+        flat: false,
         suggested: None,
         marks: BTreeMap::new(),
         offers: Vec::new(),
@@ -13322,4 +13326,76 @@ fn setblock_and_fill_take_block_data() {
     let last = format!("items block {x} {y} {other} container.0 minecraft:diamond");
     comes_true(bot, world, &last);
     duel.finish();
+}
+
+/// Плоский мир из `server.properties`: слои под ногами, свой биом, и настройки переживают
+/// перезапуск. В пресете по умолчанию стоят деревни.
+#[test]
+fn flat_worlds_are_built_of_layers() {
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("column-flat-{}", std::process::id()));
+    let custom = "generator-settings={\"layers\":[{\"block\":\"bedrock\",\"height\":1},\
+                  {\"block\":\"stone\",\"height\":5},{\"block\":\"minecraft:sand\",\"height\":1}],\
+                  \"biome\":\"minecraft:desert\"}\nlevel-type=flat\n";
+    let layered: &[&str] = &[
+        "block 3 -64 3 bedrock",
+        "block 3 -59 3 stone",
+        "block 40 -58 40 sand",
+        "block 3 -57 3 air",
+        "biome 3 -58 3 desert",
+    ];
+    let preset: &[&str] = &[
+        "block 3 -64 3 bedrock",
+        "block 3 -62 3 dirt",
+        "biome 3 -61 3 plains",
+    ];
+    // (новый мир, строки настроек, что должно быть в мире)
+    let runs = [
+        (true, "level-type=minecraft\\:flat\n", preset),
+        (true, custom, layered),
+        (false, "", layered),
+    ];
+    for (fresh, properties, expected) in runs {
+        if fresh {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        let mut config = Config {
+            address: "127.0.0.1:0".into(),
+            data_dir: data_dir.into(),
+            seed: Some(7),
+            view_distance: VIEW,
+            world_dir: Some(dir.clone()),
+            ..Config::default()
+        };
+        let text = format!("online-mode=false\n{properties}");
+        assert_eq!(config.apply_properties(&text).unwrap(), Vec::<String>::new());
+        let server = Server::bind(config).unwrap();
+        let address = server.address();
+        let console = server.console();
+        let stopper = server.stopper();
+        let running = std::thread::spawn(move || server.run());
+        let mut bot = Bot::join(address, "Mapper");
+        bot.expect(ids::play_cb::LOGIN);
+        let mut world = new_world();
+        world.flat = true;
+        play_until(&mut bot, &mut world, |w| !w.loaded.is_empty());
+        assert!(console.run("op Mapper"));
+        answer(&mut bot, &mut world, "chat.type.admin");
+        for condition in expected {
+            comes_true(&mut bot, &mut world, condition);
+        }
+        if properties.contains("minecraft\\:flat") {
+            world.chat.clear();
+            command(&mut bot, "locate structure #minecraft:village");
+            answer(&mut bot, &mut world, "commands.locate.structure.success");
+        }
+        drop(bot);
+        stopper.stop();
+        running.join().unwrap().unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

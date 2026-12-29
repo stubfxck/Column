@@ -181,7 +181,7 @@ fn check_placement(
         let mut world = WorldNoise::new(&data, settings_id, seed).unwrap();
         let surface = SurfaceWorld::new(&data, settings_id, &mut world, seed, &biomes).unwrap();
         let carvers = Carvers::new(&data, &mut world, seed, &biomes).unwrap();
-        let structures = StructureWorld::new(&data, &world, &biomes, seed).unwrap();
+        let structures = StructureWorld::new(&data, &world, &biomes, seed, None).unwrap();
         if seed == 0 {
             // Порядок структур по шагам: от него зависит `index` в `setFeatureSeed`.
             for line in text.lines().filter(|l| l.starts_with("sorder ")) {

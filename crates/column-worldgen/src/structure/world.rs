@@ -94,6 +94,8 @@ impl StructureWorld {
         world: &WorldNoise,
         biomes: &MultiNoiseBiomes,
         seed: i64,
+        // `structure_overrides` плоского мира: только эти наборы
+        only: Option<&[String]>,
     ) -> Result<Self> {
         let possible: BTreeSet<String> = biomes
             .list()
@@ -102,6 +104,11 @@ impl StructureWorld {
             .map(|(_, b)| b.to_string())
             .collect();
         let mut sets = StructureSets::load(data, seed, &possible)?;
+        if let Some(only) = only {
+            let short = |id: &str| id.strip_prefix("minecraft:").unwrap_or(id).to_string();
+            let only: BTreeSet<String> = only.iter().map(|id| short(id)).collect();
+            sets.sets.retain(|set| only.contains(&short(&set.id)));
+        }
         {
             let sampler = ClimateSampler::new(&world.graph, &world.noises, world.router);
             let searcher = RefCell::new(Searcher::new());

@@ -33,7 +33,7 @@ fn beard_matches_vanilla() {
     }
     for seed in seeds {
         let world = WorldNoise::new(&data, "minecraft:overworld", seed).unwrap();
-        let structures = StructureWorld::new(&data, &world, &biomes, seed).unwrap();
+        let structures = StructureWorld::new(&data, &world, &biomes, seed, None).unwrap();
         let generator = Generator::new(&world, &biomes, seed, &data, &blocks_data);
         for line in text.lines().filter(|l| l.starts_with("beard ")) {
             let (head, vals) = line.split_once(" :").unwrap();

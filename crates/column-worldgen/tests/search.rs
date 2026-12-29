@@ -37,7 +37,7 @@ fn any_number_of_threads_finds_the_same() {
     let surface =
         SurfaceWorld::new(&data, "minecraft:overworld", &mut world, seed, &biomes).unwrap();
     let carvers = Carvers::new(&data, &mut world, seed, &biomes).unwrap();
-    let structures = StructureWorld::new(&data, &world, &biomes, seed).unwrap();
+    let structures = StructureWorld::new(&data, &world, &biomes, seed, None).unwrap();
     let pipeline = Pipeline {
         world: &world,
         surface: &surface,

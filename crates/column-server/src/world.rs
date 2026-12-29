@@ -33,6 +33,11 @@ pub struct Generation {
 }
 
 impl Generation {
+    /// Плоский ли мир: клиент по этому опускает горизонт.
+    pub fn flat(&self) -> bool {
+        self.noise.flat.is_some()
+    }
+
     fn load(
         data: &DataDir,
         blocks: &BlockData,
@@ -40,10 +45,16 @@ impl Generation {
         dimension: &'static Dimension,
         kind: WorldType,
     ) -> Result<Self> {
+        // плоским бывает только Верхний мир, как в пресете ванили
+        let flat = match (dimension.id, kind) {
+            ("minecraft:overworld", WorldType::Flat(flat)) => Some(flat),
+            _ => None,
+        };
         let biomes = match (dimension.id, kind) {
             ("minecraft:the_nether", _) => MultiNoiseBiomes::nether(),
             ("minecraft:the_end", _) => MultiNoiseBiomes::the_end(),
             (_, WorldType::SingleBiome(biome)) => MultiNoiseBiomes::fixed(biome),
+            ("minecraft:overworld", WorldType::Flat(flat)) => MultiNoiseBiomes::fixed(&flat.biome),
             _ => MultiNoiseBiomes::overworld(),
         };
         let mut names: Vec<&str> = Vec::new();
@@ -52,7 +63,8 @@ impl Generation {
                 names.push(biome);
             }
         }
-        let decorator = Decorator::new(data, blocks, dimension.vert, &names)?;
+        let mut decorator = Decorator::new(data, blocks, dimension.vert, &names)?;
+        decorator.flat = flat;
         let settings = if dimension.index() == Dimension::OVERWORLD.index() {
             kind.noise_settings()
         } else {
@@ -61,7 +73,18 @@ impl Generation {
         let mut noise = WorldNoise::new(data, settings, seed)?;
         let surface = SurfaceWorld::new(data, settings, &mut noise, seed, &biomes)?;
         let carvers = Carvers::new(data, &mut noise, seed, &biomes)?;
-        let structures = StructureWorld::new(data, &noise, &biomes, seed)?;
+        if let Some(flat) = flat {
+            let mut layers = Vec::new();
+            for (name, height) in &flat.layers {
+                let state = noise.states.registry().parse_state(name)?;
+                let room = dimension.vert.height as usize - layers.len();
+                layers.extend(std::iter::repeat_n(state, (*height as usize).min(room)));
+            }
+            noise.flat = Some(layers);
+            noise.settings.sea_level = -63;
+        }
+        let only = flat.and_then(|flat| flat.structures.as_deref());
+        let structures = StructureWorld::new(data, &noise, &biomes, seed, only)?;
         let sea_level = noise.settings.sea_level;
         Ok(Self {
             dimension,
@@ -132,7 +155,12 @@ impl World {
 
     /// Блоковые `x` и `z`, вокруг которых ваниль ищет точку появления.
     pub fn spawn_search(&self) -> (i32, i32) {
-        let noise = &self.generation(&Dimension::OVERWORLD).noise;
+        let overworld = self.generation(&Dimension::OVERWORLD);
+        // у плоского мира целей климата нет: ваниль начинает с начала координат
+        if overworld.flat() {
+            return (0, 0);
+        }
+        let noise = &overworld.noise;
         let sampler = ClimateSampler::new(&noise.graph, &noise.noises, noise.router);
         spawn::find(&self.spawn_targets, &sampler)
     }

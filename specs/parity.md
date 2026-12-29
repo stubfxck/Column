@@ -65,9 +65,9 @@
 - [ ] Подписи сообщений чата
 - [x] Статус по query и управление по RCON
 - [x] `server.properties`: защита спавна, `hardcore`, `force-gamemode`, `level-type`, `generate-structures`, `enable-status`
-- [ ] Остальные поля `server.properties`: `allow-flight`, `generator-settings` и прочие
+- [ ] Остальные поля `server.properties`: `allow-flight` и прочие
 - [x] Виды мира: большие биомы, расширенный, один биом (`level-type`)
-- [ ] Плоский мир
+- [x] Плоский мир (`level-type=flat`, `generator-settings`)
 - [ ] Проверка движения сервером
 
 ## Блоки

@@ -388,6 +388,7 @@ pub struct Game<'a> {
     beheading: bool,
     /// Тики до следующей попытки появления фантомов.
     phantom_wait: i32,
+    peddler: mobs::trader::Peddler,
     shots: projectiles::Shots,
     rockets: flight::Rockets,
     hooks: fishing::Hooks,
@@ -519,6 +520,7 @@ impl<'a> Game<'a> {
             trials: trial_spawners::Trials::new(),
             beheading: false,
             phantom_wait: 0,
+            peddler: mobs::trader::Peddler::default(),
             shots: projectiles::Shots::new(),
             rockets: Default::default(),
             hooks: fishing::Hooks::new(),
@@ -776,6 +778,7 @@ impl<'a> Game<'a> {
             self.tick_fight(service);
             self.spawn_naturally();
             self.spawn_phantoms();
+            self.spawn_trader();
             self.tick_spawners(service);
             self.tick_vaults(service);
             self.tick_trials(service);

@@ -1085,7 +1085,9 @@ impl Game<'_> {
         let Some(window) = &player.window else {
             return;
         };
-        let packet = play::merchant_offers(window.id, &offers, level, xp, true, true);
+        // у бродячего торговца нет ни ступеней, ни пополнения запасов
+        let settled = !self.wandering(entity);
+        let packet = play::merchant_offers(window.id, &offers, level, xp, settled, settled);
         player.out.packet(packet);
     }
 

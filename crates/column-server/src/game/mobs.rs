@@ -11,6 +11,7 @@ pub(in crate::game) mod leash;
 mod mount;
 mod nether;
 mod piglin;
+pub(in crate::game) mod trader;
 mod ranged;
 pub(crate) mod swim;
 mod tame;
@@ -733,8 +734,11 @@ impl Mob {
             mob.variant = Some(variant.to_string());
             mob.record.retain(|f| f.0 != "variant");
         }
-        if look.name == villager::VILLAGER {
-            let found = villager::Villager::read(&shared.item_table, record);
+        if look.name == villager::VILLAGER || look.name == villager::TRADER {
+            let mut found = villager::Villager::read(&shared.item_table, record);
+            if look.name == villager::TRADER {
+                found.profession = villager::Villager::wanderer().profession;
+            }
             mob.persistent |= found.xp > 0 || found.profession != "none";
             mob.villager = Some(Box::new(found));
             mob.record
@@ -812,6 +816,9 @@ impl Game<'_> {
         if look.name == villager::VILLAGER {
             let biome = self.biome_at(cell(position));
             mob.villager = Some(Box::new(villager::Villager::native_to(biome)));
+        }
+        if look.name == villager::TRADER {
+            mob.villager = Some(Box::new(villager::Villager::wanderer()));
         }
         let id = shared.entity_id();
         self.mobs.insert(id, mob);
@@ -1088,7 +1095,7 @@ impl Game<'_> {
         if kind.monster && shared.difficulty() == 0 || wild && self.despawns(mob) {
             return false;
         }
-        if !self.soak(mob, kind) || !self.acclimate(mob, kind) {
+        if !self.soak(mob, kind) || !self.acclimate(mob, kind) || !self.depart(id, mob) {
             return false;
         }
         self.ripen(id, mob, kind, service);
@@ -2619,7 +2626,7 @@ impl Game<'_> {
             }
             if let Some(villager) = &mob.villager {
                 let trade = Some((villager.profession.clone(), villager.level));
-                if trade != mob.sent.trade {
+                if !villager.trader() && trade != mob.sent.trade {
                     mob.sent.trade = trade;
                     data.push(villager.look(shared));
                 }
@@ -2732,7 +2739,7 @@ impl Game<'_> {
                 if sheep {
                     data.push(EntityData::Wool(husbandry::wool(mob)));
                 }
-                if let Some(villager) = &mob.villager {
+                if let Some(villager) = mob.villager.as_ref().filter(|v| !v.trader()) {
                     data.push(villager.look(shared));
                     if let Some(bed) = villager.lying() {
                         data.push(EntityData::Pose(villager::SLEEPING));

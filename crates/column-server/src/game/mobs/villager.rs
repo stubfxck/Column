@@ -19,6 +19,11 @@ use crate::mobs::Kind;
 use crate::placement::{self, Pos};
 
 pub(super) const VILLAGER: &str = "minecraft:villager";
+pub(super) const TRADER: &str = "minecraft:wandering_trader";
+/// Ремесло бродячего торговца: своего у него нет, так его и отличают.
+const WANDERER: &str = "wanderer";
+/// Наборы его сделок по порядку.
+const WARES: [&str; 3] = ["buying", "uncommon", "common"];
 /// Что житель подбирает и сколько очков это стоит.
 const MEALS: [(&str, i32); 4] = [
     ("minecraft:bread", 4),
@@ -130,6 +135,8 @@ pub(in crate::game) struct Villager {
     courting: i32,
     slept: Option<i64>,
     golem_seen: Option<i64>,
+    /// Бродячий торговец: сколько тиков ему еще гостить, ноль это без срока.
+    pub(super) despawn: i32,
 }
 
 impl Default for Villager {
@@ -156,12 +163,13 @@ impl Default for Villager {
             courting: 0,
             slept: None,
             golem_seen: None,
+            despawn: 0,
         }
     }
 }
 
 /// Поля записи, которые сервер пишет за жителем сам.
-pub(super) const FIELDS: [&str; 7] = [
+pub(super) const FIELDS: [&str; 8] = [
     "VillagerData",
     "Offers",
     "Xp",
@@ -169,6 +177,7 @@ pub(super) const FIELDS: [&str; 7] = [
     "RestocksToday",
     "Brain",
     "FoodLevel",
+    "DespawnDelay",
 ];
 
 fn memory(pos: Pos, dimension: &str) -> Tag {
@@ -207,6 +216,31 @@ impl Villager {
         }
     }
 
+    pub(super) fn wanderer() -> Self {
+        Self {
+            profession: WANDERER.into(),
+            ..Self::default()
+        }
+    }
+
+    pub(in crate::game) fn trader(&self) -> bool {
+        self.profession == WANDERER
+    }
+
+    /// Держаться около этого места.
+    pub(super) fn stay_near(&mut self, at: Pos) {
+        self.home = Some(at);
+    }
+
+    /// Убавляет отсчет; `true`, когда торговцу пора уходить.
+    pub(super) fn outstayed(&mut self) -> bool {
+        if self.despawn > 0 && self.customer.is_none() {
+            self.despawn -= 1;
+            return self.despawn == 0;
+        }
+        false
+    }
+
     /// Кровать, на которой житель сейчас спит.
     pub(super) fn lying(&self) -> Option<Pos> {
         self.home.filter(|_| self.sleeping)
@@ -218,6 +252,13 @@ impl Villager {
         dimension: &str,
         own: &mut Vec<(&'static str, Tag)>,
     ) {
+        if self.trader() {
+            own.push(("DespawnDelay", Tag::Int(self.despawn)));
+            if !self.trades.is_empty() {
+                own.push(("Offers", merchant::write(items, &self.trades)));
+            }
+            return;
+        }
         own.push(("FoodLevel", Tag::Byte(self.food as i8)));
         let data = vec![
             ("type".into(), Tag::String(self.kind.clone())),
@@ -271,6 +312,7 @@ impl Villager {
         };
         villager.restocks = number("RestocksToday");
         villager.food = number("FoodLevel").clamp(0, FULL);
+        villager.despawn = number("DespawnDelay");
         villager.job = remembered(record, "minecraft:job_site");
         villager.home = remembered(record, "minecraft:home");
         villager.bell = remembered(record, "minecraft:meeting_point");
@@ -279,7 +321,11 @@ impl Villager {
 
     /// Имя окна и сообщений без бирки.
     pub(super) fn title(&self) -> Text {
-        let key = format!("entity.minecraft.villager.{}", self.profession);
+        let key = if self.trader() {
+            "entity.minecraft.wandering_trader".into()
+        } else {
+            format!("entity.minecraft.villager.{}", self.profession)
+        };
         Text::translate(key, Vec::new())
     }
 
@@ -407,7 +453,7 @@ impl Game<'_> {
     ) -> Option<Wish> {
         villager.unhappy = (villager.unhappy - 1).max(0);
         let beat = mob.age + id;
-        if beat % 20 == 0 {
+        if beat % 20 == 0 && !villager.trader() {
             self.mind_places(mob, villager);
         }
         if let Some(customer) = villager.customer {
@@ -426,11 +472,19 @@ impl Game<'_> {
                 self.promote(id, villager, mob.position);
             }
         }
-        if beat % 100 == 0 {
+        if beat % 100 == 0 && !villager.trader() {
             self.call_golem(mob, villager, afraid);
         }
         if afraid {
             return None;
+        }
+        if villager.trader() {
+            // далеко от места, где объявился, не уходит
+            let far = villager.home.filter(|h| {
+                let at = [h.0, h.1, h.2].map(|v| f64::from(v) + 0.5);
+                squared(at, mob.position) > 16.0 * 16.0
+            });
+            return Some(self.stroll(mob, kind, far, 8.0));
         }
         let time = self.day_time().rem_euclid(24_000);
         if mob.growth < 0 {
@@ -831,12 +885,20 @@ impl Game<'_> {
 
     /// Добавляет сделки нынешней ступени (`updateTrades`).
     fn new_trades(&mut self, villager: &mut Villager, at: [f64; 3]) {
-        let set = trade_set(villager);
+        let sets = if villager.trader() {
+            WARES
+                .map(|w| format!("minecraft:wandering_trader/{w}"))
+                .to_vec()
+        } else {
+            vec![trade_set(villager)]
+        };
         let seed = self.shared.world.seed;
         let explore = self.explorer(at);
         let loot = &self.shared.loot;
-        let deals = loot.deals(&set, &villager.kind, seed, Some(&explore));
-        villager.trades.extend(deals.into_iter().map(Trade::new));
+        for set in sets {
+            let deals = loot.deals(&set, &villager.kind, seed, Some(&explore));
+            villager.trades.extend(deals.into_iter().map(Trade::new));
+        }
     }
 
     /// Пришли сделки, заказанные поиском `job`.
@@ -967,6 +1029,11 @@ impl Game<'_> {
         true
     }
 
+    pub(in crate::game) fn wandering(&self, entity: i32) -> bool {
+        let villager = self.mobs.get(&entity).and_then(|m| m.villager.as_ref());
+        villager.is_some_and(|v| v.trader())
+    }
+
     /// Стоит ли еще житель перед этим покупателем.
     pub(in crate::game) fn villager_serves(&self, entity: i32, player: u64) -> bool {
         self.mobs.get(&entity).is_some_and(|mob| {
@@ -1044,6 +1111,9 @@ impl Game<'_> {
         let Some(player) = self.players.get(&player) else {
             return;
         };
+        if villager.trader() {
+            return;
+        }
         let hero = self.amplifier(player, "minecraft:hero_of_the_village");
         for trade in &mut villager.trades {
             trade.special = hero.map_or(0, |amplifier| {
@@ -1069,7 +1139,9 @@ impl Game<'_> {
                 continue;
             };
             villager.xp += trade.deal.xp;
-            let ready = villager.level < 5 && villager.xp >= NEXT[villager.level as usize];
+            let ready = !villager.trader()
+                && villager.level < 5
+                && villager.xp >= NEXT[villager.level as usize];
             if ready {
                 villager.promotion = PROMOTION;
             }

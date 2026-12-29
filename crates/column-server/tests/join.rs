@@ -12682,3 +12682,24 @@ fn fed_villagers_have_a_child() {
     play_until(bot, world, |w| crowd(w) == 3);
     duel.finish();
 }
+
+/// Бродячий торговец показывает покупки, редкости и обычный товар.
+#[test]
+fn wandering_trader_offers_his_wares() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let line = format!("summon wandering_trader {} {} {}", at[0] + 2.0, at[1], at[2]);
+    assert!(console.run(&line));
+    let trader = spot(bot, world, "minecraft:wandering_trader");
+    interact(bot, trader);
+    play_until(bot, world, |w| w.offers.len() >= 7);
+    duel.finish();
+}

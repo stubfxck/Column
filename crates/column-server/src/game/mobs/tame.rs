@@ -104,7 +104,7 @@ pub(super) fn max_health(mob: &Mob, kind: &Kind) -> f32 {
     if wolf(kind) && mob.pet.owner.is_some() {
         WOLF_HEALTH
     } else {
-        kind.health
+        mob.gait.map_or(kind.health, |gait| gait.health)
     }
 }
 

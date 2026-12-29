@@ -346,6 +346,7 @@ pub(super) struct Mob {
     pub(super) tags: BTreeSet<String>,
     record: Vec<(String, Tag)>,
     bee: Option<Box<bees::Bee>>,
+    gait: Option<pack::Gait>,
     /// Имя с бирки или из `summon`.
     name: Option<Tag>,
     leash: Option<leash::Leash>,
@@ -564,6 +565,7 @@ impl Mob {
             tags: BTreeSet::new(),
             record: Vec::new(),
             bee: (look.name == bees::BEE).then(Box::default),
+            gait: None,
             name: None,
             leash: None,
             pet: tame::Pet::default(),
@@ -668,6 +670,9 @@ impl Mob {
         }
         if let Some(bee) = &self.bee {
             bee.save(&mut own);
+        }
+        if let Some(gait) = &self.gait {
+            own.push(("attributes", gait.save()));
         }
         if let Some(variant) = &self.variant {
             own.push(("variant", Tag::String(variant.clone())));
@@ -823,6 +828,12 @@ impl Mob {
         mob.carried = carried.and_then(|name| blocks.reg.default_state(name));
         mob.persistent |= mob.carried.is_some();
         mob.record = Common::foreign(record, &OWN);
+        if mount::horse(look) || pack::llama(look) {
+            mob.gait = pack::Gait::load(record);
+            if mob.gait.is_some() {
+                mob.record.retain(|f| f.0 != "attributes");
+            }
+        }
         if mob.bee.is_some() {
             mob.bee = Some(Box::new(bees::Bee::load(record)));
             bees::Bee::claim(&mut mob.record);
@@ -914,6 +925,10 @@ impl Game<'_> {
         let yaw = self.random.next_float() * 360.0 - 180.0;
         let mut mob = Mob::new(kind, look, uuid, position, yaw);
         mob.persistent = persistent;
+        mob.gait = pack::Gait::roll(&look.name, &mut self.random);
+        if let Some(gait) = mob.gait {
+            mob.health = gait.health;
+        }
         if look.cube() {
             let size = self.spawn_size();
             mob.resize(size, look);
@@ -2384,7 +2399,7 @@ impl Game<'_> {
             if let Some(mob) = self.mobs.get_mut(&id)
                 && mob.alive()
             {
-                mob.health = (mob.health + amount).min(kind.health);
+                mob.health = (mob.health + amount).min(tame::max_health(mob, kind));
             }
         } else {
             let blow = Blow {
@@ -3076,6 +3091,9 @@ impl Game<'_> {
                 }
                 if link != 0 {
                     other.out.packet(play::set_entity_link(id, link));
+                }
+                if let Some(gait) = &mob.gait {
+                    other.out.packet(gait.packet(shared, id));
                 }
                 if tame::wolf(kind) && mob.pet.owner.is_some() {
                     let max = tame::max_health(mob, kind);

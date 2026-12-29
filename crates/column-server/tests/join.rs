@@ -13642,3 +13642,40 @@ fn bees_live_in_nests_and_defend_their_honey() {
     comes_true(bot, world, "entity @e[type=bee]");
     comes_true(bot, world, "entity @e[type=bee,nbt={HasStung:1b}]");
 }
+
+/// У лошадей свои здоровье, скорость и прыжок: они записаны в существе и уходят клиенту.
+#[test]
+fn horses_are_born_with_their_own_gait() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
+    let place = format!("{} {} {}", at[0] + 2.0, at[1], at[2]);
+    assert!(console.run(&format!("summon horse {place}")));
+    appeared(bot, world, "horse");
+    comes_true(
+        bot,
+        world,
+        "data entity @e[type=horse,limit=1] attributes[{id:\"minecraft:jump_strength\"}]",
+    );
+    assert!(console.run("kill @e[type=horse]"));
+    assert!(console.run(&format!(
+        "summon donkey {place} {{attributes:[{{id:\"minecraft:max_health\",base:21.0d}},{{id:\
+         \"minecraft:movement_speed\",base:0.3d}},{{id:\"minecraft:jump_strength\",base:\
+         0.9d}}]}}"
+    )));
+    appeared(bot, world, "donkey");
+    comes_true(
+        bot,
+        world,
+        "data entity @e[type=donkey,limit=1] attributes[{id:\"minecraft:movement_speed\",base:0.3d}]",
+    );
+}

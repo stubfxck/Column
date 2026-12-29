@@ -1,7 +1,9 @@
 //! Поклажа лошадиных и лам: броня или ковер, сундук и ячейки их окна
 //! (`AbstractHorse`, `AbstractChestedHorse`, `Llama`).
 
+use column_protocol::clientbound::play;
 use column_worldgen::nbt::Tag;
+use column_worldgen::random::Random;
 
 use super::{Game, Mob, mount};
 use crate::Shared;
@@ -39,6 +41,131 @@ fn plate(item: &str) -> Option<(f32, f32)> {
         "netherite" => (19.0, 3.0),
         _ => return None,
     })
+}
+
+/// Здоровье, скорость и сила прыжка лошадиных: у каждой свои.
+#[derive(Clone, Copy)]
+pub(in crate::game) struct Gait {
+    pub(in crate::game) health: f32,
+    speed: f64,
+    jump: f64,
+}
+
+const SPEEDS: (f64, f64) = (0.1125, 0.3375);
+const JUMPS: (f64, f64) = (0.4, 1.0);
+const HEALTHS: (f64, f64) = (15.0, 30.0);
+/// Имена атрибутов в записи существа и в пакете.
+const TRAITS: [&str; 3] = [
+    "minecraft:max_health",
+    "minecraft:movement_speed",
+    "minecraft:jump_strength",
+];
+
+/// `AbstractHorse.createOffspringAttribute`: около среднего родителей, с разбросом.
+fn inherit(a: f64, b: f64, (low, high): (f64, f64), random: &mut impl Random) -> f64 {
+    let (a, b) = (a.clamp(low, high), b.clamp(low, high));
+    let range = (a - b).abs() + 0.15 * (high - low) * 2.0;
+    let quality = (random.next_double() + random.next_double() + random.next_double()) / 3.0 - 0.5;
+    let value = (a + b) / 2.0 + range * quality;
+    if value > high {
+        high - (value - high)
+    } else if value < low {
+        low + (low - value)
+    } else {
+        value
+    }
+}
+
+impl Gait {
+    /// Природные задатки нового существа (`randomizeAttributes`).
+    pub(super) fn roll(name: &str, random: &mut impl Random) -> Option<Self> {
+        let thrice = |random: &mut dyn FnMut() -> f64, step: f64| {
+            random() * step + random() * step + random() * step
+        };
+        let mut unit = || random.next_double();
+        let (speed, jump) = match name {
+            "minecraft:horse" => (
+                (0.45 + thrice(&mut unit, 0.3)) * 0.25,
+                0.4 + thrice(&mut unit, 0.2),
+            ),
+            "minecraft:donkey"
+            | "minecraft:mule"
+            | "minecraft:llama"
+            | "minecraft:trader_llama" => (0.175, 0.5),
+            "minecraft:skeleton_horse" => (0.2, 0.4 + thrice(&mut unit, 0.2)),
+            "minecraft:zombie_horse" => (
+                (9.0 + thrice(&mut unit, 1.0)) / 42.16,
+                0.5 + thrice(&mut unit, 1.0 / 15.0),
+            ),
+            _ => return None,
+        };
+        let health = match name {
+            "minecraft:skeleton_horse" => 15.0,
+            "minecraft:zombie_horse" => 25.0,
+            _ => (15 + random.next_int_bounded(8) + random.next_int_bounded(9)) as f32,
+        };
+        Some(Self {
+            health,
+            speed,
+            jump,
+        })
+    }
+
+    pub(super) fn cross(a: Self, b: Self, random: &mut impl Random) -> Self {
+        let health = inherit(f64::from(a.health), f64::from(b.health), HEALTHS, random);
+        Self {
+            health: health as f32,
+            speed: inherit(a.speed, b.speed, SPEEDS, random),
+            jump: inherit(a.jump, b.jump, JUMPS, random),
+        }
+    }
+
+    fn values(&self) -> [f64; 3] {
+        [f64::from(self.health), self.speed, self.jump]
+    }
+
+    pub(super) fn load(record: &Tag) -> Option<Self> {
+        let listed = record.get("attributes").and_then(Tag::as_list)?;
+        let base = |name: &str| {
+            let found = listed
+                .iter()
+                .find(|e| e.get("id").and_then(Tag::as_str) == Some(name));
+            match found.and_then(|e| e.get("base")) {
+                Some(Tag::Double(v)) if v.is_finite() => Some(*v),
+                _ => None,
+            }
+        };
+        let [health, speed, jump] = TRAITS.map(base);
+        Some(Self {
+            health: health? as f32,
+            speed: speed?,
+            jump: jump?,
+        })
+    }
+
+    pub(super) fn save(&self) -> Tag {
+        let entry = |(name, base): (&str, f64)| {
+            Tag::Compound(vec![
+                ("id".to_string(), Tag::String(name.to_string())),
+                ("base".to_string(), Tag::Double(base)),
+            ])
+        };
+        Tag::List(TRAITS.into_iter().zip(self.values()).map(entry).collect())
+    }
+
+    /// Атрибуты для клиента: верхом он считает ход сам.
+    pub(super) fn packet(&self, shared: &Shared, id: i32) -> Vec<u8> {
+        let attributes: Vec<play::Attribute> = TRAITS
+            .into_iter()
+            .zip(self.values())
+            .map(|(name, base)| play::Attribute {
+                id: shared.registries.id("attribute", name).unwrap_or(0),
+                base,
+                modifiers: Vec::new(),
+            })
+            .collect();
+        play::update_attributes(id, &attributes)
+    }
 }
 
 /// Что на теле носит такой носильщик.

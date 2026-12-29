@@ -109,7 +109,7 @@ impl Game<'_> {
         if wild && sweets.contains(&item.as_str()) {
             if let Some(mob) = self.mobs.get_mut(&entity) {
                 mob.temper = (mob.temper + 5).min(TEMPER);
-                mob.health = (mob.health + 2.0).min(kind.health);
+                mob.health = (mob.health + 2.0).min(super::tame::max_health(mob, kind));
             }
             self.consume(id, slot);
             return true;

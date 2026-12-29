@@ -463,6 +463,7 @@ impl Game<'_> {
         let Some(partner) = self.mobs.get_mut(&other) else {
             return;
         };
+        let mate_gait = partner.gait;
         partner.growth = REST;
         partner.love = 0;
         partner.courting = 0;
@@ -495,7 +496,15 @@ impl Game<'_> {
         // от лошади и осла родится мул
         let born = if mixed { "minecraft:mule" } else { &kind.name };
         if let Some(index) = self.shared.kinds.find(born) {
-            self.newborn(index, mob.position, color, pet, variant);
+            let child = self.newborn(index, mob.position, color, pet, variant);
+            // задатки лошадиных наследуются от родителей
+            if let (Some(a), Some(b)) = (mob.gait, mate_gait) {
+                let gait = super::pack::Gait::cross(a, b, &mut self.random);
+                if let Some(baby) = self.mobs.get_mut(&child) {
+                    baby.gait = Some(gait);
+                    baby.health = gait.health;
+                }
+            }
         }
         self.send_to_all(&mob.watchers, &play::entity_event(id, HEARTS));
         if self.shared.rules.on(Rule::MobDrops) {
@@ -512,7 +521,7 @@ impl Game<'_> {
         color: u8,
         pet: tame::Pet,
         variant: Option<String>,
-    ) {
+    ) -> i32 {
         let id = self.spawn_mob(kind, position, false);
         let look = self.shared.kinds.get(kind);
         if let Some(baby) = self.mobs.get_mut(&id) {
@@ -525,6 +534,7 @@ impl Game<'_> {
                 baby.variant = variant;
             }
         }
+        id
     }
 
     /// Разбившееся яйцо: в одном случае из восьми цыпленок, изредка сразу четыре.

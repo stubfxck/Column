@@ -1942,22 +1942,27 @@ impl Game<'_> {
         }
     }
 
-    /// `/give`: стопки кладутся в инвентарь, не влезшее падает перед получателем.
-    pub(crate) fn grant(&mut self, id: u64, item: i32, mut count: i32) {
-        let most = self.shared.item_table.max_stack(&Stack::new(item, 1));
+    /// `/give`: стопки по образцу кладутся в инвентарь, не влезшее падает перед получателем.
+    pub(crate) fn grant_stack(&mut self, id: u64, one: &Stack, mut count: i32) {
+        let most = self.shared.item_table.max_stack(one);
+        let sized = |count| {
+            let mut stack = one.clone();
+            stack.count = count;
+            stack
+        };
         while count > 0 {
             let size = most.min(count).max(1);
             count -= size;
             let Some(player) = self.players.get_mut(&id) else {
                 return;
             };
-            let stack = Stack::new(item, size);
+            let stack = sized(size);
             let left = add_to_inventory(&self.shared.item_table, player, &stack);
             // в творческом лишнее пропадает, как у `Inventory.add`
             if left == 0 || player.creative() {
                 self.pickup_sound(id);
             } else {
-                self.throw_after(id, Stack::new(item, left), 0);
+                self.throw_after(id, sized(left), 0);
             }
         }
         self.sync_inventory(id);

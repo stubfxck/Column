@@ -1285,7 +1285,6 @@ fn read_worn(r: &mut Reader) -> (Option<(i32, i32)>, i32) {
     }
     let item = r.varint().unwrap();
     let (added, removed) = (r.varint().unwrap(), r.varint().unwrap());
-    assert_eq!(removed, 0);
     let mut damage = 0;
     for _ in 0..added {
         match r.varint().unwrap() {
@@ -1396,9 +1395,63 @@ fn read_worn(r: &mut Reader) -> (Option<(i32, i32)>, i32) {
             63 => {
                 r.varint().unwrap();
             }
+            // наибольшая стопка
+            1 => {
+                r.varint().unwrap();
+            }
+            // неразрушимость: значения нет
+            4 => {}
+            // данные плагинов и карт: значение NBT
+            0 => {
+                let rest = r.take(r.remaining()).unwrap();
+                let len = column_nbt::network_len(rest).unwrap();
+                *r = Reader::new(&rest[len..]);
+            }
+            // модель и редкость
+            10 => {
+                r.string(256).unwrap();
+            }
+            12 => {
+                r.varint().unwrap();
+            }
+            // числа, признаки, строки и цвета своей модели
+            17 => {
+                for _ in 0..r.varint().unwrap() {
+                    r.i32().unwrap();
+                }
+                for _ in 0..r.varint().unwrap() {
+                    r.bool().unwrap();
+                }
+                for _ in 0..r.varint().unwrap() {
+                    r.string(256).unwrap();
+                }
+                for _ in 0..r.varint().unwrap() {
+                    r.i32().unwrap();
+                }
+            }
+            // блеск чар
+            21 => {
+                r.bool().unwrap();
+            }
+            // цвет кожаной брони
+            44 => {
+                r.i32().unwrap();
+            }
+            // подписи под названием: значения NBT
+            11 => {
+                for _ in 0..r.varint().unwrap() {
+                    let rest = r.take(r.remaining()).unwrap();
+                    let len = column_nbt::network_len(rest).unwrap();
+                    *r = Reader::new(&rest[len..]);
+                }
+            }
             // незнакомое молча не пропускается: за ним съехали бы все следующие ячейки
             kind => panic!("бот не разбирает компонент {kind}"),
         }
+    }
+    // за добавленными идут номера убранных
+    for _ in 0..removed {
+        r.varint().unwrap();
     }
     (Some((item, count)), damage)
 }
@@ -13398,4 +13451,55 @@ fn flat_worlds_are_built_of_layers() {
         running.join().unwrap().unwrap();
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `give` с компонентами: они на предмете, видны командам и доезжают до клиента.
+#[test]
+fn items_are_given_with_components() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
+    command(
+        bot,
+        "give Striker diamond_sword[custom_name='Клинок',lore=['раз','два'],\
+         enchantments={sharpness:5},damage=3,unbreakable={}]",
+    );
+    answer(bot, world, "commands.give.success.single");
+    command(bot, "give Striker stone[max_stack_size=1] 3");
+    answer(bot, world, "commands.give.success.single");
+    command(bot, "give Striker bread[!food]");
+    answer(bot, world, "commands.give.success.single");
+    command(bot, "item replace entity Striker hotbar.8 with potion[potion_contents='healing']");
+    answer(bot, world, "commands.item");
+    command(
+        bot,
+        "give Striker leather_helmet[dyed_color=255,rarity='epic',item_model='stone',\
+         custom_data={a:1},enchantment_glint_override=true,\
+         custom_model_data={floats:[1.5f],flags:[true],strings:['x'],colors:[[1f,0f,0f]]}]",
+    );
+    answer(bot, world, "commands.give.success.single");
+    command(bot, "give Striker enchanted_book[stored_enchantments={mending:1},lore=[{text:'x'}]]");
+    answer(bot, world, "commands.give.success.single");
+    for stored in [
+        "{components:{\"minecraft:damage\":3,\"minecraft:enchantments\":{\"minecraft:sharpness\":5}}}",
+        "{id:\"minecraft:diamond_sword\",components:{\"minecraft:custom_name\":\"Клинок\"}}",
+        "{Slot:2b,id:\"minecraft:stone\",count:1}",
+        "{id:\"minecraft:bread\",components:{\"!minecraft:food\":{}}}",
+        "{Slot:8b,components:{\"minecraft:potion_contents\":{potion:\"minecraft:healing\"}}}",
+    ] {
+        comes_true(bot, world, &format!("data entity Striker Inventory[{stored}]"));
+    }
+    world.chat.clear();
+    command(bot, "give Striker stone[nonsense=1]");
+    answer(bot, world, "arguments.item.component.unknown");
+    command(bot, "give Striker stone[damage=-1]");
+    answer(bot, world, "arguments.item.component.malformed");
 }

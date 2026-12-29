@@ -135,7 +135,7 @@ fn value(data: &BlockData, step: &Step) -> Option<String> {
         Value::Anchor(eyes) => if *eyes { "eyes" } else { "feet" }.to_string(),
         Value::GameMode(mode) => crate::game::survival::MODES[usize::from(*mode)].to_string(),
         Value::Block(block) => data.reg.format_state(block.state),
-        Value::Item(name) => name.clone(),
+        Value::Item(item) => item.name.clone(),
         Value::Nbt(_) => "*".into(),
         Value::Selector(_)
         | Value::Message(_)

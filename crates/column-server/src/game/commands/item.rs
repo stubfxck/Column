@@ -1,6 +1,8 @@
 //! `/item replace` (`ItemCommands`): кладет предмет или копию чужого в место хранилища или
 //! игрока. Модификаторов предметов у сервера пока нет.
 
+use crate::command::item_input::{self, ItemInput};
+use crate::Shared;
 use column_protocol::text::Text;
 
 use super::{Dimensions, Found, Outcome, Source, containing, number, translate};
@@ -130,6 +132,26 @@ impl Game<'_> {
     }
 }
 
+impl Shared {
+    /// Стопка по доводу команды; значения компонентов уже проверены при разборе.
+    pub(super) fn input_stack(&self, input: &ItemInput, count: i32) -> Option<Stack> {
+        let id = self.registries.id("item", &input.name).ok()?;
+        let mut stack = Stack::new(id, count);
+        let ids = |registry: &str, name: &str| self.registries.id(registry, name).ok();
+        for (name, value) in &input.components {
+            let kind = self.item_table.component_kind(name)?;
+            match value {
+                Some(tag) => {
+                    let value = item_input::encode(name, tag, &ids).ok()?;
+                    self.item_table.set_component(&mut stack, kind, Some(value));
+                }
+                None => self.item_table.remove_component(&mut stack, kind),
+            }
+        }
+        Some(stack)
+    }
+}
+
 impl Dimensions<'_, '_> {
     pub(super) fn item_command(
         &mut self,
@@ -140,17 +162,17 @@ impl Dimensions<'_, '_> {
     ) -> Outcome {
         // что класть, выясняется прежде, чем смотреть на цель
         let stack = match from {
-            ItemSource::Item(name, count) => {
+            ItemSource::Item(item, count) => {
                 let shared = self.shared;
-                let Ok(id) = shared.registries.id("item", &name) else {
+                let Some(stack) = shared.input_stack(&item, count) else {
                     return Ok(0);
                 };
-                let most = shared.item_table.max_stack(&Stack::new(id, 1));
+                let most = shared.item_table.max_stack(&stack);
                 if count > most {
-                    let args = vec![shared.item_table.label(id), number(most)];
+                    let args = vec![shared.item_table.label(stack.item), number(most)];
                     return Err(translate("arguments.item.overstacked", args));
                 }
-                (id != 0).then(|| Stack::new(id, count))
+                (stack.item != 0).then_some(stack)
             }
             ItemSource::Block(pos, from) => self.block_item(source, &pos, from)?,
             ItemSource::Entity(selector, from) => {
@@ -168,8 +190,9 @@ impl Dimensions<'_, '_> {
         }
     }
 
-    fn stack_name(&self, stack: Option<&Stack>) -> Text {
-        self.shared.item_table.label(stack.map_or(0, |s| s.item))
+    pub(super) fn stack_name(&self, stack: Option<&Stack>) -> Text {
+        let table = &self.shared.item_table;
+        stack.map_or_else(|| table.label(0), |s| table.display_label(s))
     }
 
     fn block_item(

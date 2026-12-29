@@ -683,6 +683,25 @@ impl Items {
         stack.saved = (!fields.is_empty()).then(|| Arc::new(Tag::Compound(fields)));
     }
 
+    /// Убирает компонент, что есть у предмета по умолчанию (`!имя`).
+    pub fn remove_component(&self, stack: &mut Stack, kind: i32) {
+        let name = usize::try_from(kind)
+            .ok()
+            .and_then(|i| self.components.get(i));
+        let Some(name) = name.cloned() else {
+            return;
+        };
+        self.set_component(stack, kind, None);
+        stack.components.removed.push(kind);
+        stack.components.removed.sort_unstable();
+        let mut fields = match stack.saved.as_deref() {
+            Some(Tag::Compound(fields)) => fields.clone(),
+            _ => Vec::new(),
+        };
+        fields.push((format!("!{name}"), Tag::Compound(Vec::new())));
+        stack.saved = Some(Arc::new(Tag::Compound(fields)));
+    }
+
     /// Звук надевания вещи, которую надевают щелчком.
     pub fn swap_sound(&self, item: i32) -> Option<&str> {
         self.swaps.get(&item).map(String::as_str)
@@ -892,6 +911,19 @@ impl Items {
             return shown;
         }
         shown.colored(color).shows(self.name(item), 1)
+    }
+
+    /// То же для стопки: со своим именем, если оно есть.
+    pub fn display_label(&self, stack: &Stack) -> Text {
+        if self.custom_name(stack).is_none() {
+            return self.label(stack.item);
+        }
+        let at = usize::try_from(stack.item).ok();
+        let color = at.and_then(|i| self.labels.get(i));
+        let color = color.map_or("white", |(_, color)| *color);
+        let name = self.hover_name(stack);
+        let shown = Text::translate("chat.square_brackets", vec![name]);
+        shown.colored(color).shows(self.name(stack.item), stack.count)
     }
 
     pub fn name(&self, item: i32) -> &str {

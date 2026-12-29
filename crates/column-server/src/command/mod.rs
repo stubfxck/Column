@@ -8,6 +8,7 @@ pub mod data;
 pub mod entity;
 pub mod execute;
 pub mod function;
+pub mod item_input;
 mod line;
 pub mod nbt_path;
 pub mod particle;
@@ -83,7 +84,7 @@ pub enum Value {
     Block(BlockInput),
     Particle(particle::Particle),
     Filter(BlockFilter),
-    Item(String),
+    Item(item_input::ItemInput),
     ItemFilter(ItemFilter),
     Nbt(Tag),
     Holder(board::Holder),
@@ -158,7 +159,7 @@ pub enum ItemPlace {
 /// Что `/item` кладет.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ItemSource {
-    Item(String, i32),
+    Item(item_input::ItemInput, i32),
     Block(Coords, u32),
     Entity(Selector, u32),
 }
@@ -329,7 +330,7 @@ pub enum Command {
     Effect(Selector, String, Option<i32>, i32, bool),
     /// Без целей очищается вызвавший, без эффекта снимаются все.
     EffectClear(Option<Selector>, Option<String>),
-    Give(Selector, String, i32),
+    Give(Selector, item_input::ItemInput, i32),
     /// Без целей очищается вызвавший, без предела убирается все.
     Clear(Option<Selector>, ItemFilter, Option<i32>),
     /// Без значения правило только называется.
@@ -1035,7 +1036,7 @@ fn loot_command(path: &[Step]) -> Command {
             LootTool::Offhand
         } else {
             match find(path, "tool") {
-                Some(Value::Item(name)) => LootTool::Item(name.clone()),
+                Some(Value::Item(item)) => LootTool::Item(item.name.clone()),
                 _ => LootTool::Bare,
             }
         }

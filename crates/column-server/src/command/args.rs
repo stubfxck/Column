@@ -1,6 +1,8 @@
 //! Разборщики доводов (`net.minecraft.commands.arguments`): имена, селекторы, точки, время,
 //! блоки. Каждый читает довод с того места, где стоит читатель.
 
+use super::item_input::{self, ItemInput, Problem};
+use column_worldgen::nbt::Tag;
 use column_protocol::text::Text;
 use column_worldgen::features::level::Heightmap;
 use column_worldgen::features::level::BlockData;
@@ -369,8 +371,8 @@ pub fn parse(kind: &Kind, r: &mut Reader, context: &Context) -> Parsed<Value> {
         Kind::ItemStack => {
             let start = r.cursor();
             let name = item_name(r, context, start)?;
-            no_components(r)?;
-            Value::Item(name)
+            let components = item_components(r, context)?;
+            Value::Item(ItemInput { name, components })
         }
         Kind::ItemPredicate => Value::ItemFilter(item_filter(r, context)?),
         Kind::GameMode => {
@@ -1080,6 +1082,77 @@ fn no_components(r: &Reader) -> Parsed<()> {
         });
     }
     Ok(())
+}
+
+/// `[компонент=значение,!компонент]` после имени предмета (`ItemParser`).
+fn item_components(r: &mut Reader, context: &Context) -> Parsed<Vec<(String, Option<Tag>)>> {
+    if r.peek() != Some('[') {
+        no_components(r)?;
+        return Ok(Vec::new());
+    }
+    r.skip();
+    let mut components: Vec<(String, Option<Tag>)> = Vec::new();
+    loop {
+        whitespace(r);
+        if r.peek() == Some(']') {
+            r.skip();
+            return Ok(components);
+        }
+        let remove = r.peek() == Some('!');
+        if remove {
+            r.skip();
+        }
+        let start = r.cursor();
+        let name = r.identifier()?;
+        let name = if name.contains(':') {
+            name
+        } else {
+            format!("minecraft:{name}")
+        };
+        let fail = |key: &str| {
+            let args = vec![name.clone().into()];
+            ParseError::with(key, args, start)
+        };
+        if !(context.resources)("data_component_type", &name) {
+            return Err(fail("arguments.item.component.unknown"));
+        }
+        if components.iter().any(|c| c.0 == name) {
+            return Err(fail("arguments.item.component.repeated"));
+        }
+        let value = if remove {
+            None
+        } else {
+            whitespace(r);
+            if r.peek() != Some('=') {
+                return Err(fail("arguments.item.component.malformed"));
+            }
+            r.skip();
+            whitespace(r);
+            let tag = super::snbt::any(r)?;
+            let known = |registry: &str, name: &str| (context.resources)(registry, name);
+            let id = |registry: &str, name: &str| known(registry, name).then_some(0);
+            match item_input::encode(&name, &tag, &id) {
+                Ok(_) => Some(tag),
+                Err(Problem::Malformed) => {
+                    return Err(fail("arguments.item.component.malformed"));
+                }
+                Err(Problem::Unsupported) => {
+                    return Err(ParseError {
+                        message: format!("Компонент {name} в командах пока не поддерживается")
+                            .into(),
+                        cursor: start,
+                    });
+                }
+            }
+        };
+        components.push((name, value));
+        whitespace(r);
+        match r.peek() {
+            Some(',') => r.skip(),
+            Some(']') => {}
+            _ => return Err(ParseError::with("argument.component.invalid", Vec::new(), r.cursor())),
+        }
+    }
 }
 
 /// Имя в условии предмета: пустое здесь не имя, а неизвестную запись ваниль замечает после

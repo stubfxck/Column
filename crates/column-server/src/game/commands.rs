@@ -20,6 +20,7 @@ use super::dragon::{DRAGON, SIZE};
 use super::health::Cause;
 use crate::ops::format_uuid;
 use crate::Shared;
+use crate::command::item_input::ItemInput;
 use crate::auth;
 use crate::access::Ban;
 use crate::command::args::{Context, java_float};
@@ -32,7 +33,6 @@ use crate::command::{
 use crate::connection::offline_uuid;
 use crate::effects::{INFINITE, Instance};
 use crate::game::health::DIFFICULTIES;
-use crate::items::Stack;
 use crate::placement::{self, Pos};
 use crate::properties;
 use crate::rules::{RULES, Rule};
@@ -1349,24 +1349,31 @@ impl Dimensions<'_, '_> {
         Ok(changed)
     }
 
-    fn give(&mut self, source: &Source, targets: &Selector, item: &str, count: i32) -> Outcome {
+    fn give(
+        &mut self,
+        source: &Source,
+        targets: &Selector,
+        item: &ItemInput,
+        count: i32,
+    ) -> Outcome {
         let targets = self.players(source, targets)?;
         let shared = self.shared;
-        let Ok(id) = shared.registries.id("item", item) else {
+        let Some(stack) = shared.input_stack(item, 1) else {
             return Ok(0);
         };
-        let label = shared.item_table.label(id);
-        let most = shared
-            .item_table
-            .max_stack(&Stack::new(id, 1))
-            .saturating_mul(100);
+        let label = if item.components.is_empty() {
+            shared.item_table.label(stack.item)
+        } else {
+            self.stack_name(Some(&stack))
+        };
+        let most = shared.item_table.max_stack(&stack).saturating_mul(100);
         if count > most {
             let args = vec![number(most), label];
             let text = translate("commands.give.failed.toomanyitems", args);
             return Ok(self.fail(source, text));
         }
         for target in &targets {
-            self.games[target.game].grant(target.id, id, count);
+            self.games[target.game].grant_stack(target.id, &stack, count);
         }
         // ваниль и для нескольких берет эту строку, подставляя их число
         let who = match targets.as_slice() {

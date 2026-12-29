@@ -286,8 +286,23 @@ impl Game<'_> {
                 }
             }
             "minecraft:bone_meal" => self.fertilize(front, stack, service),
-            "minecraft:water_bucket" | "minecraft:lava_bucket" | "minecraft:powder_snow_bucket" => {
+            "minecraft:water_bucket"
+            | "minecraft:lava_bucket"
+            | "minecraft:powder_snow_bucket"
+            | "minecraft:cod_bucket"
+            | "minecraft:salmon_bucket"
+            | "minecraft:tropical_fish_bucket"
+            | "minecraft:pufferfish_bucket"
+            | "minecraft:axolotl_bucket"
+            | "minecraft:tadpole_bucket" => {
+                let fishy = !matches!(
+                    name.as_str(),
+                    "minecraft:water_bucket"
+                        | "minecraft:lava_bucket"
+                        | "minecraft:powder_snow_bucket"
+                );
                 let bucket = match name.as_str() {
+                    _ if fishy => Some(Bucket::Water),
                     "minecraft:water_bucket" => Some(Bucket::Water),
                     "minecraft:lava_bucket" => Some(Bucket::Lava),
                     _ => None,
@@ -297,7 +312,12 @@ impl Game<'_> {
                     None => placement::heap_snow(data, view, front, random),
                 });
                 match (poured, self.item("minecraft:bucket")) {
-                    (Some(true), Some(empty)) => self.swapped(stack, empty, CLICK),
+                    (Some(true), Some(empty)) => {
+                        if fishy {
+                            self.release_fish(&name, front);
+                        }
+                        self.swapped(stack, empty, CLICK)
+                    }
                     _ => self.toss_one(pos, facing, stack),
                 }
             }

@@ -628,14 +628,16 @@ impl Dimensions<'_, '_> {
             Condition::Biome { pos, biome } => {
                 let pos = self.loaded_block(source, source.game, pos)?;
                 let found = self.games[source.game].biome_at(pos);
+                // в чанке биомы названы без пространства имен
                 match biome.strip_prefix('#') {
                     Some(tag) => {
                         let registries = &self.shared.registries;
-                        let id = registries.id("worldgen/biome", found).ok();
+                        let full = format!("minecraft:{found}");
+                        let id = registries.id("worldgen/biome", &full).ok();
                         let list = registries.tag("worldgen/biome", tag);
                         id.is_some_and(|id| list.is_some_and(|l| l.contains(&id)))
                     }
-                    None => found == biome,
+                    None => found == biome.trim_start_matches("minecraft:"),
                 }
             }
             Condition::Loaded(pos) => {

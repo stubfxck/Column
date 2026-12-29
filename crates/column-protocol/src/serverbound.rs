@@ -100,6 +100,8 @@ pub enum Configuration {
     SelectKnownPacks(Vec<(String, String, String)>),
     Finish,
     KeepAlive(i64),
+    /// Что стало с набором ресурсов (`ServerboundResourcePackPacket.Action`).
+    ResourcePack(i32),
     Other(i32),
 }
 
@@ -120,6 +122,10 @@ pub fn configuration(packet: &[u8]) -> Result<Configuration> {
         }
         sb::FINISH_CONFIGURATION => Configuration::Finish,
         sb::KEEP_ALIVE => Configuration::KeepAlive(r.i64()?),
+        sb::RESOURCE_PACK => {
+            r.uuid()?;
+            Configuration::ResourcePack(r.varint()?)
+        }
         other => Configuration::Other(other),
     })
 }

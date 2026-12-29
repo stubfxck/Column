@@ -69,6 +69,20 @@ impl Game<'_> {
         let (tamed, saddled, taken, position) =
             (mob.tamed, mob.saddled, mob.rider.is_some(), mob.position);
         let wild = horse(kind) && !tamed;
+        // прирученных разводят: лошадей и ослов золотом, лам снопом сена
+        let dainty = match kind.name.as_str() {
+            "minecraft:horse" | "minecraft:donkey" => matches!(
+                item.as_str(),
+                "minecraft:golden_carrot"
+                    | "minecraft:golden_apple"
+                    | "minecraft:enchanted_golden_apple"
+            ),
+            "minecraft:llama" | "minecraft:trader_llama" => item == "minecraft:hay_block",
+            _ => false,
+        };
+        if tamed && dainty && self.enamor(id, slot, entity) {
+            return true;
+        }
         if item == "minecraft:saddle" && saddled_kind(kind) && !saddled && !wild {
             if let Some(mob) = self.mobs.get_mut(&entity) {
                 mob.saddled = true;

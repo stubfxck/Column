@@ -73,6 +73,33 @@ pub mod configuration {
         Writer::packet(id::FINISH_CONFIGURATION).into_vec()
     }
 
+    /// Набор ресурсов сервера (`ClientboundResourcePackPushPacket`).
+    pub fn resource_pack(
+        pack: u128,
+        url: &str,
+        hash: &str,
+        required: bool,
+        prompt: Option<&Tag>,
+    ) -> Vec<u8> {
+        let mut w = Writer::packet(id::RESOURCE_PACK_PUSH);
+        w.uuid(pack);
+        w.string(url);
+        w.string(hash);
+        w.bool(required);
+        w.bool(prompt.is_some());
+        if let Some(prompt) = prompt {
+            w.nbt(prompt);
+        }
+        w.into_vec()
+    }
+
+    pub fn disconnect_translated(key: &str) -> Vec<u8> {
+        let mut w = Writer::packet(id::DISCONNECT);
+        let text = Tag::Compound(vec![("translate".into(), Tag::String(key.into()))]);
+        w.nbt(&text);
+        w.into_vec()
+    }
+
     pub fn keep_alive(value: i64) -> Vec<u8> {
         let mut w = Writer::packet(id::KEEP_ALIVE);
         w.i64(value);
@@ -1830,6 +1857,17 @@ pub mod play {
         },
         /// Сколько тиков житель мотает головой.
         Unhappy(i32),
+        /// Насколько раздута фугу: 0, 1 или 2.
+        PuffState(i32),
+        /// Болотник без грибов.
+        Sheared(bool),
+        /// Зомби-житель: лечится ли и чей на нем наряд.
+        Curing(bool),
+        ZombieVillager {
+            kind: i32,
+            profession: i32,
+            level: i32,
+        },
         /// Край, ремесло и ступень жителя.
         Villager {
             kind: i32,
@@ -2028,6 +2066,32 @@ pub mod play {
                     w.u8(field);
                     w.varint(serializer);
                     w.varint(id);
+                }
+                EntityData::Sheared(on) => {
+                    w.u8(16);
+                    w.varint(BOOLEAN);
+                    w.bool(on);
+                }
+                EntityData::PuffState(state) => {
+                    w.u8(17);
+                    w.varint(INT);
+                    w.varint(state);
+                }
+                EntityData::Curing(on) => {
+                    w.u8(19);
+                    w.varint(BOOLEAN);
+                    w.bool(on);
+                }
+                EntityData::ZombieVillager {
+                    kind,
+                    profession,
+                    level,
+                } => {
+                    w.u8(20);
+                    w.varint(VILLAGER_DATA);
+                    w.varint(kind);
+                    w.varint(profession);
+                    w.varint(level);
                 }
                 EntityData::Unhappy(ticks) => {
                     w.u8(18);

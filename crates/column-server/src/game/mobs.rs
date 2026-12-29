@@ -11,7 +11,11 @@ pub(in crate::game) mod leash;
 mod mount;
 mod nether;
 mod piglin;
+pub(in crate::game) mod raid;
 pub(in crate::game) mod trader;
+mod undead;
+mod patrol;
+mod pests;
 mod ranged;
 pub(crate) mod swim;
 mod tame;
@@ -98,7 +102,7 @@ const COLORS: [&str; 16] = [
     "black",
 ];
 /// Поля записи, которые сервер пишет сам; остальные берутся из прочитанного как есть.
-const OWN: [&str; 20] = [
+const OWN: [&str; 22] = [
     "CustomName",
     "leash",
     "Health",
@@ -108,6 +112,7 @@ const OWN: [&str; 20] = [
     "Age",
     "InLove",
     "Sheared",
+    "sheared",
     "PlayerCreated",
     "Pumpkin",
     "Invul",
@@ -115,6 +120,7 @@ const OWN: [&str; 20] = [
     "Tame",
     "Temper",
     "equipment",
+    "PatrolLeader",
     "InWaterTime",
     "DrownedConversionTime",
     "Size",
@@ -132,6 +138,8 @@ struct Wish {
 }
 
 /// Ячейка седла в пакете экипировки.
+/// Ячейка шлема в `set_equipment`.
+const HEAD_SLOT: u8 = 5;
 const SADDLE_SLOT: u8 = 7;
 
 #[derive(Default)]
@@ -141,10 +149,21 @@ struct Brain {
     swoop_in: i32,
     diving: bool,
     orbit: f64,
+    /// Зомби: с какой вероятностью раненый позовет подмогу, выбирается при первом ударе.
+    backup: Option<f32>,
+    /// Чешуйница: сколько до того, как разбудить соседей.
+    rally: i32,
+    /// Фугу: насколько надут и отсчеты до следующей ступени.
+    puff: u8,
+    inflate: i32,
+    deflate: i32,
     /// Шалкер: насколько открыт. Страж: сколько целится и кому показан луч.
     peek: u8,
     beam: i32,
     lit_on: i32,
+    /// Разбойник: куда идти без цели, и такт заклинаний.
+    march: Option<[f64; 3]>,
+    cast: i32,
     /// Пиглин: сколько еще разглядывает слиток, за каким идет и обижен ли.
     admire: i32,
     coveting: Option<[f64; 3]>,
@@ -232,6 +251,7 @@ struct Sent {
     converting: bool,
     charged: bool,
     wool: u8,
+    shorn: bool,
     golem: u8,
     size: u8,
     /// Гаст с раскрытой пастью или разгоревшийся всполох.
@@ -251,6 +271,8 @@ struct Sent {
     /// Ремесло со ступенью и мотает ли житель головой.
     trade: Option<(String, i32)>,
     unhappy: bool,
+    curing: bool,
+    puff: u8,
 }
 
 pub(super) struct Mob {
@@ -301,6 +323,8 @@ pub(super) struct Mob {
     charged: bool,
     /// Железный голем, сложенный игроком.
     built: bool,
+    /// Капитан дозора: носит зловещее знамя и оставляет бутыль.
+    captain: bool,
     wither: Option<Box<wither::Wither>>,
     /// Размер слизня или магмового куба, у прочих единица.
     size: u8,
@@ -320,6 +344,19 @@ pub(super) struct Mob {
     pub(super) riding: Option<i32>,
     /// Только что высаженный не садится обратно столько тиков.
     pub(super) boarding: i32,
+    /// Пришел набегом.
+    raider: bool,
+    /// Зомби-житель: кем был, сколько тиков лечиться и еще слаб.
+    former: Option<Box<villager::Villager>>,
+    curing: i32,
+    weakened: i32,
+}
+
+impl Mob {
+    /// Пускает ли такого портал: всадников и боссов нет.
+    pub(super) fn travels(&self) -> bool {
+        self.riding.is_none() && self.wither.is_none() && self.health > 0.0
+    }
 }
 
 impl Placed for Mob {
@@ -462,6 +499,7 @@ impl Mob {
                 beam: 0,
                 golem: golem::plain_flags(look),
                 wool: 0,
+                shorn: false,
                 size: 1,
                 lit: false,
                 creepy: false,
@@ -476,6 +514,8 @@ impl Mob {
                 angry: false,
                 trade: None,
                 unhappy: false,
+                curing: false,
+                puff: 0,
             },
             watchers: BTreeSet::new(),
             hit_by: None,
@@ -490,11 +530,16 @@ impl Mob {
             tamed: false,
             temper: 0,
             rider: None,
+            raider: false,
+            former: None,
+            curing: 0,
+            weakened: 0,
             sheared: false,
             soaked_for: 0,
             converting: 0,
             charged: false,
             built: false,
+            captain: false,
             wither: (look.name == wither::WITHER).then(Box::default),
             size: 1,
             carried: None,
@@ -608,12 +653,35 @@ impl Mob {
         if let Some(villager) = &self.villager {
             villager.write(&shared.item_table, dimension, &mut own);
         }
+        if kind.name == undead::ZOMBIE_VILLAGER {
+            if let Some(former) = &self.former {
+                former.write(&shared.item_table, dimension, &mut own);
+            }
+            let curing = if self.curing > 0 { self.curing } else { -1 };
+            own.push(("ConversionTime", Tag::Int(curing)));
+            if self.weakened > 0 {
+                let weakness = Tag::Compound(vec![
+                    ("id".into(), Tag::String("minecraft:weakness".into())),
+                    ("duration".into(), Tag::Int(self.weakened)),
+                ]);
+                own.push(("active_effects", Tag::List(vec![weakness])));
+            }
+        }
+        if kind.name == pests::BOGGED {
+            own.push(("sheared", Tag::Byte(i8::from(self.sheared))));
+        }
         if kind.name == "minecraft:sheep" {
             own.push(("Color", Tag::Byte(self.color as i8)));
             own.push(("Sheared", Tag::Byte(i8::from(self.sheared))));
         }
+        if kind.name == pests::ENDERMITE {
+            own.push(("Lifetime", Tag::Int(self.age)));
+        }
         if kind.name == golem::IRON {
             own.push(("PlayerCreated", Tag::Byte(i8::from(self.built))));
+        }
+        if self.captain {
+            own.push(("PatrolLeader", Tag::Byte(1)));
         }
         if let Some(wither) = &self.wither {
             own.push(("Invul", Tag::Int(wither.charge)));
@@ -702,7 +770,10 @@ impl Mob {
             mob.growth = i32::MIN / 2;
         }
         mob.love = number("InLove").unwrap_or(0).max(0);
-        mob.sheared = number("Sheared") == Some(1) || number("Pumpkin") == Some(0);
+        mob.captain = number("PatrolLeader") == Some(1);
+        mob.sheared = number("Sheared") == Some(1)
+            || number("sheared") == Some(1)
+            || number("Pumpkin") == Some(0);
         mob.built = number("PlayerCreated") == Some(1);
         if let Some(wither) = &mut mob.wither {
             wither.charge = number("Invul").unwrap_or(0).max(0);
@@ -715,6 +786,16 @@ impl Mob {
             .is_some_and(|e| e.get("saddle").is_some());
         mob.soaked_for = number("InWaterTime").unwrap_or(0).max(0);
         mob.converting = number("DrownedConversionTime").unwrap_or(0).max(0);
+        if look.name == undead::ZOMBIE_VILLAGER {
+            mob.curing = number("ConversionTime").unwrap_or(0).max(0);
+            let effects = record.get("active_effects").and_then(Tag::as_list);
+            mob.weakened = effects
+                .unwrap_or_default()
+                .iter()
+                .find(|e| e.get("id").and_then(Tag::as_str) == Some("minecraft:weakness"))
+                .and_then(|e| e.get("duration")?.as_int())
+                .unwrap_or(0);
+        }
         mob.tags = stored::read_tags(record);
         mob.name = record.get("CustomName").cloned();
         mob.leash = record.get("leash").and_then(leash::read);
@@ -724,6 +805,10 @@ impl Mob {
         mob.carried = carried.and_then(|name| blocks.reg.default_state(name));
         mob.persistent |= mob.carried.is_some();
         mob.record = Common::foreign(record, &OWN);
+        if look.name == pests::ENDERMITE {
+            mob.age = number("Lifetime").unwrap_or(0);
+            mob.record.retain(|f| f.0 != "Lifetime");
+        }
         // эти поля сервер пишет только за видами, которые их понимает
         if tame::tameable(look) {
             mob.pet = tame::Pet::read(record);
@@ -733,6 +818,17 @@ impl Mob {
         if let Some(variant) = record.get("variant").and_then(Tag::as_str) {
             mob.variant = Some(variant.to_string());
             mob.record.retain(|f| f.0 != "variant");
+        }
+        if look.name == undead::ZOMBIE_VILLAGER {
+            if record.get("VillagerData").is_some() {
+                let former = villager::Villager::read(&shared.item_table, record);
+                mob.former = Some(Box::new(former));
+            }
+            mob.record.retain(|f| {
+                !villager::FIELDS.contains(&f.0.as_str())
+                    && f.0 != "ConversionTime"
+                    && f.0 != "active_effects"
+            });
         }
         if look.name == villager::VILLAGER || look.name == villager::TRADER {
             let mut found = villager::Villager::read(&shared.item_table, record);
@@ -1095,7 +1191,12 @@ impl Game<'_> {
         if kind.monster && shared.difficulty() == 0 || wild && self.despawns(mob) {
             return false;
         }
-        if !self.soak(mob, kind) || !self.acclimate(mob, kind) || !self.depart(id, mob) {
+        if !self.soak(mob, kind)
+            || !self.acclimate(mob, kind)
+            || !self.depart(id, mob)
+            || !self.recover(mob)
+            || !self.habits(id, mob, service)
+        {
             return false;
         }
         self.ripen(id, mob, kind, service);
@@ -1111,6 +1212,8 @@ impl Game<'_> {
             if !(ranged::guardian(kind) && self.beam(id, mob, kind, service)) {
                 self.swim(id, mob, kind, service);
             }
+        } else if kind.name == raid::VEX {
+            self.vex_flight(id, mob, kind, service);
         } else if kind.name == ranged::PHANTOM && mob.riding.is_none() {
             self.glide(id, mob, kind, service);
         } else if kind.ghast() && mob.riding.is_none() {
@@ -1239,6 +1342,11 @@ impl Game<'_> {
         if aggressive && mob.brain.target.is_none() && (mob.age + id) % 10 == 0 {
             mob.brain.target = self.look_for_prey(mob, kind);
         }
+        if kind.name == "minecraft:evoker"
+            && let Some(wish) = self.evoke(id, mob, kind)
+        {
+            return wish;
+        }
         if let Some(target) = mob.brain.target
             && let Some(at) = self.prey(target)
         {
@@ -1253,7 +1361,9 @@ impl Game<'_> {
         // чудовище, задетое големом, дерется с ним; зомби и пауки нападают и сами
         if kind.monster {
             if mob.brain.quarry.is_none() && (mob.age + id) % 10 == 0 {
-                mob.brain.quarry = self.golem_near(mob, kind);
+                mob.brain.quarry = self
+                    .golem_near(mob, kind)
+                    .or_else(|| self.victim_near(mob, kind));
             }
             if let Some(quarry) = mob.brain.quarry {
                 match self.maul(id, mob, kind, quarry, service) {
@@ -1266,6 +1376,12 @@ impl Game<'_> {
             && let Some(partner) = self.court(id, mob, kind)
         {
             return self.approach(mob, kind, partner);
+        }
+        if mob.brain.panic == 0
+            && let Some(goal) = mob.brain.march
+            && squared(goal, mob.position) > 64.0
+        {
+            return self.approach(mob, kind, goal);
         }
         self.roam(mob, kind)
     }
@@ -1922,6 +2038,14 @@ impl Game<'_> {
         if water.height > 0.0 {
             mob.fire = 0;
         }
+        if mob.fire > 0 {
+            let [x, y, z] = mob.position.map(|v| v.floor() as i32);
+            let name = self.shared.world.blocks.reg.name(self.block((x, y, z)));
+            if matches!(name, "minecraft:water_cauldron" | "minecraft:powder_snow_cauldron") {
+                mob.fire = 0;
+                self.quench((x, y, z), service);
+            }
+        }
         if kind.enderman() && self.soaked(mob, kind) {
             self.water_damage(id, mob, service);
         }
@@ -1960,6 +2084,24 @@ impl Game<'_> {
         }
         let dealt = amount;
         if wither::shrugs(mob, kind, &blow, amount) {
+            return false;
+        }
+        // закрытый шалкер отбивает стрелы
+        let shulker = kind.name == ranged::SHULKER;
+        if shulker
+            && mob.brain.peek == 0
+            && matches!(blow.kind, Some("minecraft:arrow" | "minecraft:trident"))
+        {
+            return false;
+        }
+        // бриз отражает все, кроме зарядов ветра
+        if kind.name == "minecraft:breeze"
+            && matches!(
+                blow.kind,
+                Some("minecraft:arrow" | "minecraft:trident" | "minecraft:thrown")
+            )
+        {
+            self.sound_at(mob.position, "minecraft:entity.breeze.deflect", 1.0, 1.0, None);
             return false;
         }
         // от стрел и зелий эндермен просто уходит
@@ -2008,6 +2150,7 @@ impl Game<'_> {
         if let Some(wither) = &mut mob.wither {
             wither.bruised();
         }
+        self.reflex(mob, kind, &blow, service);
         // ушибленный питомец встает
         mob.pet.sitting = false;
         if let Some(player) = blow.player {
@@ -2044,6 +2187,14 @@ impl Game<'_> {
         if !mob.alive() {
             self.slay(id, mob, blow, service);
             return true;
+        }
+        // соседей чешуйницы будит удар существа и колдовство
+        let woken = blow.player.is_some() || blow.from.is_some() || magic;
+        if kind.name == pests::SILVERFISH && woken && mob.brain.rally == 0 {
+            mob.brain.rally = pests::RALLY;
+        }
+        if shulker && mob.health < kind.health * 0.5 && self.random.next_int_bounded(4) == 0 {
+            self.dodge(mob);
         }
         // не от живого эндермен чаще всего уходит, а удар заводит злость заново
         if kind.enderman() {
@@ -2181,6 +2332,12 @@ impl Game<'_> {
         let Some(mob) = self.mobs.get(&id) else {
             return;
         };
+        if Some(effect.effect) == shared.effects.id("minecraft:weakness") {
+            if let Some(mob) = self.mobs.get_mut(&id) {
+                mob.weakened = mob.weakened.max((scale * f64::from(effect.duration)) as i32);
+            }
+            return;
+        }
         let heals = match shared.effects.get(effect.effect).map(|e| e.work) {
             Some(Work::InstantHealth) => true,
             Some(Work::InstantDamage) => false,
@@ -2341,6 +2498,12 @@ impl Game<'_> {
         let kind = shared.kinds.get(mob.kind);
         mob.health = 0.0;
         mob.brain = Brain::default();
+        if mob.raider {
+            self.raider_fell(mob.position, blow.player);
+        }
+        if mob.captain {
+            self.captain_fell(mob.position);
+        }
         if kind.cube() {
             self.cube_voice(mob, kind, "death");
         } else {
@@ -2613,6 +2776,10 @@ impl Game<'_> {
                 mob.sent.baby = baby;
                 data.push(EntityData::Baby(baby));
             }
+            if kind.name == pests::BOGGED && mob.sheared != mob.sent.shorn {
+                mob.sent.shorn = mob.sheared;
+                data.push(EntityData::Sheared(mob.sheared));
+            }
             let entity_of = |viewer| self.players.get(&viewer).map_or(0, |p| p.entity_id);
             wither::news(mob, kind, entity_of, &mut data, &mut updates);
             if golem::golem(kind) && golem::flags(mob, kind) != mob.sent.golem {
@@ -2623,6 +2790,14 @@ impl Game<'_> {
             if sheep && husbandry::wool(mob) != mob.sent.wool {
                 mob.sent.wool = husbandry::wool(mob);
                 data.push(EntityData::Wool(mob.sent.wool));
+            }
+            if mob.brain.puff != mob.sent.puff {
+                mob.sent.puff = mob.brain.puff;
+                data.push(EntityData::PuffState(i32::from(mob.sent.puff)));
+            }
+            if (mob.curing > 0) != mob.sent.curing {
+                mob.sent.curing = mob.curing > 0;
+                data.push(EntityData::Curing(mob.sent.curing));
             }
             if let Some(villager) = &mob.villager {
                 let trade = Some((villager.profession.clone(), villager.level));
@@ -2739,6 +2914,28 @@ impl Game<'_> {
                 if sheep {
                     data.push(EntityData::Wool(husbandry::wool(mob)));
                 }
+                if kind.name == pests::BOGGED && mob.sheared {
+                    data.push(EntityData::Sheared(true));
+                }
+                if let Some(former) = &mob.former
+                    && let EntityData::Villager {
+                        kind,
+                        profession,
+                        level,
+                    } = former.look(shared)
+                {
+                    data.push(EntityData::ZombieVillager {
+                        kind,
+                        profession,
+                        level,
+                    });
+                }
+                if mob.curing > 0 {
+                    data.push(EntityData::Curing(true));
+                }
+                if mob.brain.puff > 0 {
+                    data.push(EntityData::PuffState(i32::from(mob.brain.puff)));
+                }
                 if let Some(villager) = mob.villager.as_ref().filter(|v| !v.trader()) {
                     data.push(villager.look(shared));
                     if let Some(bed) = villager.lying() {
@@ -2792,8 +2989,23 @@ impl Game<'_> {
                     let held = [(0, witch::held(shared, mob))];
                     other.out.packet(play::set_equipment(id, &held));
                 }
+                let armed = match kind.name.as_str() {
+                    raid::PILLAGER => Some("minecraft:crossbow"),
+                    raid::VINDICATOR => Some("minecraft:iron_axe"),
+                    _ => None,
+                };
+                if let Some(item) = armed.and_then(|name| shared.item_table.id(name)) {
+                    let held = [(0, Some(Stack::new(item, 1).wire()))];
+                    other.out.packet(play::set_equipment(id, &held));
+                }
                 if saddle.is_some() {
                     other.out.packet(play::set_equipment(id, &[(SADDLE_SLOT, saddle.clone())]));
+                }
+                if mob.captain
+                    && let Some(banner) = shared.item_table.ominous_banner()
+                {
+                    let worn = [(HEAD_SLOT, Some(banner.wire()))];
+                    other.out.packet(play::set_equipment(id, &worn));
                 }
                 if !riders.is_empty() {
                     other.out.packet(play::set_passengers(id, &riders));

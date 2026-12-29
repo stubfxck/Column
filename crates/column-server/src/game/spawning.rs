@@ -458,7 +458,7 @@ impl Game<'_> {
     }
 
     /// Годится ли место виду: опора, свободные клетки, свет и коробка без помех.
-    fn can_spawn(&mut self, kind: usize, at: Pos, nearest: f64) -> bool {
+    pub(super) fn can_spawn(&mut self, kind: usize, at: Pos, nearest: f64) -> bool {
         let shared = self.shared;
         let kind = shared.kinds.get(kind);
         let data = &shared.world.blocks;

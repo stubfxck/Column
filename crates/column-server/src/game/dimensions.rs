@@ -21,7 +21,7 @@ use super::commands::Waiting;
 use super::search::Searches;
 use super::tickrate::TickRate;
 use super::clock;
-use super::travel::Journey;
+use super::travel::{Journey, Shipment};
 use super::waypoints::Waypoints;
 use super::{AUTOSAVE_EVERY, Game, playerdata, spawn};
 use crate::connection::{Event, Joined};
@@ -33,6 +33,8 @@ use crate::{Saved, Shared};
 
 const TICK: Duration = Duration::from_millis(50);
 
+const PORTAL_TICKET: i32 = 300;
+
 pub(super) struct Dimensions<'a, 's> {
     pub(super) shared: &'a Shared,
     pub(super) saved: Option<&'a Saved>,
@@ -43,6 +45,10 @@ pub(super) struct Dimensions<'a, 's> {
     pub(super) clocks: [ClockData; 2],
     /// Игроки на пути через порталы.
     journeys: Vec<Journey>,
+    /// Вещи и существа на том же пути.
+    cargo: Vec<Shipment>,
+    /// Билеты порталов: чанки у выхода и сколько тиков их еще держать.
+    lingering: Vec<(Journey, i32)>,
     /// Команда `stop` уже получена.
     pub(super) stopping: bool,
     /// Файл настроек ядра.
@@ -101,6 +107,8 @@ impl Dimensions<'_, '_> {
                             Event::Play(..) => "пакет игрока",
                             Event::Left(_) => "выход игрока",
                             Event::Console(_) => "команда консоли",
+                            Event::Remote(..) => "команда по RCON",
+                            Event::Roster(_) => "запрос query",
                             Event::Shutdown => "остановка",
                         };
                         let started = Instant::now();
@@ -177,6 +185,16 @@ impl Dimensions<'_, '_> {
                 }
             }
             Event::Console(line) => self.console_command(&line),
+            Event::Remote(line, reply) => {
+                let _ = reply.send(self.remote_command(&line));
+            }
+            Event::Roster(reply) => {
+                let names = self
+                    .games
+                    .iter()
+                    .flat_map(|g| g.players.values().map(|p| p.name.clone()));
+                let _ = reply.send(names.collect());
+            }
             Event::Shutdown => {}
         }
         self.settle();
@@ -372,11 +390,43 @@ impl Dimensions<'_, '_> {
         }
     }
 
+    /// Переносит вещи и существ, для которых выход уже готов.
+    fn ship(&mut self) {
+        for (journey, ticks) in &mut self.lingering {
+            *ticks -= 1;
+            if *ticks <= 0 {
+                self.games[journey.to].release(journey);
+            }
+        }
+        self.lingering.retain(|&(_, ticks)| ticks > 0);
+        for mut shipment in std::mem::take(&mut self.cargo) {
+            let (from, to) = (shipment.journey.from, shipment.journey.to);
+            if !self.games[to].prepare(&mut shipment.journey) {
+                self.cargo.push(shipment);
+                continue;
+            }
+            match self.games[to].exit(&mut shipment.journey, self.services[to]) {
+                Some(exit) => {
+                    self.games[to].unship(shipment.record, &exit);
+                    // `TicketType.PORTAL`: выход живет еще 15 секунд и без игроков
+                    self.lingering.push((shipment.journey, PORTAL_TICKET));
+                }
+                None if shipment.journey.holds_nothing() => self.cargo.push(shipment),
+                None => {
+                    self.games[from].raise(&shipment.record);
+                    self.games[to].release(&mut shipment.journey);
+                }
+            }
+        }
+    }
+
     /// Переводит тех, для кого измерение назначения уже готово.
     fn travel(&mut self) {
         for game in &mut self.games {
             self.journeys.append(&mut game.portal_entries());
+            self.cargo.append(&mut game.portal_cargo());
         }
+        self.ship();
         let mut waiting = Vec::new();
         for mut journey in std::mem::take(&mut self.journeys) {
             let (from, to) = (journey.from, journey.to);
@@ -493,6 +543,10 @@ impl Dimensions<'_, '_> {
         }
         self.save_boards();
         self.save_schedule();
+        // не дошедшие до выхода возвращаются, чтобы записаться там, откуда вышли
+        for shipment in std::mem::take(&mut self.cargo) {
+            self.games[shipment.journey.from].raise(&shipment.record);
+        }
         for (game, service) in self.games.iter_mut().zip(self.services) {
             game.settle_falling(service);
             game.flush_furnaces(None, service);
@@ -555,6 +609,8 @@ pub fn run(
                 games,
                 clocks: level.clocks,
                 journeys: Vec::new(),
+                cargo: Vec::new(),
+                lingering: Vec::new(),
                 stopping: false,
                 tuning_file,
                 rate: TickRate::default(),

@@ -452,6 +452,7 @@ impl Dimensions<'_, '_> {
                 stores: vec![Sink::counter(count.clone())],
                 forked: false,
                 silent: false,
+                remote: None,
                 block: Some(record.clone()),
             };
             let line = data.command.strip_prefix('/').unwrap_or(&data.command);

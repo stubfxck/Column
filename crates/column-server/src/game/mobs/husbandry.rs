@@ -48,6 +48,12 @@ const FARM: [&str; 15] = [
 ];
 
 /// Что держат в шерсти: цвет и бит стрижки.
+fn dye_color(item: &str) -> Option<u8> {
+    let color = item.strip_prefix("minecraft:")?.strip_suffix("_dye")?;
+    let found = super::COLORS.iter().position(|&c| c == color)?;
+    Some(found as u8)
+}
+
 pub(super) fn wool(mob: &Mob) -> u8 {
     mob.color | u8::from(mob.sheared) << 4
 }
@@ -111,6 +117,7 @@ impl Game<'_> {
             || self.golem_interact(id, slot, entity)
             || self.mount_interact(id, slot, entity)
             || self.barter_interact(id, slot, entity)
+            || self.cure_interact(id, slot, entity)
             || self.scoop(id, slot, entity)
         {
             return;
@@ -133,6 +140,26 @@ impl Game<'_> {
             if grown && !mob.sheared {
                 self.shear(id, slot, entity);
             }
+        } else if let Some(color) = dye_color(name).filter(|_| sheep) {
+            if !mob.sheared && color != mob.color {
+                self.dye(id, slot, entity, color);
+            }
+        } else if name == "minecraft:shears" && kind.name == super::pests::BOGGED {
+            if !mob.sheared {
+                self.shear_bogged(id, slot, entity);
+            }
+        } else if name == "minecraft:shears" && kind.name == "minecraft:mooshroom" {
+            if grown {
+                self.pluck(id, slot, entity);
+            }
+        } else if name == "minecraft:bowl" && kind.name == "minecraft:mooshroom" {
+            if grown {
+                self.stew(id, slot, entity);
+            }
+        } else if name == "minecraft:brush" && kind.name == "minecraft:armadillo" {
+            if grown {
+                self.groom(id, slot, entity);
+            }
         } else if name == "minecraft:bucket" && cow {
             if grown {
                 self.milk(id, slot, entity);
@@ -142,6 +169,18 @@ impl Game<'_> {
         {
             self.feed(id, slot, entity);
         }
+    }
+
+    /// Взрослый, которому пора, влюбляется.
+    pub(super) fn enamor(&mut self, id: u64, slot: usize, entity: i32) -> bool {
+        let ready = self
+            .mobs
+            .get(&entity)
+            .is_some_and(|m| m.growth == 0 && m.love <= 0);
+        if ready {
+            self.feed(id, slot, entity);
+        }
+        ready
     }
 
     /// Корм взрослому сулит потомство, детенышу прибавляет роста.
@@ -221,6 +260,91 @@ impl Game<'_> {
         self.sound_at(position, "minecraft:entity.sheep.shear", 1.0, 1.0, None);
     }
 
+    fn dye(&mut self, id: u64, slot: usize, entity: i32, color: u8) {
+        let Some(mob) = self.mobs.get_mut(&entity) else {
+            return;
+        };
+        mob.color = color;
+        let position = mob.position;
+        self.interacted(id, slot, entity);
+        self.consume(id, slot);
+        self.sound_at(position, "minecraft:item.dye.use", 1.0, 1.0, None);
+    }
+
+    /// С болотника срезают два случайных гриба.
+    fn shear_bogged(&mut self, id: u64, slot: usize, entity: i32) {
+        let Some(mob) = self.mobs.get_mut(&entity) else {
+            return;
+        };
+        mob.sheared = true;
+        let position = mob.position;
+        for _ in 0..2 {
+            let mushroom = if self.random.next_bool() {
+                "minecraft:brown_mushroom"
+            } else {
+                "minecraft:red_mushroom"
+            };
+            if let Ok(item) = self.shared.registries.id("item", mushroom) {
+                let above = [position[0], position[1] + 1.9, position[2]];
+                self.drop_item(above, [0.0, 0.2, 0.0], Stack::new(item, 1), 10);
+            }
+        }
+        self.sound_at(position, "minecraft:entity.bogged.shear", 1.0, 1.0, None);
+        self.wear(id, slot, 1);
+    }
+
+    /// Ножницы делают из грибной коровы обычную и пять грибов.
+    fn pluck(&mut self, id: u64, slot: usize, entity: i32) {
+        let shared = self.shared;
+        let Some(cow) = shared.kinds.find("minecraft:cow") else {
+            return;
+        };
+        let Some(old) = self.take_mob(entity) else {
+            return;
+        };
+        let new = self.spawn_mob(cow, old.position, true);
+        if let Some(mob) = self.mobs.get_mut(&new) {
+            mob.yaw = old.yaw;
+            mob.health = old.health.min(mob.health);
+            mob.name = old.name.clone();
+        }
+        let brown = old.variant.as_deref().is_some_and(|v| v.ends_with("brown"));
+        let mushroom = if brown {
+            "minecraft:brown_mushroom"
+        } else {
+            "minecraft:red_mushroom"
+        };
+        if let Ok(item) = shared.registries.id("item", mushroom) {
+            let above = [old.position[0], old.position[1] + 1.0, old.position[2]];
+            self.drop_item(above, [0.0, 0.2, 0.0], Stack::new(item, 5), 10);
+        }
+        self.sound_at(old.position, "minecraft:entity.mooshroom.shear", 1.0, 1.0, None);
+        self.wear(id, slot, 1);
+    }
+
+    fn stew(&mut self, id: u64, slot: usize, entity: i32) {
+        let Some(position) = self.mobs.get(&entity).map(|mob| mob.position) else {
+            return;
+        };
+        let Ok(stew) = self.shared.registries.id("item", "minecraft:mushroom_stew") else {
+            return;
+        };
+        self.fill_bucket(id, slot, stew);
+        self.sound_at(position, "minecraft:entity.mooshroom.milk", 1.0, 1.0, None);
+    }
+
+    /// Кисть снимает с броненосца щиток.
+    fn groom(&mut self, id: u64, slot: usize, entity: i32) {
+        let Some(position) = self.mobs.get(&entity).map(|mob| mob.position) else {
+            return;
+        };
+        if let Ok(item) = self.shared.registries.id("item", "minecraft:armadillo_scute") {
+            self.drop_item(position, [0.0, 0.2, 0.0], Stack::new(item, 1), 10);
+        }
+        self.sound_at(position, "minecraft:entity.armadillo.brush", 1.0, 1.0, None);
+        self.wear(id, slot, 16);
+    }
+
     /// Ведро становится ведром молока.
     fn milk(&mut self, id: u64, slot: usize, entity: i32) {
         let Some(position) = self.mobs.get(&entity).map(|mob| mob.position) else {
@@ -237,6 +361,14 @@ impl Game<'_> {
     pub(super) fn ripen(&mut self, id: i32, mob: &mut Mob, kind: &Kind, service: &ChunkService) {
         if mob.growth < 0 {
             mob.growth += 1;
+            // выросшая черепаха роняет щиток
+            if mob.growth == 0
+                && kind.name == "minecraft:turtle"
+                && self.shared.rules.on(Rule::MobDrops)
+                && let Ok(item) = self.shared.registries.id("item", "minecraft:turtle_scute")
+            {
+                self.drop_item(mob.position, [0.0, 0.2, 0.0], Stack::new(item, 1), 10);
+            }
         } else if mob.growth > 0 {
             mob.growth -= 1;
         }
@@ -297,7 +429,7 @@ impl Game<'_> {
             .filter_map(|other| {
                 let mate = self.mobs.get(&other)?;
                 let fits = mate.alive()
-                    && mate.kind == mob.kind
+                    && (mate.kind == mob.kind || self.hybrids(kind, mate.kind))
                     && mate.love > 0
                     && mate.growth == 0
                     && mate.brain.panic == 0
@@ -319,6 +451,14 @@ impl Game<'_> {
         Some(at)
     }
 
+    fn hybrids(&self, kind: &Kind, other: usize) -> bool {
+        let pair = [kind.name.as_str(), self.shared.kinds.get(other).name.as_str()];
+        matches!(
+            pair,
+            ["minecraft:horse", "minecraft:donkey"] | ["minecraft:donkey", "minecraft:horse"]
+        )
+    }
+
     fn breed(&mut self, id: i32, mob: &mut Mob, kind: &Kind, other: i32) {
         let Some(partner) = self.mobs.get_mut(&other) else {
             return;
@@ -329,6 +469,7 @@ impl Game<'_> {
         let feeder = partner.fed_by.take().or(mob.fed_by.take());
         let inherited = partner.color;
         let (mate_pet, mate_variant) = (partner.pet, partner.variant.clone());
+        let mixed = partner.kind != mob.kind;
         mob.growth = REST;
         mob.love = 0;
         mob.courting = 0;
@@ -351,7 +492,9 @@ impl Game<'_> {
             self.achieve(feeder, Event::Bred(subject));
             self.award_custom(feeder, "animals_bred", 1);
         }
-        if let Some(index) = self.shared.kinds.find(&kind.name) {
+        // от лошади и осла родится мул
+        let born = if mixed { "minecraft:mule" } else { &kind.name };
+        if let Some(index) = self.shared.kinds.find(born) {
             self.newborn(index, mob.position, color, pet, variant);
         }
         self.send_to_all(&mob.watchers, &play::entity_event(id, HEARTS));

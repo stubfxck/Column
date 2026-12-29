@@ -151,7 +151,7 @@ impl Game<'_> {
     }
 
     /// Меняет блок и приводит соседей в соответствие.
-    fn set_block(&mut self, pos: Pos, new: StateId, service: &ChunkService) {
+    pub(super) fn set_block(&mut self, pos: Pos, new: StateId, service: &ChunkService) {
         let shared = self.shared;
         let random = &mut self.random;
         let result = service.edit(chunk_of_block(pos), |view| {
@@ -678,6 +678,19 @@ impl Game<'_> {
             _ if water => self.wash(id, hit, state, grip, held, service),
             _ => false,
         }
+    }
+
+    /// Котел потратил уровень на горящего (`handleEntityOnFireInside`); снег при этом тает.
+    pub(super) fn quench(&mut self, pos: Pos, service: &ChunkService) {
+        let mut state = self.block(pos);
+        if self.shared.world.blocks.reg.name(state) == "minecraft:powder_snow_cauldron" {
+            let Some(water) = self.default_of("water_cauldron") else {
+                return;
+            };
+            let level = self.property(state, "level").to_string();
+            state = self.with(water, "level", &level);
+        }
+        self.lower_water(pos, state, service);
     }
 
     fn lower_water(&mut self, pos: Pos, state: StateId, service: &ChunkService) {

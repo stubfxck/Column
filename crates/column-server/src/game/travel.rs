@@ -8,9 +8,11 @@ use column_storage::{LIGHTNING_ROD, NETHER_PORTAL, save_points as write_points};
 use column_worldgen::blocks::StateId;
 use column_worldgen::dimension::Dimension;
 use column_worldgen::features::level::Heightmap;
+use column_worldgen::nbt::Tag;
 use column_worldgen::service::{ChunkPos, ChunkService};
 
 use super::gateway::Traveller;
+use super::grid::Placed;
 use super::sleeping::Respawn;
 use super::survival::{CREATIVE, SPECTATOR};
 use super::{Game, Player, around, chunk_of, entities, hold, playerdata, survival, unhold};
@@ -268,14 +270,24 @@ impl Game<'_> {
 
     fn journey(&self, id: u64, from: usize, entry: Pos) -> Journey {
         let player = &self.players[&id];
+        self.passage(id, from, entry, player.position, player.size())
+    }
+
+    fn passage(
+        &self,
+        id: u64,
+        from: usize,
+        entry: Pos,
+        position: [f64; 3],
+        size: (f64, f64),
+    ) -> Journey {
         let data = &self.shared.world.blocks;
         let state = self.block(entry);
         let x_axis = placement::portal_x_axis(data, state);
         let inside = placement::rectangle(|p| self.block(p) == state, entry, x_axis);
         let to = placement::other_side(self.dimension);
         let scale = self.dimension.coordinate_scale / to.coordinate_scale;
-        let [x, y, z] = player.position;
-        let size = player.size();
+        let [x, y, z] = position;
         Journey {
             id,
             from,
@@ -283,7 +295,7 @@ impl Game<'_> {
             route: Route::Nether {
                 target: block_of([x * scale, y, z * scale]),
                 x_axis,
-                offset: placement::relative(inside, x_axis, player.position, size),
+                offset: placement::relative(inside, x_axis, position, size),
                 size,
                 found: None,
             },
@@ -400,6 +412,8 @@ impl Game<'_> {
             Route::Platform => return self.platform(service),
             Route::Home(home) => return self.home_exit(journey, home, service),
         };
+        // пока чанки грузились, выход мог построить тот, кто шел рядом
+        let found = found.or_else(|| self.nearest_portal(target));
         let (rectangle, x_axis) = if let Some(found) = found {
             let state = self.block(found);
             if !placement::is_portal(data, state) {
@@ -714,6 +728,95 @@ impl Game<'_> {
         match write_points(&dir, &self.changed_rods, LIGHTNING_ROD, &self.rods) {
             Ok(()) => self.changed_rods.clear(),
             Err(e) => eprintln!("громоотводы не сохранены: {e}"),
+        }
+    }
+}
+
+/// Сколько тиков прибывшая сущность, не выходя из портала, не уходит обратно.
+const SETTLED: i32 = 300;
+
+/// Вещь, существо или сфера опыта на пути через портал Нижнего мира.
+pub(super) struct Shipment {
+    pub journey: Journey,
+    pub record: Tag,
+}
+
+impl Game<'_> {
+    /// Забирает тех, кроме игроков, кто вошел в портал. Им ждать в портале не нужно.
+    pub(super) fn portal_cargo(&mut self) -> Vec<Shipment> {
+        let from = self.dimension.index();
+        let allowed = from == Dimension::NETHER.index()
+            || from == Dimension::OVERWORLD.index()
+                && self.shared.rules.on(Rule::AllowNetherPortals);
+        if !allowed {
+            return Vec::new();
+        }
+        let data = &self.shared.world.blocks;
+        let inside =
+            |position: [f64; 3]| placement::is_portal(data, self.block(block_of(position)));
+        let mut touching: Vec<(i32, [f64; 3], (f64, f64))> = Vec::new();
+        for (&id, item) in self.drops.iter() {
+            if inside(item.position()) {
+                touching.push((id, item.position(), (0.25, 0.25)));
+            }
+        }
+        for (&id, orb) in self.orbs.iter() {
+            if inside(orb.position()) {
+                touching.push((id, orb.position(), (0.5, 0.5)));
+            }
+        }
+        for (&id, mob) in self.mobs.iter() {
+            if mob.travels() && inside(mob.position()) {
+                let kind = self.shared.kinds.get(mob.kind);
+                touching.push((id, mob.position(), (kind.width, kind.height)));
+            }
+        }
+        self.settled.retain(|_, wait| {
+            *wait -= 1;
+            *wait > 0
+        });
+        let mut shipments = Vec::new();
+        for (id, position, size) in touching {
+            if let Some(wait) = self.settled.get_mut(&id) {
+                *wait = SETTLED;
+                continue;
+            }
+            let journey = self.passage(0, from, block_of(position), position, size);
+            let record = if let Some(item) = self.drops.remove(&id) {
+                self.forget_drop(id, &item);
+                item.save(&self.shared.item_table)
+            } else if let Some(orb) = self.orbs.remove(&id) {
+                self.forget_orb(id, &orb);
+                orb.save()
+            } else if let Some(mob) = self.take_mob(id) {
+                let kind = self.shared.kinds.get(mob.kind);
+                mob.save(kind, self.shared, self.dimension.id)
+            } else {
+                continue;
+            };
+            shipments.push(Shipment { journey, record });
+        }
+        shipments
+    }
+
+    /// Ставит прибывшего у выхода.
+    pub(super) fn unship(&mut self, mut record: Tag, exit: &Exit) {
+        if let Tag::Compound(fields) = &mut record {
+            for (name, value) in fields {
+                if name == "Pos" {
+                    *value = Tag::List(exit.position.map(Tag::Double).to_vec());
+                }
+            }
+        }
+        let before = [self.drops.newest(), self.orbs.newest(), self.mobs.newest()];
+        if !self.raise(&record) {
+            return;
+        }
+        let after = [self.drops.newest(), self.orbs.newest(), self.mobs.newest()];
+        for (old, new) in before.into_iter().zip(after) {
+            if let Some(id) = new.filter(|_| new != old) {
+                self.settled.insert(id, SETTLED);
+            }
         }
     }
 }

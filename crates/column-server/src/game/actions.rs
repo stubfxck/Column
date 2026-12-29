@@ -274,10 +274,17 @@ impl Game<'_> {
             }
             return;
         }
+        let inside = self.border.contains_block(pos.0, pos.2);
+        if matches!(action.action, 0 | 2) && self.protected(id, pos) {
+            self.resend(id, pos);
+            if let Some(player) = self.players.get(&id) {
+                player.out.packet(play::block_changed_ack(action.sequence));
+            }
+            return;
+        }
         let Some(player) = self.players.get(&id) else {
             return;
         };
-        let inside = self.border.contains_block(pos.0, pos.2);
         if !player.creative() {
             if action.action <= 2
                 && inside
@@ -364,6 +371,7 @@ impl Game<'_> {
             && in_height(self.dimension, pos)
             && in_reach(player, pos)
             && self.border.contains_block(pos.0, pos.2);
+        let valid = valid && !self.protected(id, pos);
         if let Some(face) = face {
             // верстак и хранилище открываются щелчком главной руки, ничего не ставя
             let opened = valid

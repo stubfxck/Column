@@ -74,6 +74,10 @@ pub enum Event {
     Left(u64),
     /// Строка команды с консоли.
     Console(String),
+    /// Команда по RCON: ответ нужен обратно.
+    Remote(String, SyncSender<String>),
+    /// Имена вошедших, для query.
+    Roster(SyncSender<Vec<String>>),
     Shutdown,
 }
 
@@ -81,9 +85,18 @@ fn invalid(what: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, what.into())
 }
 
+const DECLINED: i32 = 1;
+const ACCEPTED: i32 = 3;
+const DOWNLOADED: i32 = 4;
+
 /// `UUID.nameUUIDFromBytes("OfflinePlayer:" + name)`.
 pub fn offline_uuid(name: &str) -> u128 {
-    let mut hash = md5(format!("OfflinePlayer:{name}").as_bytes());
+    name_uuid(format!("OfflinePlayer:{name}").as_bytes())
+}
+
+/// `UUID.nameUUIDFromBytes`.
+pub(crate) fn name_uuid(bytes: &[u8]) -> u128 {
+    let mut hash = md5(bytes);
     hash[6] = (hash[6] & 0x0F) | 0x30;
     hash[8] = (hash[8] & 0x3F) | 0x80;
     u128::from_be_bytes(hash)
@@ -195,6 +208,9 @@ fn server_status(
         let packet = frame::read(input, None)?;
         match serverbound::status(&packet).map_err(invalid)? {
             Status::Request => {
+                if !shared.config.status {
+                    break;
+                }
                 let json = serde_json::json!({
                     "version": { "name": GAME_VERSION, "protocol": PROTOCOL_VERSION },
                     "players": {
@@ -332,7 +348,24 @@ fn configure(
                 for p in &shared.registries.packets {
                     out.packet(p.clone());
                 }
-                out.packet(configuration::finish());
+                match &shared.config.resource_pack {
+                    Some(pack) => out.packet(pack.packet()),
+                    None => out.packet(configuration::finish()),
+                }
+            }
+            Configuration::ResourcePack(action) => {
+                let Some(pack) = &shared.config.resource_pack else {
+                    continue;
+                };
+                if action == DECLINED && pack.required {
+                    let reason = "multiplayer.requiredTexturePrompt.disconnect";
+                    out.packet(configuration::disconnect_translated(reason));
+                    return Err(invalid("клиент отказался от набора ресурсов"));
+                }
+                // принят и скачан это еще не конец
+                if action != ACCEPTED && action != DOWNLOADED {
+                    out.packet(configuration::finish());
+                }
             }
             Configuration::Finish => return Ok(settings),
             Configuration::KeepAlive(_) | Configuration::Other(_) => {}

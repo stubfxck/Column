@@ -1,6 +1,6 @@
 //! Исполнение команд. Оно идет в общем цикле: командам видны все измерения сразу.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::sync::atomic::Ordering;
@@ -88,6 +88,8 @@ pub(super) struct Source {
     stores: Vec<execute::Sink>,
     /// Внутри функции: ни ответов, ни ошибок.
     silent: bool,
+    /// Куда копится ответ для RCON.
+    remote: Option<Arc<Mutex<String>>>,
     /// Ветка `execute`: ее ошибки никому не показывают.
     forked: bool,
     /// Командный блок: ответы идут в его последний вывод.
@@ -263,8 +265,19 @@ impl Dimensions<'_, '_> {
             stores: Vec::new(),
             forked: false,
             silent: false,
+            remote: None,
             block: None,
         })
+    }
+
+    /// Команда по RCON (`RconConsoleSource`): права консоли, ответы копятся в строку.
+    pub(super) fn remote_command(&mut self, line: &str) -> String {
+        let answer = Arc::new(Mutex::new(String::new()));
+        let mut source = self.console_source();
+        source.name = "Rcon".into();
+        source.remote = Some(answer.clone());
+        self.execute(&source, line);
+        std::mem::take(&mut *answer.lock().expect("ответ RCON"))
     }
 
     /// Команда из консоли: права полные, стоит в точке появления.
@@ -289,6 +302,7 @@ impl Dimensions<'_, '_> {
             stores: Vec::new(),
             forked: false,
             silent: false,
+            remote: None,
             block: None,
         }
     }
@@ -379,7 +393,13 @@ impl Dimensions<'_, '_> {
                     }
                 }
             }
-            None => println!("{}", self.shared.language.render(&text)),
+            None => {
+                let text = self.shared.language.render(&text);
+                match &source.remote {
+                    Some(answer) => answer.lock().expect("ответ RCON").push_str(&text),
+                    None => println!("{text}"),
+                }
+            }
         }
     }
 
@@ -1075,8 +1095,10 @@ impl Dimensions<'_, '_> {
         if level == current {
             return Err(translate("commands.difficulty.failure", vec![name(level)]));
         }
-        self.shared.difficulty.store(level, Ordering::Relaxed);
-        let packet = play::change_difficulty(i32::from(level), false);
+        // в режиме одной жизни сложность всегда высшая
+        let held = if self.shared.config.hardcore { 3 } else { level };
+        self.shared.difficulty.store(held, Ordering::Relaxed);
+        let packet = play::change_difficulty(i32::from(held), false);
         for game in &self.games {
             game.broadcast(&packet);
         }

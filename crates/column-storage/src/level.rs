@@ -556,14 +556,23 @@ impl WorldDir {
         ))
     }
 
+    /// Строятся ли в мире структуры; `None`, если настройки еще не записаны.
+    pub fn generate_structures(&self) -> Result<Option<bool>> {
+        let Some(root) = self.read(SETTINGS)? else {
+            return Ok(None);
+        };
+        let flag = root.get("data").and_then(|d| d.get("generate_structures"));
+        Ok(Some(flag != Some(&Tag::Byte(0))))
+    }
+
     /// Записывает настройки генератора нового мира; имеющиеся не трогает.
-    pub fn save_generator(&self, seed: i64, kind: WorldType) -> Result<()> {
+    pub fn save_generator(&self, seed: i64, kind: WorldType, structures: bool) -> Result<()> {
         if self.read(SETTINGS)?.is_some() {
             return Ok(());
         }
         let settings = compound(vec![
             ("seed", Tag::Long(seed)),
-            ("generate_structures", Tag::Byte(1)),
+            ("generate_structures", Tag::Byte(i8::from(structures))),
             ("bonus_chest", Tag::Byte(0)),
             ("dimensions", dimensions(kind)),
         ]);
@@ -581,7 +590,7 @@ impl WorldDir {
                 ("data", data),
             ])
         };
-        self.save_generator(info.seed, WorldType::Normal)?;
+        self.save_generator(info.seed, WorldType::Normal, true)?;
 
         let clocks = self.read(CLOCKS)?;
         let mut all = fields(clocks.as_ref().and_then(|c| c.get("data")));

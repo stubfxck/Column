@@ -88,6 +88,10 @@ impl Ops {
             .any(|o| o.uuid == uuid && o.bypasses_player_limit)
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.names().next().is_none()
+    }
+
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.ops.iter().map(|op| op.name.as_str())
     }

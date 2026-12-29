@@ -81,6 +81,8 @@ pub struct World {
     pub blocks: Arc<BlockData>,
     pub seed: i64,
     pub trees: Trees,
+    /// `generate-structures`: строить ли структуры.
+    pub structures: bool,
     /// В порядке [`Dimension::ALL`].
     dimensions: Vec<Generation>,
     spawn_targets: Vec<ParameterPoint>,
@@ -101,6 +103,7 @@ impl World {
             blocks,
             seed,
             trees,
+            structures: true,
             dimensions,
             spawn_targets,
         })
@@ -163,7 +166,9 @@ impl World {
             seed: self.seed,
             sea_level: generation.sea_level,
             dimension: generation.dimension,
-            structures: Some((&generation.structures, &self.data)),
+            structures: self
+                .structures
+                .then_some((&generation.structures, &self.data)),
             timing: Default::default(),
         }
     }

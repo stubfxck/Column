@@ -648,6 +648,8 @@ pub(super) struct Surroundings {
     bush: bool,
     suffocating: bool,
     hot_floor: bool,
+    /// Котел с водой или снегом под ногами: горящего он тушит.
+    cauldron: Option<(i32, i32, i32)>,
 }
 
 impl Game<'_> {
@@ -1066,6 +1068,10 @@ impl Game<'_> {
                         }
                         "minecraft:soul_campfire" if lit() => around.campfire = Some(2.0),
                         "minecraft:cactus" => around.cactus = true,
+                        "minecraft:lava_cauldron" => around.lava = true,
+                        "minecraft:water_cauldron" | "minecraft:powder_snow_cauldron" => {
+                            around.cauldron = Some((cx, cy, cz));
+                        }
                         "minecraft:sweet_berry_bush" => {
                             around.bush |= blocks.reg.property(state, "age") != Some("0");
                         }
@@ -1224,6 +1230,10 @@ impl Game<'_> {
         }
         if !touched && vitals.fire <= 0 {
             vitals.fire = -FIRE_GRACE;
+        }
+        if let Some(pos) = around.cauldron.filter(|_| vitals.fire > 0) {
+            vitals.fire = -FIRE_GRACE;
+            self.quench(pos, service);
         }
         let contacts = [
             around.lava.then_some((Cause::Lava, 4.0)),

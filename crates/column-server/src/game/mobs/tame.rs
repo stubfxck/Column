@@ -436,6 +436,10 @@ impl Game<'_> {
         let Some(mut prey) = self.mobs.remove(&quarry) else {
             return;
         };
+        if self.infect(kind, &prey) {
+            self.send_to_all(&prey.watchers, &play::remove_entities(&[quarry]));
+            return;
+        }
         // добыча прирученного засчитывается хозяину
         if let Some(owner) = owner {
             prey.hit_by = Some((owner, self.game_time));

@@ -389,6 +389,7 @@ pub struct Game<'a> {
     /// Тики до следующей попытки появления фантомов.
     phantom_wait: i32,
     peddler: mobs::trader::Peddler,
+    raids: mobs::raid::Raids,
     shots: projectiles::Shots,
     rockets: flight::Rockets,
     hooks: fishing::Hooks,
@@ -408,6 +409,8 @@ pub struct Game<'a> {
     /// Чанки `forceload` в порядке их записи.
     forced: BTreeSet<(i64, ChunkPos)>,
     forced_changed: bool,
+    /// Прибывшие порталом, что еще не вышли из него: номер и тики.
+    settled: BTreeMap<i32, i32>,
     /// Копия общих часов, их ведет координатор измерений.
     clocks: [ClockData; 2],
     weather: weather::Weather,
@@ -521,6 +524,7 @@ impl<'a> Game<'a> {
             beheading: false,
             phantom_wait: 0,
             peddler: mobs::trader::Peddler::default(),
+            raids: mobs::raid::Raids::default(),
             shots: projectiles::Shots::new(),
             rockets: Default::default(),
             hooks: fishing::Hooks::new(),
@@ -534,6 +538,7 @@ impl<'a> Game<'a> {
             ticks: level.game_time,
             forced: BTreeSet::new(),
             forced_changed: false,
+            settled: BTreeMap::new(),
             running: true,
             pace: (20.0, false, 0),
             border: saved.map_or_else(WorldBorder::default, |saved| {
@@ -681,6 +686,23 @@ impl<'a> Game<'a> {
         players.map(|p| (p.uuid, p.name.clone(), p.game_mode))
     }
 
+    /// `DedicatedServer.isUnderSpawnProtection`: вокруг точки появления строят только операторы,
+    /// пока они вообще назначены.
+    fn protected(&self, id: u64, pos: (i32, i32, i32)) -> bool {
+        let radius = self.shared.config.spawn_protection;
+        if radius <= 0 || self.dimension.id != Dimension::OVERWORLD.id {
+            return false;
+        }
+        let (x, _, z) = self.spawn_block();
+        let Some(player) = self.players.get(&id) else {
+            return false;
+        };
+        let ops = self.shared.ops.lock().expect("список операторов");
+        !ops.is_empty()
+            && ops.level(player.uuid) == 0
+            && (pos.0 - x).abs().max((pos.2 - z).abs()) <= radius
+    }
+
     fn spawn_block(&self) -> (i32, i32, i32) {
         let [x, y, z] = self.spawn.map(|v| v.floor() as i32);
         (x, y, z)
@@ -779,6 +801,8 @@ impl<'a> Game<'a> {
             self.spawn_naturally();
             self.spawn_phantoms();
             self.spawn_trader();
+            self.tick_raids(service);
+            self.tick_patrols();
             self.tick_spawners(service);
             self.tick_vaults(service);
             self.tick_trials(service);
@@ -1254,6 +1278,10 @@ impl<'a> Game<'a> {
         if let Some(data) = player.saved.clone() {
             let (table, effects) = (&self.shared.item_table, &self.shared.effects);
             playerdata::restore(&mut player, &data, table, effects);
+            if self.shared.config.force_game_mode && player.game_mode != mode {
+                player.game_mode = mode;
+                player.flying = mode == survival::SPECTATOR;
+            }
             // сохраненному игроку без зерна стола оно выдается при загрузке
             if player.xp.seed() == 0 {
                 player.xp.reseed(self.random.next_int());
@@ -1267,7 +1295,7 @@ impl<'a> Game<'a> {
         let out = &player.out;
         out.packet(play::login(&play::Login {
             entity_id: player.entity_id,
-            hardcore: false,
+            hardcore: config.hardcore,
             dimensions: &Dimension::ALL.map(|d| d.id),
             max_players: config.max_players as i32,
             view_distance: view,
@@ -1533,8 +1561,13 @@ impl<'a> Game<'a> {
             }
             Play::SetGameRules(_) => {}
             Play::Respawn => {
-                if player.won || !player.vitals.alive() {
+                let dead = !player.vitals.alive();
+                if player.won || dead {
                     self.respawns.push(id);
+                }
+                // погибший в режиме одной жизни возвращается зрителем
+                if dead && self.shared.config.hardcore {
+                    self.set_game_mode(id, survival::SPECTATOR);
                 }
             }
             // пока идут титры, в мире игрок ничего не делает

@@ -4,6 +4,7 @@
 use column_worldgen::dimension::WorldType;
 
 use crate::Config;
+use crate::ResourcePack;
 use crate::game::health::DIFFICULTIES;
 use crate::game::survival::MODES;
 
@@ -107,6 +108,10 @@ impl Config {
         let mut port = None;
         let mut offline = false;
         let mut warnings = Vec::new();
+        let (mut rcon, mut rcon_port, mut password) = (false, 25575, String::new());
+        let (mut query, mut query_port) = (false, 25565);
+        let mut pack = ResourcePack::default();
+        let mut old_hash = String::new();
         for (key, value) in parse(text) {
             let number = || {
                 let parsed = value.trim().parse::<i64>();
@@ -153,11 +158,52 @@ impl Config {
                         _ => warnings.push(format!("level-type: вид мира {value} не поддерживается")),
                     }
                 }
+                "generate-structures" => {
+                    self.generate_structures = value.trim().eq_ignore_ascii_case("true");
+                }
+                "enable-rcon" => rcon = value.trim().eq_ignore_ascii_case("true"),
+                "rcon.port" => rcon_port = number()?.clamp(0, 65535) as u16,
+                "rcon.password" => password = value.clone(),
+                "resource-pack" => pack.url = value.trim().to_string(),
+                "resource-pack-sha1" => pack.hash = value.trim().to_string(),
+                "resource-pack-hash" => old_hash = value.trim().to_string(),
+                "require-resource-pack" => pack.required = value.trim().eq_ignore_ascii_case("true"),
+                "resource-pack-prompt" => pack.prompt = value.clone(),
+                "resource-pack-id" if !value.trim().is_empty() => {
+                    let digits = value.trim().replace('-', "");
+                    match u128::from_str_radix(&digits, 16) {
+                        Ok(id) if digits.len() == 32 => pack.id = Some(id),
+                        _ => warnings.push(format!("resource-pack-id: не UUID {value}")),
+                    }
+                }
+                "spawn-protection" => {
+                    self.spawn_protection = number()?.clamp(0, i64::from(i32::MAX)) as i32;
+                }
+                "hardcore" => self.hardcore = value.trim().eq_ignore_ascii_case("true"),
+                "force-gamemode" => self.force_game_mode = value.trim().eq_ignore_ascii_case("true"),
+                "enable-status" => self.status = !value.trim().eq_ignore_ascii_case("false"),
+                "enable-query" => query = value.trim().eq_ignore_ascii_case("true"),
+                "query.port" => query_port = number()?.clamp(0, 65535) as u16,
                 "player-idle-timeout" => {
                     self.idle_timeout = number()?.clamp(0, i64::from(i32::MAX)) as i32;
                 }
                 _ => {}
             }
+        }
+        if !pack.url.is_empty() {
+            if pack.hash.is_empty() {
+                pack.hash = old_hash;
+            }
+            if pack.hash.len() > 40 {
+                return Err("resource-pack-sha1: длиннее 40 знаков".into());
+            }
+            self.resource_pack = Some(pack);
+        }
+        if rcon {
+            self.rcon = Some((rcon_port, password));
+        }
+        if query {
+            self.query = Some(query_port);
         }
         if ip.is_some() || port.is_some() {
             let port = port.unwrap_or(25565);

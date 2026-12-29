@@ -150,7 +150,7 @@ fn temper(name: &str, monster: bool) -> Temper {
         "cow" | "mooshroom" => Temper::Passive(2.0),
         "chicken" => Temper::Passive(1.4),
         "creeper" => Temper::Exploding,
-        "skeleton" | "stray" | "bogged" | "parched" => Temper::Shooting,
+        "skeleton" | "stray" | "bogged" | "parched" | "pillager" => Temper::Shooting,
         "enderman" | "zombified_piglin" | "iron_golem" | "snow_golem" | "wolf" | "bee"
         | "polar_bear" | "llama" | "trader_llama" | "dolphin" => Temper::Neutral,
         _ if monster => Temper::Hostile,

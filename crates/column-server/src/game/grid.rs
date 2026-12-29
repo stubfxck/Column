@@ -71,6 +71,11 @@ impl<T: Placed> Grid<T> {
         self.items.keys()
     }
 
+    /// Номер, выданный последним.
+    pub(super) fn newest(&self) -> Option<i32> {
+        self.items.keys().next_back().copied()
+    }
+
     pub(super) fn len(&self) -> usize {
         self.items.len()
     }

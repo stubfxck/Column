@@ -1388,6 +1388,10 @@ fn read_worn(r: &mut Reader) -> (Option<(i32, i32)>, i32) {
                 let len = column_nbt::network_len(rest).unwrap();
                 *r = Reader::new(&rest[len..]);
             }
+            // усиление зловещей бутыли
+            63 => {
+                r.varint().unwrap();
+            }
             // незнакомое молча не пропускается: за ним съехали бы все следующие ячейки
             kind => panic!("бот не разбирает компонент {kind}"),
         }
@@ -2462,6 +2466,30 @@ fn done(bot: &mut Bot, world: &mut World, line: &str, reply: &str) {
     answer(bot, world, reply);
 }
 
+/// Спрашивает `execute if`, пока условие не станет верным. Бот должен быть оператором.
+fn comes_true(bot: &mut Bot, world: &mut World, condition: &str) {
+    let mut last = Vec::new();
+    for _ in 0..300 {
+        world.chat.clear();
+        command(bot, &format!("execute if {condition}"));
+        play_until(bot, world, |w| {
+            w.chat
+                .iter()
+                .any(|l| l.starts_with("commands.execute.conditional") || l.starts_with("argument."))
+        });
+        let passed = world
+            .chat
+            .iter()
+            .any(|l| l.starts_with("commands.execute.conditional.pass"));
+        last = std::mem::take(&mut world.chat);
+        if passed {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!("так и не стало верным: {condition}, ответ {last:?}");
+}
+
 /// `tellraw`, `title`, звуки, метки, точка возрождения, режим по умолчанию и сохранение.
 #[test]
 fn message_tag_and_setting_commands() {
@@ -3044,6 +3072,8 @@ fn containers_keep_items_and_show_them_to_everyone() {
         view_distance: VIEW,
         simulation_distance: 2,
         random_tick_speed: Some(0),
+        // Keeper тут оператор, а Friend открывает его сундук у точки появления
+        spawn_protection: 0,
         ..Config::default()
     };
     let registry = |name: &str, entry: &str| {
@@ -4448,6 +4478,8 @@ fn furnaces_smelt_and_keep_burning_after_a_restart() {
         view_distance: VIEW,
         simulation_distance: 2,
         random_tick_speed: Some(0),
+        // Keeper тут оператор, а Friend открывает его сундук у точки появления
+        spawn_protection: 0,
         ..Config::default()
     };
     let start = || {
@@ -6511,6 +6543,11 @@ impl Duel {
         Self::start_seeing(tuning_file, VIEW, None)
     }
 
+    /// Сервер с защитой точки появления, как у настоящего по умолчанию.
+    fn guarded() -> Option<Self> {
+        Self::start_guarding(None, VIEW, None, Config::default().spawn_protection)
+    }
+
     /// Сервер с миром на диске.
     fn start_in(world_dir: std::path::PathBuf) -> Option<Self> {
         Self::start_seeing(None, VIEW, Some(world_dir))
@@ -6521,6 +6558,16 @@ impl Duel {
         tuning_file: Option<std::path::PathBuf>,
         view_distance: i32,
         world_dir: Option<std::path::PathBuf>,
+    ) -> Option<Self> {
+        // проверки идут у точки появления, защита им мешала бы
+        Self::start_guarding(tuning_file, view_distance, world_dir, 0)
+    }
+
+    fn start_guarding(
+        tuning_file: Option<std::path::PathBuf>,
+        view_distance: i32,
+        world_dir: Option<std::path::PathBuf>,
+        spawn_protection: i32,
     ) -> Option<Self> {
         let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
         if !std::path::Path::new(data_dir).join("data").is_dir() {
@@ -6536,6 +6583,7 @@ impl Duel {
             random_tick_speed: Some(0),
             tuning_file,
             world_dir,
+            spawn_protection,
             ..Config::default()
         })
         .unwrap();
@@ -12604,11 +12652,14 @@ fn saddled_animals_carry_the_player() {
     });
     input(bot, 0);
     // свинья там, куда ее привели
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
     let there = format!(
-        "kill @e[type=pig,x={},y={},z={},distance=..0.5]",
+        "entity @e[type=pig,x={},y={},z={},distance=..0.5]",
         ahead[0], ahead[1], ahead[2]
     );
-    assert!(console.run(&there));
+    comes_true(bot, world, &there);
+    assert!(console.run("kill @e[type=pig]"));
 
     assert!(console.run("clear Striker"));
     move_to(bot, at);
@@ -12728,13 +12779,452 @@ fn single_biome_worlds_remember_their_kind() {
             ..Config::default()
         })
         .unwrap();
+        let address = server.address();
         let console = server.console();
         let running = std::thread::spawn(move || server.run());
+        let mut bot = Bot::join(address, "Mapper");
+        bot.expect(ids::play_cb::LOGIN);
+        let mut world = new_world();
+        play_until(&mut bot, &mut world, |w| !w.loaded.is_empty());
+        assert!(console.run("op Mapper"));
+        answer(&mut bot, &mut world, "chat.type.admin");
         // биом далеко от начала координат тоже равнины
         assert!(console.run("forceload add 4000 4000"));
-        assert!(console.run("execute if biome 4000 70 4000 minecraft:plains"));
+        assert!(console.run("forceload add -9000 700"));
+        comes_true(&mut bot, &mut world, "biome 4000 70 4000 minecraft:plains");
+        comes_true(&mut bot, &mut world, "biome -9000 70 700 minecraft:plains");
         assert!(console.run("stop"));
         running.join().unwrap().unwrap();
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Дурное знамение у жителя становится предзнаменованием, а оно набегом с полосой и волной.
+#[test]
+fn bad_omen_in_a_village_calls_a_raid() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let omen = report_id("minecraft:mob_effect", "minecraft:raid_omen");
+    assert!(console.run("difficulty normal"));
+    let line = format!("summon villager {} {} {} {{NoAI:1b}}", at[0] + 5.0, at[1], at[2]);
+    assert!(console.run(&line));
+    spot(bot, world, "minecraft:villager");
+    assert!(console.run("effect give Striker bad_omen 100"));
+    play_until(bot, world, |w| w.effects.keys().any(|k| k.1 == omen));
+    // не ждать все 30 секунд
+    assert!(console.run("effect clear Striker"));
+    assert!(console.run("effect give Striker raid_omen 1"));
+    play_until(bot, world, |w| !w.bosses.is_empty());
+    assert!(console.run("effect give Striker resistance 100 4"));
+    // волна встает поодаль, за прорисовкой
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
+    comes_true(bot, world, "entity @e[type=pillager]");
+    duel.finish();
+}
+
+/// Слабому зомби-жителю дают золотое яблоко, а долечившийся становится жителем.
+#[test]
+fn zombie_villagers_can_be_cured() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("difficulty normal"));
+    assert!(console.run("effect give Striker resistance 100 4"));
+    let weak = "active_effects:[{id:\"minecraft:weakness\",duration:2000}]";
+    let line = format!(
+        "summon zombie_villager {} {} {} {{NoAI:1b,{weak}}}",
+        at[0] + 2.0,
+        at[1],
+        at[2]
+    );
+    assert!(console.run(&line));
+    let sick = spot(bot, world, "minecraft:zombie_villager");
+    assert!(console.run("give Striker golden_apple"));
+    play_until(bot, world, |w| holds(w, 36, "golden_apple", 1));
+    interact(bot, sick);
+    play_until(bot, world, |w| w.inventory.get(36) == Some(&None));
+    // почти долеченный: ждать пять минут незачем
+    assert!(console.run("kill @e[type=zombie_villager]"));
+    let line = format!(
+        "summon zombie_villager {} {} {} {{NoAI:1b,ConversionTime:40}}",
+        at[0] + 2.0,
+        at[1],
+        at[2]
+    );
+    assert!(console.run(&line));
+    spot(bot, world, "minecraft:villager");
+    duel.finish();
+}
+
+/// Команды и ответы по RCON, статус по query.
+#[test]
+fn rcon_and_query_answer_like_vanilla() {
+    use std::io::{Read, Write};
+    use std::net::{TcpStream, UdpSocket};
+
+    let data_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../reference/vanilla-data");
+    if !std::path::Path::new(data_dir).join("data").is_dir() {
+        eprintln!("reference/vanilla-data не найден, тест пропущен");
+        return;
+    }
+    let free = || {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        socket.local_addr().unwrap().port()
+    };
+    let (rcon, query) = (free(), free());
+    let server = Server::bind(Config {
+        address: "127.0.0.1:0".into(),
+        data_dir: data_dir.into(),
+        seed: Some(12345),
+        view_distance: VIEW,
+        simulation_distance: 2,
+        motd: "Тихий дом".into(),
+        rcon: Some((rcon, "пароль".into())),
+        query: Some(query),
+        ..Config::default()
+    })
+    .unwrap();
+    let console = server.console();
+    let running = std::thread::spawn(move || server.run());
+
+    let talk = |stream: &mut TcpStream, id: i32, kind: i32, body: &str| {
+        let mut out = (body.len() as i32 + 10).to_le_bytes().to_vec();
+        out.extend(id.to_le_bytes());
+        out.extend(kind.to_le_bytes());
+        out.extend(body.as_bytes());
+        out.extend([0, 0]);
+        stream.write_all(&out).unwrap();
+        let mut answer = [0u8; 1500];
+        let read = stream.read(&mut answer).unwrap();
+        let id = i32::from_le_bytes(answer[4..8].try_into().unwrap());
+        let text = String::from_utf8(answer[12..read - 2].to_vec()).unwrap();
+        (id, text)
+    };
+    let mut stream = TcpStream::connect(("127.0.0.1", rcon)).unwrap();
+    assert_eq!(talk(&mut stream, 7, 3, "не тот").0, -1);
+    assert_eq!(talk(&mut stream, 8, 2, "seed").0, -1);
+    assert_eq!(talk(&mut stream, 9, 3, "пароль").0, 9);
+    let (id, text) = talk(&mut stream, 10, 2, "seed");
+    assert_eq!(id, 10);
+    assert!(text.contains("12345"), "{text}");
+
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    socket.connect(("127.0.0.1", query)).unwrap();
+    let mut answer = [0u8; 1500];
+    socket.send(&[0xfe, 0xfd, 9, 1, 2, 3, 4]).unwrap();
+    let read = socket.recv(&mut answer).unwrap();
+    assert_eq!(answer[..5], [9, 1, 2, 3, 4]);
+    let challenge: i32 = std::str::from_utf8(&answer[5..read - 1])
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mut ask = vec![0xfe, 0xfd, 0, 1, 2, 3, 4];
+    ask.extend(challenge.to_be_bytes());
+    socket.send(&ask).unwrap();
+    let read = socket.recv(&mut answer).unwrap();
+    let fields: Vec<_> = answer[5..read].split(|&b| b == 0).collect();
+    assert_eq!(fields[0], "Тихий дом".as_bytes());
+    assert_eq!(fields[1], b"SMP");
+    assert_eq!(fields[3], b"0");
+
+    assert!(console.run("stop"));
+    running.join().unwrap().unwrap();
+}
+
+/// Котел тушит горящего, эндермит недолговечен, чешуйница будит соседей из камня.
+#[test]
+fn cauldrons_endermites_and_silverfish() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    let run = |line: String| assert!(console.run(&line));
+    run("time set midnight".into());
+    run("op Striker".into());
+    answer(bot, world, "chat.type.admin");
+
+    run(format!("setblock {} {y} {z} water_cauldron[level=3]", x + 3));
+    // середина клетки берется из `at`: у отрицательных координат "z.5" это другая клетка
+    let cz = at[2];
+    run(format!("summon zombie {}.5 {y} {cz} {{NoAI:1b,Fire:200s}}", x + 3));
+    let lowered = format!("block {} {y} {z} water_cauldron[level=2]", x + 3);
+    comes_true(bot, world, &lowered);
+
+    run(format!(
+        "summon endermite {}.5 {y} {cz} {{NoAI:1b,Lifetime:2390}}",
+        x - 3
+    ));
+    comes_true(bot, world, "entity @e[type=zombie]");
+    for _ in 0..100 {
+        world.chat.clear();
+        command(bot, "execute unless entity @e[type=endermite]");
+        play_until(bot, world, |w| !w.chat.is_empty());
+        if world.chat[0].starts_with("commands.execute.conditional.pass") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(world.chat[0].starts_with("commands.execute.conditional.pass"));
+
+    let stone = format!("{x} {y} {}", z + 4);
+    run(format!("setblock {stone} infested_stone"));
+    run(format!("summon silverfish {} {y} {cz}", at[0]));
+    comes_true(bot, world, "entity @e[type=silverfish]");
+    run("damage @e[type=silverfish,limit=1] 1 minecraft:magic".into());
+    comes_true(bot, world, &format!("block {stone} air"));
+    duel.finish();
+}
+
+/// Вещи и мобы уходят в Нижний мир через портал.
+#[test]
+fn items_and_mobs_cross_nether_portals() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    let run = |line: String| assert!(console.run(&line));
+    run("op Striker".into());
+    answer(bot, world, "chat.type.admin");
+    let px = x + 4;
+    run(format!("fill {} {} {z} {} {} {z} obsidian", px, y - 1, px + 3, y + 3));
+    run(format!(
+        "fill {} {y} {z} {} {} {z} nether_portal[axis=x]",
+        px + 1,
+        px + 2,
+        y + 2
+    ));
+    let inside = format!("{}.5 {y} {}", px + 1, at[2]);
+    run(format!("summon item {inside} {{Item:{{id:\"minecraft:diamond\",count:1}}}}"));
+    run(format!("summon pig {inside} {{NoAI:1b}}"));
+    let there = "minecraft:the_nether run execute if entity @e[type=pig,distance=0..]";
+    let mut crossed = false;
+    for _ in 0..300 {
+        world.chat.clear();
+        command(bot, &format!("execute in {there}"));
+        play_until(bot, world, |w| !w.chat.is_empty());
+        if world.chat[0].starts_with("commands.execute.conditional.pass") {
+            crossed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(crossed, "свинья не дошла: {:?}", world.chat);
+    // вещь команды не видят: игрок переносится к свинье и подбирает ее у выхода
+    assert!(console.run("clear Striker"));
+    let follow = "run tp Striker @e[type=pig,limit=1,distance=0..]";
+    command(bot, &format!("execute in minecraft:the_nether {follow}"));
+    play_until(bot, world, |w| holds(w, 36, "diamond", 1));
+    duel.finish();
+}
+
+/// Овцу красят, с грибной коровы берут суп и стригут, броненосца чистят кистью.
+#[test]
+fn dyes_bowls_shears_and_brushes_work_on_mobs() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let use_on = |bot: &mut Bot, world: &mut World, item: &str, kind: &str| {
+        assert!(console.run("kill @e[type=!player]"));
+        assert!(console.run("clear Striker"));
+        let line = format!(
+            "summon {kind} {} {} {} {{NoAI:1b}}",
+            at[0] + 2.0,
+            at[1],
+            at[2]
+        );
+        assert!(console.run(&line));
+        let id = spot(bot, world, &format!("minecraft:{kind}"));
+        assert!(console.run(&format!("give Striker {item}")));
+        play_until(bot, world, |w| holds(w, 36, item, 1));
+        interact(bot, id);
+        id
+    };
+    use_on(bot, world, "red_dye", "sheep");
+    play_until(bot, world, |w| w.inventory.get(36) == Some(&None));
+    let cow = use_on(bot, world, "bowl", "mooshroom");
+    play_until(bot, world, |w| holds(w, 36, "mushroom_stew", 1));
+    assert!(console.run("clear Striker"));
+    assert!(console.run("give Striker shears"));
+    play_until(bot, world, |w| holds(w, 36, "shears", 1));
+    interact(bot, cow);
+    spot(bot, world, "minecraft:cow");
+    use_on(bot, world, "brush", "armadillo");
+    appeared(bot, world, "item");
+    duel.finish();
+}
+
+/// Болотника стригут на два гриба, стоящий страж колет ударившего рукой.
+#[test]
+fn bogged_are_sheared_and_guardians_have_thorns() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("kill @e[type=!player]"));
+    let beside = format!("{} {} {}", at[0] + 2.0, at[1], at[2]);
+    assert!(console.run(&format!("summon bogged {beside} {{NoAI:1b}}")));
+    let bogged = spot(bot, world, "minecraft:bogged");
+    assert!(console.run("clear Striker"));
+    assert!(console.run("give Striker shears"));
+    play_until(bot, world, |w| holds(w, 36, "shears", 1));
+    interact(bot, bogged);
+    appeared(bot, world, "item");
+    assert!(console.run("kill @e[type=!player]"));
+    assert!(console.run(&format!("summon guardian {beside} {{NoAI:1b}}")));
+    let guardian = spot(bot, world, "minecraft:guardian");
+    let full = world.health;
+    hit(bot, guardian);
+    play_until(bot, world, |w| w.health < full);
+    duel.finish();
+}
+
+/// Прирученные лошадь и осел, накормленные золотом, приносят мула.
+#[test]
+fn a_horse_and_a_donkey_breed_a_mule() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("kill @e[type=!player]"));
+    let beside = format!("{} {} {}", at[0] + 2.0, at[1], at[2]);
+    let mut pair = Vec::new();
+    for kind in ["horse", "donkey"] {
+        assert!(console.run(&format!("summon {kind} {beside} {{Tame:1b}}")));
+        pair.push(spot(bot, world, &format!("minecraft:{kind}")));
+    }
+    assert!(console.run("clear Striker"));
+    assert!(console.run("give Striker golden_carrot 2"));
+    play_until(bot, world, |w| holds(w, 36, "golden_carrot", 2));
+    for id in pair {
+        interact(bot, id);
+    }
+    spot(bot, world, "minecraft:mule");
+    duel.finish();
+}
+
+/// `tellraw` подставляет счет в компонент `score`.
+#[test]
+fn tellraw_shows_scores() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("scoreboard objectives add coins dummy"));
+    assert!(console.run("scoreboard players set Striker coins 741"));
+    let score = r#"{score:{name:"*",objective:"coins"}}"#;
+    assert!(console.run(&format!("tellraw Striker [\"coins: \",{score}]")));
+    play_until(bot, world, |w| {
+        w.chat.iter().any(|line| line.contains("741"))
+    });
+    duel.finish();
+}
+
+/// Убитый капитан дозора оставляет зловещую бутыль.
+#[test]
+fn a_patrol_captain_leaves_an_ominous_bottle() {
+    let Some(mut duel) = Duel::start() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    assert!(console.run("kill @e[type=!player]"));
+    let beside = format!("{} {} {}", at[0] + 4.0, at[1], at[2]);
+    assert!(console.run(&format!("summon pillager {beside} {{PatrolLeader:1b,NoAI:1b}}")));
+    spot(bot, world, "minecraft:pillager");
+    assert!(console.run("clear Striker"));
+    assert!(console.run("kill @e[type=pillager]"));
+    assert!(console.run(&format!("tp Striker {beside}")));
+    play_until(bot, world, |w| holds(w, 36, "ominous_bottle", 1));
+    duel.finish();
+}
+
+/// Защита точки появления: пока есть операторы, прочие не ломают блоки у спавна.
+#[test]
+fn spawn_protection_stops_ordinary_players() {
+    let Some(mut duel) = Duel::guarded() else {
+        return;
+    };
+    let at = arena(&mut duel);
+    let Duel {
+        bot,
+        world,
+        console,
+        ..
+    } = &mut duel;
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    let spot = format!("{} {y} {z}", x + 2);
+    assert!(console.run("op Victim"));
+    assert!(console.run("gamemode creative Striker"));
+    assert!(console.run(&format!("setblock {spot} stone")));
+    answer(bot, world, "gameMode.changed");
+    dig(bot, (x + 2, y, z), 1);
+    // ответ на `list` приходит после того, как удар по блоку разобран
+    command(bot, "list");
+    answer(bot, world, "commands.list");
+    assert!(console.run("op Striker"));
+    answer(bot, world, "chat.type.admin");
+    comes_true(bot, world, &format!("block {spot} minecraft:stone"));
+    dig(bot, (x + 2, y, z), 2);
+    comes_true(bot, world, &format!("block {spot} minecraft:air"));
+    duel.finish();
 }

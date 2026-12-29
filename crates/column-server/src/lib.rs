@@ -37,6 +37,8 @@ mod profile;
 mod properties;
 mod recipes;
 mod registries;
+mod remote;
+mod resource_pack;
 mod rules;
 mod scoreboard;
 mod sequences;
@@ -78,6 +80,7 @@ use crate::world::World;
 
 pub use column_protocol::GAME_VERSION;
 pub use properties::seed as parse_seed;
+pub use resource_pack::ResourcePack;
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -104,8 +107,23 @@ pub struct Config {
     pub simulation_distance: i32,
     /// Случайных тиков на секцию чанка за тик (правило `randomTickSpeed`).
     pub random_tick_speed: Option<u32>,
+    pub resource_pack: Option<ResourcePack>,
+    /// `spawn-protection`: сторона запретного квадрата вокруг точки появления, 0 выключает.
+    pub spawn_protection: i32,
+    /// `hardcore`: сложность всегда высшая, погибший становится зрителем.
+    pub hardcore: bool,
+    /// `force-gamemode`: вошедший получает режим сервера, а не тот, в котором вышел.
+    pub force_game_mode: bool,
+    /// `enable-status`: отвечать ли списку серверов.
+    pub status: bool,
+    /// `enable-rcon`: порт и пароль управления по RCON.
+    pub rcon: Option<(u16, String)>,
+    /// `enable-query`: порт статуса по UDP.
+    pub query: Option<u16>,
     /// `level-type`: вид нового мира; у существующего свой.
     pub world_type: WorldType,
+    /// Строить ли структуры в новом мире.
+    pub generate_structures: bool,
     pub max_players: u32,
     pub motd: String,
     /// Печатать долгие тики, ожидание чанков и время генерации (`--profile`).
@@ -145,7 +163,15 @@ impl Default for Config {
             lookahead: 5,
             simulation_distance: 10,
             random_tick_speed: None,
+            resource_pack: None,
+            spawn_protection: 16,
+            hardcore: false,
+            force_game_mode: false,
+            status: true,
+            rcon: None,
+            query: None,
             world_type: WorldType::Normal,
+            generate_structures: true,
             max_players: 20,
             game_mode: game::survival::CREATIVE,
             difficulty: 1,
@@ -343,10 +369,15 @@ impl Server {
         if let Some(dir) = &dir {
             match dir.world_type()? {
                 Some(saved) => kind = saved,
-                None => dir.save_generator(level.seed, kind)?,
+                None => dir.save_generator(level.seed, kind, config.generate_structures)?,
             }
         }
-        let world = World::load(data, level.seed, kind)?;
+        let mut world = World::load(data, level.seed, kind)?;
+        let saved_flag = match &dir {
+            Some(dir) => dir.generate_structures()?,
+            None => None,
+        };
+        world.structures = saved_flag.unwrap_or(config.generate_structures);
         let registries = Registries::load(&world.data)?;
         let scoreboard = match &dir {
             Some(dir) => dir.world_data("scoreboard")?,
@@ -432,6 +463,16 @@ impl Server {
         let listener = TcpListener::bind(&config.address).map_err(fail)?;
         let address = listener.local_addr().map_err(fail)?;
         let (events, queue) = mpsc::sync_channel(EVENT_QUEUE);
+        let host = address.ip();
+        if let Some((port, password)) = &config.rcon {
+            if password.is_empty() {
+                eprintln!("rcon.password пуст, RCON не включен");
+            } else {
+                let listener = TcpListener::bind((host, *port))
+                    .map_err(|e| format!("RCON на порту {port}: {e}"))?;
+                remote::serve_rcon(listener, password.clone(), events.clone());
+            }
+        }
         let (prepare, to_prepare) = mpsc::channel();
         let idle_minutes = AtomicI32::new(config.idle_timeout);
         Ok(Self {
@@ -440,7 +481,7 @@ impl Server {
             listener,
             address,
             shared: Arc::new(Shared {
-                difficulty: AtomicU8::new(config.difficulty),
+                difficulty: AtomicU8::new(if config.hardcore { 3 } else { config.difficulty }),
                 default_mode: AtomicU8::new(config.game_mode),
                 autosave: AtomicBool::new(true),
                 rules,
@@ -520,6 +561,19 @@ impl Server {
 
     /// Работает до [`Stopper::stop`], затем дописывает мир на диск.
     pub fn run(self) -> Result<()> {
+        if let Some(port) = self.shared.config.query {
+            let socket = std::net::UdpSocket::bind((self.address.ip(), port))
+                .map_err(|e| format!("query на порту {port}: {e}"))?;
+            let config = &self.shared.config;
+            let map = config.world_dir.as_deref().and_then(|d| d.file_name());
+            let about = remote::About {
+                motd: config.motd.clone(),
+                map: map.map_or_else(|| "world".into(), |n| n.to_string_lossy().into_owned()),
+                host: self.address,
+                max_players: config.max_players,
+            };
+            remote::serve_query(socket, about, self.events.clone(), self.stopping.clone());
+        }
         let stopper = self.stopper();
         let listener = self.listener;
         let shared = Arc::clone(&self.shared);

@@ -13,7 +13,9 @@ use column_worldgen::random::Random;
 use super::super::dimensions::Dimensions;
 use super::super::sleeping::Respawn;
 use super::super::survival::MODES;
-use super::{Found, Other, Outcome, Source, error, list, number, translate, wrap_degrees};
+use super::{
+    Found, Other, Outcome, Source, board_key, error, list, number, translate, wrap_degrees,
+};
 use crate::command::component::unwrap;
 use crate::command::particle::{self, Particle};
 use crate::command::{Coord, Coords, SOUND_SOURCES, Selector, TagAction, TitleAction};
@@ -288,9 +290,11 @@ impl Dimensions<'_, '_> {
                     let selector = self.parse_selector(s)?;
                     Some(self.select(source, &selector))
                 });
+                let points = tag.get("score").map(|score| self.points(source, score));
                 let mut out = Vec::new();
                 for (name, value) in fields {
                     match name.as_str() {
+                        "score" => {}
                         "selector" | "separator" if found.is_some() => {}
                         // селектор бывает и в дополнениях, и в доводах перевода
                         "extra" | "with" => {
@@ -323,10 +327,34 @@ impl Dimensions<'_, '_> {
                         }
                     }
                 }
+                if let Some(points) = points {
+                    out.push(("text".to_string(), Tag::String(points)));
+                }
                 Tag::Compound(out)
             }
             other => other.clone(),
         }
+    }
+
+    /// Счет для компонента `score`; `*` это тот, кому показывают, без счета пусто.
+    fn points(&mut self, source: &Source, score: &Tag) -> String {
+        let field = |name| score.get(name).and_then(Tag::as_str).unwrap_or_default();
+        let (who, objective) = (field("name"), field("objective"));
+        let holder = match who {
+            "*" => source.player.and_then(|id| {
+                let players = &self.games[source.game].players;
+                players.get(&id).map(|p| p.name.clone())
+            }),
+            _ if who.starts_with('@') => self.parse_selector(who).and_then(|selector| {
+                let found = self.select(source, &selector);
+                found.first().map(board_key)
+            }),
+            _ => Some(who.to_string()),
+        };
+        let board = self.board();
+        holder
+            .and_then(|h| board.score(&h, objective).map(|s| s.value.to_string()))
+            .unwrap_or_default()
     }
 
     pub(super) fn tell_raw(

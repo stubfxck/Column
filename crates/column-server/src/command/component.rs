@@ -92,6 +92,8 @@ fn styled(tag: &Tag) -> bool {
                     })
                 })
             })
+    } else if let Some(score) = tag.get("score") {
+        text(score, "name") && text(score, "objective")
     } else if tag.get("selector").is_some() {
         text(tag, "selector") && optional(tag, "separator", valid)
     } else {

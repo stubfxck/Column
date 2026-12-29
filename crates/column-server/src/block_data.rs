@@ -161,6 +161,26 @@ impl Items {
         }
     }
 
+    /// Зловещее знамя капитана дозора.
+    pub fn ominous_banner(&self) -> Option<Stack> {
+        let mut banner = Stack::new(self.id("minecraft:white_banner")?, 1);
+        for (pattern, color) in [
+            ("rhombus", "cyan"),
+            ("stripe_bottom", "light_gray"),
+            ("stripe_center", "gray"),
+            ("border", "light_gray"),
+            ("stripe_middle", "black"),
+            ("half_horizontal", "light_gray"),
+            ("circle", "light_gray"),
+            ("border", "black"),
+        ] {
+            let name = format!("minecraft:{pattern}");
+            let number = self.banner_patterns().iter().position(|p| *p == name)?;
+            self.add_banner_layer(&mut banner, number as i32, color)?;
+        }
+        Some(banner)
+    }
+
     /// Дописывает на знамя узор (`LoomMenu.setupResultSlot`).
     pub fn add_banner_layer(&self, stack: &mut Stack, pattern: i32, color: &str) -> Option<()> {
         let mut list = match self.patterns(stack) {

@@ -784,7 +784,7 @@ impl Game<'_> {
         for cell in cells(min, max) {
             let state = self.block(cell);
             match data.reg.name(state) {
-                "minecraft:lava" if burns => lava = 4,
+                "minecraft:lava" | "minecraft:lava_cauldron" if burns => lava = 4,
                 "minecraft:fire" if burns => fire = fire.max(1),
                 "minecraft:soul_fire" if burns => fire = 2,
                 "minecraft:cactus" => thorns = 1,

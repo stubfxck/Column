@@ -721,8 +721,10 @@ impl Game<'_> {
             cart.damage = (cart.damage - 1.0).max(0.0);
             cart.seen.changed = true;
         }
-        // в неготовом чанке вагонетка стоит: вокруг нее ничего не видно
-        if !self.running || !ticking(&self.slots, chunk_of(cart.motion.position)) {
+        // в остановленном мире едет только вагонетка с игроком; в неготовом чанке стоит любая:
+        // вокруг нее ничего не видно
+        let carries = cart.riders.iter().any(|r| matches!(r, Rider::Player(_)));
+        if !self.running && !carries || !ticking(&self.slots, chunk_of(cart.motion.position)) {
             self.carts.insert(id, cart);
             self.sync_cart(id);
             return;

@@ -3,15 +3,15 @@
 
 use std::sync::Arc;
 
+use column_worldgen::fxhash::FxHashSet;
 use column_worldgen::nbt::Tag;
 use column_worldgen::random::Random;
-use column_worldgen::fxhash::FxHashSet;
 use column_worldgen::service::{ChunkPos, ChunkService};
 
-use super::super::stored::Common;
+use super::super::Game;
 use super::super::actions::{HOTBAR, chunk_of_block};
 use super::super::furnaces::same;
-use super::super::Game;
+use super::super::stored::Common;
 use super::{Blow, Mob, cell, turn};
 use crate::mobs::Kind;
 use crate::placement::{self, Pos};
@@ -294,13 +294,7 @@ impl Game<'_> {
             if lit(at) {
                 return true;
             }
-            if data
-                .collision
-                .boxes(self.block(at), at)
-                .into_iter()
-                .next()
-                .is_some()
-            {
+            if !data.collision.boxes(self.block(at), at).is_empty() {
                 return lit((x, y - down - 1, z));
             }
         }
@@ -361,12 +355,7 @@ impl Game<'_> {
             _ => (1, 0),
         };
         let front = (pos.0 + dx, pos.1, pos.2 + dz);
-        let blocked = data
-            .collision
-            .boxes(self.block(front), front)
-            .into_iter()
-            .next()
-            .is_some();
+        let blocked = !data.collision.boxes(self.block(front), front).is_empty();
         let emergency = leave == Leave::Emergency;
         if !emergency && (blocked || self.bees_stay_in()) {
             return Vec::new();
@@ -795,7 +784,14 @@ impl Game<'_> {
             let aim = [place[0], place[1] + 1.0, place[2]];
             if apart(at, aim) < 1.3 {
                 self.bite(id, mob, kind, player, service);
-                self.sound_from(at, "minecraft:entity.bee.sting", NEUTRAL_SOURCE, 1.0, 1.0, None);
+                self.sound_from(
+                    at,
+                    "minecraft:entity.bee.sting",
+                    NEUTRAL_SOURCE,
+                    1.0,
+                    1.0,
+                    None,
+                );
                 bee.stung = true;
                 bee.anger = 0;
                 mob.brain.target = None;
@@ -819,7 +815,14 @@ impl Game<'_> {
                 if apart(at, over) < 1.0 {
                     bee.pollinating += 1;
                     if bee.pollinating % 40 == 1 {
-                        self.sound_from(at, "minecraft:entity.bee.pollinate", NEUTRAL_SOURCE, 1.0, 1.0, None);
+                        self.sound_from(
+                            at,
+                            "minecraft:entity.bee.pollinate",
+                            NEUTRAL_SOURCE,
+                            1.0,
+                            1.0,
+                            None,
+                        );
                     }
                     if bee.pollinating > POLLINATION {
                         bee.nectar = true;

@@ -52,7 +52,7 @@ fn body_of(kind: &Kind) -> Option<Body> {
 /// Сила ламы (столбцы ее сундука): от 1 до 3, изредка до 5.
 pub(super) fn strength(uuid: u128) -> u8 {
     let roll = (uuid >> 64) as u32;
-    let most = if roll % 25 == 0 { 5 } else { 3 };
+    let most = if roll.is_multiple_of(25) { 5 } else { 3 };
     (1 + roll / 25 % most) as u8
 }
 
